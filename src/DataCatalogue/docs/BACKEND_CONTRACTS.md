@@ -15,6 +15,56 @@ discovery and prospective Workspace intersection remain separate
 [backend gaps](DC_API_BACKEND_GAPS.md). Dated integration and demo notes retain
 the semantics and limitations known at delivery.
 
+## DC-CREATOR-EDITOR-02 - Manual Package creation
+
+- `GET /v1/dispatcher/categories` returns the complete catalogue page. The
+  manual form excludes exact IDs ENC, Landdata and CoastAndRock based on
+  `ChartSubmissionArchive.Supports`. No category capability flag exists.
+  Server validation owns category activity and identifier prefix eligibility.
+- `POST /v1/packages` uses `category`, absolute `absoluteUri`, and a polygon
+  JSON string in `esriJSON`. With `importFromArchive` omitted the API uses
+  explicit mode. Optional `metaData` includes `title`, `type`, `source`,
+  and `refId` when supplied. One optional `descriptions` entry carries
+  `description` and optional `language`. Blank Severity omits it for the
+  backend default `18446744073709551615`. Explicit Severity is a JSON integer.
+- For AOI-only manual creation, the repository stores the parsed polygon as one
+  `PackageCoverage` shape. Creator can send a nonrectangular or multipart
+  polygon with several rings in the same `esriJSON` string. No detailed geometry
+  is sent. The backend's existing `Intersects` query uses the saved coverage
+  shape and the active Workstream binding. Grouped geometry and import paths
+  keep their established rectangular envelope convention. Native deployment
+  acceptance must check multipart round-trip and an excluded gap Workspace.
+- HTTP 201 returns a server-assigned canonical ID and `metaData.shortId`,
+  exact Severity, category, assignment status and active `pipelineBindings`.
+  The response exposes a database URI as an authority and other URIs as the
+  absolute path. `metaData.refId` is optional source metadata and is not unique.
+- `GET /v1/packages/{id}/geometry` retrieves authoritative stored geometry.
+  `GET /v1/packages/{id}` supports read-only reconciliation when the create
+  response exposes a canonical ID. Creation records the authenticated actor.
+  There is no create operation receipt or replay key.
+
+## DC-CREATOR-EDITOR-03 - Detailed geometry input
+
+The existing explicit `POST /v1/packages` also accepts `detailedGeometry`.
+For the Creator, top-level `esriJSON` and `detailedGeometry.aoi` carry the
+same WGS 84 envelope polygon JSON string. Optional `points`, `curves`, and
+`surfaces` members carry Esri JSON strings containing a multipoint, a
+polyline and a polygon respectively. Supply at least one nonempty group.
+The Creator omits absent groups and `importFromArchive`.
+
+The backend projects the detail groups to the AOI feature class reference
+and derives a rectangle around the projected groups. It uses the projected
+input rectangle to expand only collapsed axes. The Creator pads zero-width or
+zero-height input axes by 0.000005° in each direction and clamps at WGS 84
+bounds, following the existing archive geometry convention.
+
+Source point members are submitted in creation order, including coincident
+positions. The backend stores ordered point references or one multipoint,
+depending on the target feature class. The direct geometry GET returns stored
+AOI and details as Esri objects. Points are read in stored reference order.
+The stored output is authoritative for the preview and membership. Verify
+native round-trip tolerances and complete member order on the target.
+
 ## COMMENT-03 - Package discard decisions and reasons
 
 | Route                             | Contract                                                                                                                                                                                                      |
@@ -289,6 +339,25 @@ prototype is not the live Pipeline contract. Backend diagnostics remain verbatim
 
 ---
 
+## OWNER-01-DISPLAY - Workspace summary ownership
+
+The existing access-protected `GET /v1/pipelines/{pipelineId}/workspaces/overview`
+returns `workspace.owner` and `workspace.lockedAtUtc` through `WorkspaceResponse`.
+These are current Pipeline event-state fields for the corresponding
+`(pipelineId, workspaceId)`. Explicit `owner: null` means unassigned. A null
+geometry or membership component can coexist with valid ownership. The client
+uses the accepted Overview and treats missing or malformed owner data as
+unavailable. Claim time is a nullable UTC timestamp. The popup preserves the
+exact wire value and formats a valid claim time in browser-local time.
+
+The controller's claim and clear actions are governed by the existing catalogue
+access policy and the authenticated principal. Claim can replace another owner,
+and clear can remove another owner's assignment. The popup is read-only while
+the [write-policy decisions](DC_API_BACKEND_GAPS.md#owner-01---workspace-responsibility-actions)
+remain open.
+
+---
+
 ## DC-PERF-FE-01 — Frontend consumer of combined Workspace overview (2026-11-16)
 
 The live **Main Map** now uses the DC-PERF-BE-02 endpoint described below.
@@ -497,6 +566,18 @@ as an Esri polygon JSON object (or `null`), not a Feature Service reference.
 `points` and null remaining groups is valid. Each geometry carries its own
 spatial reference; curves may use Esri `curvePaths`/`curveRings`. The response
 does not include a Package ID, version, paging, or a geometry ETag.
+
+Rechecked at `af4cb616846d4dfc12200e736a375e5aa8b27f35` for
+DC-DETAILED-POINT-LABELS-01: `PackageDetailedGeometryResponse.Points` is in
+stored reference order. The Notice importer enumerates source parts and their
+features, appending Point and MultiPoint members to one ordered point list.
+Current Point-class storage inserts one row per member and retains the ordered
+`PointRefs` through events and replay; geometry reads resolve those references
+rather than sorting by ObjectID or position. A multipoint is returned as its
+Esri `points` array. The frontend preserves both array orders. This does not
+expose Notice part boundaries, external coordinate-list numbering or a guarantee
+for data imported outside this path. Native storage and real source-list
+comparison require local acceptance; no backend contract change is introduced.
 
 The route declares 200, 400, 401/403, 404 and 500. Missing referenced rows
 return a server error instead of fabricated partial coordinates. The

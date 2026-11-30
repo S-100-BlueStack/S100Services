@@ -96,6 +96,19 @@ export function createWorkspaceWorkUnitService({
       }
       const requestedProduct = requested.product;
       const requestedSource = sourceById.get(requestedProduct.sourceId);
+      if (
+        requestedSource?.workspace?.supported === false &&
+        requestedProduct.capabilities?.analyze === false &&
+        requestedProduct.capabilities?.review === false
+      ) {
+        return {
+          status: "not-found",
+          requestedDatasetName,
+          product: null,
+          workUnit: null,
+          providerErrors,
+        };
+      }
       const ownerReference = text(requestedSource?.workspace?.workUnitSourceId);
       if (ownerReference) {
         const referencedOwner = sourceById.get(ownerReference);

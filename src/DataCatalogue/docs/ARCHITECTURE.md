@@ -18,6 +18,45 @@
   Dated notes below describe changes in their delivery context. The preserved
   mock workflow retains its separate Feature/Work stream domain.
 
+## DC-CREATOR-EDITOR-02 - Manual Package Creator
+
+The shared navigation owner mounts Creator lazily and applies the existing
+Back/Forward and leave-decision generation to all three live workflows.
+Creator owns an in-memory draft and a single create/reconciliation session.
+The map feature attaches the ArcGIS Sketch web component to the existing
+Creator MapView and owns separate sketch, draft and committed graphics. The
+shared API client owns credentials, redirect handling and exact JSON parsing.
+Its dedicated create method emits only a validated unsigned integer as raw JSON.
+
+The app increments a Package list revision for confirmed or uncertain
+creation. Assignment consumes it only on a successful current list page, at
+the existing filter and page. Creation with returned Workstream bindings and
+unknown outcomes also invalidate the existing membership revision. Main Map
+reuses its accepted return refresh and bounded Overview. A direct Creator
+route defers Workspace startup until Main Map is opened. The first dirty return
+can start with the fresh Overview in one generation. A clean return uses
+normal startup. The Creator has no independent membership loader.
+
+## DC-CREATOR-EDITOR-03 - Creator geometry modes
+
+The Creator page presents the active mode and its accepted graphic counts.
+One Sketch controller owns the active graphics layer and an accepted snapshot
+per mode. Inactive graphics stay outside the layer and are unavailable to
+Sketch hit testing. Native operations settle before a mode switch. The map
+adapter prepares grouped WGS 84 geometry and an input rectangle for the
+existing request assembler. The same create session and stored geometry overlay
+handle both modes. Workspace membership uses the backend's stored AOI.
+
+## OWNER-01-DISPLAY - Read-only Workspace responsibility
+
+The Main Map publishes ownership with the existing accepted Workspace catalogue.
+The geometry overlay forwards scoped summaries before checking geometry reuse.
+The popup owns its app-created content through the public ArcGIS `CustomContent`
+creator and destroyer. Refresh can change ownership and claim time on those
+nodes while keeping the same Workspace graphic, labels and selection. Counts,
+geometry fallback and assignment membership do not publish ownership.
+The existing Jobs generation controls catalogue freshness.
+
 ## DC-MAIN-MAP-SYNC-01 - Binding invalidation and Main Map refresh
 
 The live Assignment service reports binding write outcomes and differences
@@ -335,7 +374,8 @@ selected from the actual Workspace background, independent of the theme. All
 changed inline values and priorities are restored when their owner changes.
 It does not insert controls into Calcite internals, alter backend state or own
 popup clicks. `CALCITE_USAGE_LOG.md` records the compatibility risk and
-required browser verification. `OWNER-01` lock state is not implemented.
+required browser verification. The OWNER-01-DISPLAY candidate adds read-only
+ownership from Overview. Claim and release remain deferred.
 
 ---
 
@@ -655,6 +695,15 @@ map suppresses routine coverage summaries but retains actionable errors.
 - Map lifecycle, retries and errors remain independent of list/binding reads.
   No backend code or auth policy is changed. Real browser geometry rendering,
   projection and SSO require local acceptance.
+
+DC-DETAILED-POINT-LABELS-01 extends the shared selected-Package renderer only.
+The stored point collection determines one-based ordinals; multipoint label
+anchors are independently projected from the normalized source members. The
+local label-only FeatureLayer is owned by the same renderer and generation as
+the existing geometry. Labels are separate from focus graphics and detail
+counts. There is no new geometry read, map mode or backend contract. See the
+[Package map README](../src/features/map/packages/README.md) for ordering,
+coincident positions and local acceptance requirements.
 
 ---
 

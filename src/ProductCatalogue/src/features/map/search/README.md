@@ -107,8 +107,10 @@ mutation permission. Display-scale visibility continues to be owned by the map.
 Selecting a result resolves the exact current entry, navigates to its Graphic, updates the existing
 selected-Graphic state, and opens the normal Product popup.
 
-The flow reuses popup capability gating. Paper Charts and S-102 results therefore continue to expose
-no Product Collection action or Product actions.
+The flow reuses popup capability gating. The deployment-enabled S-102 provider indexes canonical
+dataset names and keeps them separate from identically named ENC results. Selecting S-102 opens
+its read-only popup with the Product Collection control. The selection uses the committed WGS84
+footprint and makes no per-Product backend request.
 
 Search never activates a disabled source. If a suggestion becomes stale before selection, the UI
 clears the stale result and reports that it is no longer available without throwing.

@@ -61,8 +61,18 @@ export const ATTRIBUTE_FILTER_CONFIG = Object.freeze({
   layers: Object.freeze({}),
 });
 
+// Source-only fields are accepted in snapshots and facets without joining the
+// shared Main Map field catalogue.
+const sourceFieldDefinitions = [
+  Object.freeze({
+    fieldName: "bathymetricSurfaceStatus",
+    label: "Status",
+    mode: "values",
+  }),
+];
+
 const definitionsByKey = new Map(
-  ATTRIBUTE_FILTER_FIELD_DEFINITIONS.map((definition) => [
+  [...ATTRIBUTE_FILTER_FIELD_DEFINITIONS, ...sourceFieldDefinitions].map((definition) => [
     normalizeAttributeFilterFieldKey(definition.fieldName),
     definition,
   ])

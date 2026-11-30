@@ -5,7 +5,7 @@ and [backend contracts](BACKEND_CONTRACTS.md) for source-verified resources.
 Current follow-ups include functional Compilation/QC, persistent contextual
 status and completion history, archived Package discovery, prospective
 Workspace matching, global Package search, broader binding concurrency and
-Workspace ownership. The tracker records local acceptance of COMMENT-01.
+Workspace ownership actions. The tracker records local acceptance of COMMENT-01.
 Earlier candidate notes preserve the gaps known at delivery. Later entries
 record the verified geometry and binding reads that superseded the original
 proposals.
@@ -14,6 +14,44 @@ proposals.
 > Pipeline remains the technical backend entity and API terminology throughout
 > this gap register. Workspace remains a distinct entity. No backend gap is
 > resolved by the display terminology change.
+
+## DC-CREATOR-EDITOR-02 - Create verification and reconciliation
+
+An absolute source reference remains required. A case-number-only workflow
+would require a different source contract. The current response may omit
+the original scheme and authority. No exact-source lookup, create receipt
+or idempotency key exists. A non-201 or incomplete outcome after dispatch
+may leave a recorded Package or persisted AOI. Without sufficient canonical
+ID evidence, retain uncertainty and review the operation with the backend
+operator. Absence from a projected list cannot prove a create failed.
+
+Confirm deployed category routing and SSO. AOI-only persistence inserts into
+the target directly, without grouped geometry projection or dimension matching.
+Verify the target's native AOI storage with the Creator's WGS 84 XY rectangle.
+If the target rejects a valid rectangle, capture the API error and target
+spatial reference and dimension settings for backend review. Projection lag
+may require normal list or Main Map Refresh, including when an ambiguous write
+completes after the first return read. Public existing-Package metadata/
+Severity editing and version-guarded AOI editing remain follow-up work.
+
+## DC-CREATOR-EDITOR-03 - Native round-trip acceptance
+
+The grouped create contract is available. Verify that the native classes
+round-trip repeated point members in order and accept nondegenerate fallback
+AOIs for points and axis-aligned lines. Verify projected extents and saved
+Workspace membership using the target's spatial reference, tolerance and
+routing. These checks do not require a new API. If a case fails, capture
+its submitted geometry, stored readback or error and native class settings.
+
+## OWNER-01 - Workspace responsibility actions
+
+The OWNER-01-DISPLAY candidate reads existing ownership fields from the accepted
+Main Map Overview. It leaves `Take workspace` disabled. Existing backend
+actions allow access-group takeover and clearing another user's ownership, and
+they lack a caller-supplied expected-owner/version precondition. Decide whether
+responsibility is advisory or exclusive, which actors may claim, take over or
+clear, and what stale-state protection is required before enabling writes.
+Workspace responsibility is separate from Package assignment, Job progress and QC.
 
 ## COMMENT-02 - Binding-scoped Main Map read contracts
 

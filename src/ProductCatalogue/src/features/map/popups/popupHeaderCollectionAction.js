@@ -10,11 +10,18 @@ export function resolvePopupHeaderCollectionAvailability(
   { isReviewOrAnalyzeRoute = false } = {}
 ) {
   const datasetName = normalizeDatasetName(feature?.attributes?.datasetName);
+  const layer = feature?.layer;
+  const currentGraphic =
+    feature?.visible !== false &&
+    layer?.visible !== false &&
+    (!(layer?._index instanceof Map) ||
+      layer._index.get(feature?.attributes?.featureKey) === feature);
   const productContext = resolveProductContext({ graphic: feature });
   const identityKey = getProductContextIdentityKey(productContext);
   const supported = Boolean(
     datasetName &&
     identityKey &&
+    currentGraphic &&
     !isReviewOrAnalyzeRoute &&
     productContextSupportsCapability(
       productContext,

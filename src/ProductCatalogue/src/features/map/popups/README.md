@@ -796,3 +796,11 @@ with an icon-only download for a verified VLD, and **Download ZIP** for a single
 ZIP file. Exact filenames and download targets remain available through the
 controls' accessible names and download metadata. Multiple VLDs or ZIPs retain
 visible filenames to distinguish them. Other formats retain filename links.
+
+## S-102 Main Map popup
+
+The registry declares the read-only S-102 popup and its displayed fields. The source adapter
+provides the canonical Product name, external export status label and optional candidate edition.
+The rendered body updates from a committed bulk refresh in the existing popup. The header
+Collection action revalidates the current Graphic and exact source-qualified identity. S-102
+opens no action bar, workspace, report or compatibility backend session.

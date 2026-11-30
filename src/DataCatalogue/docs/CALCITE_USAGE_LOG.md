@@ -5,6 +5,22 @@ owning feature's needs. The [Workspace popup header section](#dc-map-popup-05---
 documents the existing compatibility exception. Dated entries and the original
 Jobs/AOI inventory record decisions in their delivery context.
 
+## DC-CREATOR-EDITOR-02 - Native form and sketch controls
+
+The compact Creator uses labelled native form controls, buttons and status
+regions for keyboard semantics, request-state disabling and plain-text input.
+It reuses Calcite theme tokens and the public basemap selector. The native
+ArcGIS Sketch web component provides the Calcite-based rectangle tool. Clear
+AOI and Fit AOI use native text buttons alongside it. Native confirmation covers
+discarding draft inputs and explicit abandonment of an uncertain write.
+
+## DC-CREATOR-EDITOR-03 - Geometry mode and compact actions
+
+The existing native form now includes a labelled mode select and linked field
+feedback. The native Clear and Fit buttons use context-specific accessible
+names. The ArcGIS Sketch component still owns drawing, editing and operation
+controls. No additional component registration is needed.
+
 ## DC-PACKAGE-TIMELINE-04 - Native history avatars (2026-11-25)
 
 Keep the accepted native read-only timeline. A fixed-size native `img` with
@@ -90,8 +106,10 @@ additional component registration, or SDK dependency change is required.
 The rebuilt Workspace popup uses the native ArcGIS `PopupTemplate` title and
 close button plus application-owned native DOM for actions and read-only facts.
 `calcite-icon` provides the public `hammer-lock` and `unlock` icons. Native
-`Take workspace` remains disabled and `None` is a labeled placeholder until a
-verified ownership endpoint is introduced. No mock mutations are installed.
+`Take workspace` remains disabled. At this milestone, the ownership row used a
+placeholder. OWNER-01-DISPLAY supplies the accepted Overview owner and claim time
+through public ArcGIS `CustomContent` and app-owned native DOM. The native header
+adapter remains confined to the existing contrast and spacing behavior.
 
 ProductCatalogue's working-tree popup reference showed that native status-header
 backgrounds are assigned on Calcite's internal header element. The public

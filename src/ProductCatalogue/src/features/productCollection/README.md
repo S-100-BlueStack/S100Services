@@ -27,7 +27,8 @@ retain both permissions. Full contexts, Graphics and package member lists are no
 
 Authoritative Main-map source deactivation removes only Collection items owned by that source. A
 successful guarded activation/refresh reconciles existing items against the committed source Product
-set and prunes stale references; it never auto-adds Products. Failed activation, failed refresh, and
+set, updates the display name for a surviving identity and prunes stale references. It never
+auto-adds Products. Failed activation, failed refresh, and
 filter changes do not remove Collection state. Workspace windows are independent after opening.
 
 Main-map Collection actions require every current item to explicitly permit the destination before
@@ -43,6 +44,11 @@ For supported collections, the
 shared workspace navigation policy uses the actual `window.open` result: an accepted open leaves the
 Collection unchanged and emits no blocked-popup notice, while a null or failed open reports the
 existing notice without retrying or falling back to same-tab navigation.
+
+S-102 Products are eligible for collection through their exact source-qualified identity. A
+Collection containing any S-102 Product cannot launch Analyze or Review. An ENC Product with the
+same name can be collected and removed independently. Bare-name removal is reserved for legacy
+compatibility entries.
 
 ## FI-032 manual acceptance
 

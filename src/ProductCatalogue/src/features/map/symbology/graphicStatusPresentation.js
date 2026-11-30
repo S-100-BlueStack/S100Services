@@ -27,6 +27,16 @@ export function resolveGraphicStatusPresentation(graphic) {
     };
   }
 
+  const labelField = graphic?.layer?.appSourceDefinition?.statusLabelField;
+  if (labelField) {
+    return {
+      isPackage: false,
+      status: null,
+      label: graphic.attributes?.[labelField],
+      colors: null,
+    };
+  }
+
   const status = graphic?.attributes?.status;
   return {
     isPackage: false,

@@ -69,6 +69,11 @@ async function fetchResolvedAnalyzeProduct(datasetName, resolution, get, reuseDe
   if (resolution.status !== WORKSPACE_PRODUCT_RESOLUTION_STATUS.RESOLVED) {
     return createFailedAnalyzeProduct(datasetName, resolution);
   }
+  if (resolution.product?.capabilities?.analyze === false) {
+    return createFailedAnalyzeProduct(datasetName, {
+      error: "The selected source does not support Analyze.",
+    });
+  }
   if (resolution.workUnit?.kind === "package") {
     const representative = resolution.product;
     try {

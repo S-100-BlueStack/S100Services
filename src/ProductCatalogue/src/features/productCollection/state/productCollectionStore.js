@@ -79,16 +79,28 @@ export function reconcileProductCollectionSourceProducts(sourceId, products) {
     return getProductCollectionSnapshot();
   }
 
-  const currentIdentityKeys = new Set(
-    (Array.isArray(products) ? products : [])
-      .map((product) => createSourceProductIdentityKey(normalizedSourceId, product))
-      .filter(Boolean)
-  );
-  const nextItems = items.filter((item) => {
-    return item.sourceId !== normalizedSourceId || currentIdentityKeys.has(item.id);
+  const currentNamesByIdentity = new Map();
+  for (const product of Array.isArray(products) ? products : []) {
+    const identity = createSourceProductIdentityKey(normalizedSourceId, product);
+    if (identity) {
+      currentNamesByIdentity.set(
+        identity,
+        normalizeDatasetName(product.datasetName ?? product.attributes?.datasetName)
+      );
+    }
+  }
+
+  const nextItems = items.flatMap((item) => {
+    if (item.sourceId !== normalizedSourceId) return [item];
+    if (!currentNamesByIdentity.has(item.id)) return [];
+    const datasetName = currentNamesByIdentity.get(item.id);
+    return [datasetName && datasetName !== item.datasetName ? { ...item, datasetName } : item];
   });
 
-  if (nextItems.length === items.length) {
+  if (
+    nextItems.length === items.length &&
+    nextItems.every((item, index) => item === items[index])
+  ) {
     return getProductCollectionSnapshot();
   }
 
@@ -207,7 +219,13 @@ function resolveExistingItemId(productOrIdentity) {
   }
 
   const datasetKey = value.toUpperCase();
-  return items.find((item) => item.datasetName.toUpperCase() === datasetKey)?.id ?? null;
+  return (
+    items.find(
+      (item) =>
+        item.sourceId === COMPATIBILITY_PRODUCT_SOURCE_ID &&
+        item.datasetName.toUpperCase() === datasetKey
+    )?.id ?? null
+  );
 }
 
 function isSameCollectionIdentity(left, right) {

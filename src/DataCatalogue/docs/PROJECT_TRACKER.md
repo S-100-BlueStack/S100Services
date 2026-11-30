@@ -29,18 +29,107 @@ integration details.
   `4b2e7b73f16140d25b99767032301d0e73bfcb5e`, as reported by the user.
 - COMMENT-02 v2 passed local testing and was committed at
   `7678ace5a49df95da19a37f7738ce85be53b4cdb`, as reported by the user.
-- COMMENT-03 v1 was rejected. The user reported functional browser acceptance
-  of v2 on 2026-11-26. V3 is a presentation candidate for the Discard reasons
-  viewer. V3 browser acceptance, the full post-format frontend gate, and the
-  Windows/ArcGIS backend gate are pending. No v2 commit was reported.
-- Next: DC-DETAILED-POINT-LABELS-01, sequential point labels 1..n in Detailed
-  View in authoritative source coordinate order. Verify series and reset
-  semantics before implementation. Functional Compilation/QC remains deferred.
-  The accepted Main Map preview exposes mode selection only. Persistent contextual
-  status, archived Package discovery and prospective Workspace matching remain
-  separate tasks.
+- COMMENT-03 v1 was rejected; v2 passed functional browser acceptance; v3
+  presentation was accepted and committed at
+  `89e0ed65f5465c5a9cbabdd5f651d611562b87b2`, merged at
+  `af4cb616846d4dfc12200e736a375e5aa8b27f35`, as reported by the user on
+  2026-11-26. Exact final backend test counts were not supplied.
+- DC-DETAILED-POINT-LABELS-01 was tested and committed at
+  `299b7241a8b009ce929d102025957b53d2ba24f2`, as reported by the user.
+  Both live maps number detailed points in stored point order. Local acceptance
+  is user-reported. No separate deployment evidence was supplied.
+- DC-QUICK-WINS-DISCOVERY-01 is complete. OWNER-01-DISPLAY was accepted locally
+  and committed at `bbf921204b690657949054eaeebd4a9c3b45f2e6`, as reported by the user.
+- DC-CREATOR-EDITOR-01 discovery is complete. The user superseded the proposal
+  to start with WorkZone ZIP import and approved manual Package creation
+  through the current API. The user tested DC-CREATOR-EDITOR-02 v2 and requested
+  UX refinements, then visually reviewed v3 and authorized extended AOI drawing.
+  CE-02 v4 was accepted and committed at
+  `3699e2a8cc7ed4cdf2b86d302d537525d56ebfc5` as reported by the user.
+  DC-CREATOR-EDITOR-03 is available as a frontend candidate for local testing.
+  Functional Compilation/QC remains deferred.
+  Prospective Workspace matches and global Package search require separate
+  backend contracts. The Assignment selector still offers `Search this page`.
 - Dated candidate and demo entries retain the state at delivery. Read newer
   acceptance records above those entries for current status.
+
+## DC-CREATOR-EDITOR-03 - Detailed geometry
+
+**Baseline:** `3699e2a8cc7ed4cdf2b86d302d537525d56ebfc5`.
+**Status:** Frontend candidate, awaiting local browser and native storage acceptance.
+
+Creator supports independent AOI and Detailed geometry drafts. Native Sketch
+adds point, polyline and polygon drawing. The active mode, feature counts and
+create button identify the submitted geometry. The existing API stores the
+ordered point, line and surface groups and computes the saved AOI in the
+destination reference. Manual multipart AOI, authoritative readback and
+mutation-aware refresh retain the CE-02 behavior.
+
+Verify single-point and axis-aligned fallback storage, ordered point readback
+with duplicates, multipart surfaces and Workspace gap membership locally.
+Coordinate entry remains CE-04. Editing, import and functional Compilation/QC
+remain separate work.
+
+## DC-CREATOR-EDITOR-02 - Standalone manual Package Creator
+
+**Baseline:** `bbf921204b690657949054eaeebd4a9c3b45f2e6`.
+**Status:** v4 accepted locally and committed at
+`3699e2a8cc7ed4cdf2b86d302d537525d56ebfc5` as reported by the user.
+
+A separate live page lets users enter a source URI, optional reference and
+metadata, exact Severity, and a drawn AOI. The existing API
+allocates the Package IDs, applies category routing, and returns confirmed
+metadata. The Creator reads stored geometry by canonical ID. Assignment list
+and Main Map membership refresh through their existing owners.
+
+v3 places the native rectangle sketch, Clear AOI and Fit AOI in the map.
+The grouped form exposes priority and description language selectors.
+In live Package chips exact Severity zero is shown as Highest priority with
+the numeric value available. v4 introduces independent rectangles, polygons
+and circles, the bottom-center Sketch toolbar and one dissolved manual AOI
+without changing the API payload. Keep native multipart persistence and gap
+Workspace membership in the local regression checklist.
+
+Use the [Creator README](../src/features/packageCreator/README.md) and delivered
+Review for local steps. The Windows/native AOI target, actual category routing,
+IIS route and SSO require local acceptance. Detail drawing and existing-record
+editing are separate follow-ups. Archive import is outside this manual slice.
+
+## OWNER-01-DISPLAY - Workspace responsibility in the native popup (2026-11-27)
+
+**Baseline:** `299b7241a8b009ce929d102025957b53d2ba24f2`.
+**Status:** user-reported local acceptance and commit
+`bbf921204b690657949054eaeebd4a9c3b45f2e6`.
+
+- The Main Map popup shows the owner and browser-local claim time from the last
+  accepted Overview. A successful Refresh updates open content in place when
+  Workspace geometry is reused. The original UTC value remains available.
+- `Take workspace` stays disabled. The backend permits takeover and third-party
+  clearing. Advisory versus exclusive responsibility, actor eligibility and
+  expected-owner/version policy remain unresolved for claim and release.
+- No new reads or writes. See [Workspace map ownership and lifecycle](../src/features/map/workspaces/README.md).
+
+## DC-DETAILED-POINT-LABELS-01 - Sequential detailed point labels (2026-11-26)
+
+**Baseline:** `af4cb616846d4dfc12200e736a375e5aa8b27f35`.
+**Status:** user-reported local acceptance and commit
+`299b7241a8b009ce929d102025957b53d2ba24f2`.
+
+- Both live selected-Package geometry overlays use the shared renderer. The
+  backend returns point references in stored order; Notice import appends
+  Point/MultiPoint coordinates in source part/feature/coordinate-array order.
+  The frontend uses that single point collection, resets numbering at one per
+  Package, and does not count AOI, curve or surface vertices. Exact coincident
+  display positions share a label listing all their sequence numbers.
+- Reuse native label placement/deconfliction on a local label-only FeatureLayer.
+  Preserve the existing marker, geometry focus, detail count, selection lifetime,
+  overview labels, mock maps and request path. Multipoint anchors are projected
+  independently in their source array order. No new API request or contract.
+- The original local acceptance checklist compared Notice coordinate lists
+  through the importer/storage round trip and both live maps. Source part boundaries
+  are not present in the geometry response; per-part numbering or an external
+  list order different from the imported array is not inferred. See the
+  [Package map README](../src/features/map/packages/README.md).
 
 ## DC-MAIN-MAP-SYNC-01 - Main Map synchronization after assignment (2026-11-26)
 
@@ -112,6 +201,7 @@ The verification notes below describe the original candidate delivery.
   is direct or confirmed before a regular binding Save. V1's standalone
   writing and staged Discard were rejected. V3 keeps the read-only viewer
   compact and displays its timestamps in the browser's local time zone.
+  V3 was locally accepted and committed/merged as recorded in Current status.
 
 ## COMMENT-01 - Workstream binding comments (2026-11-25)
 
@@ -366,9 +456,9 @@ see the later DC-PACKAGE-TIMELINE-01 design preview entry.
 **User-reported accepted baseline:** `a7bd819d46da1e22fcd5dd7036bfc80631a20a91`.
 **Meeting:** 2026-11-23. This section records requirements and priorities, not an implementation or new backend contract.
 
-### Accepted work and current priorities
+### Accepted work and meeting priorities (historical)
 
-- `DC-MAP-POPUP` / `DC-MAP-POPUP-05`: user accepted the rebuilt native Workspace popup and the v6 header contrast correction in both themes, then reported the commit above. The earlier candidate-only status and pending visual acceptance statements below are superseded. Local checks are accepted on the basis of the reported commit; no new test run is claimed here. The disabled `Take workspace` action and visual `unlock` / `None` placeholder remain non-authoritative. `OWNER-01` is still open.
+- `DC-MAP-POPUP` / `DC-MAP-POPUP-05`: user accepted the rebuilt native Workspace popup and the v6 header contrast correction in both themes, then reported the commit above. The earlier candidate-only status and pending visual acceptance statements below are superseded. Local checks are accepted on the basis of the reported commit; no new test run is claimed here. At that milestone, the disabled `Take workspace` action and visual `unlock` / `None` placeholder were non-authoritative. See the current OWNER-01-DISPLAY entry for the subsequent display candidate and deferred actions.
 - `DC-MAP-POLISH-01`: accepted in user-reported commit `ce9e71effe8b240625158853b9d4ed6adab98acf`. The Main Map legend is usable for now; its size/placement may be revisited later. The Package Assignment legend and solid orange saved auto-match geometry are accepted. The earlier source-coverage limitation for Package geometry symbols is not a claim of renderer-level verification. `DC-ASSIGN-MATCH-PREVIEW-01` remains open; gray dashed geometry is reserved for a read-only prospective match result from a verified backend contract.
 - `DC-ASSIGN-AUTOMATCH` and `DC-PERF-03` remain closed. Do not reopen them merely to introduce the new Package UI. Historical acceptance and candidate evidence below are retained for traceability.
 
@@ -380,7 +470,7 @@ see the later DC-PACKAGE-TIMELINE-01 design preview entry.
 | 4               | `DC-PACKAGE-TIMELINE-01` - history for an individual Package                                                    | Design, read, actor capture and profile enrichment accepted locally through `7408bd0b` |
 | Parallel        | `DC-ASSIGN-MATCH-PREVIEW-01`, `DC-PACKAGE-HISTORY-01`, `OWNER-01`, `JOB-01`, `PAGE-01`, `COMMENT-01`, `BIND-02` | Existing backend-dependent topics; prioritize with backend owner                       |
 
-This is a proposed next-work shortlist, not a complete audit of all historical tracker entries. The larger Creator/Editor and external integration phases remain separate. Revalidate existing requirements and priorities against the implementation baseline before selecting each task.
+This shortlist records the meeting sequence. The current status above supersedes that order and schedules Package Creator/Editor discovery before functional Compilation/QC.
 
 ### DC-PACKAGE-DETAILS-PANEL-01 - Main Map Package information panel
 
@@ -937,7 +1027,7 @@ considered accepted behavior. See [DC_BE_FE_02_VALIDATION.md](DC_BE_FE_02_VALIDA
 | DC-WORKSPACE-FILTER | Hide Workspaces with no open Packages by default; expose an opt-in `Show empty Workspaces` filter in the shared Filters panel                                                                                    | Define the active/terminal Job state aggregation per Pipeline/Workspace; keep counts consistent with mock-only status and async catalogue state |
 | DC-PACKAGES-SCOPE   | Use Pipeline then optional Workspace filtering for Main Map Packages                                                                                                                                             | DC-BE-FE-02 candidate; validate contextual duplicates and Package statuses in browser                                                           |
 | DC-ASSIGN-AUTOMATCH | In Package Assignment Bindings, list only automatically matched Workspaces. Manual Workspace assignment must not appear possible; active Pipeline bindings remain distinct from automatic Workspace intersection | Plan a separate UI/domain change; remove obsolete draft-only Workspace include/exclude affordances without inventing a persistence endpoint     |
-| DC-CREATOR-EDITOR   | Add a Creator/Editor page for new Packages and editing existing Packages, including drawing/changing an AOI                                                                                                      | Future separate project phase; requires verified create/update API, geometry rules, concurrency, authorization and editable map contract        |
+| DC-CREATOR-EDITOR   | Add a Creator/Editor page for new Packages and editing existing Packages, including drawing/changing an AOI                                                                                                      | Next discovery phase after OWNER-01-DISPLAY; verify create/update API, geometry, concurrency, authorization and editable map scope              |
 | DC-INTEGRATIONS     | Add integrations into external systems, e.g. Notice to Mariners (NM) modal or WorkZone navigation                                                                                                                | Future separate design and backend integration; verify identifiers, access and destinations before linking                                      |
 
 **Existing separate work still open:** high request count from Workspace

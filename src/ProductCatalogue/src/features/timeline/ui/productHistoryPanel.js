@@ -87,7 +87,6 @@ export function initProductHistoryPanel({
   }
 
   async function openHistory(datasetName, { source = "popup", productContext, graphic } = {}) {
-    const currentRequestId = ++requestId;
     if (destroyed) return;
     const selectedGraphic = graphic ?? (source === "popup" ? view?.popup?.selectedFeature : null);
     const context =
@@ -98,6 +97,9 @@ export function initProductHistoryPanel({
             datasetName
           )
         : null);
+    if (context?.capabilities?.history === false) return;
+
+    const currentRequestId = ++requestId;
     const originId = context?.identityKey ?? createHistoryContextId(datasetName);
     const originLayer = selectedGraphic?.layer;
     const originDefinition = originLayer?.appSourceDefinition;
@@ -374,7 +376,9 @@ function renderHistory(panel, history) {
   }
 
   if (history.icEncDeliveries) {
-    fragment.appendChild(createIcEncDeliveryHistorySection(history.icEncDeliveries));
+    fragment.appendChild(
+      createIcEncDeliveryHistorySection(history.icEncDeliveries, history.datasetName)
+    );
   }
   panel.content.replaceChildren(fragment);
 }

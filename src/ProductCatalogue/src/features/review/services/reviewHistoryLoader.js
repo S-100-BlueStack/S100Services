@@ -44,6 +44,9 @@ export async function loadReviewHistories(
             resolution.error ?? `Product ${name} could not be resolved for Product Review.`
           );
         }
+        if (resolution.product?.capabilities?.review === false) {
+          throw new Error("The selected source does not support Review.");
+        }
         const options = { workspaceProductService, fetchHistory, fetchArtifacts };
         if (resolution.workUnit?.kind !== "package") {
           return loadMember(resolution.product, options);
