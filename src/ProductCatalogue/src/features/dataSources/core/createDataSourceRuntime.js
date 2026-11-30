@@ -27,6 +27,7 @@ export function createDataSourceRuntime({
   productSearchIndex,
 } = {}) {
   const registry = createDataSourceRegistry();
+  let destroyed = false;
   const persistence = createDataSourcePersistence();
   const lifecycle = createDataSourceLifecycle();
   const mapAdapter = createDataSourceMapAdapter({
@@ -62,7 +63,7 @@ export function createDataSourceRuntime({
   const unsubscribeRefreshInteractions = lifecycle.subscribe("refreshed", (detail) => {
     queueMicrotask(() => {
       const state = controller.getState(detail.sourceId);
-      if (!state?.enabled || state.generation !== detail.generation) return;
+      if (destroyed || !state?.enabled || state.generation !== detail.generation) return;
       reconcileSourceInteractions({
         ...detail,
         view,
@@ -85,6 +86,7 @@ export function createDataSourceRuntime({
     controller,
     panel,
     destroy() {
+      destroyed = true;
       unsubscribeInteractionCleanup();
       unsubscribeRefreshInteractions();
       productStateCoordinator.destroy();

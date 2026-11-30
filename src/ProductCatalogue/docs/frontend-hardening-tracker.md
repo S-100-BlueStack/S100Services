@@ -194,7 +194,16 @@ separate provenance and content decisions.
 
 ### PC-ICENC-03 — structured IC-ENC report viewer
 
-Candidate for local acceptance on `6ed42b9a45eac73250827535fd66f3d8be48efa6`. The
-[shared viewer](../src/features/icEncReportViewer/README.md) covers verified reports in Product
-History, Dashboard's Product fallback, Analyze and Review. Local acceptance includes stored
-documents, the pinned ZIP dependency, fallback downloads, accessibility and SevenCs regression.
+User accepted `13c3098026ac0d0054604bb1b6221c71f876511a`. The user reported four
+passing browser tests after correcting the API base and strengthening the trigger assertion.
+The [shared viewer](../src/features/icEncReportViewer/README.md) covers verified reports in Product
+History, Dashboard's Product fallback, Analyze and Review. End-to-end validation with a real
+report and exact npm audit output remain open evidence.
+
+### PC-S102-01 — read-only S-102 Main Map source
+
+Implementation candidate on `13c3098026ac0d0054604bb1b6221c71f876511a`, pending local
+acceptance. The [source contract](../src/features/dataSources/README.md) covers explicit
+deployment opt-in, source-qualified map/search/Collection identity, the external status filter
+and a single bulk AOI GET per source load or refresh. Production activation awaits owner
+verification of nonempty AOI data, identity and geometry integrity, and delivery mode isolation.

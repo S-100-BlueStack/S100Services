@@ -6,12 +6,12 @@ records the normalized backend evidence and remaining limitations.
 
 ## Sources
 
-| Source               | Production transport                       | Capability boundary                                                                             |
-| -------------------- | ------------------------------------------ | ----------------------------------------------------------------------------------------------- |
-| ENC-package (`s101`) | `GET electronicproducts/aoi?layer=ENC`     | One Main-map work unit with capability-gated workspace navigation and package workflow actions. |
-| S-57 (`s57`)         | `GET electronicproducts/{datasetName}/aoi` | Workspace compatibility only; not selectable or selection-persistable on Main map.              |
-| Paper Charts         | No runtime transport                       | Synthetic registry fixture retained only for explicit tests.                                    |
-| S-102                | No runtime transport                       | Synthetic registry fixture retained only for explicit tests.                                    |
+| Source               | Production transport                                  | Capability boundary                                                                             |
+| -------------------- | ----------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| ENC-package (`s101`) | `GET electronicproducts/aoi?layer=ENC`                | One Main-map work unit with capability-gated workspace navigation and package workflow actions. |
+| S-57 (`s57`)         | `GET electronicproducts/{datasetName}/aoi`            | Workspace compatibility only.                                                                   |
+| Paper Charts         | None                                                  | Synthetic registry fixture for explicit tests.                                                  |
+| S-102 (`s102`)       | `GET electronicproducts/aoi?layer=BathymetricSurface` | Deployment opt-in. Read-only Main Map, Product search and Product Collection.                   |
 
 The [package foundation](../../../docs/enc-package-frontend-foundation.md) retains the technical
 `s101` provider, S-101 dataset key, geometry and DisplayScale. Its declarative `workUnit` describes
@@ -27,7 +27,8 @@ through `workUnitStatus.packageStatus` to determine its AOI color. Its polygon s
 outline, low-opacity fill and **no member-status stripes**. The package Status filter matches that
 same aggregate only, independently of S-101, S-57 and the top-level Product workflow status.
 Unknown or absent Package status renders a dashed neutral symbol rather than assuming Idle.
-Ordinary single-product sources retain their ProductState-based scalar symbols and Status filter.
+Electronic single-Product sources retain their ProductState-based scalar symbols and Status
+filter. S-102 uses a neutral footprint and its own external export status.
 The previous [F2 mixed-status rendering foundation](../../../docs/package-mixed-status-rendering.md)
 is historical and no longer represents runtime behavior.
 
@@ -48,8 +49,9 @@ The isolated compatibility layer adapter is not registered, persisted or used as
 
 Source definitions carry loaders, normalizers, layer definitions, identity strategies, filtering,
 search, export leaves and content permissions. Feature modules consume these capabilities rather
-than branching on source names. A Product identity is `{ sourceId, productKey }`; datasetName is the
-public globally unique route identity. Missing/duplicate stable keys reject a source before commit.
+than branching on source names. A Product identity is `{ sourceId, productKey }`. A dataset name is
+the transport and display name. Legacy workspace links use the unqualified name for supported
+electronic Products. Missing or duplicate stable keys reject a source before commit.
 
 Electronic workspace availability uses the declarative `workspace.resolution: "targeted-product-aoi"`
 contract rather than requiring a bulk loader. Analyze/Review keep the lightweight Product-name list
@@ -122,7 +124,9 @@ Source state keeps `productCatalogue.dataSources.v1`, now schema 2:
 New visits use configured available defaults. Version 1 migration retains previously fixed S101
 and removes the retired Main-map S57 selection. Retired synthetic fixture IDs can remain in
 older persisted payloads but cannot become active because runtime registry construction no longer
-enables those sources. A schema-2 all-off selection remains valid in-session; the next startup enables
+enables those definitions. Production S-102 uses the stored selection key `s102-bathymetric-surface`
+and the runtime source ID `s102`. An unavailable S-102 deployment discards its saved selection
+when restoring. A schema-2 all-off selection remains valid in-session; the next startup enables
 one available selection-persistable registry fallback. Session-only synthetic fixtures are never FI-031
 restored-state fallbacks. Known configured-out sources retain intent and cannot be activated while
 unavailable; unknown IDs are sanitized. If no eligible source is available, startup truthfully remains
@@ -134,17 +138,48 @@ with no eligible source remain empty. No schema or filter-provider identity chan
 Filter state remains separate at `pc.attributeFilters.v3`, schema 2. The old fixed S101 provider's
 filter state migrates to s101, never s57, with explicit new state taking precedence. Pending state
 survives temporary activation failure. Authoritative source removal clears its filter intent.
+Production S-102 uses the dedicated `bathymetricSurfaceStatus` dimension. Old mock `status`
+filters cannot match this dimension.
 
 ## FI-031 manual acceptance
 
 FI-031 was manually accepted in the browser on 2026-09-17 at `c1ed794374e56383a7362f3eadb2d16b07dfdb17`. The accepted behavior keeps zero enabled Product sources valid for the current session, then recovers an explicitly empty restored selection to exactly one eligible selection-persistable registry fallback on the next full startup. A later reload preserves that recovered selection instead of expanding back to all defaults. Existing non-empty restoration, ordinary source activation/deactivation, source refresh, Filters, Product search, popup/Product Collection, Preferences, Theme, Scale hiding, keyboard/focus behavior, and light/dark presentation remained unchanged in the acceptance pass.
+
+## S-102 deployment and Main Map behavior
+
+The default build exposes ENC-package as the default Main Map source. For an authorized isolated
+local test, set `VITE_ENABLE_S102=true` in the Vite process environment or in the local, uncommitted
+configuration for the target mode. Restart Vite for development or rebuild and deploy the frontend
+for a built deployment. The flag is a public build setting. Use the existing API base URL and
+Windows access policy. Open Data sources and enable **S-102**. Reset to defaults returns to the
+configured ENC-package default. Remove the opt-in and rebuild to remove the source from deployment.
+
+Each initial selection, reactivation or existing active-source refresh uses one bulk
+`BathymetricSurface` AOI GET. The geometry is the backend's WGS84 rectangular footprint for
+display, navigation and overlap. The normalizer requires authoritative dataset ownership,
+specification and valid geometry. It preserves dataset spelling and extension and compares
+trimmed, uppercased names within this source. A malformed or failed refresh retains the committed
+rows. An empty successful response removes them. Other active sources publish independently.
+
+The popup shows the Product name, external status and a positive candidate edition when supplied.
+The same eight status labels drive the source's filter facets with no default exclusions. Absent
+or unsupported status is **Unknown**. **Submitted** describes the backend export projection.
+Candidate edition is the export revision's edition. Product Collection is session-only and uses
+the exact source-qualified identity. S-102 has no workspace, report or workflow capabilities.
+
+Keep the production build disabled until owners verify a sanitized nonempty AOI response,
+canonical identities and geometry, and effective isolation of delivery mode provenance. The
+current API selects the latest delivery without an active-mode filter. If environment isolation
+cannot be proven, production activation requires a separate backend projection decision.
 
 ## Synthetic fixture boundary
 
 The application runtime no longer enables Paper Charts or S-102 mocks in Development or through a
 Vite build flag. `createDataSourceRegistry()` defaults to authoritative sources only. Tests may opt
 into the retained synthetic definitions by explicitly constructing the registry with fixture options.
-This test-only path is not used by Main-map or workspace bootstrap.
+Explicit fixture construction
+selects the synthetic S-102 definition instead of the production definition, even with the opt-in
+flag configured. Main-map and workspace bootstrap use the production registry.
 
 ## Content and exports
 

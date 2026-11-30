@@ -189,6 +189,8 @@ function getGraphicSubtitle(graphic) {
 
   if (presentation.isPackage) {
     values.push(`Package status: ${presentation.label}`);
+  } else if (presentation.label) {
+    values.push(`Status: ${presentation.label}`);
   } else if (resolveProductContext({ graphic })?.capabilities?.backendProductRefresh) {
     values.push(`Status: ${formatElectronicProductStatus(presentation.status)}`);
   } else if (presentation.status !== undefined && presentation.status !== null) {

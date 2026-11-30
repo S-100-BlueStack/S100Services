@@ -460,6 +460,29 @@ Possible designs must be selected only after the data source is understood:
 
 The frontend already supports progressive rendering patterns and should preserve map viewpoint, filters, popup state where possible, and a clear progress model.
 
+## S-102 bulk AOI read
+
+The code at `13c3098026ac0d0054604bb1b6221c71f876511a` exposes
+`GET electronicproducts/aoi?layer=BathymetricSurface` through the existing Windows access policy.
+The case-sensitive layer token selects the Bathymetric Surface projection. The response is a bare
+array and may be empty. Each row carries a JSON-string Esri Polygon `Geometry` with a WGS84 extent
+and `Attributes.{DatasetName,ProductSpecification,BathymetricSurface}`. The specification is
+`S-102`. The root dataset name owns canonical spelling and optional extension.
+
+The nested `ExternalProductExportResponse` contains `DatasetName`, `ExportId`, `Edition`,
+`Status`, `UpdatedAtUtc`, `ValidationArtifactId`, `DeliveryId` and `DeliveryMode`. `Status` is
+the external string enum. The frontend validates the nested dataset owner using trimmed,
+case-insensitive equality. An absent or unsupported status displays **Unknown**. `Edition`
+describes the candidate. `Submitted` is the persisted export projection. The frontend displays
+neither delivery/operation identifiers nor mode metadata.
+
+The AOI is the only S-102 Main Map transport. A per-Product electronic read has no verified
+S-102 scope. Existing name-based routes remain electronic workspace routes. The current AOI
+projection selects the latest delivery for the current revision without an active-mode filter.
+Keep production opt-in off until owners verify nonempty geometry and identity integrity,
+Windows access, migrated schema, and mode provenance. An empty response is valid and does not
+exercise the projection of nonempty rows. See the [source contract](src/features/dataSources/README.md).
+
 ## Dashboard filtering and cursor pagination
 
 ### BE-107 implementation status

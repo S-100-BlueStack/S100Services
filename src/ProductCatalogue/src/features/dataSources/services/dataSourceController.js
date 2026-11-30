@@ -68,6 +68,7 @@ export function createDataSourceController({
       })
     );
 
+    if (destroyed) return createSummary("initialization-disposed", results);
     initialized = true;
 
     // Persist startup intent only when restoration or fallback changed stored
@@ -283,7 +284,7 @@ export function createDataSourceController({
         })
       )
     );
-    persistCurrentState();
+    if (!destroyed) persistCurrentState();
 
     return createSummary("refresh", results);
   }

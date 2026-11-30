@@ -679,7 +679,7 @@ function buildFacets({ layers, definitions, useLookupOptions, getStatuses, getUs
   const facets = new Map();
 
   for (const definition of definitions) {
-    const values = createLookupOptionEntries({
+    const values = createFacetOptionEntries({
       definition,
       useLookupOptions,
       getStatuses,
@@ -734,8 +734,9 @@ function readFilterValues(graphic, definition) {
   ];
 }
 
-function createLookupOptionEntries({ definition, useLookupOptions, getStatuses, getUsages }) {
+function createFacetOptionEntries({ definition, useLookupOptions, getStatuses, getUsages }) {
   const values = new Map();
+  addLookupEntries(values, definition.options);
   if (!useLookupOptions) {
     return values;
   }

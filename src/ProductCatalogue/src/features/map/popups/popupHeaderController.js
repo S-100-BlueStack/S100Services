@@ -78,6 +78,11 @@ function waitForFeatureHeader(view, featureId, remainingFrames = 20) {
     header.style.backgroundColor = color;
     header.dataset.statusColor = color;
   }
+  if (feature.layer?.appSourceDefinition?.popup?.readOnly) {
+    removeCopyButton(header);
+    ensureCollectionButton(header, feature, view);
+    return;
+  }
   ensureCollectionButton(header, feature, view);
   ensureCopyButton(header, attr.datasetName);
 }

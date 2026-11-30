@@ -1,3 +1,4 @@
+import { readBathymetricSurfaceAoiFeatures } from "./bathymetricSurfaceAoi.js";
 import { normalizeWorkUnitMetadata } from "../../data/normalizers/workUnitMetadata.js";
 import { normalizeElectronicProductStatus } from "../domain/electronicProductStatus.js";
 import { normalizeEncPackageStatus } from "../domain/encPackageStatus.js";
@@ -12,6 +13,9 @@ import {
 export function normalizeDataSourcePayload(rawPayload, source) {
   if (source?.normalizer?.type === "electronic-aoi") {
     return normalizeElectronicAois(rawPayload, source);
+  }
+  if (source?.normalizer?.type === "bathymetric-surface-aoi") {
+    return normalizeEsriFeatures(readBathymetricSurfaceAoiFeatures(rawPayload), source);
   }
   if (source?.normalizer?.type !== "geojson-products") {
     throw new Error(
@@ -262,6 +266,10 @@ function normalizeElectronicAois(payload, source) {
       },
     };
   });
+  return normalizeEsriFeatures(features, source);
+}
+
+function normalizeEsriFeatures(features, source) {
   const result = normalizeDataSourcePayload(
     { type: "FeatureCollection", features },
     { ...source, normalizer: { type: "geojson-products" } }

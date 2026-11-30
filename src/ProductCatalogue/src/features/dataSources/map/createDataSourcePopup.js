@@ -3,6 +3,8 @@ import { resolveProductContext } from "../../products/domain/productContext.js";
 import { createPopupActionBar } from "../../map/popups/popupActionBar.js";
 import { closePopupActionDropdown } from "../../map/popups/popupActionDropdown.js";
 
+const readOnlyPopupSections = new WeakMap();
+
 const DISPLAY_FIELDS = Object.freeze([
   Object.freeze({ fieldName: "sourceLabel", label: "Source" }),
   Object.freeze({ fieldName: "datasetName", label: "Product" }),
@@ -19,22 +21,40 @@ const DISPLAY_FIELDS = Object.freeze([
 export function createDataSourcePopupTemplate(source) {
   if (source.capabilities?.backendProductRefresh) return createPopup();
   return {
-    title: `${source.label}: {datasetName}`,
+    title: source.popup?.readOnly ? source.label : `${source.label}: {datasetName}`,
     outFields: ["*"],
     content: ({ graphic } = {}) => createDataSourcePopupContent({ source, graphic }),
   };
 }
 
+export function refreshReadOnlyDataSourcePopup(graphic) {
+  const section = readOnlyPopupSections.get(graphic)?.deref();
+  if (!section?.isConnected) return;
+  const fields = graphic.layer?.appSourceDefinition?.popup?.fields;
+  if (!fields) return;
+  section.replaceChildren();
+  renderAttributeRows(section, graphic.attributes, fields);
+}
+
 function createDataSourcePopupContent({ source, graphic }) {
   const attributes = graphic?.attributes ?? {};
-  const context = resolveProductContext({ graphic, attributes });
   const container = document.createElement("div");
   container.className = "popup-container popup-container--with-action-bar";
 
   const section = document.createElement("div");
   section.className = "popup-section";
-  renderAttributeRows(section, attributes);
+  renderAttributeRows(section, attributes, source.popup?.fields);
+  if (source.popup?.readOnly) {
+    container.className = "popup-container";
+    container.appendChild(section);
+    if (graphic && typeof graphic === "object") {
+      // A closed popup's content must not be held for the lifetime of a map Graphic.
+      readOnlyPopupSections.set(graphic, new WeakRef(section));
+    }
+    return container;
+  }
 
+  const context = resolveProductContext({ graphic, attributes });
   const actionBar = createPopupActionBar({
     graphic,
     attributes,
@@ -56,10 +76,10 @@ function createDataSourcePopupContent({ source, graphic }) {
   return container;
 }
 
-function renderAttributeRows(section, attributes) {
+function renderAttributeRows(section, attributes, fields = DISPLAY_FIELDS) {
   let renderedRows = 0;
 
-  for (const field of DISPLAY_FIELDS) {
+  for (const field of fields) {
     const value = readAttribute(attributes, field.fieldName);
     if (value === null || value === undefined || value === "") {
       continue;

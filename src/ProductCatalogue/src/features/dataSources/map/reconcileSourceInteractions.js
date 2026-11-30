@@ -1,3 +1,5 @@
+import { refreshReadOnlyDataSourcePopup } from "./createDataSourcePopup.js";
+
 // Reconcile only the selection that is still open when a source commits. No
 // captured asynchronous session may reopen a closed or replaced popup.
 export function reconcileSourceInteractions({
@@ -20,6 +22,8 @@ export function reconcileSourceInteractions({
     if (replacement && replacement.visible !== false) {
       if (replacement !== selected) {
         popup.open({ features: [replacement], location: popup.location });
+      } else if (selected.layer?.appSourceDefinition?.popup?.readOnly) {
+        refreshReadOnlyDataSourcePopup(selected);
       } else {
         void refreshPopup?.(selected.attributes.datasetName, { showFailureNotice: false });
       }

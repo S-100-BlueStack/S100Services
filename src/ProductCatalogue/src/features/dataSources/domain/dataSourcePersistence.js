@@ -102,8 +102,15 @@ export function readDataSourceSelection({
   }
 
   const selectableIds = new Set(runtimeSelectableSources.map((source) => source.id));
-  const normalizedPersistedIds = normalizeIds(parsed.enabledSourceIds);
-  const persistablePersistedIds = normalizedPersistedIds.filter((id) => persistableIds.has(id));
+  const persistedSourcesByKey = new Map(
+    registry.definitions
+      .filter((source) => persistableIds.has(source.id))
+      .map((source) => [getSelectionKey(source), source.id])
+  );
+  const normalizedPersistedKeys = normalizeIds(parsed.enabledSourceIds);
+  const persistablePersistedIds = normalizedPersistedKeys
+    .map((key) => persistedSourcesByKey.get(key))
+    .filter(Boolean);
   const enabledSourceIds = persistablePersistedIds.filter((id) => selectableIds.has(id));
   if (parsed.schemaVersion === 1) {
     for (const source of runtimeSelectableSources) {
@@ -121,8 +128,8 @@ export function readDataSourceSelection({
     (id) => !selectableIds.has(id)
   );
   const hasInvalidUnknownOrRetiredIds =
-    normalizedPersistedIds.length !== parsed.enabledSourceIds.length ||
-    persistablePersistedIds.length !== normalizedPersistedIds.length;
+    normalizedPersistedKeys.length !== parsed.enabledSourceIds.length ||
+    persistablePersistedIds.length !== normalizedPersistedKeys.length;
 
   return {
     status: "valid",
@@ -160,18 +167,15 @@ export function writeDataSourceSelection({
   const requestedEnabledIds = new Set(
     normalizeIds(enabledSourceIds).filter((id) => selectableIds.has(id) && persistableIds.has(id))
   );
-  const preservedUnavailableIds = new Set(
-    normalizeIds(persistedSelection?.enabledSourceIds).filter(
-      (id) => persistableIds.has(id) && !selectableIds.has(id)
-    )
-  );
+  const previouslyStoredKeys = new Set(normalizeIds(persistedSelection?.enabledSourceIds));
   const normalizedEnabledIds = registry.definitions
-    .map((source) => source.id)
     .filter(
-      (sourceId) =>
-        persistableIds.has(sourceId) &&
-        (requestedEnabledIds.has(sourceId) || preservedUnavailableIds.has(sourceId))
-    );
+      (source) =>
+        persistableIds.has(source.id) &&
+        (requestedEnabledIds.has(source.id) ||
+          (!selectableIds.has(source.id) && previouslyStoredKeys.has(getSelectionKey(source))))
+    )
+    .map(getSelectionKey);
   const payload = {
     schemaVersion: DATA_SOURCE_STORAGE_SCHEMA_VERSION,
     initialized: true,
@@ -210,6 +214,10 @@ function readPersistedSelection({ storage, storageKey }) {
   }
 
   return parsed;
+}
+
+function getSelectionKey(source) {
+  return source.persistence?.selectionKey ?? source.id;
 }
 
 function getPersistableSourceIds(registry) {

@@ -1,3 +1,4 @@
+import { BATHYMETRIC_SURFACE_STATUS_OPTIONS } from "../domain/bathymetricSurfaceStatus.js";
 import { readEncPackageStatusFilterValues } from "../domain/encPackageStatus.js";
 import { ATTRIBUTE_FILTER_CONFIG } from "../../map/filters/attributeFilterConfig.js";
 import { WORK_UNIT_PACKAGE_STATUS_SYMBOLIZATION } from "../../map/symbology/correctionSymbolResolver.js";
@@ -85,12 +86,12 @@ const DEFAULT_PRODUCT_SEARCH = Object.freeze({
 });
 
 // Synthetic Paper Charts and S-102 fixtures are retained only for explicit test
-// construction. Runtime callers use the zero-argument factory and therefore
-// expose only authoritative backend sources.
+// construction. All production consumers use the same deployment configuration.
 export function createDataSourceRegistry({
   isDevelopment = false,
   mockDataSourcesEnabled = false,
   configuredSourceIds,
+  env = import.meta.env,
 } = {}) {
   const configuredIds = normalizeConfiguredSourceIds(configuredSourceIds);
   const mockSourcesEnabled = isDevelopment || mockDataSourcesEnabled;
@@ -146,18 +147,20 @@ export function createDataSourceRegistry({
       mockSourcesEnabled,
       configuredIds,
     }),
-    createMockSource({
-      id: DATA_SOURCE_IDS.S102,
-      label: "S-102",
-      productType: "s102-product",
-      endpoint: "mock/s102",
-      layerId: DATA_SOURCE_LAYER_IDS.S102_PRODUCTS,
-      layerKind: "s102-products",
-      filterDefinitions: ["status"],
-      datasetNameStrategy: S102_MOCK_DATASET_NAME_STRATEGY,
-      mockSourcesEnabled,
-      configuredIds,
-    }),
+    mockSourcesEnabled
+      ? createMockSource({
+          id: DATA_SOURCE_IDS.S102,
+          label: "S-102",
+          productType: "s102-product",
+          endpoint: "mock/s102",
+          layerId: DATA_SOURCE_LAYER_IDS.S102_PRODUCTS,
+          layerKind: "s102-products",
+          filterDefinitions: ["status"],
+          datasetNameStrategy: S102_MOCK_DATASET_NAME_STRATEGY,
+          mockSourcesEnabled,
+          configuredIds,
+        })
+      : createBathymetricSurfaceSource(env?.VITE_ENABLE_S102 === "true", configuredIds),
   ];
 
   return freezeRegistry(definitions);
@@ -320,6 +323,85 @@ function createElectronicSource({
         ? [{ fieldName: "packageStatus", values: ["0"] }]
         : ATTRIBUTE_FILTER_CONFIG.global.defaultExcludedValues,
       useLookupOptions: true,
+    },
+    search: DEFAULT_PRODUCT_SEARCH,
+    refreshStrategy: ACTIVE_ONLY_REFRESH,
+  };
+}
+
+function createBathymetricSurfaceSource(optedIn, configuredIds) {
+  const id = DATA_SOURCE_IDS.S102;
+  const enabledByConfiguration = optedIn && isConfigured(id, configuredIds);
+  return {
+    id,
+    label: "S-102",
+    productType: "s102-product",
+    enabledByConfiguration,
+    availability: {
+      state: enabledByConfiguration
+        ? DATA_SOURCE_AVAILABILITY.AVAILABLE
+        : DATA_SOURCE_AVAILABILITY.UNAVAILABLE,
+      reason: enabledByConfiguration ? null : "S-102 is unavailable in this deployment.",
+    },
+    userSelectable: enabledByConfiguration,
+    defaultEnabled: false,
+    loader: enabledByConfiguration
+      ? {
+          type: "http-json",
+          path: "electronicproducts/aoi?layer=BathymetricSurface",
+          errorMessage: "S-102 AOI request failed",
+        }
+      : null,
+    normalizer: { type: "bathymetric-surface-aoi" },
+    // Stored selections from the retired mock must never enable the live AOI.
+    persistence: {
+      persistSelection: enabledByConfiguration,
+      selectionKey: "s102-bathymetric-surface",
+    },
+    identityStrategy: {
+      type: "stable-product-key",
+      fields: ["productKey"],
+      allowFeatureId: false,
+      sourceAware: true,
+    },
+    layerDefinitions: [
+      {
+        id: DATA_SOURCE_LAYER_IDS.S102_PRODUCTS,
+        title: "S-102",
+        type: "graphics",
+        dataFormat: "esri-json",
+        layerKind: "s102-products",
+        capabilities: {
+          supportsPopup: true,
+          supportsPopupActions: false,
+          supportsAttributeFilters: true,
+          supportsOverlapPicker: true,
+          supportsProductSearch: true,
+        },
+      },
+    ],
+    capabilities: {
+      ...DISABLED_OPERATION_CAPABILITIES,
+      productCollection: true,
+      productSearch: true,
+    },
+    workspace: { supported: false },
+    popup: {
+      readOnly: true,
+      fields: [
+        { fieldName: "datasetName", label: "Product" },
+        { fieldName: "bathymetricSurfaceStatusLabel", label: "Status" },
+        { fieldName: "candidateEdition", label: "Candidate edition" },
+      ],
+    },
+    statusLabelField: "bathymetricSurfaceStatusLabel",
+    filtering: {
+      supported: true,
+      definitions: [
+        { fieldName: "bathymetricSurfaceStatus", options: BATHYMETRIC_SURFACE_STATUS_OPTIONS },
+      ],
+      defaultExcludedValues: [],
+      useLookupOptions: false,
     },
     search: DEFAULT_PRODUCT_SEARCH,
     refreshStrategy: ACTIVE_ONLY_REFRESH,
