@@ -44,16 +44,37 @@ integration details.
   to start with WorkZone ZIP import and approved manual Package creation
   through the current API. The user tested DC-CREATOR-EDITOR-02 v2 and requested
   UX refinements, then visually reviewed v3 and authorized extended AOI drawing.
-  v4 is pending local acceptance. Functional Compilation/QC remains deferred.
+  CE-02 v4 was accepted and committed at
+  `3699e2a8cc7ed4cdf2b86d302d537525d56ebfc5` as reported by the user.
+  DC-CREATOR-EDITOR-03 is available as a frontend candidate for local testing.
+  Functional Compilation/QC remains deferred.
   Prospective Workspace matches and global Package search require separate
   backend contracts. The Assignment selector still offers `Search this page`.
 - Dated candidate and demo entries retain the state at delivery. Read newer
   acceptance records above those entries for current status.
 
+## DC-CREATOR-EDITOR-03 - Detailed geometry
+
+**Baseline:** `3699e2a8cc7ed4cdf2b86d302d537525d56ebfc5`.
+**Status:** Frontend candidate, awaiting local browser and native storage acceptance.
+
+Creator supports independent AOI and Detailed geometry drafts. Native Sketch
+adds point, polyline and polygon drawing. The active mode, feature counts and
+create button identify the submitted geometry. The existing API stores the
+ordered point, line and surface groups and computes the saved AOI in the
+destination reference. Manual multipart AOI, authoritative readback and
+mutation-aware refresh retain the CE-02 behavior.
+
+Verify single-point and axis-aligned fallback storage, ordered point readback
+with duplicates, multipart surfaces and Workspace gap membership locally.
+Coordinate entry remains CE-04. Editing, import and functional Compilation/QC
+remain separate work.
+
 ## DC-CREATOR-EDITOR-02 - Standalone manual Package Creator
 
 **Baseline:** `bbf921204b690657949054eaeebd4a9c3b45f2e6`.
-**Status:** v4 frontend candidate pending local acceptance.
+**Status:** v4 accepted locally and committed at
+`3699e2a8cc7ed4cdf2b86d302d537525d56ebfc5` as reported by the user.
 
 A separate live page lets users enter a source URI, optional reference and
 metadata, exact Severity, and a drawn AOI. The existing API
@@ -66,8 +87,8 @@ The grouped form exposes priority and description language selectors.
 In live Package chips exact Severity zero is shown as Highest priority with
 the numeric value available. v4 introduces independent rectangles, polygons
 and circles, the bottom-center Sketch toolbar and one dissolved manual AOI
-without changing the API payload. Native multipart persistence and gap
-Workspace membership are required local acceptance checks.
+without changing the API payload. Keep native multipart persistence and gap
+Workspace membership in the local regression checklist.
 
 Use the [Creator README](../src/features/packageCreator/README.md) and delivered
 Review for local steps. The Windows/native AOI target, actual category routing,

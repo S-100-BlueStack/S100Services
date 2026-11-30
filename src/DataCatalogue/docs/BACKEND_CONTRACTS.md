@@ -43,6 +43,28 @@ the semantics and limitations known at delivery.
   response exposes a canonical ID. Creation records the authenticated actor.
   There is no create operation receipt or replay key.
 
+## DC-CREATOR-EDITOR-03 - Detailed geometry input
+
+The existing explicit `POST /v1/packages` also accepts `detailedGeometry`.
+For the Creator, top-level `esriJSON` and `detailedGeometry.aoi` carry the
+same WGS 84 envelope polygon JSON string. Optional `points`, `curves`, and
+`surfaces` members carry Esri JSON strings containing a multipoint, a
+polyline and a polygon respectively. Supply at least one nonempty group.
+The Creator omits absent groups and `importFromArchive`.
+
+The backend projects the detail groups to the AOI feature class reference
+and derives a rectangle around the projected groups. It uses the projected
+input rectangle to expand only collapsed axes. The Creator pads zero-width or
+zero-height input axes by 0.000005° in each direction and clamps at WGS 84
+bounds, following the existing archive geometry convention.
+
+Source point members are submitted in creation order, including coincident
+positions. The backend stores ordered point references or one multipoint,
+depending on the target feature class. The direct geometry GET returns stored
+AOI and details as Esri objects. Points are read in stored reference order.
+The stored output is authoritative for the preview and membership. Verify
+native round-trip tolerances and complete member order on the target.
+
 ## COMMENT-03 - Package discard decisions and reasons
 
 | Route                             | Contract                                                                                                                                                                                                      |

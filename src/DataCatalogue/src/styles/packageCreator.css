@@ -54,6 +54,12 @@
 .dc-creator-help {
   color: var(--dc-text-muted);
 }
+.dc-creator-error {
+  color: var(--calcite-color-status-danger, #d83020);
+}
+.dc-creator-details [aria-invalid="true"] {
+  border-color: var(--calcite-color-status-danger, #d83020);
+}
 .dc-creator-details p:empty,
 .dc-creator-details [role="status"]:empty {
   display: none;

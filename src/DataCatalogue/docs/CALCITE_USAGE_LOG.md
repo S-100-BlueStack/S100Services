@@ -14,6 +14,13 @@ ArcGIS Sketch web component provides the Calcite-based rectangle tool. Clear
 AOI and Fit AOI use native text buttons alongside it. Native confirmation covers
 discarding draft inputs and explicit abandonment of an uncertain write.
 
+## DC-CREATOR-EDITOR-03 - Geometry mode and compact actions
+
+The existing native form now includes a labelled mode select and linked field
+feedback. The native Clear and Fit buttons use context-specific accessible
+names. The ArcGIS Sketch component still owns drawing, editing and operation
+controls. No additional component registration is needed.
+
 ## DC-PACKAGE-TIMELINE-04 - Native history avatars (2026-11-25)
 
 Keep the accepted native read-only timeline. A fixed-size native `img` with

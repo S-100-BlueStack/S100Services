@@ -34,6 +34,15 @@ may require normal list or Main Map Refresh, including when an ambiguous write
 completes after the first return read. Public existing-Package metadata/
 Severity editing and version-guarded AOI editing remain follow-up work.
 
+## DC-CREATOR-EDITOR-03 - Native round-trip acceptance
+
+The grouped create contract is available. Verify that the native classes
+round-trip repeated point members in order and accept nondegenerate fallback
+AOIs for points and axis-aligned lines. Verify projected extents and saved
+Workspace membership using the target's spatial reference, tolerance and
+routing. These checks do not require a new API. If a case fails, capture
+its submitted geometry, stored readback or error and native class settings.
+
 ## OWNER-01 - Workspace responsibility actions
 
 The OWNER-01-DISPLAY candidate reads existing ownership fields from the accepted

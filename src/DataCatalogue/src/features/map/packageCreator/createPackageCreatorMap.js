@@ -4,12 +4,26 @@ import { createPackageGeometrySource } from "../packages/createPackageGeometrySo
 import { createPackageGraphics } from "../packages/createPackageGraphics.js";
 import { createPackageGeometryOverlay } from "../packages/createPackageGeometryOverlay.js";
 import { createAoiSketch } from "./createAoiSketch.js";
-import { loadAoiGeometry } from "./loadAoiGeometry.js";
+import { loadCreatorGeometry } from "./loadAoiGeometry.js";
 
 const DRAFT_SYMBOL = {
   type: "simple-fill",
   color: [0, 122, 194, 0.15],
   outline: { color: [0, 122, 194, 1], width: 2 },
+};
+
+const POINT_SYMBOL = {
+  type: "simple-marker",
+  style: "diamond",
+  size: 10,
+  color: "#eb7742",
+  outline: { color: "#44210b", width: 1.5 },
+};
+
+const LINE_SYMBOL = {
+  type: "simple-line",
+  color: "#ad5ec4",
+  width: 3,
 };
 
 export function createPackageCreatorMap({
@@ -22,7 +36,7 @@ export function createPackageCreatorMap({
   onSketchState,
   onPreviewState,
 }) {
-  const sketchLayer = new GraphicsLayer({ title: "Draft AOI areas", popupEnabled: false });
+  const sketchLayer = new GraphicsLayer({ title: "Package draft geometry", popupEnabled: false });
   const { map, view, detachBasemap } = createBaseMapView({
     container,
     runtimeConfig,
@@ -41,7 +55,7 @@ export function createPackageCreatorMap({
     await Promise.all([import("@arcgis/map-components/components/arcgis-sketch"), view.when()]);
     if (!alive) return;
     const [geometry] = await Promise.all([
-      loadAoiGeometry({ isWebMercator: view.spatialReference?.isWebMercator }),
+      loadCreatorGeometry({ isWebMercator: view.spatialReference?.isWebMercator }),
       customElements.whenDefined("arcgis-sketch"),
     ]);
     if (!alive) return;
@@ -52,7 +66,10 @@ export function createPackageCreatorMap({
       view,
       layer: sketchLayer,
       symbol: DRAFT_SYMBOL,
-      geometry,
+      pointSymbol: POINT_SYMBOL,
+      polylineSymbol: LINE_SYMBOL,
+      geometry: geometry.aoi,
+      detailedGeometry: geometry.detailed,
       onState: onSketchState,
     });
     await sketch.ready;
@@ -76,14 +93,20 @@ export function createPackageCreatorMap({
       editing = value;
       if (sketchReady) sketch.setEditing(value);
     },
-    clear: () => sketch?.clear(),
+    setMode: (mode) => sketchReady && sketch.setMode(mode),
+    clear: (options) => sketch?.clear(options),
     showPackage: (id, { reload = false } = {}) =>
       overlay.setPackage(id, { reload, autoFocus: Boolean(id) }),
     async focus() {
       const areas = sketch?.getAreas() ?? [];
       if (!areas.length) return overlay.focus();
       try {
-        await view.goTo(areas, { animate: false });
+        const first = areas[0];
+        const coincident =
+          first.type === "point" &&
+          areas.every((area) => area.type === "point" && area.x === first.x && area.y === first.y);
+        const target = coincident ? { target: first, scale: Math.min(view.scale, 50_000) } : areas;
+        await view.goTo(target, { animate: false });
         return true;
       } catch {
         return false;

@@ -37,6 +37,16 @@ route defers Workspace startup until Main Map is opened. The first dirty return
 can start with the fresh Overview in one generation. A clean return uses
 normal startup. The Creator has no independent membership loader.
 
+## DC-CREATOR-EDITOR-03 - Creator geometry modes
+
+The Creator page presents the active mode and its accepted graphic counts.
+One Sketch controller owns the active graphics layer and an accepted snapshot
+per mode. Inactive graphics stay outside the layer and are unavailable to
+Sketch hit testing. Native operations settle before a mode switch. The map
+adapter prepares grouped WGS 84 geometry and an input rectangle for the
+existing request assembler. The same create session and stored geometry overlay
+handle both modes. Workspace membership uses the backend's stored AOI.
+
 ## OWNER-01-DISPLAY - Read-only Workspace responsibility
 
 The Main Map publishes ownership with the existing accepted Workspace catalogue.

@@ -9,8 +9,17 @@ class Control extends EventTarget {
   style = {};
   children = [];
   textContent = "";
-  setAttribute() {}
-  focus() {}
+  attributes = new Map();
+  focused = false;
+  setAttribute(name, value) {
+    this.attributes.set(name, value);
+  }
+  removeAttribute(name) {
+    this.attributes.delete(name);
+  }
+  focus() {
+    this.focused = true;
+  }
   remove() {}
   append(...children) {
     this.children.push(...children);
@@ -73,6 +82,9 @@ test("the Creator guards drafts, pending writes and explicit unknown abandonment
     Option: class {},
   });
   let sketch;
+  let expectedMode = "aoi";
+  let mode = "aoi";
+  let drafts = {};
   let drawingEnabled;
   const previews = [];
   let resolve;
@@ -87,6 +99,13 @@ test("the Creator guards drafts, pending writes and explicit unknown abandonment
     service: {
       create(request) {
         creates++;
+        assert.equal(Object.hasOwn(request, "detailedGeometry"), expectedMode === "detailed");
+        if (expectedMode === "detailed") {
+          assert.deepEqual(JSON.parse(request.detailedGeometry.points).points, [
+            [13, 56],
+            [12, 55],
+          ]);
+        }
         assert.equal(request.absoluteUri, "urn:example:approved");
         assert.equal(request.metaData.refId, "42");
         assert.equal(request.severity, "9007199254740993");
@@ -97,15 +116,35 @@ test("the Creator guards drafts, pending writes and explicit unknown abandonment
       },
     },
     createMap({ onReady, onSketchState }) {
-      sketch = onSketchState;
+      function publish() {
+        onSketchState({
+          mode,
+          count: 0,
+          drawing: false,
+          ...drafts[mode],
+          hasDraft: Object.values(drafts).some(({ count }) => count > 0),
+        });
+      }
+      sketch = (state) => {
+        drafts[mode] = state;
+        publish();
+      };
       onReady(true);
       return {
         view: null,
         setEditing(value) {
           drawingEnabled = value;
         },
-        clear() {
-          sketch({ aoi: null, drawing: false });
+        setMode(next) {
+          mode = next;
+          publish();
+        },
+        clear({ all } = {}) {
+          if (all) {
+            drafts = {};
+            mode = "aoi";
+          } else delete drafts[mode];
+          publish();
         },
         showPackage(id) {
           previews.push(id);
@@ -165,18 +204,31 @@ test("the Creator guards drafts, pending writes and explicit unknown abandonment
     count: 1,
     drawing: false,
   };
+  form.dispatchEvent(new Event("submit"));
+  assert.equal(creates, 0);
+  assert.equal(inputs.category.focused, true);
+  assert.equal(inputs.category.attributes.get("aria-invalid"), "true");
+  inputs.category.value = "WorkZone";
+  form.dispatchEvent(new Event("submit"));
+  assert.equal(inputs.category.attributes.has("aria-invalid"), false);
+  assert.equal(inputs.absoluteUri.focused, true);
   fill();
+  form.dispatchEvent(new Event("submit"));
+  assert.equal(creates, 0);
+  assert.match(get("mapStatus").textContent, /Draw at least one valid AOI/);
+  assert.equal(get("mapStatus").focused, true);
   assert.equal(page.allowLeave(), false);
   assert.match(confirmMessages.at(-1), /Discard this Package draft/);
   assert.equal(inputs.refId.value, "42");
   assert.equal(get("severityField").hidden, false);
   assert.equal(get("languageField").hidden, false);
   sketch(drawn);
-  assert.match(get("mapStatus").textContent, /1 draft area ready/);
+  assert.match(get("submissionGeometry").textContent, /Will submit: AOI \(1 area\)/);
   sketch({ ...drawn, drawing: true });
   form.dispatchEvent(new Event("submit"));
   assert.equal(creates, 0);
   assert.equal(get("clear").disabled, true);
+  assert.equal(get("mode").disabled, true);
   sketch(drawn);
 
   form.dispatchEvent(new Event("submit"));
@@ -207,7 +259,46 @@ test("the Creator guards drafts, pending writes and explicit unknown abandonment
   assert.equal(reads, 1);
   fill();
   sketch(drawn);
+  function selectMode(value) {
+    get("mode").value = value;
+    get("mode").dispatchEvent(new Event("change"));
+    assert.equal(get("mode").value, value);
+  }
+  selectMode("detailed");
+  assert.equal(get("submit").textContent, "Create with detailed geometry");
+  assert.equal(get("clear").attributes.get("aria-label"), "Clear detailed geometry draft");
   form.dispatchEvent(new Event("submit"));
+  assert.equal(creates, 1);
+  assert.match(get("mapStatus").textContent, /Draw at least one valid point/);
+  sketch({
+    count: 2,
+    counts: { point: 2, polyline: 0, polygon: 0 },
+    detailedGeometry: {
+      aoi: drawn.aoi,
+      points: {
+        points: [
+          [13, 56],
+          [12, 55],
+        ],
+        spatialReference: { wkid: 4326 },
+      },
+    },
+  });
+  selectMode("aoi");
+  assert.match(get("submissionGeometry").textContent, /Will submit: AOI \(1 area\)/);
+  get("clear").click();
+  selectMode("detailed");
+  confirmationsAllowed = false;
+  get("reset").click();
+  assert.match(confirmMessages.at(-1), /including both geometry modes/);
+  assert.match(
+    get("submissionGeometry").textContent,
+    /Detailed geometry \(2 points, 0 lines, 0 surfaces\)/
+  );
+  expectedMode = "detailed";
+  form.dispatchEvent(new Event("submit"));
+  assert.equal(get("mode").disabled, true);
+  assert.match(get("submissionGeometry").textContent, /Submitted geometry: Detailed geometry/);
   resolve({
     status: "confirmed",
     item: { id: "created", shortId: "WZ-001-26", pipelineIds: [], descriptionEntries: [] },
@@ -216,6 +307,7 @@ test("the Creator guards drafts, pending writes and explicit unknown abandonment
   assert.equal(drawingEnabled, false);
   assert.equal(get("clear").disabled, true);
   assert.equal(get("result").hidden, false);
+  assert.equal(get("fit").attributes.get("aria-label"), "Fit stored Package geometry");
   assert.equal(previews.at(-1), "created");
   form.dispatchEvent(new Event("submit"));
   assert.equal(creates, 2);

@@ -118,14 +118,14 @@ test("installed ArcGIS operators dissolve overlaps and keep gaps between disjoin
     return;
   }
 
-  const { loadAoiGeometry } = await import("./loadAoiGeometry.js");
+  const { loadCreatorGeometry } = await import("./loadAoiGeometry.js");
   const { execute: intersects } =
     await import("@arcgis/core/geometry/operators/intersectsOperator.js");
   const { default: Point } = await import("@arcgis/core/geometry/Point.js");
   const reference = { wkid: 4326 };
   const make = (...bounds) =>
     new Polygon({ rings: [rectangle(...bounds)], spatialReference: reference });
-  const ops = await loadAoiGeometry({ isWebMercator: false });
+  const { aoi: ops } = await loadCreatorGeometry({ isWebMercator: false });
   const aggregate = (...areas) => Polygon.fromJSON(ops.combine(areas.map(ops.prepare)));
   const first = make(10, 55, 11, 56);
   const separate = aggregate(first, make(13, 55, 14, 56));

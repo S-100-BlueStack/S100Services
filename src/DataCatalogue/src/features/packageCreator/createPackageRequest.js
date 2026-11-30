@@ -23,28 +23,37 @@ function isAbsoluteUri(value) {
   }
 }
 
-export function createPackageRequest(fields, categories, aoi) {
+export class PackageDraftError extends Error {
+  constructor(field, message) {
+    super(message);
+    this.field = field;
+  }
+}
+
+export function createPackageRequest(fields, categories, aoi, details) {
   if (!categories.some(({ id }) => id === fields.category)) {
-    throw new Error("Select a category that accepts manual creation.");
+    throw new PackageDraftError("category", "Select a category that accepts manual creation.");
   }
   if (!isAbsoluteUri(fields.absoluteUri)) {
-    throw new Error(
+    throw new PackageDraftError(
+      "absoluteUri",
       "Enter a real absolute Source URI. Enter the case or reference number separately."
     );
   }
-  if (!aoi) throw new Error("Draw at least one valid AOI area before creating the Package.");
-
   const request = {
     category: fields.category,
     absoluteUri: fields.absoluteUri,
-    esriJSON: JSON.stringify(aoi),
   };
   if (fields.priority === "highest") request.severity = "0";
   if (fields.priority === "custom") {
     if (!/^\d+$/.test(fields.severity ?? "")) {
-      throw new Error("Severity must contain decimal digits only.");
+      throw new PackageDraftError("severity", "Severity must contain decimal digits only.");
     }
-    request.severity = normalizeSeverity(fields.severity.replace(/^0+(?=\d)/, ""));
+    try {
+      request.severity = normalizeSeverity(fields.severity.replace(/^0+(?=\d)/, ""));
+    } catch (error) {
+      throw new PackageDraftError("severity", error.message);
+    }
   }
   const metaData = {};
   for (const key of ["title", "type", "source", "refId"]) {
@@ -54,10 +63,13 @@ export function createPackageRequest(fields, categories, aoi) {
   const language =
     fields.descriptionLanguage === "other" ? fields.language?.trim() : fields.descriptionLanguage;
   if (fields.descriptionLanguage === "other" && !language) {
-    throw new Error("Enter a language code for Other.");
+    throw new PackageDraftError("language", "Enter a language code for Other.");
   }
   if (language && !fields.description?.trim()) {
-    throw new Error("Enter a description for the selected description language.");
+    throw new PackageDraftError(
+      "description",
+      "Enter a description for the selected description language."
+    );
   }
   if (fields.description?.trim()) {
     // Descriptions are HTML in the API. Encode plain text for existing readers.
@@ -67,6 +79,32 @@ export function createPackageRequest(fields, categories, aoi) {
         description: fields.description.replace(/[&<>]/g, (character) => HTML_ENTITIES[character]),
       },
     ];
+  }
+  if (fields.geometryMode === "detailed") {
+    const groups = [
+      ["points", details?.points, "points"],
+      ["curves", details?.curves, "paths"],
+      ["surfaces", details?.surfaces, "rings"],
+    ];
+    const supplied = groups.filter(([, group]) => group != null);
+    if (
+      !details?.aoi ||
+      !supplied.length ||
+      supplied.some(([, group, key]) => !group[key]?.length)
+    ) {
+      throw new PackageDraftError("geometry", "Draw at least one valid point, line or surface.");
+    }
+    request.esriJSON = JSON.stringify(details.aoi);
+    request.detailedGeometry = { aoi: request.esriJSON };
+    for (const [name, group] of supplied) request.detailedGeometry[name] = JSON.stringify(group);
+  } else {
+    if (!aoi) {
+      throw new PackageDraftError(
+        "geometry",
+        "Draw at least one valid AOI area before creating the Package."
+      );
+    }
+    request.esriJSON = JSON.stringify(aoi);
   }
   return request;
 }
