@@ -142,6 +142,21 @@ public sealed class SevenCsExportValidationTests : IDisposable
         Assert.Equal(0, handler.RequestCount);
     }
 
+    /// <summary>A malformed analysis response must fail the attempt instead of reporting no critical findings.</summary>
+    [Theory]
+    [InlineData("{\"numErrors\":3}", typeof(System.Text.Json.JsonException))]
+    [InlineData("{\"numCritical\":-1}", typeof(InvalidDataException))]
+    public async Task InvalidCriticalCountFailsTheAttempt(string summary, Type exceptionType) {
+        var directory = CreateDatasetDirectory(ProductSpecification.S101, S101Name, 0, nested: true);
+        await File.WriteAllBytesAsync(Path.Combine(directory, S101Name + ".000"), [1]);
+        using var handler = new ValidationHandler { Summary = summary };
+        using var client = new HttpClient(handler);
+
+        await Assert.ThrowsAsync(exceptionType, () =>
+            CreateService(client).ValidateDatasetAsync(S101Name, ProductSpecification.S101, 5, 0, _root));
+        Assert.False(Directory.Exists(Path.Combine(_root, "SevenCsTemp")));
+    }
+
     private string CreateDatasetDirectory(ProductSpecification specification, string name, int update, bool nested) {
         var directory = specification == ProductSpecification.S101
             ? ExportOutputPath.GetS101DatasetFilesDirectory(_root, name, 5, update)
@@ -159,14 +174,12 @@ public sealed class SevenCsExportValidationTests : IDisposable
         Assert.NotNull(handler.DirectoryName);
         // The server directory ends in the standard 36-character GUID used locally.
         var uuid = handler.DirectoryName![^36..];
-        _diagnosticsDirectory = Path.Combine(AppContext.BaseDirectory, "SevenCsTemp", uuid);
+        _diagnosticsDirectory = Path.Combine(_root, "SevenCsTemp", uuid);
     }
 
     public void Dispose() {
         if (Directory.Exists(_root))
             Directory.Delete(_root, recursive: true);
-        if (_diagnosticsDirectory is not null && Directory.Exists(_diagnosticsDirectory))
-            Directory.Delete(_diagnosticsDirectory, recursive: true);
     }
 
     private sealed class ValidationHandler : HttpMessageHandler
@@ -180,6 +193,7 @@ public sealed class SevenCsExportValidationTests : IDisposable
         public int RequestCount { get; private set; }
         public bool RejectFirstUpload { get; init; }
         public HttpStatusCode DiagnosticStatus { get; init; } = HttpStatusCode.OK;
+        public string Summary { get; init; } = "{\"numCritical\":0,\"numErrors\":3}";
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) {
             RequestCount++;
@@ -212,7 +226,7 @@ public sealed class SevenCsExportValidationTests : IDisposable
                     SummaryDataset = Uploads.Last().Name;
                     Assert.Contains("dataset-name=" + SummaryDataset, request.RequestUri.Query);
                     return new HttpResponseMessage(HttpStatusCode.OK) {
-                        Content = new StringContent("{\"numCritical\":0,\"numErrors\":3}", Encoding.UTF8, "application/json")
+                        Content = new StringContent(Summary, Encoding.UTF8, "application/json")
                     };
                 case "/api/analyzer-log":
                     Assert.Contains("analyzer-log-name=" + Path.GetFileNameWithoutExtension(Uploads[0].Name) + ".vld", request.RequestUri.Query);

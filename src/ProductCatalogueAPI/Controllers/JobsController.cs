@@ -14,6 +14,9 @@ namespace ProductCatalogueAPI.Controllers;
 [Route("jobs")]
 public sealed class JobsController(ScheduledJobRepository jobs, EncCatalogueVersionFence catalogue, ScheduledPublication publication) : ControllerBase
 {
+    /// <summary>Route name used for the Location of an accepted export.</summary>
+    internal const string StatusRoute = "ScheduledJobStatus";
+
     /// <summary>Lists recent jobs in the SQL-backed queue.</summary>
     /// <param name="active">Limits the result to queued or leased work.</param>
     /// <param name="packageId">Optionally filters by an exact ENC package.</param>
@@ -29,7 +32,7 @@ public sealed class JobsController(ScheduledJobRepository jobs, EncCatalogueVers
     /// <param name="token">Cancels the queue read.</param>
     /// <returns>The job status, or HTTP 404.</returns>
     [Authorize("productmanager:access")]
-    [HttpGet("{id:guid}")]
+    [HttpGet("{id:guid}", Name = StatusRoute)]
     public async Task<ActionResult<ScheduledJobStatus>> GetAsync(Guid id, CancellationToken token) {
         var job = await jobs.GetAsync(id, token);
         return job is null ? NotFound() : Ok(job);

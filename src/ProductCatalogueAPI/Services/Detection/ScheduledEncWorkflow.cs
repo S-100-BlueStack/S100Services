@@ -17,18 +17,22 @@ public sealed class ScheduledEncWorkflow(ScheduledJobRepository jobs, IS128Catal
     internal const string Checkpoint = "DetectProductChangesJob";
     private IS128Catalogue Catalogue => products;
 
-    internal async Task<Guid?> QueueManualAsync(string name, CancellationToken token) {
-        var through = clock.GetUtcNow().UtcDateTime;
-        var baseline = DpcArchiveBaseline.ReadConfigured(configuration, through);
-        return await jobs.QueueEncSnapshotAsync(name, token, async (db, tx) => {
+    /// <summary>Queues a source snapshot without consuming the ENC detector checkpoint.</summary>
+    /// <param name="name">Canonical source dataset name.</param>
+    /// <param name="token">Cancels admission before commit.</param>
+    /// <param name="requestId">Durable identity of a retried trigger for this dataset, if supplied.</param>
+    /// <returns>The admitted job ID, or null when new work is ineligible.</returns>
+    internal Task<Guid?> QueueManualAsync(string name, CancellationToken token, Guid? requestId = null) =>
+        jobs.QueueEncSnapshotAsync(name, token, async (db, tx) => {
+            var through = clock.GetUtcNow().UtcDateTime;
+            var baseline = DpcArchiveBaseline.ReadConfigured(configuration, through);
             var stored = await CheckpointAsync(db, tx, Checkpoint, token);
             var replay = await ReadReplayAsync(db, tx, name, token);
             var effectiveBaseline = DpcArchiveBaseline.Resolve(baseline, await CheckpointAsync(db, tx, DpcArchiveBaseline.StateKey, token));
             var after = replay ?? stored ?? effectiveBaseline ?? EncChangeSummary.GetCopenhagenDayStartUtc(through);
             after = DpcArchiveBaseline.Clamp(after, effectiveBaseline);
             return await PrepareAsync(db, tx, name, after, through, [], [], true, token);
-        });
-    }
+        }, requestId);
 
     internal async Task<EncScanPlan?> PlanScanAsync(Guid id, JobLease lease, string sid, CancellationToken token) {
         var status = await jobs.GetAsync(id, token);

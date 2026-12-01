@@ -69,36 +69,61 @@ public sealed partial class ScheduledJobRepository
     }
 
     internal async Task<Guid> EnqueueWorkflowAsync<T>(SqlConnection db, SqlTransaction tx, ScheduledJobType type, string key, T payload, CancellationToken token) {
-        var existingId = await db.QuerySingleOrDefaultAsync<Guid?>(new CommandDefinition("""
+        var existingId = await FindActiveWorkflowAsync(db, tx, type, key, token);
+        return existingId ?? await InsertWorkflowAsync(db, tx, type, key, payload, null, token);
+    }
+
+    /// <summary>Locks admission for the work key so the caller can decide whether to reuse the active job.</summary>
+    private static Task<Guid?> FindActiveWorkflowAsync(SqlConnection db, SqlTransaction tx, ScheduledJobType type, string key, CancellationToken token) =>
+        db.QuerySingleOrDefaultAsync<Guid?>(new CommandDefinition("""
             SELECT j.job_id FROM dbo.ScheduledWorkflow w WITH (UPDLOCK, HOLDLOCK)
             JOIN dbo.ScheduledJob j ON j.job_id = w.job_id
             WHERE w.job_type = @Type AND w.work_key = @Key AND j.finished_at_utc IS NULL;
             """, new { Type = (int)type, Key = key }, tx, cancellationToken: token));
-        if (existingId.HasValue)
-            return existingId.Value;
 
+    /// <summary>Inserts a job and its request identity in the transaction that owns admission.</summary>
+    private async Task<Guid> InsertWorkflowAsync<T>(SqlConnection db, SqlTransaction tx, ScheduledJobType type, string key, T payload, Guid? requestId, CancellationToken token) {
         var id = Guid.NewGuid();
         await db.ExecuteAsync(new CommandDefinition("""
             DECLARE @Now datetimeoffset(7) = TODATETIMEOFFSET(SYSUTCDATETIME(), '+00:00');
             INSERT dbo.ScheduledJob(job_id, operation_id, job_type, state, created_at_utc, available_at_utc, scan_through_utc, attempt, max_attempts)
             VALUES (@Id, @Operation, @Type, 0, @Now, @Now, @Now, 0, @Attempts);
-            INSERT dbo.ScheduledWorkflow(job_id, job_type, work_key, payload) VALUES (@Id, @Type, @Key, @Payload);
-            """, new { Id = id, Operation = Guid.NewGuid(), Type = (int)type, Key = key, Payload = JsonSerializer.Serialize(payload),
+            INSERT dbo.ScheduledWorkflow(job_id, job_type, work_key, payload, request_id) VALUES (@Id, @Type, @Key, @Payload, @RequestId);
+            """, new { Id = id, Operation = Guid.NewGuid(), Type = (int)type, Key = key, Payload = JsonSerializer.Serialize(payload), RequestId = requestId,
                 Attempts = type == ScheduledJobType.PublishProduct ? 1 : options.Value.MaxAttempts },
             tx, cancellationToken: token));
         return id;
     }
 
-    /// <summary>Reserves one manual snapshot only after the API has confirmed both versions and current workflow eligibility.</summary>
+    /// <summary>Resolves a previous trigger or reserves one snapshot after checking the exact pair's eligibility.</summary>
+    /// <param name="source">Canonical S-101 dataset name.</param>
+    /// <param name="token">Cancels the SQL read or admission before commit.</param>
+    /// <param name="prepare">Checks catalogue and workflow state and sets the source window in the admission transaction.</param>
+    /// <param name="requestId">Optional durable event identity scoped to the source dataset.</param>
+    /// <returns>The exact job ID, or null if the package is unavailable or another trigger is active.</returns>
     internal async Task<Guid?> QueueEncSnapshotAsync(string source, CancellationToken token,
-        Func<SqlConnection, SqlTransaction, Task<ScheduledEncWorkflow.SnapshotWork?>> prepare) {
+        Func<SqlConnection, SqlTransaction, Task<ScheduledEncWorkflow.SnapshotWork?>> prepare, Guid? requestId = null) {
         await using var db = (SqlConnection)connections.Create();
         await db.OpenAsync(token);
         await using var tx = (SqlTransaction)await db.BeginTransactionAsync(token);
+        const ScheduledJobType type = ScheduledJobType.BuildEncSnapshot;
+        if (requestId.HasValue) {
+            var previous = await db.QuerySingleOrDefaultAsync<Guid?>(new CommandDefinition("""
+                SELECT job_id FROM dbo.ScheduledWorkflow WITH (UPDLOCK, HOLDLOCK)
+                WHERE job_type = @Type AND work_key = @Source AND request_id = @RequestId;
+                """, new { Type = (int)type, Source = source, RequestId = requestId.Value }, tx, cancellationToken: token));
+            if (previous.HasValue)
+                return previous.Value;
+        }
+
         var work = await prepare(db, tx);
         if (work is null)
             return null;
-        var id = await EnqueueWorkflowAsync(db, tx, ScheduledJobType.BuildEncSnapshot, source, work, token);
+        var active = await FindActiveWorkflowAsync(db, tx, type, source, token);
+        // A distinct source event may be newer than the active snapshot's fixed archive cutoff.
+        if (active.HasValue)
+            return requestId.HasValue ? null : active.Value;
+        var id = await InsertWorkflowAsync(db, tx, type, source, work, requestId, token);
         await tx.CommitAsync(CancellationToken.None);
         return id;
     }

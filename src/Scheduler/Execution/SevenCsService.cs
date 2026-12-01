@@ -124,7 +124,8 @@ namespace ProductCatalogue.Scheduler.Execution
             summary.DSNM = dsnm;
 
             _logger.LogInformation("Creating temp folder with uuid: {uuid}", uuid);
-            var downloadPath = Path.Combine(AppContext.BaseDirectory, "SevenCsTemp", $"{uuid}");
+            // The Windows Service can run with a read-only installation directory.
+            var downloadPath = Path.Combine(outputPath, "SevenCsTemp", $"{uuid}");
             Directory.CreateDirectory(downloadPath);
 
             var diagnostics = new List<SevenCsDiagnosticArtifact>();
@@ -149,19 +150,6 @@ namespace ProductCatalogue.Scheduler.Execution
                 _logger.LogWarning(ex, "SevenCs VLD diagnostics could not be downloaded. DatasetName: {DatasetName}. DirectoryName: {DirectoryName}.", dsnm, directoryName);
             }
 
-            // Cleanup results older than 1 hour
-            foreach (var dir in Directory.GetDirectories(Path.Combine(AppContext.BaseDirectory, "SevenCsTemp"))) {
-                try {
-                    var dirInfo = new DirectoryInfo(dir);
-                    if (dirInfo.CreationTimeUtc.AddHours(1) < DateTime.UtcNow) {
-                        Directory.Delete(dirInfo.FullName, true);
-                    }
-                }
-                catch (Exception ex) {
-                    _logger.LogWarning("Could not delete old SevenCs temp folder: {folder}. Exception: {exception}", dir, ex);
-                }
-            }
-
             // If dataset is an update, check for ShallowIsolatedDangersUpdatedBathy.
             if (!lastFile.EndsWith(".000") && validationLog is not null)
                 summary.ShallowIsolatedDangersUpdatedBathy = Encoding.UTF8.GetString(validationLog.Content).Contains("ShallowIsolatedDangersUpdatedBathy", StringComparison.Ordinal);
@@ -177,11 +165,13 @@ namespace ProductCatalogue.Scheduler.Execution
             }
 
             token = Configuration.DecryptString(token);
-            var credentials = token.Split("::");
+            var credentials = token.Split("::", 2, StringSplitOptions.None);
+            if (credentials is not [var user, var password] || string.IsNullOrWhiteSpace(user) || string.IsNullOrEmpty(password))
+                throw new InvalidOperationException("The SevenCs credential must decrypt to a user ID and password separated by two colons.");
 
             var obj = new {
-                userId = credentials[0],
-                password = credentials[1]
+                userId = user,
+                password
             };
 
             using var response = await client.PostAsJsonAsync("sign-in", obj, cancellationToken);
@@ -291,7 +281,8 @@ namespace ProductCatalogue.Scheduler.Execution
             response.EnsureSuccessStatusCode();
 
             var summary = await response.Content.ReadFromJsonAsync<SummaryResponse>(cancellationToken: cancellationToken);
-            return summary ?? throw new InvalidOperationException("SevenCs returned an empty analysis summary.");
+            return summary is { Critical: >= 0 } ? summary
+                : throw new InvalidDataException("SevenCs returned an empty or invalid analysis summary.");
         }
         private async Task<SevenCsDiagnosticArtifact> GetAnalyzerLogfile(string datasetName, string directory, string folder, CancellationToken cancellationToken) {
             var dict = new Dictionary<string, string>()
@@ -403,6 +394,8 @@ namespace ProductCatalogue.Scheduler.Execution
     }
     public class SummaryResponse
     {
+        /// <summary>Explicit critical finding count supplied by SevenCs for the analyzed cell.</summary>
+        [JsonRequired]
         [JsonPropertyName("numCritical")]
         public int Critical { get; set; }
 

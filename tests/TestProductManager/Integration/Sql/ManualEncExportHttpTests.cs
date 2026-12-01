@@ -1,0 +1,301 @@
+using System.IO.Compression;
+using System.Net;
+using System.Net.Http.Json;
+using System.Reflection;
+using System.Security.Claims;
+using System.Text;
+using System.Text.Encodings.Web;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
+using ProductCatalogue.Contracts;
+using ProductCatalogueAPI.Catalogue;
+using ProductCatalogueAPI.Controllers;
+using ProductCatalogueAPI.Data.Models;
+using ProductCatalogueAPI.Data.Repositories;
+using ProductCatalogueAPI.Services.Artifacts;
+using ProductCatalogueAPI.Services.Detection;
+using ProductCatalogueAPI.Services.Distribution;
+using ProductCatalogueAPI.Services.Locking;
+using ProductCatalogueAPI.Services.Operations;
+using ProductCatalogueAPI.Services.Scheduling;
+using S100FC.ProductCatalogue;
+using S100FC.S128.FeatureTypes;
+
+namespace TestProductCatalogueAPI.Integration.Sql;
+
+/// <summary>Exercises the real ENC routes and queue against a unique disposable SQL database.</summary>
+public sealed class ManualEncExportHttpTests
+{
+    private const string Source = "101DK005ESBJG";
+    private const string Mapped = "DK5ESBJG";
+    private const string Snapshot = "CellName: 101DK005ESBJG.000\nEdition: 4\n";
+    private const string Export = "export/" + Source + "/newexport";
+    private readonly Guid _instance = Guid.NewGuid();
+
+    /// <summary>Verifies exact compiler reservations, automatic SevenCs work, stale lease rejection, and downloadable output.</summary>
+    [DpcSqlTheory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ManualExportStoresResultsAndValidationOnTheReservedRevision(bool passed) {
+        await using var db = await DpcSqlDatabase.CreateAsync();
+        await using var api = await StartApiAsync(db);
+        using var http = OpenClient(api);
+
+        using var accepted = await http.PostAsync(Export, null);
+        var snapshotId = await ReadAcceptedJobAsync(accepted);
+        Assert.Equal("/pc/jobs/" + snapshotId, accepted.Headers.Location?.AbsolutePath);
+        var queued = await http.GetFromJsonAsync<ScheduledJobStatus>(accepted.Headers.Location);
+        Assert.Equal((ScheduledJobType.BuildEncSnapshot, ScheduledJobState.Pending), (queued!.JobType, queued.State));
+
+        var snapshot = await ClaimAsync(http, ScheduledJobType.BuildEncSnapshot);
+        Assert.Equal(snapshotId, snapshot.JobId);
+        using var plan = await http.PostAsJsonAsync($"jobs/{snapshotId}/enc-source/snapshot-plan", snapshot.Lease);
+        Assert.Equal(4, (await ReadAsync<EncSnapshotPlan>(plan)).Edition);
+        Assert.Equal(ScheduledJobState.Succeeded, await CompleteSnapshotAsync(http, snapshot));
+
+        var claims = new[] { await ClaimAsync(http, ScheduledJobType.ExportEncMember), await ClaimAsync(http, ScheduledJobType.ExportEncMember) };
+        var s101 = Assert.Single(claims, c => c.EncMember!.Specification == "S101");
+        var s57 = Assert.Single(claims, c => c.EncMember!.Specification == "S57");
+        Assert.Equal((3, 5, 4, 0), Version(s101));
+        Assert.Equal((6, 2, 7, 0), Version(s57));
+        Assert.NotEqual(s101.EncMember!.RevisionId, s57.EncMember!.RevisionId);
+        Assert.Equal(Encoding.Unicode.GetBytes(Snapshot), await ReadInputAsync(http, s101));
+        Assert.Equal(Encoding.Unicode.GetBytes(Snapshot), await ReadInputAsync(http, s57));
+
+        Assert.Equal(ScheduledJobState.Succeeded, await SubmitAsync(http, s57, null, ("ExchangeSet", Mapped + ".zip", ExchangeSet(s57))));
+        using var noValidation = await http.PostAsJsonAsync("jobs/claim", new ClaimJobRequest(_instance, Guid.NewGuid(), ScheduledJobType.ValidateEncMember));
+        Assert.Equal(HttpStatusCode.NoContent, noValidation.StatusCode);
+
+        var exchangeSet = ExchangeSet(s101);
+        Assert.Equal(ScheduledJobState.Succeeded, await SubmitAsync(http, s101, null, ("ExchangeSet", Source + ".zip", exchangeSet),
+            ("CatalogueSignature", "CATALOG.SIGN", [1]), ("CompilerIndex", "cell.idx", [2])));
+        Assert.Equal(ProductState.Validating, (await db.Workflows.GetTrackAsync(Source, ProductSpecification.S101))!.State);
+
+        var failedAttempt = await ClaimAsync(http, ScheduledJobType.ValidateEncMember);
+        using var failed = await http.PostAsJsonAsync($"jobs/{failedAttempt.JobId}/fail", new FailJobRequest(failedAttempt.Lease, JobFailureCode.ExecutionFailed));
+        Assert.Equal(ScheduledJobState.Pending, (await ReadAsync<JobReceipt>(failed)).State);
+        Assert.Equal(ProductState.Validating, (await db.Workflows.GetTrackAsync(Source, ProductSpecification.S101))!.State);
+        await db.ExecuteAsync("UPDATE dbo.ScheduledJob SET available_at_utc = SYSUTCDATETIME() WHERE job_id = @JobId;", failedAttempt);
+
+        var validation = await ClaimAsync(http, ScheduledJobType.ValidateEncMember);
+        Assert.Equal(failedAttempt.JobId, validation.JobId);
+        Assert.NotEqual(failedAttempt.Lease, validation.Lease);
+        Assert.Equal(2, validation.Attempt);
+        Assert.Equal(s101.EncMember.RevisionId, validation.EncMember!.RevisionId);
+        Assert.Equal(exchangeSet, await ReadInputAsync(http, validation));
+        using var stale = await SubmitResultAsync(http, failedAttempt, false, ("ValidationDiagnostic", "late.vld", [9]));
+        Assert.Equal(HttpStatusCode.Conflict, stale.StatusCode);
+        Assert.Equal(3, (await ArtifactsAsync(http, s101)).Length);
+        Assert.Equal(ProductState.Validating, (await db.Workflows.GetTrackAsync(Source, ProductSpecification.S101))!.State);
+
+        var diagnostic = Encoding.UTF8.GetBytes(passed ? "Validation finished." : "One critical finding.");
+        Assert.Equal(ScheduledJobState.Succeeded, await SubmitAsync(http, validation, passed, ("ValidationDiagnostic", "cell.vld", diagnostic)));
+        Assert.Equal(passed ? ProductState.ReadyForDistribution : ProductState.Error,
+            (await db.Workflows.GetTrackAsync(Source, ProductSpecification.S101))!.State);
+        Assert.Equal(ProductState.ReadyForDistribution, (await db.Workflows.GetTrackAsync(Mapped, ProductSpecification.S57))!.State);
+
+        var files = await ArtifactsAsync(http, s101);
+        Assert.Equal(4, files.Length);
+        Assert.All(files, f => Assert.Equal(s101.EncMember.RevisionId, f.RevisionId));
+        var storedExchangeSet = Assert.Single(files, f => f.Kind == "ExchangeSet");
+        Assert.Equal(validation.EncMember.ExchangeSetId, storedExchangeSet.ArtifactId);
+        Assert.Equal(exchangeSet, await http.GetByteArrayAsync($"artifact/{storedExchangeSet.ArtifactId}/download"));
+        var storedDiagnostic = Assert.Single(files, f => f.Kind == "ValidationDiagnostic");
+        Assert.Equal(diagnostic, await http.GetByteArrayAsync($"artifact/{storedDiagnostic.ArtifactId}/download"));
+    }
+
+    /// <summary>Retries a lost response after completion and keeps a distinct edit pending when its enqueue is blocked.</summary>
+    [DpcSqlFact]
+    public async Task DpcCanRetryTheSameTriggerAndWaitToEnqueueTheNextEdit() {
+        await using var db = await DpcSqlDatabase.CreateAsync();
+        await using var api = await StartApiAsync(db);
+        using var http = OpenClient(api);
+        var trigger = Guid.NewGuid();
+        var later = Guid.NewGuid();
+
+        // Simulate a lost receipt by dropping the first response and retrying the same event.
+        using (var lost = await TriggerAsync(http, trigger))
+            Assert.Equal(HttpStatusCode.Accepted, lost.StatusCode);
+        using var replay = await TriggerAsync(http, trigger);
+        var snapshotId = await ReadAcceptedJobAsync(replay);
+        Assert.Equal(1, await db.QueryAsync<int>("SELECT COUNT(*) FROM dbo.ScheduledWorkflow WHERE work_key = @Source;", new { Source }));
+
+        using var active = await TriggerAsync(http, later);
+        Assert.Equal(HttpStatusCode.Conflict, active.StatusCode);
+        var snapshot = await ClaimAsync(http, ScheduledJobType.BuildEncSnapshot);
+        Assert.Equal(snapshotId, snapshot.JobId);
+        Assert.Equal(ScheduledJobState.Succeeded, await CompleteSnapshotAsync(http, snapshot));
+        using var terminalReplay = await TriggerAsync(http, trigger);
+        Assert.Equal(snapshotId, await ReadAcceptedJobAsync(terminalReplay));
+
+        using var blocked = await TriggerAsync(http, later);
+        Assert.Equal(HttpStatusCode.Conflict, blocked.StatusCode);
+        var claims = new[] { await ClaimAsync(http, ScheduledJobType.ExportEncMember), await ClaimAsync(http, ScheduledJobType.ExportEncMember) };
+        foreach (var claim in claims) {
+            using var cancel = await http.PostAsync($"jobs/{claim.JobId}/cancel", null);
+            Assert.Equal(HttpStatusCode.Accepted, cancel.StatusCode);
+        }
+        // Expire the stopped work and let the normal claim route settle the cancelled revisions.
+        await db.ExecuteAsync("UPDATE dbo.ScheduledJob SET lease_expires_at_utc = DATEADD(second, -1, SYSUTCDATETIME()) WHERE job_type = 2;");
+        for (var index = 0; index < claims.Length; index++) {
+            using var settled = await http.PostAsJsonAsync("jobs/claim", new ClaimJobRequest(_instance, Guid.NewGuid(), ScheduledJobType.ExportEncMember));
+            Assert.Equal(HttpStatusCode.NoContent, settled.StatusCode);
+        }
+        foreach (var claim in claims)
+            Assert.Equal(ScheduledJobState.Cancelled, (await http.GetFromJsonAsync<ScheduledJobStatus>($"jobs/{claim.JobId}"))!.State);
+        using var pending = await TriggerAsync(http, later);
+        Assert.NotEqual(snapshotId, await ReadAcceptedJobAsync(pending));
+        Assert.Equal(0, await db.QueryAsync<int>("SELECT COUNT(*) FROM dbo.JobRunState;"));
+    }
+
+    private static async Task<WebApplication> StartApiAsync(DpcSqlDatabase db) {
+        var builder = WebApplication.CreateSlimBuilder();
+        builder.WebHost.ConfigureKestrel(server => server.Listen(IPAddress.Loopback, 0));
+        builder.Services.AddControllers().AddApplicationPart(typeof(ExportController).Assembly);
+        builder.Services.AddAuthentication("test").AddScheme<AuthenticationSchemeOptions, Credentials>("test", _ => { });
+        builder.Services.AddAuthorization(policies => {
+            foreach (var policy in new[] { "manage", "access", "execute" })
+                policies.AddPolicy($"productmanager:{policy}", p => p.RequireClaim(ClaimTypes.Role, policy));
+        });
+        builder.Services.AddSingleton(TimeProvider.System);
+        builder.Services.AddSingleton(DispatchProxy.Create<IS128Catalogue, Catalogue>());
+        builder.Services.AddSingleton(db.CreateScheduledJobs());
+        builder.Services.AddSingleton(db.ConnectionFactory);
+        builder.Services.AddSingleton<IProductWorkflowRepository>(db.Workflows);
+        builder.Services.AddSingleton<IEncPackageRepository>(db.Packages);
+        builder.Services.AddSingleton<IDatasetLockService, DatasetLockService>();
+        builder.Services.AddSingleton(db.CreateArtifactQuery());
+        builder.Services.AddSingleton<EncCatalogueVersionFence>();
+        builder.Services.AddSingleton<ScheduledEncWorkflow>();
+        builder.Services.AddSingleton<ScheduledDiscard>();
+        builder.Services.AddSingleton<ScheduledPublication>(_ => new(db.CreateScheduledJobs(),
+            DispatchProxy.Create<IS128Catalogue, Catalogue>(), db.Workflows, null!, null!, null!, null!, null!, null!, TimeProvider.System));
+        var api = builder.Build();
+        api.UsePathBase("/pc");
+        api.UseAuthentication();
+        api.UseAuthorization();
+        api.MapControllers();
+        await api.StartAsync();
+        return api;
+    }
+
+    private static HttpClient OpenClient(WebApplication api) => new() { BaseAddress = new Uri(api.Urls.Single() + "/pc/") };
+
+    private static async Task<HttpResponseMessage> TriggerAsync(HttpClient client, Guid requestId) {
+        using var request = new HttpRequestMessage(HttpMethod.Post, Export);
+        request.Headers.Add("Idempotency-Key", requestId.ToString("D"));
+        return await client.SendAsync(request);
+    }
+
+    private static async Task<Guid> ReadAcceptedJobAsync(HttpResponseMessage response) {
+        Assert.Equal(HttpStatusCode.Accepted, response.StatusCode);
+        return (await ReadAsync<Admission>(response)).JobId;
+    }
+
+    private async Task<ClaimedJob> ClaimAsync(HttpClient client, ScheduledJobType type) {
+        using var response = await client.PostAsJsonAsync("jobs/claim", new ClaimJobRequest(_instance, Guid.NewGuid(), type));
+        return await ReadAsync<ClaimedJob>(response);
+    }
+
+    private static async Task<ScheduledJobState> CompleteSnapshotAsync(HttpClient client, ClaimedJob claim) {
+        using var response = await client.PostAsJsonAsync($"jobs/{claim.JobId}/enc-source/snapshot-result",
+            new EncSnapshotResult(claim.Lease, Snapshot, [], []));
+        return (await ReadAsync<JobReceipt>(response)).State;
+    }
+
+    private static async Task<byte[]> ReadInputAsync(HttpClient client, ClaimedJob claim) {
+        using var response = await client.PostAsJsonAsync($"jobs/{claim.JobId}/enc/input", claim.Lease);
+        response.EnsureSuccessStatusCode();
+        return await response.Content.ReadAsByteArrayAsync();
+    }
+
+    private static async Task<ScheduledJobState> SubmitAsync(HttpClient client, ClaimedJob claim, bool? passed, params (string Kind, string Name, byte[] Bytes)[] parts) {
+        using var response = await SubmitResultAsync(client, claim, passed, parts);
+        return (await ReadAsync<JobReceipt>(response)).State;
+    }
+
+    private static async Task<HttpResponseMessage> SubmitResultAsync(HttpClient client, ClaimedJob claim, bool? passed, params (string Kind, string Name, byte[] Bytes)[] parts) {
+        using var form = new MultipartFormDataContent();
+        form.Add(new StringContent(claim.Lease.InstanceId.ToString("D")), "instanceId");
+        form.Add(new StringContent(claim.Lease.OperationId.ToString("D")), "operationId");
+        form.Add(new StringContent(claim.Lease.LeaseId.ToString("D")), "leaseId");
+        if (passed.HasValue)
+            form.Add(new StringContent(passed.Value.ToString()), "validationPassed");
+        foreach (var (kind, name, bytes) in parts)
+            form.Add(new ByteArrayContent(bytes), kind, name);
+        return await client.PostAsync($"jobs/{claim.JobId}/enc/result", form);
+    }
+
+    private static async Task<T> ReadAsync<T>(HttpResponseMessage response) {
+        Assert.True(response.IsSuccessStatusCode, $"{response.StatusCode}: {await response.Content.ReadAsStringAsync()}");
+        return (await response.Content.ReadFromJsonAsync<T>())!;
+    }
+
+    private static async Task<ArtifactMetadata[]> ArtifactsAsync(HttpClient client, ClaimedJob job) =>
+        (await client.GetFromJsonAsync<ArtifactMetadata[]>($"artifact?revisionId={job.EncMember!.RevisionId}"))!;
+
+    private static (int, int, int, int) Version(ClaimedJob job) =>
+        (job.EncMember!.PublishedEdition, job.EncMember.PublishedUpdate, job.EncMember.Edition, job.EncMember.Update);
+
+    private static byte[] ExchangeSet(ClaimedJob job) {
+        var plan = job.EncMember!;
+        using var output = new MemoryStream();
+        using (var zip = new ZipArchive(output, ZipArchiveMode.Create, leaveOpen: true)) {
+            if (plan.Specification == "S101") {
+                Write($"S100_ROOT/S-101/DATASET_FILES/{Source}.000", [4]);
+                Write("S100_ROOT/CATALOG.SIGN", [1]);
+                Write("S100_ROOT/CATALOG.XML", Encoding.UTF8.GetBytes($"""
+                    <exchange><S100_DatasetDiscoveryMetadata><fileName>{Source}.000</fileName>
+                    <editionNumber>{plan.Edition}</editionNumber><updateNumber>0</updateNumber></S100_DatasetDiscoveryMetadata></exchange>
+                    """));
+            } else {
+                var field = Encoding.ASCII.GetBytes($"{Mapped}.000\u001f{plan.Edition}\u001f0\u001f\u001e");
+                Write($"ENC_ROOT/{Mapped}.000", [.. Record('L', "0000", [0x1e]), .. Record('D', "DSID", [10, 1, 0, 0, 0, 1, 5, .. field])]);
+            }
+
+            void Write(string path, byte[] data) {
+                using var entry = zip.CreateEntry(path).Open();
+                entry.Write(data);
+            }
+        }
+        return output.ToArray();
+    }
+
+    private static byte[] Record(char identifier, string tag, byte[] field) {
+        // ISO 8211 leader, a single directory entry and its field terminator.
+        const int address = 35;
+        var leader = Encoding.ASCII.GetBytes($"{address + field.Length:00000} {identifier}     {address:00000}   3304");
+        return [.. leader, .. Encoding.ASCII.GetBytes($"{tag}{field.Length:000}000"), 0x1e, .. field];
+    }
+
+    /// <summary>Provides one synthetic mapping with different published editions for the two members.</summary>
+    public class Catalogue : DispatchProxy
+    {
+        /// <inheritdoc/>
+        protected override object? Invoke(MethodInfo? targetMethod, object?[]? args) => targetMethod?.Name switch {
+            nameof(IS128Catalogue.ResolveExportProduct) when Equals(args![0], Source) => new ElectronicProduct {
+                datasetName = Source, productSpecification = new S100FC.S128.ComplexAttributes.productSpecification { name = "S-101" }
+            },
+            nameof(IS128Catalogue.ReadMappedEncVersionsAsync) => Task.FromResult<(ElectronicProductVersion?, ElectronicProductVersion?)>(
+                (new(Source, 3, 5), new(Mapped, 6, 2))),
+            _ => throw new NotSupportedException(targetMethod?.Name)
+        };
+    }
+
+    private sealed record Admission(Guid JobId);
+
+    private sealed class Credentials(IOptionsMonitor<AuthenticationSchemeOptions> options, ILoggerFactory logger, UrlEncoder encoder)
+        : AuthenticationHandler<AuthenticationSchemeOptions>(options, logger, encoder)
+    {
+        protected override Task<AuthenticateResult> HandleAuthenticateAsync() {
+            var identity = new ClaimsIdentity([
+                new(ClaimTypes.PrimarySid, "S-1-5-21-1-2-3-1001"), new(ClaimTypes.Role, "manage"),
+                new(ClaimTypes.Role, "access"), new(ClaimTypes.Role, "execute")
+            ], Scheme.Name);
+            return Task.FromResult(AuthenticateResult.Success(new AuthenticationTicket(new ClaimsPrincipal(identity), Scheme.Name)));
+        }
+    }
+}

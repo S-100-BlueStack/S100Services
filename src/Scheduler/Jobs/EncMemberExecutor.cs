@@ -1,5 +1,6 @@
 using System.IO.Compression;
 using System.Text;
+using System.Text.Json;
 using ProductCatalogue.Contracts;
 using ProductCatalogueAPI.Data.Models;
 using ProductCatalogue.Scheduler.Execution;
@@ -9,6 +10,10 @@ namespace ProductCatalogue.Scheduler.Jobs;
 /// <summary>Runs compiler or validation for the exact artifact and versions issued by ProductCatalogue.</summary>
 internal sealed class EncMemberExecutor(ProductCatalogueClient client, IsoIec8211ExportEngine compiler, ISevenCsService validator, ILogger<EncMemberExecutor> logger)
 {
+    /// <summary>Executes a leased member operation and submits its exact artifacts to ProductCatalogue.</summary>
+    /// <param name="job">The fixed compiler reservation or validation input.</param>
+    /// <param name="token">Cancels work when the lease or execution deadline expires.</param>
+    /// <returns>The API receipt, or null when the operation is no longer current.</returns>
     internal async Task<JobReceipt?> RunAsync(ClaimedJob job, CancellationToken token) {
         var plan = job.EncMember ?? throw new InvalidDataException("A versioned ENC member is required.");
         if (!IsDatasetName(plan.DatasetName) || !IsDatasetName(plan.SourceDatasetName) || plan.Edition <= plan.PublishedEdition ||
@@ -40,8 +45,13 @@ internal sealed class EncMemberExecutor(ProductCatalogueClient client, IsoIec821
             if (await client.CheckAsync(job, renew: false, token) is not { LeaseLifetime.Ticks: > 0 })
                 return null;
             var validation = await validator.ValidateDatasetAsync(plan.DatasetName, ProductSpecification.S101, plan.Edition, plan.Update, root, token);
-            return await client.CompleteEncAsync(job, validation.Summary.Critical == 0,
-                validation.Diagnostics.Select(a => new ProductCatalogueClient.EncPart("ValidationDiagnostic", a.FileName, a.Content)).ToArray(), token);
+            var diagnostics = validation.Diagnostics.Where(a => a.Content.Length > 0)
+                .Select(a => new ProductCatalogueClient.EncPart("ValidationDiagnostic", a.FileName, a.Content)).ToList();
+            var passed = validation.Summary.Critical == 0;
+            // Keep the findings downloadable even when SevenCs supplies a summary only.
+            if (!passed && diagnostics.Count == 0)
+                diagnostics.Add(new("ValidationDiagnostic", $"{plan.DatasetName}-validation-summary.json", JsonSerializer.SerializeToUtf8Bytes(validation.Summary)));
+            return await client.CompleteEncAsync(job, passed, diagnostics, token);
         }
         finally {
             try { Directory.Delete(root, recursive: true); }

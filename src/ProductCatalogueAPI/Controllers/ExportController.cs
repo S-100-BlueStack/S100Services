@@ -21,17 +21,25 @@ public sealed partial class ExportController(IS128Catalogue products, IEncPackag
     IProductWorkflowRepository workflows, IDatasetLockService locks, TimeProvider clock) : ControllerBase
 {
     /// <summary>Reserves source snapshot construction for both currently mapped ENC members.</summary>
+    /// <param name="packageName">Canonical S-101 dataset name for the mapped pair.</param>
+    /// <param name="token">Cancels admission before it commits.</param>
+    /// <param name="idempotencyKey">Optional durable request GUID. Retry the same source event with the same key.</param>
+    /// <returns>HTTP 202 with the snapshot job, or HTTP 409 when a new request cannot be reserved.</returns>
     [HttpPost("{packageName}/newexport")]
-    public async Task<IActionResult> NewExport(string packageName, CancellationToken token) {
+    public async Task<IActionResult> NewExport(string packageName, CancellationToken token, [FromHeader(Name = "Idempotency-Key")] Guid? idempotencyKey = null) {
         if (!ScheduledEncWorkflow.ValidName(packageName))
             return BadRequest("Provide the S-101 package name.");
+        if (idempotencyKey == Guid.Empty)
+            return BadRequest("Idempotency-Key must be a non-empty GUID.");
         var product = ExportProductResolver.Resolve(products, packageName);
         if (product is null)
             return NotFound();
         if (product.ProductSpecification != ProductSpecification.S101)
             return BadRequest("Provide the S-101 package name.");
-        var job = await exports.QueueManualAsync(product.DatasetName, token);
-        return job is Guid id ? Accepted($"jobs/{id:D}", new { jobId = id }) : Conflict("The package or its mapped member is unavailable.");
+        var job = await exports.QueueManualAsync(product.DatasetName, token, idempotencyKey);
+        return job is Guid id
+            ? AcceptedAtRoute(JobsController.StatusRoute, new { id }, new { jobId = id })
+            : Conflict("The package or its mapped member is unavailable.");
     }
 
     /// <summary>Queues a discard of the exact current candidate or its owning pair.</summary>

@@ -13,6 +13,17 @@ public sealed class S57ExchangeSetOutputTests : IDisposable
     private const string SourceName = "101DK0041335E";
     private readonly string _root = Path.Combine(Path.GetTempPath(), $"pc-s57-output-{Guid.NewGuid():N}");
 
+    /// <summary>Maps the independently reserved edition while retaining the source cell and feature data.</summary>
+    [Fact]
+    public void MapperReceivesTheS57EditionForTheSharedSource() {
+        const string snapshot = "CellName: 101DK0041335E.000\nEdition: 4\nFeatures:\n- Name: DepthArea\n  Edition: 11\n";
+        var mapperInput = IsoIec8211ExportEngine.SetMapperEdition(snapshot, 7);
+        Assert.StartsWith("CellName: 101DK0041335E.000", mapperInput);
+        Assert.Contains("\nEdition: 7", mapperInput);
+        Assert.Contains("  Edition: 11", mapperInput);
+        Assert.Equal(snapshot, IsoIec8211ExportEngine.SetMapperEdition(snapshot, 4));
+    }
+
     /// <summary>Every compiler layout accepted by validation must produce a transport-rooted archive with unchanged data and catalogue bytes.</summary>
     [Theory]
     [InlineData("flat", 0)]

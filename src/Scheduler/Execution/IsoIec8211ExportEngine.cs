@@ -1,8 +1,10 @@
 using ProductCatalogueAPI.Data.Models;
 using ProductCatalogueAPI.Services.ValidationEmail;
 using System.Diagnostics;
+using System.Globalization;
 using System.IO.Compression;
 using System.Text;
+using YamlDotNet.RepresentationModel;
 
 namespace ProductCatalogue.Scheduler.Execution;
 
@@ -131,9 +133,12 @@ public class IsoIec8211ExportEngine(ILogger<IsoIec8211ExportEngine> logger, stri
         if (string.IsNullOrWhiteSpace(request.SourceDatasetName))
             throw new ArgumentException("An S-101 source dataset name resolved through ProductMapping is required for an S-57 export.", nameof(request));
 
-        var s101Yaml = Path.Combine(outputDirectory, $"{request.SourceDatasetName}.yaml");
+        // A pair's S-101 and S-57 names may coincide. Keep mapper input outside the
+        // output directory so an unchanged input cannot stand in for mapped output.
+        var s101Yaml = Path.Combine(request.OutputRoot, $"{request.SourceDatasetName}.yaml");
         var s57Yaml = Path.Combine(outputDirectory, $"{request.DatasetName}.yaml");
-        await File.WriteAllTextAsync(s101Yaml, request.DatasetYaml, Encoding.UTF8, cancellationToken);
+        var mapperInput = SetMapperEdition(request.DatasetYaml, request.Edition);
+        await File.WriteAllTextAsync(s101Yaml, mapperInput, Encoding.UTF8, cancellationToken);
 
         var mapperArguments = $"\"{s101Yaml}\" \"{s57Yaml}\" --fc \"{Path.GetFullPath(featureCatalogue)}\" --pipeline \"{pipeline}\"";
         // The pipeline includes relative rule files, so the mapper must start beside it.
@@ -144,6 +149,30 @@ public class IsoIec8211ExportEngine(ILogger<IsoIec8211ExportEngine> logger, stri
         // The compiler takes the mapped S-57 YAML path and the output directory.
         await RunProcessAsync(_s57CompilerExecutablePath, $"\"{s57Yaml}\" \"{outputDirectory}\"", outputDirectory, request.DatasetName, cancellationToken);
         return await ReadS57ExportResultAsync(request, cancellationToken);
+    }
+
+    /// <summary>Projects the reserved S-57 edition into the S-101 YAML consumed by the mapper.</summary>
+    /// <param name="sourceYaml">The immutable shared snapshot, whose Edition represents the S-101 candidate.</param>
+    /// <param name="edition">Independently reserved S-57 edition.</param>
+    /// <returns>Mapper input with the source cell identity and S-57 edition.</returns>
+    /// <exception cref="InvalidDataException">The snapshot lacks its top-level scalar Edition.</exception>
+    internal static string SetMapperEdition(string sourceYaml, int edition) {
+        using var reader = new StringReader(sourceYaml);
+        var yaml = new YamlStream();
+        yaml.Load(reader);
+        var key = new YamlScalarNode("Edition");
+        if (yaml.Documents.Count != 1 || yaml.Documents[0].RootNode is not YamlMappingNode root ||
+            !root.Children.TryGetValue(key, out var value) || value is not YamlScalarNode current)
+            throw new InvalidDataException("The shared ENC snapshot must supply its source edition.");
+
+        var reserved = edition.ToString(CultureInfo.InvariantCulture);
+        if (current.Value == reserved)
+            return sourceYaml;
+
+        current.Value = reserved;
+        using var writer = new StringWriter(CultureInfo.InvariantCulture);
+        yaml.Save(writer, assignAnchors: false);
+        return writer.ToString();
     }
 
     /// <summary>Archives flat or nested S-57 compiler output beneath one transport-compatible ENC_ROOT.</summary>

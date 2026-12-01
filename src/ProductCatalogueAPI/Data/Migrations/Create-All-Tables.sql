@@ -461,9 +461,12 @@ CREATE TABLE dbo.ScheduledWorkflow (
     job_type int NOT NULL,
     work_key nvarchar(240) NOT NULL,
     payload nvarchar(max) NOT NULL,
+    request_id uniqueidentifier NULL,
     CONSTRAINT CK_ScheduledWorkflow_Payload CHECK (ISJSON(payload) = 1)
 );
 CREATE INDEX IX_ScheduledWorkflow_Work ON dbo.ScheduledWorkflow(job_type, work_key);
+CREATE UNIQUE INDEX UX_ScheduledWorkflow_Request ON dbo.ScheduledWorkflow(job_type, work_key, request_id)
+    WHERE request_id IS NOT NULL;
 
 CREATE TABLE dbo.ScheduledWorkflowReceipt (
     lease_id uniqueidentifier NOT NULL CONSTRAINT PK_ScheduledWorkflowReceipt PRIMARY KEY

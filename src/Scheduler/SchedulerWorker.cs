@@ -77,8 +77,8 @@ internal sealed class SchedulerWorker(ProductCatalogueClient client, IServicePro
                 failures = Math.Min(10, failures + 1);
                 var cap = Math.Min(settings.ConnectionBackoffSeconds, settings.PollSeconds * Math.Pow(2, failures - 1));
                 var delay = TimeSpan.FromSeconds(cap * (0.5 + 0.5 * Random.Shared.NextDouble()));
-                logger.LogWarning("Scheduler request cycle failed. FailureType: {FailureType}. RetryDelay: {RetryDelay}.",
-                    exception.GetType().Name, delay);
+                logger.LogWarning("Scheduler request cycle failed. Capability: {Capability}. FailureType: {FailureType}. HttpStatus: {HttpStatus}. RetryDelay: {RetryDelay}.",
+                    capability, exception.GetType().Name, (int?)(exception as HttpRequestException)?.StatusCode, delay);
                 await Task.Delay(delay, stoppingToken);
             }
         }
@@ -168,8 +168,8 @@ internal sealed class SchedulerWorker(ProductCatalogueClient client, IServicePro
             return await client.FailAsync(job, JobFailureCode.ExecutionFailed, token);
         }
         catch (Exception exception) when (!token.IsCancellationRequested) {
-            logger.LogWarning("Scheduler execution failed. JobId: {JobId}. Attempt: {Attempt}. FailureType: {FailureType}.",
-                job.JobId, job.Attempt, exception.GetType().Name);
+            logger.LogWarning("Scheduler execution failed. JobId: {JobId}. JobType: {JobType}. Attempt: {Attempt}. FailureType: {FailureType}. HttpStatus: {HttpStatus}.",
+                job.JobId, job.JobType, job.Attempt, exception.GetType().Name, (int?)(exception as HttpRequestException)?.StatusCode);
             return await client.FailAsync(job,
                 exception is NotImplementedException ? JobFailureCode.ExecutionNotImplemented : JobFailureCode.ExecutionFailed, token);
         }

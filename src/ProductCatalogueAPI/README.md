@@ -27,6 +27,8 @@ The API test project exercises its HTTP and SQL workflows. ArcGIS and SQL integr
 
 Publish the renamed API project with its generated IIS configuration. Any externally maintained IIS configuration or launch script must target `ProductCatalogue.API.dll` for framework-dependent DLL launch or `ProductCatalogue.API.exe` for executable launch.
 
+See the [paired ENC smoke test](docs/enc-export-smoke-test.md) for a disposable Windows setup, the manual export checkpoints and the external DPC retry contract.
+
 ## Work and ownership
 
 | Step | Scheduler | API |
@@ -54,7 +56,7 @@ The active ENC source reader requires ArcGIS archive history for point, pointset
 | Queue inspection, cancellation and recurrence resume | `GET /jobs`, `GET /jobs/{id}`, `POST /jobs/{id}/cancel`, `POST /jobs/{id}/resume` |
 | Product specification and capability lookup | `/lookup/productspecifications` and `/lookup/capabilities` |
 
-A manual export returns its snapshot job ID. Use the active package ID from package status to follow compiler and validation jobs at `GET /jobs?packageId={id}`. A mixed rejection can retain the original package ID while reserving a replacement for the rejected member. Send the exact `rejectedDeliveryIds` from the package actions response when acknowledging a rejection. Refresh the package after an acknowledgement. The queue response distinguishes a successful validation execution from a candidate that failed validation.
+A manual export returns its snapshot job ID. On a first build, use the snapshot job ID as the package ID to follow compiler and validation jobs at `GET /jobs?packageId={id}`. A mixed rejection can retain the original package ID while reserving a replacement for the rejected member. Send the exact `rejectedDeliveryIds` from the package actions response when acknowledging a rejection. Refresh the package after an acknowledgement. The queue response distinguishes a successful validation execution from a candidate that failed validation.
 
 The AOI and product-status responses represent standalone S-101 products with `pairedActionsAvailable: false` and no package object. Geometry refreshes after a two-minute cache interval. `GET /lookup/exportformats` lists the ENC compiler formats. `GET /lookup/productspecifications` distinguishes live publication from simulation.
 
