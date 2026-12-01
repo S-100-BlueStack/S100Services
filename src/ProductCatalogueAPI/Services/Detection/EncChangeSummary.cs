@@ -1,18 +1,12 @@
 using System.Globalization;
 using System.Text.Json;
 using ProductCatalogueAPI.Data.Models;
-using S100FC.ProductCatalogue;
-using S100FC.YAML;
-using S100FC;
 
 namespace ProductCatalogueAPI.Services.Detection;
 
 /// <summary>Provides the change paths, local work date, and YAML shared by the ENC package scan.</summary>
 internal static class EncChangeSummary
 {
-    /// <summary>Reports net changes using the source reader's shared comparison rules.</summary>
-    internal static IReadOnlyCollection<string> GetObservedAttributePaths(ArchiveRow row) => EncArchiveChanges.GetObservedAttributePaths(row);
-
     /// <summary>Uses the local production work date when labeling the shared summary.</summary>
     internal static DateOnly GetCopenhagenDate(DateTime utc) => DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(utc, DateTimeKind.Utc), GetCopenhagenTimeZone()));
 

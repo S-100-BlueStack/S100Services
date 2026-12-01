@@ -1,3 +1,4 @@
+using ProductCatalogueAPI.Catalogue;
 using System.Collections;
 using System.Diagnostics;
 using System.Reflection;
@@ -40,7 +41,7 @@ namespace TestProductCatalogueAPI.Unit.Api
                 new Dictionary<string, string> { [s101Name] = "{\"rings\":[]}" },
                 new Dictionary<string, ElectronicProduct> { [s101Name] = s101, [s57Name] = s57 });
             using var cache = new MemoryCache(new MemoryCacheOptions());
-            var productManager = new FakeProductManager(products);
+            var productManager = products;
             var workflows = new InMemoryProductRepository();
             // Product detail uses a single lookup; the AOI-only recording repository
             // intentionally rejects that method to enforce batch reads.
@@ -98,7 +99,7 @@ namespace TestProductCatalogueAPI.Unit.Api
             await workflows.SetStateAsync(s101.Id, ProductState.Error, "system", DateTime.UtcNow, "VALIDATION", "S-101 failed.");
             using var cache = new MemoryCache(new MemoryCacheOptions());
             var controller = new ProductController(new RecordingLogger<ProductController>(), cache,
-                new FakeProductManager(productManager), workflows, workflows) {
+                productManager, workflows, workflows) {
                 ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() }
             };
 
@@ -130,7 +131,7 @@ namespace TestProductCatalogueAPI.Unit.Api
             var s57 = await workflows.GetOrCreateTrackAsync(s57Name, ProductSpecification.S57, ExportEngineKind.IsoIec8211, 4, 0);
             using var cache = new MemoryCache(new MemoryCacheOptions());
             var controller = new ProductController(new RecordingLogger<ProductController>(), cache,
-                new FakeProductManager(products), workflows, workflows) {
+                products, workflows, workflows) {
                 ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() }
             };
 
@@ -163,7 +164,7 @@ namespace TestProductCatalogueAPI.Unit.Api
             await workflows.BeginExportAsync(s101.Id, 5, 0, "operator", DateTime.UtcNow);
             using var cache = new MemoryCache(new MemoryCacheOptions());
             var controller = new ProductController(new RecordingLogger<ProductController>(), cache,
-                new FakeProductManager(products), workflows, workflows) {
+                products, workflows, workflows) {
                 ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() }
             };
 
@@ -186,7 +187,7 @@ namespace TestProductCatalogueAPI.Unit.Api
             await tracks.SetStateAsync(s57.Id, ProductState.ReadyForDistribution, "system", DateTime.UtcNow);
             using var cache = new MemoryCache(new MemoryCacheOptions());
             var controller = new ProductController(new RecordingLogger<ProductController>(), cache,
-                new FakeProductManager(products), new RecordingProductRepository(new Dictionary<string, ProductRecord?>()), tracks) {
+                products, new RecordingProductRepository(new Dictionary<string, ProductRecord?>()), tracks) {
                 ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() }
             };
 
@@ -228,7 +229,7 @@ namespace TestProductCatalogueAPI.Unit.Api
             var controller = new ProductController(
                 logger,
                 cache,
-                new FakeProductManager(electronicProductManager),
+                electronicProductManager,
                 repository,
                 new InMemoryProductRepository()
             );
@@ -304,7 +305,7 @@ namespace TestProductCatalogueAPI.Unit.Api
             var controller = new ProductController(
                 logger,
                 cache,
-                new FakeProductManager(electronicProductManager),
+                electronicProductManager,
                 new RecordingProductRepository(new Dictionary<string, ProductRecord?>()),
                 new InMemoryProductRepository()
             ) {
@@ -336,7 +337,7 @@ namespace TestProductCatalogueAPI.Unit.Api
             var controller = new ProductController(
                 new RecordingLogger<ProductController>(),
                 cache,
-                new FakeProductManager(electronicProductManager),
+                electronicProductManager,
                 repository,
                 new InMemoryProductRepository()
             );
@@ -370,7 +371,7 @@ namespace TestProductCatalogueAPI.Unit.Api
             var controller = new ProductController(
                 new RecordingLogger<ProductController>(),
                 cache,
-                new FakeProductManager(electronicProductManager),
+                electronicProductManager,
                 repository,
                 new InMemoryProductRepository()
             );
@@ -407,7 +408,7 @@ namespace TestProductCatalogueAPI.Unit.Api
             var controller = new ProductController(
                 logger,
                 cache,
-                new FakeProductManager(electronicProductManager),
+                electronicProductManager,
                 repository,
                 new InMemoryProductRepository()
             );
@@ -427,77 +428,6 @@ namespace TestProductCatalogueAPI.Unit.Api
             );
         }
 
-        [Fact]
-        public void DatasetAoiQueryFilterRestrictsRowsAndHydratedFields() {
-            var method = typeof(ProductManagerGDB).GetMethod(
-                "CreateDatasetAoiQueryFilter",
-                BindingFlags.NonPublic | BindingFlags.Static
-            );
-            Assert.NotNull(method);
-
-            var filter = Assert.IsType<QueryFilter>(method.Invoke(null, null));
-
-            Assert.Equal(
-                "upper(ps) = 'S-128' AND code = 'ElectronicProduct'",
-                filter.WhereClause
-            );
-            Assert.Equal("attributebindings, shape", filter.SubFields);
-        }
-
-        [Theory]
-        [InlineData("S-101", "S101", true)]
-        [InlineData("S-57", "S57", true)]
-        [InlineData("S-57", "S101", false)]
-        [InlineData("S-128", "S101", false)]
-        public void DatasetAoiUsesTheSpecificationOfTheUnflattenedProduct(string actualProductSpecification, string requestedProductSpecification, bool expectedMatch) {
-            var attrBindings = CreateElectronicProduct("TEST", 90_000, 3, actualProductSpecification).Flatten();
-            var method = typeof(ProductManagerGDB).GetMethod("MatchesProductSpecification", BindingFlags.NonPublic | BindingFlags.Static);
-            Assert.NotNull(method);
-
-            var product = AttributeFlattenExtensions.UnflattenFeatureType<ElectronicProduct>(attrBindings);
-            var matches = Assert.IsType<bool>(method.Invoke(null, [product, requestedProductSpecification]));
-
-            Assert.Equal(expectedMatch, matches);
-        }
-
-        [Theory]
-        [InlineData("deleted-feature", true)]
-        [InlineData("current-feature", false)]
-        [InlineData("CURRENT-FEATURE", false)]
-        public void ArchivedFeatureIsDeletedOnlyWhenItsUidIsAbsentFromTheCurrentFeatureClass(string featureId, bool expectedDeleted) {
-            var currentFeatureIds = new HashSet<string>(["current-feature"], StringComparer.OrdinalIgnoreCase);
-
-            Assert.Equal(expectedDeleted, ProductManagerGDB.IsDeletedFeature(featureId, currentFeatureIds));
-        }
-
-        [Fact]
-        public async Task SingleThreadTaskSchedulerPreservesActivityCorrelation() {
-            using var scheduler = new SingleThreadTaskScheduler();
-            var taskFactory = new TaskFactory(scheduler);
-            using var activity = new Activity("BE-103 scheduler correlation test")
-                .SetIdFormat(ActivityIdFormat.W3C)
-                .Start();
-            var expectedCorrelationId = activity.TraceId.ToString();
-
-            var observedCorrelationId = await taskFactory.StartNew(
-                () => Activity.Current?.TraceId.ToString()
-            );
-
-            Assert.Equal(expectedCorrelationId, observedCorrelationId);
-        }
-
-        [Fact]
-        public async Task SingleThreadTaskSchedulerUsesStaForArcGisOwnership() {
-            using var scheduler = new SingleThreadTaskScheduler();
-            var taskFactory = new TaskFactory(scheduler);
-
-            var apartmentState = await taskFactory.StartNew(
-                () => Thread.CurrentThread.GetApartmentState()
-            );
-
-            Assert.Equal(ApartmentState.STA, apartmentState);
-        }
-
         private static ElectronicProduct CreateElectronicProduct(
             string datasetName,
             int optimumDisplayScale,
@@ -512,34 +442,23 @@ namespace TestProductCatalogueAPI.Unit.Api
             };
         }
 
-        private sealed class FakeProductManager(
-            IElectronicProductManager electronicProductManager
-        ) : IProductManager
-        {
-            public INauticalProductManager NauticalProductManager { get; } = new EmptyNauticalProductManager();
-            public IElectronicProductManager ElectronicProductManager { get; } = electronicProductManager;
-        }
-
-        private sealed class EmptyNauticalProductManager : INauticalProductManager
-        {
-        }
-
         private sealed class FakeElectronicProductManager(
             Dictionary<string, string> aois,
             Dictionary<string, ElectronicProduct> products,
             ProductMappingIntegrityException? resolveExportProductError = null
-        ) : IElectronicProductManager
+        ) : IS128Catalogue
         {
             public IReadOnlyDictionary<string, string> Aois { get; } = aois;
             public int BulkAoiCallCount { get; private set; }
             public int TargetedBoundaryCallCount { get; private set; }
             public string OutputFolder => string.Empty;
 
-            public ElectronicProduct? ElectronicProduct(string name) {
+            public ElectronicProduct? ElectronicProduct(string name, string? specification = null) {
+                if (specification is not null) return FindBySpecification(name, specification);
                 return products.GetValueOrDefault(name);
             }
 
-            public ElectronicProduct? ElectronicProduct(string name, string productSpecification) {
+            private ElectronicProduct? FindBySpecification(string name, string productSpecification) {
                 var product = products.GetValueOrDefault(name);
                 var requested = productSpecification.Replace("-", string.Empty, StringComparison.OrdinalIgnoreCase);
                 var actual = product?.productSpecification?.name?.Replace("-", string.Empty, StringComparison.OrdinalIgnoreCase);
@@ -554,7 +473,7 @@ namespace TestProductCatalogueAPI.Unit.Api
             }
 
             public ElectronicProduct? ResolveElectronicProduct(string name, string productSpecification) =>
-                ElectronicProduct(name, productSpecification);
+                FindBySpecification(name, productSpecification);
 
             public IReadOnlyList<ElectronicProduct> GetMappedElectronicProducts(string name, string productSpecification) {
                 if (!products.TryGetValue(name, out var source))
@@ -568,6 +487,7 @@ namespace TestProductCatalogueAPI.Unit.Api
 
             public Task<ElectronicProductVersion?> ReadElectronicProductVersionAsync(
                 string datasetName,
+                string specification,
                 CancellationToken cancellationToken = default
             ) {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -586,10 +506,13 @@ namespace TestProductCatalogueAPI.Unit.Api
                 return Task.FromResult(new Dictionary<string, string>(aois, StringComparer.OrdinalIgnoreCase));
             }
 
-            public Task<Dictionary<string, string>> GetDatasetAOIs(string productSpecification) {
+            public Task<Dictionary<string, string>> GetDatasetAOIs(string productSpecification, CancellationToken token = default) {
                 BulkAoiCallCount++;
                 return Task.FromResult(new Dictionary<string, string>(aois, StringComparer.OrdinalIgnoreCase));
             }
+
+            public Task<(ElectronicProductVersion? S101, ElectronicProductVersion? S57)> ReadMappedEncVersionsAsync(string source, CancellationToken token) =>
+                throw new NotSupportedException();
 
             public IEnumerator<string> GetEnumerator() {
                 return products.Keys.GetEnumerator();
@@ -599,41 +522,12 @@ namespace TestProductCatalogueAPI.Unit.Api
                 return GetEnumerator();
             }
 
-            public Task CreateElectronicProductAsync(
-                string name,
-                S100FC.S128.ComplexAttributes.productSpecification productSpecification,
-                int? specificUsage,
-                string boundary,
-                string? productMapping,
-                int? optimumDisplayScale = null
-            ) => throw new NotSupportedException();
-
-            public Task CreateElectronicProductAsync(
-                string name,
-                S100FC.S128.ComplexAttributes.productSpecification productSpecification,
-                string boundary,
-                int edition,
-                int update,
-                byte[] zipfile
-            ) => throw new NotSupportedException();
-
-            public Task<S100FC.YAML.Dataset> CreateNewDatasetAsync(string name) => throw new NotSupportedException();
-            public Task<S100FC.YAML.Dataset> CreateNewEditionAsync(string name) => throw new NotSupportedException();
-            public Task<S100FC.YAML.Dataset> CreateNewUpdateAsync(string name) => throw new NotSupportedException();
-            public Task<S100FC.YAML.Dataset> ReissueAsync(string name) => throw new NotSupportedException();
-            public Task<S100FC.YAML.Dataset> CreateExportSnapshotAsync(string name, ExportTypes exportType, int edition, int update, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-            public Task<bool> IsDirtyAsync(string name) => throw new NotSupportedException();
-            public Task<string> GetDatasetBoundary(string name) {
+            public Task<string> GetDatasetBoundary(string name, CancellationToken token = default) {
                 TargetedBoundaryCallCount++;
                 if (!aois.TryGetValue(name, out var boundary) && (!name.StartsWith("101", StringComparison.Ordinal) || !aois.TryGetValue(name[3..], out boundary)))
                     throw new InvalidOperationException("No dataset rows found");
                 return Task.FromResult(boundary);
             }
-            public Task<Dictionary<string, ArchiveRow>> GetPendingEditsAsync(string name) => throw new NotSupportedException();
-            public Task<Dictionary<string, Dictionary<string, ArchiveRow>>> GetPendingEditsAsync(DateTime sinceUtc) => throw new NotSupportedException();
-            public Task<(string yaml, string index)> GetLatestDatasetYAML(string name, int edition) => throw new NotSupportedException();
-            public Task CreateAttachmentAsync(string name, ExportTypes exportType, string yaml, string index, string sign) => throw new NotSupportedException();
-            public Task CreateS57AttachmentAsync(string name, ExportTypes exportType, string yaml) => throw new NotSupportedException();
         }
 
         private sealed class RecordingProductRepository(

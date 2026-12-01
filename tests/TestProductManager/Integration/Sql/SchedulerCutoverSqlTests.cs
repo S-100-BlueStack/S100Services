@@ -9,6 +9,7 @@ using ProductCatalogueAPI.Services.ValidationEmail.Providers.IcEnc;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Options;
 using ProductCatalogue.Contracts;
+using ProductCatalogueAPI.Catalogue;
 using ProductCatalogueAPI.Data.Models;
 using ProductCatalogueAPI.Services.Detection;
 using ProductCatalogueAPI.Services.Scheduling;
@@ -31,7 +32,7 @@ public sealed class SchedulerCutoverSqlTests
         await using var db = await DpcSqlDatabase.CreateAsync();
         var queue = db.CreateScheduledJobs();
         var clock = TimeProvider.System;
-        var workflow = new ScheduledEncWorkflow(queue, new Catalogue(), Options.Create(new ScheduledJobOptions()),
+        var workflow = new ScheduledEncWorkflow(queue, CatalogueProxy.Create(), Options.Create(new ScheduledJobOptions()),
             new ConfigurationBuilder().Build(), clock);
         await db.Workflows.SetSuccessfulRunUtcAsync(ScheduledEncWorkflow.Checkpoint, clock.GetUtcNow().UtcDateTime.AddHours(-2));
 
@@ -94,7 +95,7 @@ public sealed class SchedulerCutoverSqlTests
         await using var db = await DpcSqlDatabase.CreateAsync();
         var queue = db.CreateScheduledJobs();
         var exports = db.CreateExternalExports();
-        var catalogue = new Catalogue();
+        var catalogue = CatalogueProxy.Create();
         var source = new BathymetricSurfaceService(catalogue, exports);
         var publication = new ScheduledPublication(queue, catalogue, db.Workflows,
             new FixedOptions<SendToIcEncOptions>(new()), new FixedOptions<BathymetricSurfaceDeliveryOptions>(new() {
@@ -139,7 +140,7 @@ public sealed class SchedulerCutoverSqlTests
     public async Task AutomaticPublicationAdmissionIsLeaseScopedAndDeduplicated() {
         await using var db = await DpcSqlDatabase.CreateAsync();
         var queue = db.CreateScheduledJobs(automaticSimulation: true);
-        var catalogue = new Catalogue();
+        var catalogue = CatalogueProxy.Create();
         var publication = new ScheduledPublication(queue, catalogue, db.Workflows,
             new FixedOptions<SendToIcEncOptions>(new() { Mode = SendToIcEncMode.Simulation }),
             new FixedOptions<BathymetricSurfaceDeliveryOptions>(new()), new BathymetricSurfaceService(catalogue, db.CreateExternalExports()),
@@ -177,24 +178,22 @@ public sealed class SchedulerCutoverSqlTests
     }
 
     private static async Task<ClaimedJob> ClaimAsync(ScheduledJobRepository queue, ScheduledJobType type) =>
-        Assert.IsType<ClaimedJob>(await queue.ClaimAsync(new(Guid.NewGuid(), Guid.NewGuid(), type), Sid, default));
-
-    private sealed class Catalogue : IProductManager
-    {
-        public IElectronicProductManager ElectronicProductManager { get; } = CatalogueProxy.Create();
-        public INauticalProductManager NauticalProductManager => throw new NotSupportedException();
-    }
+        Assert.IsType<ClaimedJob>(await (ScheduledJobRepository.IsDetection(type)
+            ? queue.StartDetectionAsync(new(Guid.NewGuid(), Guid.NewGuid(), type), Sid, default)
+            : queue.ClaimAsync(new(Guid.NewGuid(), Guid.NewGuid(), type), Sid, default)));
 
     public class CatalogueProxy : DispatchProxy
     {
-        internal static IElectronicProductManager Create() => Create<IElectronicProductManager, CatalogueProxy>();
+        internal static IS128Catalogue Create() => Create<IS128Catalogue, CatalogueProxy>();
 
         protected override object? Invoke(MethodInfo? targetMethod, object?[]? args) =>
             targetMethod?.Name switch {
-                nameof(IElectronicProductManager.GetMappedElectronicProducts) => new List<S100FC.S128.FeatureTypes.ElectronicProduct> {
+                nameof(IS128Catalogue.ReadMappedEncVersionsAsync) => Task.FromResult<(ElectronicProductVersion?, ElectronicProductVersion?)>(
+                    (new(Source, 3, 5), new(Mapped, 6, 2))),
+                nameof(IS128Catalogue.GetMappedElectronicProducts) => new List<S100FC.S128.FeatureTypes.ElectronicProduct> {
                     new() { datasetName = Mapped }
                 },
-                nameof(IElectronicProductManager.ReadElectronicProductVersionAsync) => Task.FromResult<ElectronicProductVersion?>(
+                nameof(IS128Catalogue.ReadElectronicProductVersionAsync) => Task.FromResult<ElectronicProductVersion?>(
                     (args![1] as string) switch { "S101" => new(Source, 3, 5), "S102" => new(Bathymetric, 5, 1), _ => new(Mapped, 6, 2) }),
                 _ => throw new NotSupportedException(targetMethod?.Name)
             };

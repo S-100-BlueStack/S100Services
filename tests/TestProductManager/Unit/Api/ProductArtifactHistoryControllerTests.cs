@@ -190,7 +190,7 @@ public sealed class ProductArtifactHistoryControllerTests
             [(S57Name, "S101")] = [s101]
         };
         return new ProductController(NullLogger<ProductController>.Instance, cache,
-            new ProductHistoryControllerTests.FakeProductManager(new ProductHistoryControllerTests.FakeElectronicProductManager(new(), products, mappings)),
+            new ProductHistoryControllerTests.FakeElectronicProductManager(new(), products, mappings),
             repository, repository) { Url = new FallbackUrlHelper() };
     }
 

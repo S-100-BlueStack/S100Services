@@ -18,6 +18,7 @@ using ProductCatalogueAPI.Services.BathymetricSurfaces;
 using ProductCatalogueAPI.Services.Dashboard;
 using ProductCatalogueAPI.Services.Export;
 using ProductCatalogueAPI.Services.History;
+using ProductCatalogueAPI.Catalogue;
 using S100FC.ProductCatalogue;
 using S100FC.S128.FeatureTypes;
 using S100FC.S128.SimpleAttributes;
@@ -29,14 +30,14 @@ namespace ProductCatalogueAPI.Controllers
     [Authorize("productmanager:access")]
     [ApiController]
     [Route("products")]
-    public sealed partial class ProductController(ILogger<ProductController> logger, IMemoryCache cache, IProductManager productManager, IProductRepository repository, IProductWorkflowRepository workflowRepository, IProductHistoryEventService historyEventService = null!, IProductWorkspaceFreshnessRepository workspaceFreshnessRepository = null!, IEncPackageRepository? packageRepository = null, IDashboardReportingRepository? dashboardReportingRepository = null, IProductIcEncDeliveryHistoryRepository? deliveryHistoryRepository = null) : ControllerBase
+    public sealed partial class ProductController(ILogger<ProductController> logger, IMemoryCache cache, IS128Catalogue productManager, IProductRepository repository, IProductWorkflowRepository workflowRepository, IProductHistoryEventService historyEventService = null!, IProductWorkspaceFreshnessRepository workspaceFreshnessRepository = null!, IEncPackageRepository? packageRepository = null, IDashboardReportingRepository? dashboardReportingRepository = null, IProductIcEncDeliveryHistoryRepository? deliveryHistoryRepository = null) : ControllerBase
     {
         private const string AoiCacheKeyPrefix = "electronic-products-aoi";
         private static readonly TimeSpan AoiCacheLifetime = TimeSpan.FromHours(24);
         private const int WorkspaceFreshnessDatasetLimit = 50;
 
         private readonly ILogger<ProductController> _logger = logger;
-        private readonly IElectronicProductManager _electronicProductManager = productManager.ElectronicProductManager;
+        private readonly IS128Catalogue _electronicProductManager = productManager;
         private readonly IMemoryCache _cache = cache;
         private readonly IProductRepository _repository = repository;
         private readonly IDashboardReportingRepository? _dashboardReportingRepository = dashboardReportingRepository;
@@ -585,7 +586,7 @@ namespace ProductCatalogueAPI.Controllers
                 sourceName = sources[0].datasetName!.Trim();
             }
 
-            var boundary = await _electronicProductManager.GetDatasetBoundary(sourceName);
+            var boundary = await _electronicProductManager.GetDatasetBoundary(sourceName, cancellationToken);
 
             if (string.IsNullOrEmpty(boundary))
             {

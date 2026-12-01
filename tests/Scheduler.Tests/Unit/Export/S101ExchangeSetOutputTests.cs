@@ -2,7 +2,6 @@ using System.IO.Compression;
 using System.Text;
 using Microsoft.Extensions.Logging.Abstractions;
 using ProductCatalogueAPI.Data.Models;
-using ProductCatalogueAPI.Services.Export;
 
 namespace TestProductCatalogueAPI.Unit.Export;
 

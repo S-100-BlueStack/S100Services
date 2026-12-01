@@ -35,13 +35,13 @@ public sealed record IcEncAcknowledgementResult(Guid DeliveryId, Guid? PackageId
     public string? PackageName { get; init; }
 }
 
-/// <summary>Applies exact notices and uses API-owned reconciliation for accepted pairs.</summary>
+/// <summary>Applies exact notices and leaves accepted pairs discoverable for the Scheduler writer.</summary>
 public sealed class IcEncAcknowledgementService(IEncPackageAcknowledgementRepository repository,
-    IOptionsMonitor<SendToIcEncOptions> options, TimeProvider clock, ILogger<IcEncAcknowledgementService> logger, IOptions<ValidationEmailOptions>? emailOptions = null, IEncPackageFinalizationService? finalization = null)
+    IOptionsMonitor<SendToIcEncOptions> options, TimeProvider clock, ILogger<IcEncAcknowledgementService> logger, IOptions<ValidationEmailOptions>? emailOptions = null)
 {
-    /// <summary>Records an exact delivery decision and starts finalization once both ENC members are accepted.</summary>
+    /// <summary>Records an exact delivery decision for the current candidate.</summary>
     /// <param name="acknowledgement">Verified acceptance or rejection with its source and candidate identity.</param>
-    /// <param name="cancellationToken">Cancels persistence or immediate worker finalization.</param>
+    /// <param name="cancellationToken">Cancels persistence.</param>
     /// <returns>The matched delivery, or null when there is no eligible exact match.</returns>
     /// <exception cref="ArgumentNullException">The acknowledgement is null.</exception>
     /// <exception cref="ArgumentException">The acknowledgement lacks a valid identity or notice reference.</exception>
@@ -73,21 +73,6 @@ public sealed class IcEncAcknowledgementService(IEncPackageAcknowledgementReposi
         else
             logger.LogInformation("IC-ENC email {Decision} recorded for {DatasetName} edition {Edition} update {Update}; delivery {DeliveryId}; already recorded: {AlreadyRecorded}.",
                 acknowledgement.Decision, acknowledgement.DatasetName, acknowledgement.Edition, acknowledgement.Update, result.DeliveryId, result.AlreadyRecorded);
-        if (result.ReadyForFinalization && result.PackageId.HasValue) {
-            // Acknowledgements are durable before API reconciliation attempts an S-128 write.
-            // Finish before returning from inbox processing so a successful simulated send is already Idle.
-            if (finalization is not null) {
-                try {
-                    await finalization.FinalizeAsync(result.PackageId.Value, cancellationToken);
-                    return result;
-                }
-                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
-                catch (Exception ex) {
-                    // Acceptance is durable; never erase it or retire the pair before S-128 and SQL agree.
-                    logger.LogError(ex, "Accepted package {PackageName} could not be finalized immediately; Scheduler reconciliation will retry.", result.PackageName ?? acknowledgement.DatasetName);
-                }
-            }
-        }
         return result;
     }
 }

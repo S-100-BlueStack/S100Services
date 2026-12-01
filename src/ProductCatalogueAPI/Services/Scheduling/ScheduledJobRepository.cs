@@ -60,7 +60,17 @@ public sealed partial class ScheduledJobRepository(DbConnectionFactory connectio
     /// <param name="workerSid">Authenticated Windows SID obtained by the API.</param>
     /// <param name="token">Cancels the transaction before commit.</param>
     /// <returns>The current lease for this claim, or null if no assignable work exists.</returns>
-    public async Task<ClaimedJob?> ClaimAsync(ClaimJobRequest request, string workerSid, CancellationToken token) {
+    public Task<ClaimedJob?> ClaimAsync(ClaimJobRequest request, string workerSid, CancellationToken token) =>
+        IsDetection(request.Capability) ? Task.FromResult<ClaimedJob?>(null) : ClaimCoreAsync(request, workerSid, token);
+
+    /// <summary>Records an externally triggered detection attempt and reserves its checkpoint window.</summary>
+    internal Task<ClaimedJob?> StartDetectionAsync(ClaimJobRequest request, string workerSid, CancellationToken token) =>
+        IsDetection(request.Capability) ? ClaimCoreAsync(request, workerSid, token) : Task.FromResult<ClaimedJob?>(null);
+
+    internal static bool IsDetection(ScheduledJobType type) =>
+        type is ScheduledJobType.DetectEncChanges or ScheduledJobType.DetectBathymetricChanges;
+
+    private async Task<ClaimedJob?> ClaimCoreAsync(ClaimJobRequest request, string workerSid, CancellationToken token) {
         if (!Enum.IsDefined(request.Capability))
             throw new ArgumentOutOfRangeException(nameof(request));
         var scan = request.Capability == ScheduledJobType.DetectBathymetricChanges;
@@ -115,10 +125,8 @@ public sealed partial class ScheduledJobRepository(DbConnectionFactory connectio
             return null;
         }
 
-        if (scan && !options.Value.BathymetricDetectionEnabled || mailbox && !options.Value.MailboxExecutionEnabled ||
-            maintenance && !options.Value.MaintenanceExecutionEnabled ||
-            automaticPublication && !options.Value.AutomaticSimulationPublicationEnabled ||
-            request.Capability == ScheduledJobType.DetectEncChanges && !options.Value.EncDetectionEnabled)
+        if (mailbox && !options.Value.MailboxExecutionEnabled || maintenance && !options.Value.MaintenanceExecutionEnabled ||
+            automaticPublication && !options.Value.AutomaticSimulationPublicationEnabled)
             return null;
         if (job is null && recurring)
             job = await MaterializeAsync(db, tx, request.Capability, now, token);
@@ -255,7 +263,7 @@ public sealed partial class ScheduledJobRepository(DbConnectionFactory connectio
         return await db.ExecuteAsync(new CommandDefinition("""
             UPDATE j SET last_failure = NULL
             FROM dbo.ScheduledJob j WITH (UPDLOCK)
-            WHERE j.job_id = @Id AND j.job_type IN (1, 4, 6, 7, 11) AND j.state = 3 AND j.last_failure = @Failure
+            WHERE j.job_id = @Id AND j.job_type IN (4, 6, 11) AND j.state = 3 AND j.last_failure = @Failure
               AND NOT EXISTS (SELECT 1 FROM dbo.ScheduledJob newer WITH (HOLDLOCK)
                   WHERE newer.job_type = j.job_type AND
                     (newer.created_at_utc > j.created_at_utc OR newer.created_at_utc = j.created_at_utc AND newer.job_id > j.job_id));
@@ -293,10 +301,9 @@ public sealed partial class ScheduledJobRepository(DbConnectionFactory connectio
             FROM dbo.ScheduledJob WHERE job_type = @JobType ORDER BY created_at_utc DESC, job_id DESC;
             """, new { JobType = (int)type }, tx, cancellationToken: token));
         var bathymetry = type == ScheduledJobType.DetectBathymetricChanges;
-        var interval = bathymetry ? options.Value.BathymetricIntervalSeconds : 60;
-        var due = last is null || last.CreatedAtUtc.AddSeconds(interval) <= now;
-        // A permanent implementation failure stops this recurrence pending an operator review.
-        if (last?.LastFailure == JobFailureCode.ExecutionNotImplemented || !due)
+        // Detection admission comes from an external tick. Other recurrence types retain their existing policy.
+        if (!IsDetection(type) && (last?.LastFailure == JobFailureCode.ExecutionNotImplemented ||
+            last is not null && last.CreatedAtUtc.AddMinutes(1) > now))
             return null;
 
         var after = bathymetry ? await ReadCheckpointAsync(db, tx, token) : null;

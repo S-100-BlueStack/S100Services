@@ -1,4 +1,5 @@
 using ProductCatalogueAPI.Data.Models;
+using ProductCatalogueAPI.Catalogue;
 using S100FC.ProductCatalogue;
 
 namespace ProductCatalogueAPI.Services.Export;
@@ -21,7 +22,7 @@ public static class ExportProductResolver
     /// <returns>The canonical dataset name and product specification, or <see langword="null"/> when no row exists.</returns>
     /// <exception cref="ArgumentNullException">Thrown when <paramref name="productManager"/> is <see langword="null"/>.</exception>
     /// <exception cref="ProductMappingIntegrityException">Thrown when the catalogue row has no usable identity or uses an unsupported specification value.</exception>
-    public static ExportProductIdentity? Resolve(IElectronicProductManager productManager, string datasetName)
+    public static ExportProductIdentity? Resolve(IS128Catalogue productManager, string datasetName)
     {
         ArgumentNullException.ThrowIfNull(productManager);
 

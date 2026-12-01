@@ -6,15 +6,16 @@ using ProductCatalogue.Contracts;
 using ProductCatalogueAPI.Data.Models;
 using ProductCatalogueAPI.Data.Repositories;
 using ProductCatalogueAPI.Services.Scheduling;
+using ProductCatalogueAPI.Catalogue;
 using S100FC.ProductCatalogue;
 
 namespace ProductCatalogueAPI.Services.Detection;
 
 /// <summary>Decides which source observations warrant a versioned ENC reservation. All source reads run in Scheduler.</summary>
-public sealed class ScheduledEncWorkflow(ScheduledJobRepository jobs, IProductManager products, IOptions<ScheduledJobOptions> options, IConfiguration configuration, TimeProvider clock)
+public sealed class ScheduledEncWorkflow(ScheduledJobRepository jobs, IS128Catalogue products, IOptions<ScheduledJobOptions> options, IConfiguration configuration, TimeProvider clock)
 {
     internal const string Checkpoint = "DetectProductChangesJob";
-    private IElectronicProductManager Catalogue => products.ElectronicProductManager;
+    private IS128Catalogue Catalogue => products;
 
     internal async Task<Guid?> QueueManualAsync(string name, CancellationToken token) {
         var through = clock.GetUtcNow().UtcDateTime;
@@ -120,7 +121,13 @@ public sealed class ScheduledEncWorkflow(ScheduledJobRepository jobs, IProductMa
             return new(work.Source, work.Edition101, work.Published101 == 0,
                 work.Changes.Concat(work.SinceSnapshot).Where(c => c.CurrentInProduct && !c.Deleted)
                     .Select(c => c.FeatureId).Distinct(StringComparer.OrdinalIgnoreCase).ToArray(),
-                work.Manual ? new(work.Source, work.AfterUtc, null) : null, work.ThroughUtc);
+                work.Manual ? new(work.Source, work.AfterUtc, null) : null, work.ThroughUtc) {
+                PriorPublishedEdition = work.PreviousPackage is null && work.Published101 > 0 ? work.Published101 : null,
+                PriorMembershipCandidates = work.Changes.Concat(work.SinceSnapshot).Select(c => c.FeatureId)
+                    .Distinct(StringComparer.OrdinalIgnoreCase).ToArray(),
+                PriorExplicitRemovals = work.Changes.Concat(work.SinceSnapshot).Where(c => c.Deleted || !c.CurrentInProduct)
+                    .Select(c => c.FeatureId).Distinct(StringComparer.OrdinalIgnoreCase).ToArray()
+            };
         }, token);
 
     internal Task<JobReceipt?> AcceptSnapshotAsync(Guid id, string sid, EncSnapshotResult result, CancellationToken token) =>
@@ -142,12 +149,17 @@ public sealed class ScheduledEncWorkflow(ScheduledJobRepository jobs, IProductMa
                 .Select(c => c.FeatureId).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
             var prior = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             if (removed.Length > 0) {
-                var priorYaml = previous?.DatasetYaml ??
-                    (work.Published101 > 0 ? (await Catalogue.GetLatestDatasetYAML(work.Source, work.Published101)).yaml : null);
-                if (!string.IsNullOrWhiteSpace(priorYaml))
-                    prior.UnionWith(EncSnapshotMembership.FindSourceMembers(priorYaml, removed));
-                if (previous is not null)
+                if (previous is not null) {
+                    prior.UnionWith(EncSnapshotMembership.FindSourceMembers(previous.DatasetYaml, removed));
                     prior.UnionWith(EncSnapshotMembership.ReadSummaryFeatureIds(previous.SummaryYaml));
+                }
+                else if (work.Published101 > 0) {
+                    var requested = removed.ToHashSet(StringComparer.OrdinalIgnoreCase);
+                    if (result.PriorPublishedMembers is not { } members || members.Length > requested.Count ||
+                        members.Any(member => !requested.Contains(member)))
+                        return false;
+                    prior.UnionWith(members);
+                }
             }
             bool Relevant(EncFeatureChange change) => change.CurrentInProduct && !change.Deleted && included.Contains(change.FeatureId)
                 || prior.Contains(change.FeatureId);
@@ -184,12 +196,9 @@ public sealed class ScheduledEncWorkflow(ScheduledJobRepository jobs, IProductMa
 
     private async Task<SnapshotWork?> PrepareAsync(SqlConnection db, SqlTransaction tx, string source, DateTime after, DateTime through,
         EncFeatureChange[] changes, EncFeatureChange[] sinceSnapshot, bool manual, CancellationToken token) {
-        var mapping = Catalogue.GetMappedElectronicProducts(source, "S57");
-        if (mapping.Count != 1 || mapping[0].datasetName is not { } target || !ValidName(target.Trim()))
+        var (v101, v57) = await Catalogue.ReadMappedEncVersionsAsync(source, token);
+        if (v57?.DatasetName is not { } target || !ValidName(target))
             return null;
-        target = target.Trim();
-        var v101 = await Catalogue.ReadElectronicProductVersionAsync(source, "S101", token);
-        var v57 = await Catalogue.ReadElectronicProductVersionAsync(target, "S57", token);
         if (v101?.Edition is not int p101 || v101.Update is not int u101 || v57?.Edition is not int p57 || v57.Update is not int u57)
             return null;
 

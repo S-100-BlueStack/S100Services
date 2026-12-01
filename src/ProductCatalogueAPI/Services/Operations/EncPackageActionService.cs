@@ -6,7 +6,6 @@ using ProductCatalogueAPI.Models;
 using ProductCatalogueAPI.Options;
 using ProductCatalogueAPI.Services.Locking;
 using ProductCatalogueAPI.Services.ValidationEmail;
-using S100FC.ProductCatalogue;
 using ProductCatalogueAPI.Services.Distribution;
 
 namespace ProductCatalogueAPI.Services.Operations;

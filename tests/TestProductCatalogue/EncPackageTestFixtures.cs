@@ -5,14 +5,7 @@ using ProductCatalogueAPI.Data.Repositories;
 using ProductCatalogueAPI.Services.Export;
 using ProductCatalogueAPI.Services.Locking;
 using ProductCatalogueAPI.Services.Operations;
-using ProductCatalogue.Scheduler.Execution;
-using S100FC;
-using S100FC.ProductCatalogue;
-using S100FC.Topology;
-using S100FC.YAML;
 using System.Reflection;
-using TestProductCatalogueAPI.Unit.Detection;
-using YamlDataset = S100FC.YAML.Dataset;
 using ProductCatalogueAPI.Services.Detection;
 
 
@@ -27,21 +20,8 @@ internal sealed class DpcRunFixture
     internal DpcClock Clock { get; } = new() { Now = Utc(10) };
     internal DpcLocks Locks { get; } = new();
     internal DpcMemoryPackages Packages { get; }
-    internal IProductManager Manager { get; }
-    internal int PublicationCalls { get; private set; }
-    internal HashSet<Guid> PublishedPackageIds { get; } = [];
-    private DpcRunFixture() {
-        Packages = new(Workflow, Clock);
-        var catalogue = DpcProxy<IElectronicProductManager>.Create((method, args) => {
-            if (method.Name != nameof(IElectronicProductManager.PublishAcceptedEncPackageAsync))
-                throw new NotSupportedException(method.Name);
-            PublicationCalls++;
-            PublishedPackageIds.Add(((EncPackagePublication)args[0]!).PackageId);
-            return Task.CompletedTask;
-        });
-        Manager = DpcProxy<IProductManager>.Create((method, _) => method.Name == "get_ElectronicProductManager"
-            ? catalogue : throw new NotSupportedException(method.Name));
-    }
+    private DpcRunFixture() => Packages = new(Workflow, Clock);
+
     internal async Task<ProductExportTrackRecord> TrackAsync(ProductSpecification specification) =>
         (await Workflow.GetTrackAsync(specification == ProductSpecification.S101 ? Source : S57, specification))!;
     internal static Task<DpcRunFixture> CreateAsync() => Task.FromResult(new DpcRunFixture());

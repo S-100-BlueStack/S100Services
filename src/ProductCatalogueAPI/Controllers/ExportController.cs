@@ -8,6 +8,7 @@ using ProductCatalogueAPI.Services.Operations;
 using ProductCatalogueAPI.Services.Locking;
 using ProductCatalogue.Contracts;
 using ProductCatalogueAPI.Services.Scheduling;
+using ProductCatalogueAPI.Catalogue;
 using S100FC.ProductCatalogue;
 
 namespace ProductCatalogueAPI.Controllers;
@@ -16,7 +17,7 @@ namespace ProductCatalogueAPI.Controllers;
 [Authorize("productmanager:manage")]
 [ApiController]
 [Route("export")]
-public sealed partial class ExportController(IProductManager products, IEncPackageRepository packages, ScheduledEncWorkflow exports, ScheduledDiscard discard,
+public sealed partial class ExportController(IS128Catalogue products, IEncPackageRepository packages, ScheduledEncWorkflow exports, ScheduledDiscard discard,
     IProductWorkflowRepository workflows, IDatasetLockService locks, TimeProvider clock) : ControllerBase
 {
     /// <summary>Reserves source snapshot construction for both currently mapped ENC members.</summary>
@@ -24,7 +25,7 @@ public sealed partial class ExportController(IProductManager products, IEncPacka
     public async Task<IActionResult> NewExport(string packageName, CancellationToken token) {
         if (!ScheduledEncWorkflow.ValidName(packageName))
             return BadRequest("Provide the S-101 package name.");
-        var product = ExportProductResolver.Resolve(products.ElectronicProductManager, packageName);
+        var product = ExportProductResolver.Resolve(products, packageName);
         if (product is null)
             return NotFound();
         if (product.ProductSpecification != ProductSpecification.S101)
@@ -36,7 +37,7 @@ public sealed partial class ExportController(IProductManager products, IEncPacka
     /// <summary>Queues a discard of the exact current candidate or its owning pair.</summary>
     [HttpPost("{name}/discard")]
     public async Task<IActionResult> Discard(string name, CancellationToken token) {
-        var product = ExportProductResolver.Resolve(products.ElectronicProductManager, name);
+        var product = ExportProductResolver.Resolve(products, name);
         if (product is null)
             return NotFound();
         var actor = User.Identity?.Name ?? "Authenticated operator";
@@ -61,7 +62,7 @@ public sealed partial class ExportController(IProductManager products, IEncPacka
     public Task<IActionResult> Release(string name, CancellationToken token) => SetHoldAsync(name, false, token);
 
     private async Task<IActionResult> SetHoldAsync(string name, bool enabled, CancellationToken token) {
-        var catalogue = products.ElectronicProductManager;
+        var catalogue = products;
         var product = ExportProductResolver.Resolve(catalogue, name);
         if (product is null)
             return NotFound();

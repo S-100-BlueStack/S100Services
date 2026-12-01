@@ -11,9 +11,9 @@ namespace ProductCatalogue.Scheduler;
 /// <param name="http">Client using the Scheduler process's Windows credentials.</param>
 internal sealed class ProductCatalogueClient(HttpClient http, HttpClient? transfer = null)
 {
-    internal async Task<ClaimedJob?> ClaimAsync(ClaimJobRequest request, CancellationToken token) {
+    internal async Task<ClaimedJob?> ClaimAsync(ClaimJobRequest request, CancellationToken token, bool detection = false) {
         var started = Stopwatch.GetTimestamp();
-        var job = await PostAsync<ClaimedJob>("jobs/claim", request, HttpStatusCode.NoContent, token);
+        var job = await PostAsync<ClaimedJob>(detection ? "jobs/detection/start" : "jobs/claim", request, HttpStatusCode.NoContent, token);
         return job is null ? null : job with { LeaseLifetime = job.LeaseLifetime - Stopwatch.GetElapsedTime(started) };
     }
 
@@ -32,6 +32,15 @@ internal sealed class ProductCatalogueClient(HttpClient http, HttpClient? transf
 
     internal Task<JobReceipt?> ExecuteCatalogueMaintenanceAsync(ClaimedJob job, CancellationToken token) =>
         PostAsync<JobReceipt>($"jobs/{job.JobId:D}/catalogue-maintenance", job.Lease, HttpStatusCode.Conflict, token, transfer ?? http);
+
+    internal Task<Guid[]?> PendingCataloguePublicationsAsync(ClaimedJob job, CancellationToken token) =>
+        PostAsync<Guid[]>($"jobs/{job.JobId:D}/catalogue-maintenance/pending", job.Lease, HttpStatusCode.Conflict, token);
+
+    internal Task<AcceptedEncPublication?> PrepareCataloguePublicationAsync(ClaimedJob job, Guid packageId, CancellationToken token) =>
+        PostAsync<AcceptedEncPublication>($"jobs/{job.JobId:D}/catalogue-maintenance/{packageId:D}/prepare", job.Lease, HttpStatusCode.Conflict, token, transfer ?? http);
+
+    internal Task<JobReceipt?> CompleteCataloguePublicationAsync(ClaimedJob job, Guid packageId, CancellationToken token) =>
+        PostAsync<JobReceipt>($"jobs/{job.JobId:D}/catalogue-maintenance/{packageId:D}/complete", job.Lease, HttpStatusCode.Conflict, token);
 
     internal async Task<PublicationDispatch?> PreparePublicationAsync(ClaimedJob job, CancellationToken token) {
         // Lost responses are intentionally ambiguous. Reconciliation owns recovery

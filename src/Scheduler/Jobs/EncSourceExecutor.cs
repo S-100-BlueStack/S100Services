@@ -44,7 +44,26 @@ internal sealed class EncSourceExecutor(ProductCatalogueClient client, IConfigur
             var yaml = snapshot.Dataset.Serialize();
             if (snapshot.SuppressedMetadataSurfaces.Count > 0)
                 yaml = EncMetadataSurfaceYamlCleanup.RemoveSuppressedSurfaces(yaml, snapshot.SuppressedMetadataSurfaces);
-            return await client.CompleteSnapshotAsync(job, new(job.Lease, yaml, snapshot.IncludedChangedFeatureIds.ToArray(), manualChanges), token);
+            var included = snapshot.IncludedChangedFeatureIds.ToArray();
+            string[]? priorMembers = null;
+            if (snapshotPlan.PriorPublishedEdition is { } published) {
+                var knownIncluded = included.ToHashSet(StringComparer.OrdinalIgnoreCase);
+                var removed = snapshotPlan.PriorMembershipCandidates.Concat(manualChanges.Select(c => c.FeatureId))
+                    .Where(id => !knownIncluded.Contains(id))
+                    .Concat(snapshotPlan.PriorExplicitRemovals)
+                    .Concat(manualChanges.Where(c => c.Deleted || !c.CurrentInProduct).Select(c => c.FeatureId))
+                    .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+                priorMembers = [];
+                if (removed.Length > 0) {
+                    var prior = await catalogue.GetLatestDatasetYAML(snapshotPlan.DatasetName, published);
+                    if (string.IsNullOrWhiteSpace(prior.yaml))
+                        throw new InvalidDataException("A published ENC snapshot is required to verify removal membership.");
+                    priorMembers = EncSnapshotMembership.FindSourceMembers(prior.yaml, removed).ToArray();
+                }
+            }
+            return await client.CompleteSnapshotAsync(job, new(job.Lease, yaml, included, manualChanges) {
+                PriorPublishedMembers = priorMembers
+            }, token);
         }
 
         var scan = await client.PrepareEncScanAsync(job, token);

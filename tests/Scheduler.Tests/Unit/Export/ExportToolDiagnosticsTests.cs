@@ -1,6 +1,5 @@
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
-using ProductCatalogueAPI.Services.Export;
 
 namespace TestProductCatalogueAPI.Unit.Export;
 

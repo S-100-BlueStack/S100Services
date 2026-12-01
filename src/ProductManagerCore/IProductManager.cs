@@ -4,12 +4,6 @@ using S100FC.S128.FeatureTypes;
 
 namespace S100FC.ProductCatalogue
 {
-    public sealed record ElectronicProductVersion(
-        string DatasetName,
-        int? Edition,
-        int? Update
-    );
-
     /// <summary>Pairs the shared YAML snapshot with changed source features actually selected for its topology.</summary>
     public sealed record VerifiedExportSnapshot(YAML.Dataset Dataset, IReadOnlyCollection<string> IncludedChangedFeatureIds)
     {
@@ -19,18 +13,7 @@ namespace S100FC.ProductCatalogue
     }
 
     /// <summary>Contains the accepted versions and the immutable source snapshot to publish together in S-128.</summary>
-    public sealed record EncPackagePublication(Guid PackageId, string S57DatasetName, int S57Edition, int S57Update, string S101DatasetName, int S101Edition, int S101Update, DateTime DetectedAtUtc, string DatasetYaml, byte[] CompilerIndex, byte[] CatalogueSignature);
-
-    public sealed class ProductDataIntegrityException(
-        string datasetName,
-        int exactMatchCount
-    ) : Exception($"Multiple exact ElectronicProduct rows were found for dataset '{datasetName}'.")
-    {
-        public string DatasetName { get; } = datasetName;
-        public int ExactMatchCount { get; } = exactMatchCount;
-    }
-
-    public sealed class ProductMappingIntegrityException(string message) : Exception(message);
+    public sealed record EncPackagePublication(Guid PackageId, string S57DatasetName, int S57Edition, int S57Update, string S101DatasetName, int S101Edition, int S101Update, DateTime DetectedAtUtc, string DatasetYaml, byte[] CompilerIndex, byte[] CatalogueSignature, (int S57Edition, int S57Update, int S101Edition, int S101Update) ExpectedBase);
 
     public interface INauticalProductManager
     {

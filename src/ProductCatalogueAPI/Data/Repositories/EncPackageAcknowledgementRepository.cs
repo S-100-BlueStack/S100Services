@@ -2,7 +2,7 @@ using ProductCatalogueAPI.Services.Distribution;
 using Dapper;
 using ProductCatalogueAPI.Data.Database;
 using ProductCatalogueAPI.Data.Models;
-using S100FC.ProductCatalogue;
+using ProductCatalogue.Contracts;
 using System.Data;
 
 namespace ProductCatalogueAPI.Data.Repositories;
@@ -15,9 +15,7 @@ public interface IEncPackageAcknowledgementRepository
     /// <summary>Finds identities and source names of packages whose two current deliveries have both been accepted.</summary>
     Task<IReadOnlyList<EncPackage>> GetPendingAsync(CancellationToken cancellationToken);
     /// <summary>Loads and verifies the accepted versions, shared snapshot and compiler artifacts.</summary>
-    Task<EncPackagePublication?> GetPublicationAsync(Guid packageId, CancellationToken cancellationToken);
-    /// <summary>Atomically advances both published tracks and removes the package after S-128 publication.</summary>
-    Task CompleteAsync(EncPackagePublication publication, DateTime nowUtc, CancellationToken cancellationToken);
+    Task<AcceptedEncPublication?> GetPublicationAsync(Guid packageId, CancellationToken cancellationToken);
 }
 
 /// <summary>Uses the exact candidate revision bound to a delivered transfer; an old notice cannot accept a newer candidate.</summary>
@@ -33,6 +31,7 @@ public sealed class EncPackageAcknowledgementRepository(DbConnectionFactory conn
                    d.source_event_id AS SourceEventId,
                    t.product_export_track_id AS TrackId, t.state AS State,
                    t.candidate_edition AS Edition, t.candidate_update AS [Update],
+                   t.published_edition AS BaseEdition, t.published_update AS BaseUpdate,
                    r.edition_number AS RevisionEdition, r.update_number AS RevisionUpdate,
                    ep.package_id AS PackageId, ep.source_dataset_name AS PackageName, ep.s57_discarded AS S57Discarded, ep.s101_discarded AS S101Discarded
             FROM dbo.ProductExportTrack t WITH (UPDLOCK, HOLDLOCK)
@@ -174,7 +173,7 @@ public sealed class EncPackageAcknowledgementRepository(DbConnectionFactory conn
         return packages.ToArray();
     }
 
-    public async Task<EncPackagePublication?> GetPublicationAsync(Guid packageId, CancellationToken cancellationToken) {
+    public async Task<AcceptedEncPublication?> GetPublicationAsync(Guid packageId, CancellationToken cancellationToken) {
         using var connection = connectionFactory.Create();
         var package = await connection.QuerySingleOrDefaultAsync<EncPackage>(new CommandDefinition("""
             SELECT package_id AS Id, source_dataset_name AS SourceDatasetName, s57_dataset_name AS S57DatasetName,
@@ -188,6 +187,7 @@ public sealed class EncPackageAcknowledgementRepository(DbConnectionFactory conn
         var rows = (await connection.QueryAsync<PublicationRow>(new CommandDefinition("""
             SELECT p.dataset_name AS DatasetName, t.product_specification AS Specification,
                    t.candidate_edition AS Edition, t.candidate_update AS [Update],
+                   t.published_edition AS BaseEdition, t.published_update AS BaseUpdate,
                    d.product_revision_id AS RevisionId, d.is_simulation AS IsSimulation
             FROM dbo.ProductExportTrack t JOIN dbo.Product p ON p.product_id = t.product_id
             JOIN dbo.ProductIcEncDelivery d ON d.product_export_track_id = t.product_export_track_id AND d.status = 'Accepted'
@@ -212,14 +212,12 @@ public sealed class EncPackageAcknowledgementRepository(DbConnectionFactory conn
         var signature = artifacts.SingleOrDefault(artifact => artifact.Kind == "CatalogueSignature")?.Content;
         if (index is null || index.Length == 0 || signature is null || signature.Length == 0)
             throw new InvalidOperationException("The accepted S-101 revision has no compiler index or catalogue signature for S-128 publication.");
-        return new EncPackagePublication(packageId, s57.DatasetName, s57.Edition, s57.Update,
-            s101.DatasetName, s101.Edition, s101.Update, package.DetectedAtUtc, package.DatasetYaml, index, signature);
+        return new AcceptedEncPublication(packageId, s57.DatasetName, s57.Edition, s57.Update,
+            s101.DatasetName, s101.Edition, s101.Update, DateTime.SpecifyKind(package.DetectedAtUtc, DateTimeKind.Utc), package.DatasetYaml, index, signature, s57.BaseEdition, s57.BaseUpdate, s101.BaseEdition, s101.BaseUpdate);
     }
 
-    public async Task CompleteAsync(EncPackagePublication publication, DateTime nowUtc, CancellationToken cancellationToken) {
-        using var connection = connectionFactory.Create();
-        connection.Open();
-        using var transaction = connection.BeginTransaction(IsolationLevel.Serializable);
+    /// <summary>Completes an accepted package in the transaction holding the execution lease.</summary>
+    internal static async Task CompleteAsync(IDbConnection connection, IDbTransaction transaction, AcceptedEncPublication publication, DateTime nowUtc, CancellationToken cancellationToken) {
         var package = await connection.QuerySingleOrDefaultAsync<EncPackage>(new CommandDefinition("""
             SELECT package_id AS Id, source_dataset_name AS SourceDatasetName, s57_dataset_name AS S57DatasetName,
                    detected_at_utc AS DetectedAtUtc, s57_discarded AS S57Discarded, s101_discarded AS S101Discarded
@@ -239,8 +237,10 @@ public sealed class EncPackageAcknowledgementRepository(DbConnectionFactory conn
             WHERE source_dataset_name = @SourceDatasetName;
             """, new { package.SourceDatasetName, NowUtc = nowUtc }, transaction, cancellationToken: cancellationToken));
 
-        foreach (var product in new[] { (DatasetName: publication.S57DatasetName, Specification: "S57", Edition: publication.S57Edition, Update: publication.S57Update),
-                                        (DatasetName: publication.S101DatasetName, Specification: "S101", Edition: publication.S101Edition, Update: publication.S101Update) }) {
+        foreach (var product in new[] { (DatasetName: publication.S57DatasetName, Specification: "S57", Edition: publication.S57Edition, Update: publication.S57Update,
+                                            BaseEdition: publication.S57BaseEdition, BaseUpdate: publication.S57BaseUpdate),
+                                        (DatasetName: publication.S101DatasetName, Specification: "S101", Edition: publication.S101Edition, Update: publication.S101Update,
+                                            BaseEdition: publication.S101BaseEdition, BaseUpdate: publication.S101BaseUpdate) }) {
             var changed = await connection.ExecuteAsync(new CommandDefinition("""
                 UPDATE t SET state = @Idle, published_edition = @Edition, published_update = @Update,
                     candidate_edition = NULL, candidate_update = NULL, candidate_previous_state = NULL,
@@ -248,6 +248,7 @@ public sealed class EncPackageAcknowledgementRepository(DbConnectionFactory conn
                 FROM dbo.ProductExportTrack t JOIN dbo.Product p ON p.product_id = t.product_id
                 WHERE p.dataset_name = @DatasetName AND t.product_specification = @Specification
                   AND t.state = @Accepted AND t.candidate_edition = @Edition AND t.candidate_update = @Update
+                  AND t.published_edition = @BaseEdition AND t.published_update = @BaseUpdate
                   AND EXISTS (SELECT 1 FROM dbo.ProductIcEncDelivery d JOIN dbo.ProductRevision r ON r.product_revision_id = d.product_revision_id AND r.product_export_track_id = t.product_export_track_id
                               WHERE d.product_export_track_id = t.product_export_track_id AND d.status = 'Accepted'
                                 AND r.edition_number = @Edition AND r.update_number = @Update
@@ -256,7 +257,7 @@ public sealed class EncPackageAcknowledgementRepository(DbConnectionFactory conn
                                       AND (newer.created_at_utc > r.created_at_utc OR
                                            (newer.created_at_utc = r.created_at_utc AND newer.product_revision_id > r.product_revision_id))));
                 """, new { product.DatasetName, product.Specification, product.Edition, product.Update,
-                    Idle = ProductState.Idle, Accepted = ProductState.AcceptedForDistribution, NowUtc = nowUtc }, transaction, cancellationToken: cancellationToken));
+                    product.BaseEdition, product.BaseUpdate, Idle = ProductState.Idle, Accepted = ProductState.AcceptedForDistribution, NowUtc = nowUtc }, transaction, cancellationToken: cancellationToken));
             if (changed != 1)
                 throw new InvalidOperationException("An accepted ENC revision changed before SQL finalization.");
             // Dapper can bind DateTime as SQL datetime. Convert before adding a microsecond so
@@ -284,7 +285,6 @@ public sealed class EncPackageAcknowledgementRepository(DbConnectionFactory conn
                 INSERT INTO dbo.EncPackageReplay (source_dataset_name, scan_from_utc) VALUES (@SourceDatasetName, @DetectedAtUtc);
             DELETE FROM dbo.EncPackage WHERE package_id = @PackageId;
             """, new { package.SourceDatasetName, package.DetectedAtUtc, publication.PackageId }, transaction, cancellationToken: cancellationToken));
-        transaction.Commit();
     }
 
     private sealed class AcknowledgementRow
@@ -307,6 +307,8 @@ public sealed class EncPackageAcknowledgementRepository(DbConnectionFactory conn
     }
     private sealed class PublicationRow
     {
+        public int BaseEdition { get; set; }
+        public int BaseUpdate { get; set; }
         public bool IsSimulation { get; set; }
         public string DatasetName { get; set; } = string.Empty;
         public string Specification { get; set; } = string.Empty;

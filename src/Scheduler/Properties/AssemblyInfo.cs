@@ -1,3 +1,3 @@
 using System.Runtime.CompilerServices;
 
-[assembly: InternalsVisibleTo("ProductCatalogue.Tests")]
+[assembly: InternalsVisibleTo("Scheduler.Tests")]

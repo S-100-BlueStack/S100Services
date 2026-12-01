@@ -283,7 +283,7 @@ Push-Location .\src\ProductCatalogue
 npm run check
 Pop-Location
 
-dotnet test .\tests\TestProductManager\ProductCatalogue.Tests.csproj -c Release --filter "FullyQualifiedName~DashboardQueryProcessorTests|FullyQualifiedName~DashboardControllerSortTests"
+dotnet test .\tests\TestProductManager\ProductCatalogue.API.Tests.csproj -c Release --filter "FullyQualifiedName~DashboardQueryProcessorTests|FullyQualifiedName~DashboardControllerSortTests"
 dotnet build .\src\ProductCatalogueAPI\ProductCatalogue.API.csproj -c Release
 ```
 

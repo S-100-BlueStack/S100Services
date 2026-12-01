@@ -36,7 +36,7 @@ internal static class Program
         if (settings.EncSourceEnabled)
             builder.Services.AddSingleton<EncSourceExecutor>();
 
-        if (settings.EncSourceEnabled || settings.BathymetricDetectionEnabled)
+        if (settings.EncSourceEnabled || settings.BathymetricDetectionEnabled || settings.CataloguePublicationEnabled)
             builder.Services.AddSingleton<IBathyDataManager, BathyDataManager>();
 
         if (settings.PublicationEnabled) {
@@ -70,6 +70,9 @@ internal static class Program
             builder.Services.AddSingleton<IValidationMailbox, GraphValidationMailbox>();
             builder.Services.AddSingleton<ValidationMailboxExecutor>();
         }
+
+        if (settings.CataloguePublicationEnabled)
+            builder.Services.AddSingleton<EncPublicationWriter>();
 
         if (settings.BathymetricDetectionEnabled) {
             var baseAddress = settings.GetApiBaseUri();

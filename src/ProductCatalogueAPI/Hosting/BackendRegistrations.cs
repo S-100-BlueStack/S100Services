@@ -22,9 +22,9 @@ public static class BackendRegistrations
         services.AddOptions<SendToIcEncOptions>().Bind(configuration.GetSection(SendToIcEncOptions.SectionName)).ValidateOnStart();
         services.AddScoped<IIcEncDeliveryRepository, IcEncDeliveryRepository>();
         services.AddScoped<ScheduledPublication>();
+        services.AddScoped<AcceptedEncPublicationWorkflow>();
         services.AddScoped<ScheduledEncWorkflow>();
         services.AddScoped<ScheduledDiscard>();
-        services.AddScoped<IEncPackageFinalizationService, EncPackageFinalizationService>();
         services.AddSingleton<DbConnectionFactory>();
         services.AddOptions<BathymetricSurfaceDeliveryOptions>()
             .Bind(configuration.GetSection(BathymetricSurfaceDeliveryOptions.SectionName));

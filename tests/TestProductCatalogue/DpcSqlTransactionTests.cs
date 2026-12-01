@@ -9,6 +9,8 @@ using ProductCatalogueAPI.Data.Repositories;
 using ProductCatalogueAPI.Options;
 using ProductCatalogueAPI.Services.ValidationEmail;
 using S100FC.ProductCatalogue;
+using ProductCatalogue.Contracts;
+using ProductCatalogueAPI.Catalogue;
 using System.Data;
 using System.Text.RegularExpressions;
 using ProductCatalogueAPI.Services.Detection;
@@ -188,8 +190,10 @@ public sealed class DpcSqlTransactionTests
             INSERT dbo.EncPackageControl (source_dataset_name, is_paused, paused_at_utc, updated_at_utc)
             VALUES (@Source, 1, @At, @At);
             """, new { At = DpcRunFixture.Utc(11), Source = DpcRunFixture.Source });
-        await db.Acknowledgements.CompleteAsync(publication, DpcRunFixture.Utc(12), default);
-        await db.Acknowledgements.CompleteAsync(publication, DpcRunFixture.Utc(13), default);
+        var (queue, claim, sid) = await OpenReconciliationAsync(db);
+        var workflow = new AcceptedEncPublicationWorkflow(queue, db.Acknowledgements, PublishedCatalogue(publication), TimeProvider.System);
+        Assert.Equal(ScheduledJobState.Succeeded, (await workflow.CompleteAsync(claim.JobId, seed.Package.Id, claim.Lease, sid, default))?.State);
+        Assert.Equal(ScheduledJobState.Succeeded, (await workflow.CompleteAsync(claim.JobId, seed.Package.Id, claim.Lease, sid, default))?.State);
         Assert.False(await db.QueryAsync<bool>("SELECT is_paused FROM dbo.EncPackageControl WHERE source_dataset_name = @Source;", new { Source = DpcRunFixture.Source }));
 
         Assert.Null(await db.Packages.GetByIdAsync(seed.Package.Id));
@@ -256,25 +260,41 @@ public sealed class DpcSqlTransactionTests
                 THROW 51201, 'Injected finalization failure after both track updates', 1;
             """);
         var terminalHistoryBefore = await db.QueryAsync<int>("SELECT COUNT(*) FROM dbo.ProductStateHistory WHERE state IN (13, 1);");
-        var f = await DpcRunFixture.CreateAsync();
-        var service = new EncPackageFinalizationService(db.Acknowledgements, f.Manager, f.Locks, f.Clock,
-            NullLogger<EncPackageFinalizationService>.Instance);
+        var (queue, claim, sid) = await OpenReconciliationAsync(db);
+        var plan = await db.Acknowledgements.GetPublicationAsync(seed.Package.Id, default);
+        Assert.NotNull(plan);
+        var workflow = new AcceptedEncPublicationWorkflow(queue, db.Acknowledgements, PublishedCatalogue(plan), TimeProvider.System);
 
-        await Assert.ThrowsAsync<SqlException>(() => service.FinalizeAsync(seed.Package.Id, default));
+        Assert.Null(await workflow.PrepareAsync(claim.JobId, seed.Package.Id, claim.Lease, sid + "0", default));
+        var unavailable = new AcceptedEncPublicationWorkflow(queue, db.Acknowledgements,
+            PublishedCatalogue(plan, published: false), TimeProvider.System);
+        Assert.Null(await unavailable.CompleteAsync(claim.JobId, seed.Package.Id, claim.Lease, sid, default));
+        Assert.Equal(plan.PackageId, (await workflow.PrepareAsync(claim.JobId, seed.Package.Id, claim.Lease, sid, default))?.PackageId);
+        await Assert.ThrowsAsync<SqlException>(() => workflow.CompleteAsync(claim.JobId, seed.Package.Id, claim.Lease, sid, default));
 
-        Assert.Equal(1, f.PublicationCalls);
-        Assert.Single(f.PublishedPackageIds);
         Assert.NotNull(await db.Packages.GetByIdAsync(seed.Package.Id));
         Assert.Equal(2, await db.QueryAsync<int>("SELECT COUNT(*) FROM dbo.ProductExportTrack WHERE state = 12 AND candidate_edition IS NOT NULL;"));
         Assert.Equal(terminalHistoryBefore, await db.QueryAsync<int>("SELECT COUNT(*) FROM dbo.ProductStateHistory WHERE state IN (13, 1);"));
         Assert.Empty(await db.Packages.GetReplayBoundsAsync());
         await db.ExecuteAsync("DROP TRIGGER dbo.FailDpcFinalization;");
-        await service.FinalizePendingAsync(default);
-        Assert.Equal(2, f.PublicationCalls);
-        Assert.Single(f.PublishedPackageIds);
+        Assert.NotNull(await workflow.CompleteAsync(claim.JobId, seed.Package.Id, claim.Lease, sid, default));
         Assert.Null(await db.Packages.GetByIdAsync(seed.Package.Id));
         Assert.Equal(2, await db.QueryAsync<int>("SELECT COUNT(*) FROM dbo.ProductStateHistory WHERE state = 13;"));
     }
+
+    private static async Task<(ProductCatalogueAPI.Services.Scheduling.ScheduledJobRepository Queue, ClaimedJob Claim, string Sid)> OpenReconciliationAsync(DpcSqlDatabase db) {
+        const string sid = "S-1-5-21-1-2-3-1001";
+        var queue = db.CreateScheduledJobs();
+        var claim = Assert.IsType<ClaimedJob>(await queue.ClaimAsync(new(Guid.NewGuid(), Guid.NewGuid(), ScheduledJobType.ReconcileAcceptedPackages), sid, default));
+        return (queue, claim, sid);
+    }
+
+    private static IS128Catalogue PublishedCatalogue(AcceptedEncPublication plan, bool published = true) =>
+        DpcProxy<IS128Catalogue>.Create((method, _) => method.Name == nameof(IS128Catalogue.ReadPublicationVersionsAsync)
+            ? Task.FromResult<(ElectronicProductVersion?, ElectronicProductVersion?)>((
+                new(plan.S101DatasetName, published ? plan.S101Edition : plan.S101BaseEdition, plan.S101Update),
+                new(plan.S57DatasetName, published ? plan.S57Edition : plan.S57BaseEdition, plan.S57Update)))
+            : throw new NotSupportedException(method.Name));
 
     [DpcSqlFact]
     public async Task ReplayRetirementAndSnapshotCreationCannotConsumeAConcurrentlyQueuedOlderBound() {
@@ -408,7 +428,9 @@ public sealed class DpcSqlTransactionTests
             "newer yaml", "newer summary", "fixture", DpcRunFixture.Utc(11)));
         Assert.Null(await db.Acknowledgements.GetPublicationAsync(seed.Package.Id, default));
         Assert.Empty(await db.Acknowledgements.GetPendingAsync(default));
-        await Assert.ThrowsAsync<InvalidOperationException>(() => db.Acknowledgements.CompleteAsync(publication, DpcRunFixture.Utc(12), default));
+        var (queue, claim, sid) = await OpenReconciliationAsync(db);
+        var workflow = new AcceptedEncPublicationWorkflow(queue, db.Acknowledgements, PublishedCatalogue(publication), TimeProvider.System);
+        Assert.Null(await workflow.CompleteAsync(claim.JobId, seed.Package.Id, claim.Lease, sid, default));
         Assert.Equal(2, await db.QueryAsync<int>("SELECT COUNT(*) FROM dbo.ProductExportTrack WHERE state = 12;"));
         Assert.NotNull(await db.Packages.GetByIdAsync(seed.Package.Id));
     }
@@ -470,7 +492,7 @@ internal sealed class DpcSqlDatabase : IAsyncDisposable
     }
     internal ProductCatalogueAPI.Services.Scheduling.ScheduledJobRepository CreateScheduledJobs(bool automaticSimulation = false) =>
         new(new Factory(_connection), Microsoft.Extensions.Options.Options.Create(
-            new ProductCatalogueAPI.Services.Scheduling.ScheduledJobOptions { BathymetricDetectionEnabled = true, MailboxExecutionEnabled = true, MaintenanceExecutionEnabled = true, AutomaticSimulationPublicationEnabled = automaticSimulation }));
+            new ProductCatalogueAPI.Services.Scheduling.ScheduledJobOptions { MailboxExecutionEnabled = true, MaintenanceExecutionEnabled = true, AutomaticSimulationPublicationEnabled = automaticSimulation }));
 
     internal ProductCatalogueAPI.Services.Artifacts.ProductArtifactQuery CreateArtifactQuery() => new(new Factory(_connection));
 

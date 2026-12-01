@@ -1,4 +1,5 @@
 using System.Reflection;
+using ProductCatalogueAPI.Catalogue;
 using System.Text.Json;
 using ProductCatalogueAPI.Contracts;
 using ProductCatalogueAPI.Services.BathymetricSurfaces;
@@ -35,9 +36,9 @@ public sealed class BathymetricExportContractTests
     [InlineData("invalid/name", 3, null, 0)]
     [InlineData(null, null, null, 0)]
     public void ResolvesOnlyUsableCanonicalBathymetricDatasets(string? catalogueName, int? edition, string? expectedName, int expectedEdition) {
-        var products = DispatchProxy.Create<IElectronicProductManager, BathymetricProductLookup>();
+        var products = DispatchProxy.Create<IS128Catalogue, BathymetricProductLookup>();
         ((BathymetricProductLookup)(object)products).Product = new ElectronicProduct { datasetName = catalogueName, editionNumber = edition };
-        var catalogue = new BathymetricSurfaceService(new TestProductManager(products), null!);
+        var catalogue = new BathymetricSurfaceService(products, null!);
 
         var resolved = catalogue.ResolveDataset("102dk00test");
 
@@ -61,14 +62,6 @@ public sealed class BathymetricExportContractTests
 
     /// <summary>Provides the catalogue without initializing ArcGIS.</summary>
     /// <param name="products">The test's electronic product lookup.</param>
-    private sealed class TestProductManager(IElectronicProductManager products) : IProductManager
-    {
-        /// <inheritdoc/>
-        public INauticalProductManager NauticalProductManager => throw new NotSupportedException();
-
-        /// <inheritdoc/>
-        public IElectronicProductManager ElectronicProductManager => products;
-    }
 
     /// <summary>Verifies that the lookup uses the exact bathymetric specification.</summary>
     public class BathymetricProductLookup : DispatchProxy
@@ -78,7 +71,7 @@ public sealed class BathymetricExportContractTests
 
         /// <inheritdoc/>
         protected override object? Invoke(MethodInfo? targetMethod, object?[]? args) {
-            Assert.Equal(nameof(IElectronicProductManager.ElectronicProduct), targetMethod?.Name);
+            Assert.Equal(nameof(IS128Catalogue.ElectronicProduct), targetMethod?.Name);
             Assert.Equal(new object?[] { "102dk00test", "S102" }, args);
             return Product;
         }

@@ -3,7 +3,6 @@ using System.Net;
 using System.Text;
 using Microsoft.Extensions.Logging.Abstractions;
 using ProductCatalogueAPI.Data.Models;
-using ProductCatalogueAPI.Services.Export;
 using ProductCatalogue.Scheduler.Execution;
 
 namespace TestProductCatalogueAPI.Unit.Export;

@@ -32,13 +32,12 @@ public sealed class ProductWorkspaceFreshnessControllerTests
         var controller = new ProductController(
             NullLogger<ProductController>.Instance,
             cache,
-            new ProductHistoryControllerTests.FakeProductManager(
-                new ProductHistoryControllerTests.FakeElectronicProductManager(
+            new ProductHistoryControllerTests.FakeElectronicProductManager(
                     new(),
                     new Dictionary<string, ElectronicProduct>(StringComparer.OrdinalIgnoreCase)
                     {
                         [datasetName] = product
-                    })),
+                    }),
             states,
             states,
             ProductHistoryEventTests.CreateService(new()),
@@ -82,8 +81,7 @@ public sealed class ProductWorkspaceFreshnessControllerTests
         var controller = new ProductController(
             NullLogger<ProductController>.Instance,
             cache,
-            new ProductHistoryControllerTests.FakeProductManager(
-                new ProductHistoryControllerTests.FakeElectronicProductManager(new(), new())),
+            new ProductHistoryControllerTests.FakeElectronicProductManager(new(), new()),
             states,
             states,
             ProductHistoryEventTests.CreateService(new()),

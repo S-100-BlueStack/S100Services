@@ -2,7 +2,7 @@ using S100FC.Topology;
 using S100FC;
 using YamlDotNet.RepresentationModel;
 
-namespace ProductCatalogueAPI.Services.Detection;
+namespace ProductCatalogue.Contracts;
 
 /// <summary>Uses emitted topology identities as evidence for removals; an AOI intersection alone is insufficient.</summary>
 internal static class EncSnapshotMembership

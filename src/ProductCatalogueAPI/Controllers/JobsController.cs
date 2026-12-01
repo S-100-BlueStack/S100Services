@@ -43,7 +43,7 @@ public sealed class JobsController(ScheduledJobRepository jobs, EncCatalogueVers
     [HttpPost("claim")]
     public async Task<ActionResult<ClaimedJob>> ClaimAsync(ClaimJobRequest request, CancellationToken token) {
         if (request.InstanceId == Guid.Empty || request.RequestId == Guid.Empty ||
-            !Enum.IsDefined(request.Capability))
+            !Enum.IsDefined(request.Capability) || ScheduledJobRepository.IsDetection(request.Capability))
             return BadRequest();
 
         var job = await jobs.ClaimAsync(request, WorkerSid, token);
@@ -51,6 +51,17 @@ public sealed class JobsController(ScheduledJobRepository jobs, EncCatalogueVers
             await jobs.SupersedeEncAsync(job.JobId, job.Lease, WorkerSid, token);
             return NoContent();
         }
+        return job is null ? NoContent() : Ok(job);
+    }
+
+    /// <summary>Records a detection tick explicitly initiated by the external Scheduler.</summary>
+    [Authorize("productmanager:execute")]
+    [HttpPost("detection/start")]
+    public async Task<ActionResult<ClaimedJob>> StartDetectionAsync(ClaimJobRequest request, CancellationToken token) {
+        if (request.InstanceId == Guid.Empty || request.RequestId == Guid.Empty ||
+            !ScheduledJobRepository.IsDetection(request.Capability))
+            return BadRequest();
+        var job = await jobs.StartDetectionAsync(request, WorkerSid, token);
         return job is null ? NoContent() : Ok(job);
     }
 
@@ -96,6 +107,7 @@ public sealed class JobsController(ScheduledJobRepository jobs, EncCatalogueVers
     [Authorize("productmanager:manage")]
     [HttpPost("{id:guid}/cancel")]
     public async Task<IActionResult> CancelAsync(Guid id, CancellationToken token) =>
+        await jobs.GetAsync(id, token) is { } job && !ScheduledJobRepository.IsDetection(job.JobType) &&
         await jobs.CancelAsync(id, token) ? Accepted() : Conflict();
 
     /// <summary>Re-enables the next due recurrence after an implementation blocker has been resolved.</summary>

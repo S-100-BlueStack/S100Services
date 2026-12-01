@@ -2127,11 +2127,12 @@ namespace S100FC.ProductCatalogue
 
             await Dispatch(() => {
                 cancellationToken.ThrowIfCancellationRequested();
-                var mapped = _productMappings.GetMapped(publication.S101DatasetName, "S-57");
+                using var surface = _geodatabase!.OpenDataset<FeatureClass>(QualifyTableName("surface"));
+                var mapped = ElectronicProductMappingIndex.Create(ElectronicProductSurfaceRows.Read(surface, cancellationToken))
+                    .GetMapped(publication.S101DatasetName, "S-57");
                 if (mapped.Count != 1 || !string.Equals(mapped[0].datasetName, publication.S57DatasetName, StringComparison.OrdinalIgnoreCase))
                     throw new ProductMappingIntegrityException("The accepted S-57 and S-101 products no longer have an exact ProductMapping binding.");
 
-                using var surface = _geodatabase!.OpenDataset<FeatureClass>(QualifyTableName("surface"));
                 using var attachment = _geodatabase.OpenDataset<Table>(QualifyTableName("attachment"));
                 var existingAttachment = false;
                 var sourceSha256 = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(publication.DatasetYaml)));
@@ -2187,10 +2188,16 @@ namespace S100FC.ProductCatalogue
                         var product = S100FC.AttributeFlattenExtensions.UnflattenFeatureType<ElectronicProduct>(Convert.ToString(row["attributebindings"])!);
                         var specification = NormalizeProductSpecification(product.productSpecification?.name);
                         if (specification == "S57" && string.Equals(product.datasetName, publication.S57DatasetName, StringComparison.OrdinalIgnoreCase)) {
+                            if (product.editionNumber.GetValueOrDefault() != publication.ExpectedBase.S57Edition ||
+                                product.updateNumber.GetValueOrDefault() != publication.ExpectedBase.S57Update)
+                                throw new InvalidOperationException("The published S-57 version no longer matches the reserved base.");
                             product.editionNumber = publication.S57Edition;
                             product.updateNumber = publication.S57Update;
                         }
                         else if (specification == "S101" && string.Equals(product.datasetName, publication.S101DatasetName, StringComparison.OrdinalIgnoreCase)) {
+                            if (product.editionNumber.GetValueOrDefault() != publication.ExpectedBase.S101Edition ||
+                                product.updateNumber.GetValueOrDefault() != publication.ExpectedBase.S101Update)
+                                throw new InvalidOperationException("The published S-101 version no longer matches the reserved base.");
                             product.editionNumber = publication.S101Edition;
                             product.updateNumber = publication.S101Update;
                         }

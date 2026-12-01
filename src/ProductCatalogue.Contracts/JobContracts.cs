@@ -2,7 +2,7 @@ using System.Text.Json.Serialization;
 
 namespace ProductCatalogue.Contracts;
 
-/// <summary>Identifies work that the API can issue to an execution service.</summary>
+/// <summary>Identifies queued work and externally initiated scan attempts on the execution protocol.</summary>
 [JsonConverter(typeof(JsonStringEnumConverter<ScheduledJobType>))]
 public enum ScheduledJobType
 {
@@ -14,7 +14,7 @@ public enum ScheduledJobType
     ValidateEncMember = 3,
     /// <summary>Retrieves a bounded page of validation mailbox evidence on the execution host.</summary>
     PollValidationMailbox = 4,
-    /// <summary>Triggers authoritative API publication recovery for durably accepted packages.</summary>
+    /// <summary>Runs the external S-128 writer for durably accepted packages and reports completion.</summary>
     ReconcileAcceptedPackages = 6,
     /// <summary>Compares archived ENC source data against the last committed checkpoint.</summary>
     DetectEncChanges = 7,

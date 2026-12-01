@@ -33,4 +33,7 @@
 
 	<Import Project="../../build/ArcGisPro.props" />
 
+  <ItemGroup>
+    <Compile Include="../ProductCatalogue.Shared/*.cs" Link="Catalogue/%(Filename)%(Extension)" />
+  </ItemGroup>
 </Project>

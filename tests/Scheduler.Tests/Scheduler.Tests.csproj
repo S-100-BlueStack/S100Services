@@ -1,0 +1,43 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework Condition="'$(PortableTests)' != 'true'">net10.0-windows10.0.20348</TargetFramework>
+    <TargetFramework Condition="'$(PortableTests)' == 'true'">net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsTestProject>true</IsTestProject>
+    <IsPackable>false</IsPackable>
+    <Platforms>AnyCPU;x64</Platforms>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.11.0" />
+    <PackageReference Include="xunit" Version="2.9.3" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="4.0.1" PrivateAssets="all" />
+    <Using Include="Xunit" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(PortableTests)' != 'true'">
+    <ProjectReference Include="../../src/Scheduler/Scheduler.csproj" />
+    <ProjectReference Include="../../src/ProductManagerCore/ProductCatalogue.Core.csproj" />
+    <Compile Include="Integration/**/*.cs;Manual/**/*.cs;Unit/**/*.cs" />
+    <Using Include="ProductCatalogue.Scheduler.Execution" />
+    <Using Include="S100FC.ProductCatalogue.Archive" />
+    <Using Include="S100FC.ProductCatalogue.ExportSnapshots" />
+  </ItemGroup>
+
+  <PropertyGroup Condition="'$(PortableTests)' != 'true'">
+    <UseArcGisCoreHost>true</UseArcGisCoreHost>
+  </PropertyGroup>
+  <Import Project="../../build/ArcGisPro.props" Condition="'$(PortableTests)' != 'true'" />
+
+  <ItemGroup Condition="'$(PortableTests)' == 'true'">
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <Compile Include="Unit/Background/*.cs;Unit/DetectS102ChangesJobTests.cs" />
+    <Compile Include="../../src/ProductCatalogue.Contracts/*.cs" Link="Protocol/%(Filename)%(Extension)" />
+    <Compile Include="../../src/Scheduler/ProductCatalogueClient.cs;../../src/Scheduler/SchedulerSettings.cs" Link="Scheduler/%(Filename)%(Extension)" />
+    <Compile Include="../../src/Scheduler/Jobs/DetectBathymetricSurfaceChangesJob.cs;../../src/Scheduler/Jobs/IBathymetricSurfaceChangeDetector.cs;../../src/Scheduler/Jobs/ValidationMailboxExecutor.cs" Link="Scheduler/%(Filename)%(Extension)" />
+    <Using Include="Microsoft.Extensions.Logging" />
+    <Using Include="Microsoft.Extensions.Configuration" />
+  </ItemGroup>
+</Project>

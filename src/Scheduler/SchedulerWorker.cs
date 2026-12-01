@@ -17,7 +17,7 @@ internal sealed class SchedulerWorker(ProductCatalogueClient client, IServicePro
     /// <inheritdoc/>
     protected override async Task ExecuteAsync(CancellationToken stoppingToken) {
         var slots = new List<Task>();
-        if (settings.BathymetricDetectionEnabled || settings.EncSourceEnabled)
+        if (settings.BathymetricDetectionEnabled || settings.EncSourceEnabled || settings.CataloguePublicationEnabled)
             slots.Add(InitializeAndPollArcGisAsync(stoppingToken));
         if (settings.PublicationEnabled) {
             slots.Add(PollAsync(ScheduledJobType.PublishProduct, stoppingToken));
@@ -29,10 +29,8 @@ internal sealed class SchedulerWorker(ProductCatalogueClient client, IServicePro
         }
         if (settings.MailboxExecutionEnabled)
             slots.Add(PollAsync(ScheduledJobType.PollValidationMailbox, stoppingToken));
-        if (settings.MaintenanceExecutionEnabled) {
+        if (settings.MaintenanceExecutionEnabled)
             slots.Add(PollAsync(ScheduledJobType.DiscardCandidate, stoppingToken));
-            slots.Add(PollAsync(ScheduledJobType.ReconcileAcceptedPackages, stoppingToken));
-        }
         await Task.WhenAll(slots);
     }
 
@@ -46,23 +44,29 @@ internal sealed class SchedulerWorker(ProductCatalogueClient client, IServicePro
         if (settings.EncSourceEnabled) {
             var source = services.GetRequiredService<EncSourceExecutor>();
             await AwaitOrTerminateAsync(source.InitializeAsync(), null, startup.Token);
-            slots.Add(PollAsync(ScheduledJobType.DetectEncChanges, stoppingToken));
+            if (settings.EncDetectionEnabled)
+                slots.Add(PollAsync(ScheduledJobType.DetectEncChanges, stoppingToken, settings.EncDetectionIntervalSeconds));
             slots.Add(PollAsync(ScheduledJobType.BuildEncSnapshot, stoppingToken));
         }
+        if (settings.CataloguePublicationEnabled) {
+            var writer = services.GetRequiredService<EncPublicationWriter>();
+            await AwaitOrTerminateAsync(writer.InitializeAsync(), null, startup.Token);
+            slots.Add(PollAsync(ScheduledJobType.ReconcileAcceptedPackages, stoppingToken));
+        }
         if (settings.BathymetricDetectionEnabled)
-            slots.Add(PollAsync(ScheduledJobType.DetectBathymetricChanges, stoppingToken));
+            slots.Add(PollAsync(ScheduledJobType.DetectBathymetricChanges, stoppingToken, settings.BathymetricDetectionIntervalSeconds));
         await Task.WhenAll(slots);
     }
 
-    private async Task PollAsync(ScheduledJobType capability, CancellationToken stoppingToken) {
+    private async Task PollAsync(ScheduledJobType capability, CancellationToken stoppingToken, int? detectionInterval = null) {
         var failures = 0;
         while (!stoppingToken.IsCancellationRequested) {
             try {
-                var job = await client.ClaimAsync(new ClaimJobRequest(_instanceId, Guid.NewGuid(), capability), stoppingToken);
-                if (job is null)
-                    await Task.Delay(TimeSpan.FromSeconds(settings.PollSeconds), stoppingToken);
-                else
+                var job = await client.ClaimAsync(new ClaimJobRequest(_instanceId, Guid.NewGuid(), capability), stoppingToken, detectionInterval.HasValue);
+                if (job is not null)
                     await ExecuteJobAsync(job, capability, stoppingToken);
+                if (job is null || detectionInterval.HasValue)
+                    await Task.Delay(TimeSpan.FromSeconds(detectionInterval ?? settings.PollSeconds), stoppingToken);
 
                 failures = 0;
             }
@@ -139,7 +143,9 @@ internal sealed class SchedulerWorker(ProductCatalogueClient client, IServicePro
 
     private async Task<JobReceipt?> ExecuteAndReportAsync(ClaimedJob job, CancellationToken token) {
         try {
-            if (job.JobType is ScheduledJobType.ReconcileAcceptedPackages or ScheduledJobType.SchedulePublication)
+            if (job.JobType == ScheduledJobType.ReconcileAcceptedPackages)
+                return await services.GetRequiredService<EncPublicationWriter>().RunAsync(job, token);
+            if (job.JobType == ScheduledJobType.SchedulePublication)
                 return await client.ExecuteCatalogueMaintenanceAsync(job, token);
             if (job.JobType == ScheduledJobType.PollValidationMailbox)
                 return await services.GetRequiredService<ValidationMailboxExecutor>().RunAsync(job, token);

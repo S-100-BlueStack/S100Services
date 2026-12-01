@@ -1,3 +1,4 @@
+using ProductCatalogueAPI.Catalogue;
 using SendToIcEncMode = ProductCatalogue.Contracts.SendToIcEncMode;
 using TestProductCatalogueAPI.Unit.History;
 using System.Collections;
@@ -283,14 +284,14 @@ public class ProductHistoryControllerTests
     {
         var states = fixture ?? new InMemoryProductRepository();
         return new(NullLogger<ProductController>.Instance, cache,
-            new FakeProductManager(new FakeElectronicProductManager(new(), new(StringComparer.OrdinalIgnoreCase)
+            new FakeElectronicProductManager(new(), new(StringComparer.OrdinalIgnoreCase)
             {
                 ["101DK001"] = new ElectronicProduct
                 {
                     datasetName = "101DK001",
                     productSpecification = new S100FC.S128.ComplexAttributes.productSpecification { name = "S-101" }
                 }
-            })), states, states, ProductHistoryEventTests.CreateService(new()), deliveryHistoryRepository: projection);
+            }), states, states, ProductHistoryEventTests.CreateService(new()), deliveryHistoryRepository: projection);
     }
 
     private sealed class DeliveryHistoryStub : IProductIcEncDeliveryHistoryRepository
@@ -311,36 +312,25 @@ public class ProductHistoryControllerTests
     internal static ProductController CreateController(
         IMemoryCache cache, InMemoryProductRepository states, IProductHistoryEventService events, string datasetName = "101DK001") => new(
             NullLogger<ProductController>.Instance, cache,
-            new FakeProductManager(new FakeElectronicProductManager(new(), new(StringComparer.OrdinalIgnoreCase) {
+            new FakeElectronicProductManager(new(), new(StringComparer.OrdinalIgnoreCase) {
                 [datasetName] = new ElectronicProduct { datasetName = datasetName }
-            })), states, states, events);
-
-        internal sealed class FakeProductManager(
-            IElectronicProductManager electronicProductManager
-        ) : IProductManager
-        {
-            public INauticalProductManager NauticalProductManager { get; } = new EmptyNauticalProductManager();
-            public IElectronicProductManager ElectronicProductManager { get; } = electronicProductManager;
-        }
-
-        internal sealed class EmptyNauticalProductManager : INauticalProductManager
-        {
-        }
+            }), states, states, events);
 
         internal sealed class FakeElectronicProductManager(
             Dictionary<string, string> aois,
             Dictionary<string, ElectronicProduct> products,
             IReadOnlyDictionary<(string Name, string Specification), IReadOnlyList<ElectronicProduct>>? mappedProducts = null
-        ) : IElectronicProductManager
+        ) : IS128Catalogue
         {
             public IReadOnlyDictionary<string, string> Aois { get; } = aois;
             public string OutputFolder => string.Empty;
 
-            public ElectronicProduct? ElectronicProduct(string name) {
+            public ElectronicProduct? ElectronicProduct(string name, string? specification = null) {
+                if (specification is not null) return FindBySpecification(name, specification);
                 return products.GetValueOrDefault(name);
             }
 
-            public ElectronicProduct? ElectronicProduct(string name, string productSpecification) {
+            private ElectronicProduct? FindBySpecification(string name, string productSpecification) {
                 var product = products.GetValueOrDefault(name);
                 var requested = productSpecification.Replace("-", string.Empty, StringComparison.OrdinalIgnoreCase);
                 var actual = product?.productSpecification?.name?.Replace("-", string.Empty, StringComparison.OrdinalIgnoreCase);
@@ -352,6 +342,7 @@ public class ProductHistoryControllerTests
 
             public Task<ElectronicProductVersion?> ReadElectronicProductVersionAsync(
                 string datasetName,
+                string specification,
                 CancellationToken cancellationToken = default
             ) {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -369,9 +360,14 @@ public class ProductHistoryControllerTests
                 return Task.FromResult(new Dictionary<string, string>(aois, StringComparer.OrdinalIgnoreCase));
             }
 
-            public Task<Dictionary<string, string>> GetDatasetAOIs(string productSpecification) {
+            public Task<Dictionary<string, string>> GetDatasetAOIs(string productSpecification, CancellationToken token = default) {
                 return Task.FromResult(new Dictionary<string, string>(aois, StringComparer.OrdinalIgnoreCase));
             }
+
+            public ElectronicProduct? ResolveExportProduct(string name) => ElectronicProduct(name);
+
+            public Task<(ElectronicProductVersion? S101, ElectronicProductVersion? S57)> ReadMappedEncVersionsAsync(string source, CancellationToken token) =>
+                throw new NotSupportedException();
 
             public IEnumerator<string> GetEnumerator() {
                 return products.Keys.GetEnumerator();
@@ -381,37 +377,8 @@ public class ProductHistoryControllerTests
                 return GetEnumerator();
             }
 
-            public Task CreateElectronicProductAsync(
-                string name,
-                S100FC.S128.ComplexAttributes.productSpecification productSpecification,
-                int? specificUsage,
-                string boundary,
-                string? productMapping,
-                int? optimumDisplayScale = null
-            ) => throw new NotSupportedException();
-
-            public Task CreateElectronicProductAsync(
-                string name,
-                S100FC.S128.ComplexAttributes.productSpecification productSpecification,
-                string boundary,
-                int edition,
-                int update,
-                byte[] zipfile
-            ) => throw new NotSupportedException();
-
-            public Task<S100FC.YAML.Dataset> CreateNewDatasetAsync(string name) => throw new NotSupportedException();
-            public Task<S100FC.YAML.Dataset> CreateNewEditionAsync(string name) => throw new NotSupportedException();
-            public Task<S100FC.YAML.Dataset> CreateNewUpdateAsync(string name) => throw new NotSupportedException();
-            public Task<S100FC.YAML.Dataset> ReissueAsync(string name) => throw new NotSupportedException();
-            public Task<S100FC.YAML.Dataset> CreateExportSnapshotAsync(string name, ExportTypes exportType, int edition, int update, CancellationToken cancellationToken = default) => throw new NotSupportedException();
             public Task<bool> RollBackAsync(string name) => throw new NotSupportedException();
-            public Task<bool> IsDirtyAsync(string name) => throw new NotSupportedException();
-            public Task<string> GetDatasetBoundary(string name) => throw new NotSupportedException();
-            public Task<Dictionary<string, ArchiveRow>> GetPendingEditsAsync(string name) => throw new NotSupportedException();
-            public Task<Dictionary<string, Dictionary<string, ArchiveRow>>> GetPendingEditsAsync(DateTime sinceUtc) => throw new NotSupportedException();
-            public Task<(string yaml, string index)> GetLatestDatasetYAML(string name, int edition) => throw new NotSupportedException();
-            public Task CreateAttachmentAsync(string name, ExportTypes exportType, string yaml, string index, string sign) => throw new NotSupportedException();
-            public Task CreateS57AttachmentAsync(string name, ExportTypes exportType, string yaml) => throw new NotSupportedException();
+            public Task<string> GetDatasetBoundary(string name, CancellationToken token = default) => throw new NotSupportedException();
         }
 
 }

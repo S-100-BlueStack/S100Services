@@ -1,13 +1,14 @@
 using System.Diagnostics;
 using Microsoft.Extensions.Logging.Abstractions;
 using ProductCatalogueAPI.Data.Models;
-using ProductCatalogueAPI.Services.Export;
-using ProductCatalogueAPI;
-using TestProductCatalogueAPI.Unit.Background;
+using Microsoft.Extensions.Configuration;
 
 namespace TestProductCatalogueAPI.Unit.Export
 {
-    [Collection(ProcessConfigurationCollection.Name)]
+    [CollectionDefinition(nameof(CompilerProcessConfiguration), DisableParallelization = true)]
+    public sealed class CompilerProcessConfiguration;
+
+    [Collection(nameof(CompilerProcessConfiguration))]
     public sealed class S100CompilerConfigurationTests : IDisposable
     {
         private const string EnvironmentVariableName = "S100Compiler__ExecutablePath";
@@ -92,8 +93,9 @@ namespace TestProductCatalogueAPI.Unit.Export
             const string environmentPath = @"D:\Configured\s100compiler.exe";
             Environment.SetEnvironmentVariable(EnvironmentVariableName, environmentPath);
 
-            var builder = Program.CreateApplicationBuilder(Array.Empty<string>(), _temporaryRoot);
-            var path = S100CompilerConfiguration.ResolveExecutablePath(builder.Configuration);
+            var configuration = new ConfigurationBuilder().SetBasePath(_temporaryRoot)
+                .AddJsonFile("appsettings.json").AddEnvironmentVariables().Build();
+            var path = S100CompilerConfiguration.ResolveExecutablePath(configuration);
 
             Assert.Equal(environmentPath, path);
         }

@@ -15,6 +15,7 @@ using ProductCatalogueAPI.Services.Distribution;
 using ProductCatalogueAPI.Services.Export;
 using ProductCatalogueAPI.Services.Locking;
 using ProductCatalogueAPI.Services.ValidationEmail;
+using ProductCatalogueAPI.Catalogue;
 using S100FC.ProductCatalogue;
 
 namespace ProductCatalogueAPI.Controllers
@@ -36,14 +37,14 @@ namespace ProductCatalogueAPI.Controllers
         ScheduledJobRepository jobs,
         IOptionsMonitor<SendToIcEncOptions> sendToIcEncOptions,
         TimeProvider timeProvider,
-        IProductManager productManager,
+        IS128Catalogue productManager,
         IIcEncDeliveryRepository? deliveryRepository = null,
         IcEncAcknowledgementService? acknowledgementService = null
     ) : ControllerBase
     {
         private readonly IOptionsMonitor<SendToIcEncOptions> _sendToIcEncOptions = sendToIcEncOptions;
         private readonly TimeProvider _timeProvider = timeProvider;
-        private readonly IElectronicProductManager _electronicProductManager = productManager.ElectronicProductManager;
+        private readonly IS128Catalogue _electronicProductManager = productManager;
         private readonly IIcEncDeliveryRepository? _deliveryRepository = deliveryRepository;
         private readonly IcEncAcknowledgementService? _acknowledgementService = acknowledgementService;
 

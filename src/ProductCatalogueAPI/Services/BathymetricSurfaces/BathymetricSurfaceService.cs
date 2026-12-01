@@ -1,6 +1,7 @@
 using ProductCatalogueAPI.Contracts;
 using ProductCatalogueAPI.Data.Models;
 using ProductCatalogueAPI.Data.Repositories;
+using ProductCatalogueAPI.Catalogue;
 using S100FC.ProductCatalogue;
 using static ProductCatalogueAPI.Contracts.ResponseTypes;
 
@@ -9,7 +10,7 @@ namespace ProductCatalogueAPI.Services.BathymetricSurfaces;
 /// <summary>Resolves authoritative bathymetric datasets and projects their SQL-owned workflow state.</summary>
 /// <param name="productManager">Provides the ArcGIS-backed S-128 catalogue.</param>
 /// <param name="repository">Provides current bathymetric export and submission metadata.</param>
-public sealed class BathymetricSurfaceService(IProductManager productManager, ProductExternalExportRepository repository)
+public sealed class BathymetricSurfaceService(IS128Catalogue productManager, ProductExternalExportRepository repository)
 {
     /// <summary>Existing IHO product metadata that identifies bathymetric rows in S-128 and SQL.</summary>
     internal const ProductSpecification Specification = ProductSpecification.S102;
@@ -18,7 +19,7 @@ public sealed class BathymetricSurfaceService(IProductManager productManager, Pr
     /// <param name="token">Cancels the SQL projection and waiting for the ArcGIS result.</param>
     /// <returns>AOI geometries and current independent workflow status.</returns>
     public async Task<AOIResponse[]> GetAoisAsync(CancellationToken token) {
-        var aois = await productManager.ElectronicProductManager.GetDatasetAOIs(Specification.ToString()).WaitAsync(token);
+        var aois = await productManager.GetDatasetAOIs(Specification.ToString(), token);
         if (aois.Count == 0)
             return [];
         var exports = (await repository.GetCurrentAsync(null, Specification, token)).ToDictionary(export => export.DatasetName, StringComparer.OrdinalIgnoreCase);
@@ -45,7 +46,7 @@ public sealed class BathymetricSurfaceService(IProductManager productManager, Pr
     /// <param name="name">Caller-supplied dataset name.</param>
     /// <returns>The canonical name and published edition, or null when no usable bathymetric dataset matches.</returns>
     internal (string DatasetName, int PublishedEdition)? ResolveDataset(string name) {
-        var product = productManager.ElectronicProductManager.ElectronicProduct(name, Specification.ToString());
+        var product = productManager.ElectronicProduct(name, Specification.ToString());
         if (product?.datasetName is not string catalogueName)
             return null;
 
@@ -55,7 +56,7 @@ public sealed class BathymetricSurfaceService(IProductManager productManager, Pr
 
     /// <summary>Reads the exact dataset version directly from S-128 for a producer mutation or delivery fence.</summary>
     internal async Task<ElectronicProductVersion?> ReadPublishedVersionAsync(string name, CancellationToken token) {
-        var version = await productManager.ElectronicProductManager.ReadElectronicProductVersionAsync(name, Specification.ToString(), token);
+        var version = await productManager.ReadElectronicProductVersionAsync(name, Specification.ToString(), token);
         if (version is null || !IsDatasetName(version.DatasetName) || !string.Equals(version.DatasetName, name, StringComparison.OrdinalIgnoreCase))
             return null;
 

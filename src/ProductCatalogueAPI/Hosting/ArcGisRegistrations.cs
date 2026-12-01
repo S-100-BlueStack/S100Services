@@ -1,21 +1,22 @@
 using ArcGIS.Core.Data;
+using ProductCatalogueAPI.Catalogue;
 using ProductCatalogueAPI.Startup;
 using Serilog;
 
 namespace ProductCatalogueAPI.Hosting
 {
     /// <summary>
-    /// Registers Product Catalogue API services that depend on ArcGIS Core and the S-128 geodatabase.
+    /// Registers Product Catalogue API services that depend on ArcGIS Core and the S-128 surface catalogue.
     /// </summary>
     public static class ArcGisRegistrations
     {
         /// <summary>
-        /// Initializes ArcGIS Core and registers the core product manager for one host process.
+        /// Initializes ArcGIS Core and registers the read-only surface reader for one host process.
         /// </summary>
         /// <param name="services">The service collection that receives the Product Catalogue registrations.</param>
         /// <param name="configuration">The application configuration containing the S-128 connection settings.</param>
         /// <param name="executionLane">The diagnostic name of the process-owned ArcGIS execution lane.</param>
-        /// <returns>A task that completes after the ArcGIS-backed product manager has been initialized.</returns>
+        /// <returns>A task that completes after the ArcGIS-backed surface reader has been initialized.</returns>
         public static async Task AddS100ProductCatalogue(
             this IServiceCollection services,
             ConfigurationManager configuration,
@@ -38,11 +39,7 @@ namespace ProductCatalogueAPI.Hosting
             }
 
             try {
-                ArcGIS.Core.Hosting.Host.Initialize(ArcGIS.Core.Hosting.Host.LicenseProductCode.ArcGISPro);
-                Log.Information("ArcGIS Core Host Initialized");
-                Log.Information("Connecting to configured S128-Database");
-
-                var productManager = await S100FC.ProductCatalogue.ProductManagerGDB.CreateInstanceAsync(() => {
+                var reader = await S128SurfaceCatalogue.OpenAsync(() => {
                     return connection.ConnectionType switch {
                         S128ConnectionType.EnterpriseGeodatabase => new Geodatabase(
                             new DatabaseConnectionFile(new Uri(connection.Path))
@@ -54,9 +51,9 @@ namespace ProductCatalogueAPI.Hosting
                     };
                 }, executionLane);
 
-                services.AddSingleton(productManager);
+                services.AddSingleton<IS128Catalogue>(_ => reader);
                 Log.Information(
-                    "ArcGIS Product Manager initialized. ArcGisExecutionLane: {ArcGisExecutionLane}. ProcessId: {ProcessId}",
+                    "Read-only S-128 surface reader initialized. ArcGisExecutionLane: {ArcGisExecutionLane}. ProcessId: {ProcessId}",
                     executionLane,
                     Environment.ProcessId
                 );

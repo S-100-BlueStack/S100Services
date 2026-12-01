@@ -1,6 +1,5 @@
 using System.Net;
 using Microsoft.Extensions.Logging.Abstractions;
-using ProductCatalogueAPI.Services.Export;
 using ProductCatalogue.Scheduler.Execution;
 
 namespace TestProductCatalogueAPI.Unit.Export;

@@ -40,12 +40,15 @@
     <PackageReference Include="Asp.Versioning.Mvc" Version="10.2.1" />
     <PackageReference Include="Microsoft.Data.SqlClient" Version="7.1.1" />
     <PackageReference Include="S100Framework.Catalogues" Version="5.0.0" />
+    <PackageReference Include="S100Framework.ArcGIS.Core" Version="3.7.1901.50" />
+    <PackageReference Include="S100Framework.Catalogues.Extensions" Version="3.7.1901.50" />
+    <PackageReference Include="S100Framework.Topology" Version="5.0.0" />
+    <PackageReference Include="Serilog.AspNetCore" Version="10.0.0" />
     <PackageReference Include="S100Framework.YAML" Version="3.7.1901.50" />
     <PackageReference Include="Swashbuckle.AspNetCore" Version="10.3.1" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\ProductCatalogue.Contracts\ProductCatalogue.Contracts.csproj" />
-    <ProjectReference Include="..\ProductManagerCore\ProductCatalogue.Core.csproj" />
   </ItemGroup>
 
 	<PropertyGroup>
@@ -64,4 +67,8 @@
     <Using Include="ProductCatalogue.Contracts.ExternalProductExportStatus" Alias="ExternalProductExportStatus" />
   </ItemGroup>
 
+  <ItemGroup>
+    <Compile Include="../ProductCatalogue.Shared/Workflow/EncSnapshotMembership.cs" Link="Catalogue/EncSnapshotMembership.cs" />
+    <Compile Include="../ProductCatalogue.Shared/*.cs" Link="Catalogue/%(Filename)%(Extension)" />
+  </ItemGroup>
 </Project>

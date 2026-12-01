@@ -81,18 +81,13 @@ public class DashboardControllerSortTests
     private static ProductController CreateController() => new(
         NullLogger<ProductController>.Instance,
         null!,
-        new UnusedProductManager(),
+        null!,
         DispatchProxy.Create<IProductRepository, RejectRepositoryAccess>(),
         DispatchProxy.Create<IProductWorkflowRepository, RejectRepositoryAccess>())
     {
         ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() }
     };
 
-    private sealed class UnusedProductManager : IProductManager
-    {
-        public INauticalProductManager NauticalProductManager => throw new InvalidOperationException();
-        public IElectronicProductManager ElectronicProductManager => null!;
-    }
 
     public class RejectRepositoryAccess : DispatchProxy
     {

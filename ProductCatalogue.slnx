@@ -16,9 +16,12 @@
     <Platform Solution="*|x64" Project="x64" />
     <Platform Solution="Debug|Any CPU" Project="x64" />
   </Project>
-  <Project Path="tests/TestProductManager/ProductCatalogue.Tests.csproj" Id="5bde7ff2-f8e1-4872-98df-6d7434bb9fcd">
+  <Project Path="tests/TestProductManager/ProductCatalogue.API.Tests.csproj" Id="5bde7ff2-f8e1-4872-98df-6d7434bb9fcd">
     <Platform Solution="*|x64" Project="x64" />
     <Platform Solution="Debug|Any CPU" Project="x64" />
   </Project>
-  <Project Path="tests/TestProductCatalogue/ProductCatalogue.ValidationEmail.Tests.csproj" />
+  <Project Path="tests/Scheduler.Tests/Scheduler.Tests.csproj">
+    <Platform Solution="*|x64" Project="x64" />
+    <Platform Solution="Debug|Any CPU" Project="x64" />
+  </Project>
 </Solution>

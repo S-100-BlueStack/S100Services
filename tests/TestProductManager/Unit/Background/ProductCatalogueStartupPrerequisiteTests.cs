@@ -3,7 +3,7 @@ using Microsoft.Extensions.DependencyInjection;
 using ProductCatalogueAPI.Hosting;
 using ProductCatalogueAPI.Startup;
 using ProductCatalogueAPI;
-using S100FC.ProductCatalogue;
+using ProductCatalogueAPI.Catalogue;
 
 namespace TestProductCatalogueAPI.Unit.Background
 {
@@ -52,7 +52,7 @@ namespace TestProductCatalogueAPI.Unit.Background
         }
 
         [Fact]
-        public async Task ProductCatalogueStartupFailure_DoesNotContinueWithoutProductManager() {
+        public async Task ProductCatalogueStartupFailure_DoesNotRegisterAnUnavailableCatalogue() {
             var services = new ServiceCollection();
             var configuration = ConfigurationWithS128Connection(
                 Path.Combine(Path.GetTempPath(), $"missing-{Guid.NewGuid():N}.gdb")
@@ -64,7 +64,7 @@ namespace TestProductCatalogueAPI.Unit.Background
 
             Assert.DoesNotContain(
                 services,
-                descriptor => descriptor.ServiceType == typeof(IProductManager)
+                descriptor => descriptor.ServiceType == typeof(IS128Catalogue)
             );
         }
 

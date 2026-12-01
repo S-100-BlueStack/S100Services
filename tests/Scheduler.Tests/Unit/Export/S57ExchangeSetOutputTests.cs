@@ -2,7 +2,6 @@ using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text;
 using ProductCatalogueAPI.Data.Models;
-using ProductCatalogueAPI.Services.Export;
 using ProductCatalogueAPI.Services.ValidationEmail;
 
 namespace TestProductCatalogueAPI.Unit.Export;

@@ -134,8 +134,7 @@ namespace ProductCatalogueAPI
                         delivery.CurrentValue.Mode != ProductCatalogue.Contracts.SendToIcEncMode.Simulation)
                         settings.AutomaticSimulationPublicationEnabled = false;
                 })
-                .Validate(options => options.BathymetricIntervalSeconds is >= 30 and <= 86400
-                    && options.LeaseSeconds is >= 30 and <= 1800 && options.MaxAttempts is >= 1 and <= 10
+                .Validate(options => options.LeaseSeconds is >= 30 and <= 1800 && options.MaxAttempts is >= 1 and <= 10
                     && options.RetryLimitSeconds is >= 5 and <= 3600, "Invalid ScheduledJobs configuration.")
                 .ValidateOnStart();
             builder.Services.AddScoped<ScheduledJobRepository>();

@@ -9,19 +9,20 @@ using ProductCatalogueAPI.Services.BathymetricSurfaces;
 using ProductCatalogueAPI.Services.Scheduling;
 using ProductCatalogueAPI.Services.ValidationEmail;
 using SendToIcEncMode = ProductCatalogue.Contracts.SendToIcEncMode;
+using ProductCatalogueAPI.Catalogue;
 using S100FC.ProductCatalogue;
 
 namespace ProductCatalogueAPI.Services.Distribution;
 
 /// <summary>Queues exact delivery intent and fences the non-repeatable provider handoff.</summary>
-public sealed class ScheduledPublication(ScheduledJobRepository jobs, IProductManager products, IProductWorkflowRepository workflows,
+public sealed class ScheduledPublication(ScheduledJobRepository jobs, IS128Catalogue products, IProductWorkflowRepository workflows,
     IOptionsMonitor<SendToIcEncOptions> enc, IOptionsMonitor<BathymetricSurfaceDeliveryOptions> bathymetry,
     BathymetricSurfaceService bathymetricCatalogue, IValidationResponseGenerator generator, IOptions<ValidationEmailOptions> emailOptions, EncCatalogueVersionFence versions, TimeProvider clock)
 {
     internal async Task<Guid?> QueueMemberAsync(string datasetName, ProductSpecification specification, SendToIcEncMode mode, CancellationToken token) {
         var track = await workflows.GetTrackAsync(datasetName, specification, token);
         var revision = track is null ? null : await workflows.GetLatestRevisionIdAsync(track.Id, token);
-        var version = await products.ElectronicProductManager.ReadElectronicProductVersionAsync(datasetName, specification.ToString(), token);
+        var version = await products.ReadElectronicProductVersionAsync(datasetName, specification.ToString(), token);
         if (track is not { IsManuallyFrozen: false, State: ProductState.ReadyForDistribution, CandidateEdition: { } edition, CandidateUpdate: { } update } ||
             revision is null || version?.Edition != track.PublishedEdition || version.Update != track.PublishedUpdate)
             return null;
@@ -176,7 +177,7 @@ public sealed class ScheduledPublication(ScheduledJobRepository jobs, IProductMa
 
     private async Task<bool> IsCurrentAsync(PublicationWork work, CancellationToken token) {
         var version = work.Specification == ProductSpecification.S102 ? await bathymetricCatalogue.ReadPublishedVersionAsync(work.DatasetName, token)
-            : await products.ElectronicProductManager.ReadElectronicProductVersionAsync(work.DatasetName, work.Specification.ToString(), token);
+            : await products.ReadElectronicProductVersionAsync(work.DatasetName, work.Specification.ToString(), token);
         return version?.Edition == work.PublishedEdition && version.Update == work.PublishedUpdate;
     }
 

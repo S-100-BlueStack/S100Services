@@ -1,5 +1,4 @@
 using ProductCatalogueAPI.Data.Models;
-using ProductCatalogueAPI.Services.Export;
 
 namespace TestProductCatalogueAPI.Unit.Export;
 

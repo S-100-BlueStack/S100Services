@@ -1,7 +1,6 @@
 using ArcGIS.Core.Data;
 using ArcGisHost = ArcGIS.Core.Hosting.Host;
 using ProductCatalogue.Scheduler.Jobs;
-using ProductCatalogueAPI.Startup;
 using S100FC.ProductCatalogue;
 
 namespace TestProductCatalogueAPI.Manual;
