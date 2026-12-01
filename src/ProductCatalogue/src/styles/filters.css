@@ -8,10 +8,6 @@
   position: relative;
 }
 
-#filter-button[active] {
-  --calcite-color-foreground-1: rgb(255, 255, 255);
-}
-
 #filter-count {
   position: absolute;
   top: 2px;
@@ -23,10 +19,10 @@
   height: 16px;
   padding: 0 4px;
   line-height: 1;
-  font-size: 11px;
+  font-size: var(--pc-type-caption);
   font-weight: 600;
   color: #ffffff;
-  background: #e74c3c;
+  background: var(--pc-navbar-count-background);
   border: 1px solid rgba(255, 255, 255, 0.85);
   border-radius: 999px;
   pointer-events: none;
@@ -82,7 +78,7 @@
 .pc-filter-panel__header p,
 .pc-filter-empty {
   margin: 4px 0 0;
-  font-size: 12px;
+  font-size: var(--pc-type-label);
   line-height: 1.35;
   color: var(--pc-text-muted);
 }
@@ -94,7 +90,7 @@
   padding: 0;
   color: var(--calcite-color-brand, #0079c1);
   background: transparent;
-  font-size: 12px;
+  font-size: var(--pc-type-label);
   font-weight: 400;
   cursor: pointer;
 }
@@ -125,7 +121,7 @@
 .pc-filter-layer h3 {
   margin: 0 0 8px;
   color: var(--pc-text);
-  font-size: 13px;
+  font-size: var(--pc-type-body);
   font-weight: 600;
   text-transform: none;
   letter-spacing: 0;
@@ -158,7 +154,7 @@
   cursor: pointer;
   list-style: none;
   border-radius: 8px;
-  font-size: 13px;
+  font-size: var(--pc-type-body);
   font-weight: 500;
 }
 
@@ -198,7 +194,7 @@
   background: var(--pc-surface);
   border: 1px solid var(--pc-border);
   border-radius: 999px;
-  font-size: 11px;
+  font-size: var(--pc-type-caption);
   font-weight: 500;
 }
 
@@ -209,7 +205,7 @@
   background: var(--pc-surface);
   border: 1px solid var(--pc-border);
   border-radius: 999px;
-  font-size: 11px;
+  font-size: var(--pc-type-caption);
   font-weight: 500;
   text-align: center;
 }
@@ -235,7 +231,7 @@
   margin: 0;
   padding: 3px 6px;
   border-radius: 6px;
-  font-size: 13px;
+  font-size: var(--pc-type-body);
   font-weight: 400;
   cursor: pointer;
 }
@@ -342,7 +338,7 @@
   padding: 3px 6px;
   border-radius: 6px;
   color: var(--pc-text);
-  font-size: 13px;
+  font-size: var(--pc-type-body);
   font-weight: 400;
   line-height: 1.25;
   cursor: pointer;
@@ -374,7 +370,7 @@
   background: var(--pc-surface);
   border: 1px solid var(--pc-border);
   border-radius: 999px;
-  font-size: 11px;
+  font-size: var(--pc-type-caption);
   font-weight: 500;
   line-height: 1.2;
   text-align: center;

@@ -46,7 +46,7 @@
 .pc-product-collection-tray__title {
   overflow: hidden;
   color: var(--pc-text);
-  font-size: 13px;
+  font-size: var(--pc-type-subheading);
   font-weight: 700;
   line-height: 1.2;
   text-overflow: ellipsis;
@@ -55,7 +55,7 @@
 
 .pc-product-collection-tray__count {
   color: var(--pc-text-muted);
-  font-size: 11px;
+  font-size: var(--pc-type-caption);
   font-weight: 600;
   line-height: 1.2;
 }
@@ -64,8 +64,8 @@
 .pc-product-collection-tray__remove-button {
   display: inline-grid;
   place-items: center;
-  width: 24px;
-  height: 24px;
+  width: 28px;
+  height: 28px;
   padding: 0;
   color: var(--pc-button-secondary-text);
   background: transparent;
@@ -123,7 +123,7 @@
   border: 0;
   border-radius: 0;
   font: inherit;
-  font-size: 13px;
+  font-size: var(--pc-type-body);
   font-weight: 600;
   text-align: left;
   cursor: pointer;
@@ -147,9 +147,9 @@
 }
 
 .pc-product-collection-tray__item-source {
-  max-width: 96px;
+  max-width: 7rem;
   color: var(--pc-text-muted);
-  font-size: 11px;
+  font-size: var(--pc-type-caption);
 }
 
 .pc-product-collection-tray__footer {
@@ -168,9 +168,9 @@
   border: 1px solid var(--pc-button-secondary-border);
   border-radius: 0;
   font: inherit;
-  font-size: 12px;
+  font-size: var(--pc-type-label);
   font-weight: 700;
-  line-height: 1;
+  line-height: 1.25;
   text-overflow: ellipsis;
   white-space: nowrap;
   cursor: pointer;
@@ -179,6 +179,19 @@
 .pc-product-collection-tray__action:not(:disabled):hover {
   color: var(--pc-text);
   background: var(--pc-button-secondary-bg-hover);
+}
+
+.pc-product-collection-tray__action:not(:disabled):active,
+.pc-product-collection-tray__clear-button:active,
+.pc-product-collection-tray__remove-button:active {
+  background: var(--pc-button-secondary-bg-press);
+}
+
+.pc-product-collection-tray__action:focus-visible,
+.pc-product-collection-tray__clear-button:focus-visible,
+.pc-product-collection-tray__remove-button:focus-visible {
+  outline: 2px solid var(--pc-focus-ring);
+  outline-offset: -2px;
 }
 
 .pc-product-collection-tray__action:disabled {

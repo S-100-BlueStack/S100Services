@@ -112,6 +112,14 @@ byte-for-byte in this export. See the [validation viewer contract](../src/featur
 | **BE-006**           | Historical plan; current approval must be re-established                            | Atomic job claims and ownership/recovery were previously discussed, but that experimental track was set aside. Do not treat the older tracker label as authorization to implement it.                                                                                                                       |
 | **BE-008 / BE-108A** | Batch 2 manual Export/recovery reported accepted at `0cab4e4f`; later smoke unknown | The 2026-10-15 backend acceptance does not verify current Product History UI, package/Discard event coverage or cross-system demo behavior. Check the current backend owner before any new implementation.                                                                                                  |
 
+**PC-UX-POLISH-01A — Typography and shared controls:** Candidate on
+`f9f76d3178c6af06ce45c0b4cc525da2752ace26`. App-owned typography, shared navbar grouping,
+control states and layout fit are ready for developer review. The v2 correction preserves the
+larger type scale, widens the Dashboard Activity status column for single-line labels and removes
+unused leading navbar separators on non-map routes. Local visual feedback on v1 was positive;
+the corrected candidate still requires the local frontend gate and native browser acceptance in
+both themes. PC-UX-POLISH-01B retains the structural Product popup and Collection follow-up.
+
 ### Demo stability audit follow-up
 
 Developer-reported commits after FI-043: DSA-01/02 `914c57a9`, DSA-03 `20cb5c60`, DSA-04 `69b0d329`, DSA-05/06 `12a6e084`, DSA-07 v2 `bfcb5ecc`, and DSA-08 `2d8c1637`. These focused API, search, status, onboarding, Dashboard, Collection and workspace-loading corrections are accepted, but **the complete browser/deployment demo smoke and freeze decision remain outstanding**. DSA-09/10 is a separate test/documentation cleanup task, not evidence of a runtime smoke pass.
@@ -189,8 +197,8 @@ removal of the focused control transfers focus to a surviving neighbor or the Ad
 when the list is empty. Asynchronous publications capture current focus; removal intent is never
 replayed. See the [Review contract](../src/features/review/README.md).
 
-**PC-REVIEW-PICKER-ESCAPE-01 — Shared workspace picker dismissal:** Candidate on
-`bd5af3a2`, awaiting developer acceptance. Escape from open suggestions closes the list, retains
+**PC-REVIEW-PICKER-ESCAPE-01 — Shared workspace picker dismissal:** Developer-tested and
+committed at `f9f76d3178c6af06ce45c0b4cc525da2752ace26`. Escape from open suggestions closes the list, retains
 the draft and returns focus to the input without reopening. Analyze and Review preserve the
 explicit dismissal through their existing focused picker interaction snapshots. Subsequent click,
 typing or ArrowDown reopens suggestions; selection and request contracts are unchanged. See the

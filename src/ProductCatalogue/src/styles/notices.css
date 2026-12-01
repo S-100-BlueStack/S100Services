@@ -7,7 +7,7 @@
   grid-template-columns: 70px 1fr 70px;
   gap: 8px;
   padding: 6px 8px;
-  font-size: 13px;
+  font-size: var(--pc-type-body);
   border-bottom: 1px solid var(--pc-border);
 }
 
@@ -17,7 +17,7 @@
 }
 
 .notice-time {
-  font-size: 11px;
+  font-size: var(--pc-type-caption);
   text-align: right;
   color: var(--pc-text-muted);
 }
@@ -33,7 +33,7 @@
 
 .notice-message {
   flex: 1;
-  font-size: 12px;
+  font-size: var(--pc-type-label);
   color: var(--pc-text-muted);
 }
 

@@ -53,7 +53,7 @@
 
 .confirm-popover__title {
   margin-bottom: 6px;
-  font-size: 14px;
+  font-size: var(--pc-type-subheading);
   font-weight: 600;
   color: var(--pc-text);
 }
@@ -67,7 +67,7 @@
 
 .confirm-popover__message {
   margin-bottom: 12px;
-  font-size: 13px;
+  font-size: var(--pc-type-body);
   line-height: 1.4;
   color: var(--pc-text);
 }
@@ -75,14 +75,15 @@
 .confirm-popover__actions {
   display: flex;
   justify-content: flex-end;
+  flex-wrap: wrap;
   gap: 8px;
 }
 
 .confirm-popover__button {
   padding: 6px 10px;
   border: 1px solid transparent;
-  border-radius: 4px;
-  font-size: 13px;
+  border-radius: 0;
+  font-size: var(--pc-type-body);
   font-weight: 500;
   cursor: pointer;
 }
@@ -93,7 +94,7 @@
 
 .confirm-popover .confirm-popover__button:focus-visible,
 .confirm-popover .confirm-popover__button.is-visible-focused {
-  outline: 2px solid var(--calcite-color-brand, #0079c1);
+  outline: 2px solid var(--pc-focus-ring);
   outline-offset: 2px;
 }
 

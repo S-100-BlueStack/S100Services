@@ -7,10 +7,8 @@ body.pc-review-route {
 }
 
 body.pc-review-route #viewDiv,
-body.pc-review-route #filter-button,
-body.pc-review-route #filter-count,
-body.pc-review-route #refresh-button,
-body.pc-review-route #last-updated {
+body.pc-review-route #header .filter-wrapper,
+body.pc-review-route #header .header-action-group--refresh {
   display: none;
 }
 
@@ -39,7 +37,7 @@ body.pc-review-route #last-updated {
 .pc-review-product-list__empty {
   margin: 0;
   color: var(--pc-text-muted);
-  font-size: 12px;
+  font-size: var(--pc-type-label);
   line-height: 1.4;
 }
 
@@ -55,7 +53,7 @@ body.pc-review-route #last-updated {
 
 .pc-review-product-form__label {
   color: var(--pc-text);
-  font-size: 13px;
+  font-size: var(--pc-type-body);
   font-weight: 700;
 }
 
@@ -73,7 +71,7 @@ body.pc-review-route #last-updated {
   border: 1px solid var(--pc-border);
   border-radius: 0;
   font: inherit;
-  font-size: 13px;
+  font-size: var(--pc-type-body);
 }
 
 .pc-review-product-form__button,
@@ -89,7 +87,7 @@ body.pc-review-route #last-updated {
   background: #0079c1;
   border: 1px solid #0079c1;
   border-radius: 0;
-  font-size: 13px;
+  font-size: var(--pc-type-body);
   font-weight: 700;
 }
 
@@ -119,7 +117,7 @@ body.pc-review-route #last-updated {
 .pc-review-workspace-content__title {
   padding: 0 3px;
   color: var(--pc-text);
-  font-size: 11px;
+  font-size: var(--pc-type-caption);
   font-weight: 700;
 }
 
@@ -135,7 +133,7 @@ body.pc-review-route #last-updated {
   gap: 4px;
   margin: 0;
   color: var(--pc-text-muted);
-  font-size: 11px;
+  font-size: var(--pc-type-caption);
   font-weight: 500;
   line-height: 1.2;
   cursor: pointer;
@@ -216,13 +214,13 @@ body.pc-review-route #last-updated {
 .pc-review-product-list__title {
   margin: 0;
   color: var(--pc-text);
-  font-size: 13px;
+  font-size: var(--pc-type-body);
   font-weight: 700;
 }
 
 .pc-review-product-list__count {
   color: var(--pc-text-muted);
-  font-size: 11px;
+  font-size: var(--pc-type-caption);
   font-weight: 700;
   white-space: nowrap;
 }
@@ -274,7 +272,7 @@ body.pc-review-route #last-updated {
   min-width: 0;
   overflow: hidden;
   color: var(--pc-text);
-  font-size: 13px;
+  font-size: var(--pc-type-body);
   font-weight: 500;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -293,7 +291,7 @@ body.pc-review-route #last-updated {
   gap: 4px;
   margin: 0;
   color: var(--pc-text-muted);
-  font-size: 11px;
+  font-size: var(--pc-type-caption);
   font-weight: 500;
   line-height: 1.2;
   cursor: pointer;
@@ -430,13 +428,13 @@ body.pc-review-route #last-updated {
 .pc-review-content-card__title {
   margin: 0;
   color: var(--pc-text);
-  font-size: 13px;
+  font-size: var(--pc-type-body);
   font-weight: 500;
 }
 
 .pc-review-content-card__status {
   color: var(--pc-text-muted);
-  font-size: 11px;
+  font-size: var(--pc-type-caption);
   font-weight: 700;
   white-space: nowrap;
 }
@@ -460,7 +458,7 @@ body.pc-review-route #last-updated {
   background: transparent;
   border: 1px solid var(--pc-button-secondary-border);
   border-radius: 0;
-  font-size: 11px;
+  font-size: var(--pc-type-caption);
   font-weight: 700;
   line-height: 1.2;
 }
@@ -487,7 +485,7 @@ body.pc-review-route #last-updated {
   margin: 0;
   padding: 9px 10px;
   color: var(--pc-text-muted);
-  font-size: 12px;
+  font-size: var(--pc-type-label);
   line-height: 1.4;
   overflow-wrap: anywhere;
 }
@@ -505,7 +503,7 @@ body.pc-review-route #last-updated {
   display: block;
   margin-top: 2px;
   color: var(--pc-text-muted);
-  font-size: 11px;
+  font-size: var(--pc-type-caption);
   overflow-wrap: anywhere;
 }
 
@@ -568,7 +566,7 @@ body.pc-review-route #last-updated {
   min-width: 0;
   overflow: hidden;
   color: var(--pc-text);
-  font-size: 12px;
+  font-size: var(--pc-type-label);
   font-weight: 700;
   line-height: 1.25;
   text-overflow: ellipsis;
@@ -577,7 +575,7 @@ body.pc-review-route #last-updated {
 
 .pc-review-history-event__meta {
   color: var(--pc-text-muted);
-  font-size: 10px;
+  font-size: var(--pc-type-caption);
   font-weight: 600;
   line-height: 1.2;
   white-space: nowrap;
@@ -593,7 +591,7 @@ body.pc-review-route #last-updated {
   min-width: 0;
   margin: 0;
   color: var(--pc-text);
-  font-size: 12px;
+  font-size: var(--pc-type-label);
   line-height: 1.35;
   overflow-wrap: anywhere;
 }
@@ -605,7 +603,7 @@ body.pc-review-route #last-updated {
   margin: 0;
   padding-top: 7px;
   border-top: 1px solid var(--pc-border);
-  font-size: 11px;
+  font-size: var(--pc-type-caption);
 }
 
 .pc-review-history-event__details dt {
@@ -718,7 +716,7 @@ body.pc-review-route #last-updated {
 .pc-review-member__dataset-name {
   overflow-wrap: anywhere;
   color: var(--pc-text-muted);
-  font-size: 0.75rem;
+  font-size: var(--pc-type-label);
   line-height: 1.3;
 }
 
@@ -735,7 +733,7 @@ body.pc-review-route #last-updated {
   padding: 2px 6px;
   border: 1px solid var(--pc-border);
   color: var(--pc-text-muted);
-  font-size: 0.6875rem;
+  font-size: var(--pc-type-caption);
   font-weight: 500;
   line-height: 1.25;
 }

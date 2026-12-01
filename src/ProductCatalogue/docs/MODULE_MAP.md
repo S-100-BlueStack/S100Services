@@ -21,6 +21,16 @@ This map gives AI-assisted contributors a **navigation starting point**. The pat
 | Shared user interaction           | Confirmation, tooltip and focus helpers                                                            | `src/shared/ui/confirm/`, `src/shared/ui/focus/`, `src/shared/ui/tooltips/`                                                      | Cleanup, accessibility, avoid duplicate help surfaces                                                 |
 | Global styling                    | Theme, map and popup presentation                                                                  | `src/styles/`                                                                                                                    | Light/dark contrast, public Calcite tokens, responsiveness                                            |
 
+## Application typography and controls
+
+`src/styles/base.css` defines the app-owned text roles at the default browser font setting:
+caption (12 px), label (13 px), body (14 px), subheading (15 px) and heading (16 px).
+Use the role that fits the content. Root sizing keeps the existing 14 px narrow and 16 px desktop
+defaults. The role scale respects the user's default font size across both breakpoints.
+`theme.css` supplies semantic secondary text, focus and control surfaces. Feature styles own
+wrapping and scrolling. Keep Calcite controls at native scales and use their public style
+properties for presentation. Check settings, pointer and keyboard states together in both themes.
+
 ## ENC read-side status
 
 `src/features/data/normalizers/productResponse.js` projects each exact nested member status and

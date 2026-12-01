@@ -3,7 +3,7 @@
   display: inline-flex;
   flex: 0 0 auto;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
 }
 
 .main-map-search-controls__locator {
@@ -11,25 +11,9 @@
   align-items: center;
 }
 
-#header .main-map-product-search__button,
-#header .main-map-locator__button {
-  --calcite-color-foreground-1: transparent;
-  --calcite-color-text-3: #ffffff;
-  --calcite-action-text-color: #ffffff;
-  --calcite-action-text-color-press: #ffffff;
-  --calcite-action-background-color-hover: rgba(255, 255, 255, 0.25);
-
+#header .main-map-product-search__button {
   width: 32px;
   height: 32px;
-}
-
-#header .main-map-product-search__button:hover,
-#header .main-map-locator__button:hover,
-#header .main-map-product-search__button[active],
-#header .main-map-locator__button[active] {
-  --calcite-color-foreground-1: rgba(255, 255, 255, 0.25);
-  --calcite-color-text-3: #ffffff;
-  --calcite-action-text-color: #ffffff;
 }
 
 /* Position is synchronized to the navbar's bottom edge, not to a search field's height. */

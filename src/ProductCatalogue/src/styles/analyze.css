@@ -6,10 +6,8 @@ body.pc-analyze-route {
   overflow: hidden;
 }
 
-.pc-analyze-route #filter-button,
-.pc-analyze-route #filter-count,
-.pc-analyze-route #refresh-button,
-.pc-analyze-route #last-updated {
+.pc-analyze-route #header .filter-wrapper,
+.pc-analyze-route #header .header-action-group--refresh {
   display: none;
 }
 
@@ -47,7 +45,7 @@ body.pc-analyze-route {
 .analyze-sidebar__empty {
   margin: 0;
   color: var(--pc-text-muted);
-  font-size: 13px;
+  font-size: var(--pc-type-body);
 }
 
 .analyze-dataset-manager {
@@ -68,7 +66,7 @@ body.pc-analyze-route {
 
 .analyze-dataset-form__label {
   color: var(--pc-text);
-  font-size: 13px;
+  font-size: var(--pc-type-body);
   font-weight: 600;
 }
 
@@ -86,7 +84,7 @@ body.pc-analyze-route {
   border: 1px solid var(--pc-border);
   border-radius: 4px;
   font: inherit;
-  font-size: 13px;
+  font-size: var(--pc-type-body);
 }
 
 .analyze-dataset-form__button {
@@ -96,7 +94,7 @@ body.pc-analyze-route {
   border: 1px solid #0079c1;
   border-radius: 4px;
   font: inherit;
-  font-size: 13px;
+  font-size: var(--pc-type-body);
   font-weight: 600;
   cursor: pointer;
 }
@@ -117,7 +115,7 @@ body.pc-analyze-route {
 .analyze-dataset-form__help {
   margin: 0;
   color: var(--pc-text-muted);
-  font-size: 12px;
+  font-size: var(--pc-type-label);
   line-height: 1.35;
 }
 
@@ -165,7 +163,7 @@ body.pc-analyze-route {
   min-width: 0;
   overflow: hidden;
   color: var(--pc-text);
-  font-size: 13px;
+  font-size: var(--pc-type-body);
   font-weight: 700;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -173,7 +171,7 @@ body.pc-analyze-route {
 
 .analyze-dataset-list__count {
   color: var(--pc-text-muted);
-  font-size: 11px;
+  font-size: var(--pc-type-caption);
   font-weight: 600;
   white-space: nowrap;
 }
@@ -186,7 +184,7 @@ body.pc-analyze-route {
   margin: 0;
   padding: 4px 2px 2px;
   color: var(--pc-text-muted);
-  font-size: 12px;
+  font-size: var(--pc-type-label);
 }
 
 .analyze-dataset-list__items {
@@ -232,7 +230,7 @@ body.pc-analyze-route {
 .analyze-dataset-list__item-name {
   min-width: 0;
   color: var(--pc-text);
-  font-size: 13px;
+  font-size: var(--pc-type-body);
   font-weight: 600;
   line-height: 1.3;
   overflow-wrap: anywhere;
@@ -286,7 +284,7 @@ body.pc-analyze-route {
   border: 1px solid var(--pc-button-secondary-border);
   border-radius: 0;
   font: inherit;
-  font-size: 12px;
+  font-size: var(--pc-type-label);
   font-weight: 500;
   cursor: pointer;
 }
@@ -377,7 +375,7 @@ body.pc-analyze-route {
   background: var(--pc-surface-alt);
   border: 1px solid var(--pc-border);
   border-radius: 0;
-  font-size: 11px;
+  font-size: var(--pc-type-caption);
   font-weight: 600;
   white-space: nowrap;
 }
@@ -410,14 +408,14 @@ body.pc-analyze-route {
 
 .analyze-info-row__label {
   color: var(--pc-text-muted);
-  font-size: 12px;
+  font-size: var(--pc-type-label);
   font-weight: 600;
 }
 
 .analyze-info-row__value {
   min-width: 0;
   color: var(--pc-text);
-  font-size: 13px;
+  font-size: var(--pc-type-body);
   word-break: break-word;
 }
 
@@ -430,7 +428,7 @@ body.pc-analyze-route {
 .analyze-xml summary,
 .analyze-internal-validation summary {
   color: var(--pc-text);
-  font-size: 13px;
+  font-size: var(--pc-type-body);
   font-weight: 600;
   cursor: pointer;
 }
@@ -457,7 +455,7 @@ body.pc-analyze-route {
   background: var(--pc-surface-alt);
   border: 1px solid var(--pc-border);
   border-radius: 6px;
-  font-size: 12px;
+  font-size: var(--pc-type-label);
   line-height: 1.45;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -498,7 +496,7 @@ body.pc-analyze-route {
 .analyze-report-state .pc-product-history-state__title {
   margin: 0;
   color: var(--pc-text);
-  font-size: 13px;
+  font-size: var(--pc-type-body);
   font-weight: 700;
 }
 
@@ -506,7 +504,7 @@ body.pc-analyze-route {
 .analyze-report-state .pc-product-history-state__message {
   margin: 0;
   color: var(--pc-text-muted);
-  font-size: 12px;
+  font-size: var(--pc-type-label);
   line-height: 1.4;
 }
 
@@ -523,14 +521,14 @@ body.pc-analyze-route {
 .analyze-internal-validation__state-title {
   margin: 0;
   color: var(--pc-text);
-  font-size: 13px;
+  font-size: var(--pc-type-body);
   font-weight: 700;
 }
 
 .analyze-internal-validation__state-message {
   margin: 0;
   color: var(--pc-text-muted);
-  font-size: 12px;
+  font-size: var(--pc-type-label);
   line-height: 1.4;
 }
 
@@ -559,7 +557,7 @@ body.pc-analyze-route {
   min-width: 0;
   overflow: hidden;
   color: var(--pc-text);
-  font-size: 13px;
+  font-size: var(--pc-type-body);
   font-weight: 700;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -571,7 +569,7 @@ body.pc-analyze-route {
   background: var(--pc-surface);
   border: 1px solid var(--pc-border);
   border-radius: 999px;
-  font-size: 11px;
+  font-size: var(--pc-type-caption);
   font-weight: 700;
   white-space: nowrap;
 }
@@ -597,7 +595,7 @@ body.pc-analyze-route {
   display: grid;
   grid-template-columns: 82px minmax(0, 1fr);
   gap: 8px;
-  font-size: 12px;
+  font-size: var(--pc-type-label);
 }
 
 .analyze-internal-validation__metadata-label {
@@ -614,7 +612,7 @@ body.pc-analyze-route {
 .analyze-internal-validation__summary-text {
   margin: 0;
   color: var(--pc-text);
-  font-size: 12px;
+  font-size: var(--pc-type-label);
   line-height: 1.4;
 }
 
@@ -625,7 +623,7 @@ body.pc-analyze-route {
 
 .analyze-history summary {
   color: var(--pc-text);
-  font-size: 13px;
+  font-size: var(--pc-type-body);
   font-weight: 600;
   cursor: pointer;
 }
@@ -643,14 +641,14 @@ body.pc-analyze-route {
 .analyze-history__title {
   margin: 0;
   color: var(--pc-text);
-  font-size: 13px;
+  font-size: var(--pc-type-body);
   font-weight: 700;
 }
 
 .analyze-history__message {
   margin: 0;
   color: var(--pc-text-muted);
-  font-size: 12px;
+  font-size: var(--pc-type-label);
   line-height: 1.4;
 }
 

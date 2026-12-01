@@ -63,7 +63,8 @@
 }
 
 .esri-popup__header-title {
-  font-size: 14px;
+  font-size: var(--pc-type-heading);
+  line-height: var(--pc-leading-ui);
   font-weight: 600;
 }
 

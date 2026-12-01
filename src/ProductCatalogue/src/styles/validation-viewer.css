@@ -8,7 +8,8 @@
   background: var(--pc-button-secondary-bg, var(--pc-surface));
   color: var(--pc-text);
   font: inherit;
-  font-size: 0.75rem;
+  font-size: var(--pc-type-label);
+  min-height: 24px;
   padding: 0.25rem 0.5rem;
   cursor: pointer;
   text-decoration: none;
@@ -22,6 +23,11 @@
 .pc-vld-button:hover {
   background: var(--pc-button-secondary-bg-hover, var(--pc-surface-alt));
 }
+.pc-validation-viewer-action:not(:disabled):active,
+.pc-vld-button:not(:disabled):active {
+  background: var(--pc-button-secondary-bg-press, var(--pc-surface-alt));
+}
+
 .pc-vld-dialog {
   box-sizing: border-box;
   width: min(92vw, 1520px);
@@ -35,7 +41,8 @@
   background: var(--pc-surface);
   color: var(--pc-text);
   box-shadow: var(--pc-shadow);
-  font-size: 0.875rem;
+  font-size: var(--pc-type-body);
+  line-height: var(--pc-leading-ui);
   overflow: hidden;
 }
 .pc-vld-dialog[open] {
@@ -98,7 +105,7 @@
   flex-wrap: wrap;
 }
 .pc-vld-meta {
-  font-size: 0.75rem;
+  font-size: var(--pc-type-label);
   color: var(--pc-text-muted);
   overflow-wrap: anywhere;
 }
@@ -206,7 +213,7 @@
   font-variant-numeric: tabular-nums;
 }
 .pc-vld-severity {
-  font-size: 0.72rem;
+  font-size: var(--pc-type-caption);
   font-weight: 600;
   color: var(--pc-text);
   border-inline-start: 3px solid var(--pc-border);
@@ -254,7 +261,7 @@
   gap: 0.35rem;
 }
 .pc-vld-field-label {
-  font-size: 0.8rem;
+  font-size: var(--pc-type-body);
   font-weight: 600;
   margin-top: 0.4rem !important;
 }
@@ -282,7 +289,7 @@
 .pc-vld-object-table {
   width: 100%;
   border-collapse: collapse;
-  font-size: 0.75rem;
+  font-size: var(--pc-type-label);
 }
 .pc-vld-object-table td,
 .pc-vld-object-table th {
@@ -303,18 +310,18 @@
   max-height: min(18vh, 160px);
   overflow: auto;
   padding: 0.5rem;
-  font-size: 0.75rem;
+  font-size: var(--pc-type-label);
   overflow-wrap: anywhere;
 }
 .pc-vld-info-content h4 {
-  font-size: 0.8rem;
+  font-size: var(--pc-type-body);
   margin: 0.25rem 0;
 }
 .pc-vld-warning {
   padding: 0.4rem 0.6rem;
   border-inline-start: 3px solid var(--calcite-color-status-warning, #dba000);
   background: var(--pc-surface-alt);
-  font-size: 0.8rem;
+  font-size: var(--pc-type-body);
   overflow-wrap: anywhere;
 }
 .pc-vld-state {
@@ -346,7 +353,7 @@
   border-radius: 0;
   color: var(--pc-text);
   background: var(--pc-surface);
-  font: 0.75rem/1.5 monospace;
+  font: var(--pc-type-label) / 1.5 monospace;
   padding: 0.5rem;
 }
 .pc-vld-dialog :focus-visible,

@@ -10,6 +10,20 @@ Do not infer new acceptance or reopen a task solely from those notes.
 
 For current task status see the [frontend tracker](frontend-hardening-tracker.md); for the actual demonstration test matrix see [demo readiness](demo-readiness-plan.md); for preserved technical contracts see [invariants](INVARIANTS.md), [module ownership](MODULE_MAP.md) and the relevant feature README.
 
+### PC-UX-POLISH-01A – Typography and shared controls (candidate)
+
+The candidate improves reading at 100% browser zoom through shared text roles, higher-emphasis
+secondary text, compact navbar groups and common control feedback. The existing native Calcite
+icon sizes and status palette carry through. Confirm readability and layout at normal/wide and
+narrow viewports, in both themes, and at browser zoom and larger default text sizes. Start with
+Main Map, Dashboard, Analyze, Review and the shared report and confirmation surfaces.
+The v2 correction resolves the reported split Activity status label without shrinking text and
+removes the leading utility separator on non-map routes; Main Map grouping is unchanged.
+
+**PC-UX-POLISH-01B (deferred):** Revisit the popup's information hierarchy and the Collection
+tray's structure after local acceptance of 01A. Workflow eligibility and status ownership belong
+to the existing feature contracts.
+
 ### Historical PC-UX-R04 – Analyze/Review information hierarchy (candidate record)
 
 This candidate keeps the accepted R01–R03 workflows and changes only presentation:

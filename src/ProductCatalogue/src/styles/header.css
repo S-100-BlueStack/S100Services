@@ -3,6 +3,8 @@
    ========================================================= */
 
 #header {
+  --pc-navbar-count-background: #b53329;
+
   display: flex;
   align-items: center;
   height: 50px;
@@ -29,33 +31,77 @@
   display: flex;
   align-items: stretch;
   align-self: stretch;
-  flex: 0 0 auto;
+  flex: 0 1 auto;
   gap: 30px;
+  overflow-x: auto;
   min-width: 0;
-  font-size: 16px;
+  font-size: var(--pc-type-heading);
   font-weight: 600;
   color: #ffffff;
 }
 
 .header-right {
   display: flex;
+  flex: 0 0 auto;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
   margin-left: auto;
   min-width: 0;
 }
 
-#header calcite-action {
-  border-radius: 10px;
-  --calcite-color-foreground-1: transparent;
-  --calcite-color-text-3: white;
-  --calcite-action-background-color-hover: rgba(255, 255, 255, 0.25);
-  --calcite-action-text-color-press: white;
+.header-action-group {
+  position: relative;
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 4px;
+  padding-inline-start: 9px;
 }
 
-#header calcite-action:hover {
-  --calcite-color-foreground-1: white;
-  --calcite-action-background-color-hover: rgba(255, 255, 255, 0.25);
+.header-action-group::before {
+  position: absolute;
+  inset-block: 8px;
+  inset-inline-start: 2px;
+  border-inline-start: 1px solid rgb(255 255 255 / 28%);
+  pointer-events: none;
+  content: "";
+}
+
+/* Only the utility group remains visible outside Main Map. */
+body:is(.pc-dashboard-route, .pc-analyze-route, .pc-review-route) .header-action-group--utilities {
+  padding-inline-start: 0;
+}
+
+body:is(.pc-dashboard-route, .pc-analyze-route, .pc-review-route)
+  .header-action-group--utilities::before {
+  content: none;
+}
+
+#header calcite-action {
+  --calcite-action-corner-radius: 0;
+  --calcite-action-background-color: transparent;
+  --calcite-action-background-color-hover: rgb(0 0 0 / 16%);
+  --calcite-action-background-color-press: rgb(0 0 0 / 28%);
+  --calcite-action-text-color: #ffffff;
+  --calcite-action-text-color-press: #ffffff;
+  --calcite-color-focus: #ffffff;
+
+  position: relative;
+}
+
+#header calcite-action:is([active], [aria-expanded="true"]):not([disabled]) {
+  --calcite-action-background-color: rgb(0 0 0 / 28%);
+  --calcite-action-background-color-hover: rgb(0 0 0 / 34%);
+}
+
+#header calcite-action:is([active], [aria-expanded="true"]):not([disabled])::after {
+  position: absolute;
+  z-index: 1;
+  inset-inline: 5px;
+  inset-block-end: 2px;
+  border-block-end: 2px solid rgb(255 255 255 / 70%);
+  pointer-events: none;
+  content: "";
 }
 
 #notification-count {
@@ -69,24 +115,16 @@
   height: 16px;
   padding: 0 4px;
   line-height: 1;
-  font-size: 11px;
+  font-size: var(--pc-type-caption);
   font-weight: 600;
   color: #ffffff;
-  background: #e74c3c;
+  background: var(--pc-navbar-count-background);
   border-radius: 999px;
   pointer-events: none;
 }
 
 .notification-wrapper {
   position: relative;
-}
-
-#notification-button[active] {
-  --calcite-color-foreground-1: rgb(255, 255, 255);
-}
-
-#refresh-button[active] {
-  --calcite-color-foreground-1: rgb(255, 255, 255);
 }
 
 /* Native links fill the navbar height. The underline belongs to the full hit area,
@@ -136,10 +174,21 @@
   outline-offset: -4px;
 }
 
-/* All non-map routes share a compact two-row navbar at narrow widths. The
-   main map keeps its existing search-aware layout in main-map-search-controls.css. */
-@media (max-width: 820px) {
-  #header:not(.has-main-map-search) {
+@media (forced-colors: active) {
+  #header calcite-action:is([active], [aria-expanded="true"]):not([disabled])::after {
+    border-color: Highlight;
+    forced-color-adjust: none;
+  }
+
+  .navbar-title-link[aria-current="page"]::after {
+    background: Highlight;
+    forced-color-adjust: none;
+  }
+}
+
+/* Allow complete action groups to wrap while preserving independent popover anchors. */
+@media (max-width: 900px) {
+  #header {
     height: auto;
     min-height: 50px;
     flex-wrap: wrap;
@@ -148,14 +197,13 @@
     padding-block: 4px;
   }
 
-  #header:not(.has-main-map-search) .header-center {
+  #header .header-center {
     flex: 1 1 auto;
     gap: 12px;
-    overflow-x: auto;
-    font-size: 13px;
+    font-size: var(--pc-type-label);
   }
 
-  #header:not(.has-main-map-search) .header-right {
+  #header .header-right {
     flex: 1 1 100%;
     flex-wrap: wrap;
     margin-left: 0;
@@ -172,10 +220,11 @@
 #last-updated {
   display: inline-flex;
   align-items: center;
-  min-width: 38px;
+  min-inline-size: 3ch;
+  padding-inline-end: 3px;
   min-height: 32px;
   color: #ffffff;
-  font-size: 12px;
+  font-size: var(--pc-type-label);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   cursor: help;

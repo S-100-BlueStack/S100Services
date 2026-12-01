@@ -1,19 +1,7 @@
-/* Locator uses the same navbar button tokens as Product search and other actions. */
 .main-map-locator__button {
   flex: 0 0 32px;
   width: 32px;
   height: 32px;
-}
-
-#header .main-map-locator__button {
-  --calcite-color-text-3: #ffffff;
-  --calcite-action-text-color: #ffffff;
-  --calcite-action-text-color-press: #ffffff;
-}
-
-#header .main-map-locator__button:hover {
-  --calcite-color-foreground-1: rgba(255, 255, 255, 0.25);
-  --calcite-action-background-color-hover: rgba(255, 255, 255, 0.25);
 }
 
 .main-map-locator__button--unavailable {

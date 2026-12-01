@@ -6,10 +6,8 @@ body.pc-dashboard-route {
 }
 
 body.pc-dashboard-route #viewDiv,
-body.pc-dashboard-route #filter-button,
-body.pc-dashboard-route #filter-count,
-body.pc-dashboard-route #refresh-button,
-body.pc-dashboard-route #last-updated {
+body.pc-dashboard-route #header .filter-wrapper,
+body.pc-dashboard-route #header .header-action-group--refresh {
   display: none;
 }
 
@@ -91,7 +89,7 @@ body.pc-dashboard-route #last-updated {
   min-height: 30px;
   padding: 0 2px;
   color: var(--pc-text);
-  font-size: 10px;
+  font-size: var(--pc-type-caption);
   font-weight: 700;
   letter-spacing: 0.04em;
   line-height: 1;
@@ -107,7 +105,7 @@ body.pc-dashboard-route #last-updated {
   border: 1px solid var(--pc-border);
   border-radius: 0;
   font: inherit;
-  font-size: 12px;
+  font-size: var(--pc-type-label);
   font-weight: 500;
   outline: none;
 }
@@ -142,7 +140,7 @@ body.pc-dashboard-route #last-updated {
   top: calc(100% + 4px);
   left: 0;
   z-index: 300;
-  width: 238px;
+  width: 16.5rem;
   padding: 6px;
   color: var(--pc-text);
   background: var(--pc-surface);
@@ -188,7 +186,7 @@ body.pc-dashboard-route #last-updated {
 .pc-dashboard-date-picker__title {
   overflow: hidden;
   color: var(--pc-text);
-  font-size: 12px;
+  font-size: var(--pc-type-label);
   font-weight: 700;
   line-height: 1.2;
   text-align: center;
@@ -206,7 +204,7 @@ body.pc-dashboard-route #last-updated {
 .pc-dashboard-date-picker__weekdays {
   margin-bottom: 3px;
   color: var(--pc-text-muted);
-  font-size: 10px;
+  font-size: var(--pc-type-caption);
   font-weight: 700;
   text-align: center;
   text-transform: uppercase;
@@ -224,7 +222,7 @@ body.pc-dashboard-route #last-updated {
   border: 1px solid transparent;
   border-radius: 0;
   font: inherit;
-  font-size: 12px;
+  font-size: var(--pc-type-label);
   line-height: 1;
   cursor: pointer;
 }
@@ -258,7 +256,7 @@ body.pc-dashboard-route #last-updated {
   border: 1px solid var(--pc-button-secondary-border);
   border-radius: 0;
   font: inherit;
-  font-size: 11px;
+  font-size: var(--pc-type-caption);
   font-weight: 700;
   cursor: pointer;
 }
@@ -299,7 +297,7 @@ body.pc-dashboard-route #last-updated {
 .pc-dashboard-last-load {
   min-width: 38px;
   color: var(--pc-text-muted);
-  font-size: 11px;
+  font-size: var(--pc-type-caption);
   font-variant-numeric: tabular-nums;
   font-weight: 700;
   line-height: 1;
@@ -343,7 +341,7 @@ body.pc-dashboard-route #last-updated {
   color: var(--pc-text);
   background: var(--pc-notice-warning-bg);
   border: 1px solid color-mix(in srgb, #f59e0b 45%, var(--pc-border));
-  font-size: 12px;
+  font-size: var(--pc-type-label);
   line-height: 1.35;
 }
 
@@ -363,7 +361,7 @@ body.pc-dashboard-route #last-updated {
 .pc-dashboard-state p {
   margin: 0;
   color: var(--pc-text-muted);
-  font-size: 12px;
+  font-size: var(--pc-type-label);
 }
 
 .pc-dashboard-summary {
@@ -435,7 +433,7 @@ body.pc-dashboard-route #last-updated {
 
 .pc-dashboard-summary-card__label {
   color: var(--pc-text-muted);
-  font-size: 10px;
+  font-size: var(--pc-type-caption);
   font-weight: 750;
   letter-spacing: 0.03em;
   line-height: 1.25;
@@ -574,7 +572,7 @@ body.pc-dashboard-route #last-updated {
   margin: 0;
   overflow: hidden;
   color: var(--pc-text);
-  font-size: 13px;
+  font-size: var(--pc-type-body);
   font-weight: 700;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -582,7 +580,7 @@ body.pc-dashboard-route #last-updated {
 
 .pc-dashboard-panel__meta {
   color: var(--pc-text-muted);
-  font-size: 11px;
+  font-size: var(--pc-type-caption);
   font-weight: 700;
   white-space: nowrap;
 }
@@ -615,7 +613,7 @@ body.pc-dashboard-route #last-updated {
 .pc-dashboard-filter__label {
   overflow: hidden;
   color: var(--pc-text-muted);
-  font-size: 10px;
+  font-size: var(--pc-type-caption);
   font-weight: 700;
   letter-spacing: 0.04em;
   line-height: 1.2;
@@ -633,7 +631,7 @@ body.pc-dashboard-route #last-updated {
   border: 1px solid var(--pc-border);
   border-radius: 0;
   font: inherit;
-  font-size: 12px;
+  font-size: var(--pc-type-label);
   font-weight: 500;
   outline: none;
 }
@@ -644,8 +642,8 @@ body.pc-dashboard-route #last-updated {
 
 .pc-dashboard-filter__control:focus-visible,
 .pc-dashboard-filter-clear:focus-visible {
-  border-color: var(--pc-focus-ring, var(--calcite-color-brand));
-  box-shadow: 0 0 0 1px var(--pc-focus-ring, var(--calcite-color-brand));
+  outline: 2px solid var(--pc-focus-ring, var(--calcite-color-brand));
+  outline-offset: -2px;
 }
 
 .pc-dashboard-filter-clear {
@@ -656,7 +654,7 @@ body.pc-dashboard-route #last-updated {
   border: 1px solid var(--pc-button-secondary-border);
   border-radius: 0;
   font: inherit;
-  font-size: 11px;
+  font-size: var(--pc-type-caption);
   font-weight: 700;
   line-height: 1.2;
   white-space: nowrap;
@@ -680,11 +678,13 @@ body.pc-dashboard-route #last-updated {
 
 .pc-dashboard-activity-table {
   width: 100%;
-  min-width: 860px;
+  /* Keep the Activity column usable when the wider status column needs scrolling. */
+  min-width: calc(56rem + 24 * var(--pc-type-unit));
   table-layout: fixed;
   border-collapse: collapse;
   color: var(--pc-text);
-  font-size: 12px;
+  font-size: var(--pc-type-body);
+  line-height: var(--pc-leading-ui);
 }
 
 .pc-dashboard-activity-table th {
@@ -695,7 +695,7 @@ body.pc-dashboard-route #last-updated {
   color: var(--pc-text-muted);
   background: var(--pc-surface);
   border-bottom: 1px solid var(--pc-border);
-  font-size: 11px;
+  font-size: var(--pc-type-body);
   font-weight: 700;
   letter-spacing: 0.04em;
   text-align: left;
@@ -724,7 +724,7 @@ body.pc-dashboard-route #last-updated {
 
 /* Fixed-layout tables derive column widths from the header, not the body cells. */
 .pc-dashboard-activity-table th:nth-child(1) {
-  width: 138px;
+  width: 10rem;
 }
 
 .pc-dashboard-activity-table th:nth-child(2) {
@@ -732,16 +732,17 @@ body.pc-dashboard-route #last-updated {
 }
 
 .pc-dashboard-activity-table th:nth-child(4) {
-  width: 88px;
+  /* Reserve room for the longest Activity status at the shared text scale. */
+  width: calc(112 * var(--pc-type-unit));
 }
 
 .pc-dashboard-activity-table th:nth-child(5) {
-  width: 238px;
+  width: 16.5rem;
 }
 
 .pc-dashboard-activity-table__time {
   color: var(--pc-text-muted);
-  font-size: 11px;
+  font-size: var(--pc-type-label);
   white-space: nowrap;
 }
 
@@ -813,7 +814,7 @@ body.pc-dashboard-route #last-updated {
 .pc-dashboard-activity-table__details {
   margin-top: 3px;
   color: var(--pc-text-muted);
-  font-size: 10px;
+  font-size: var(--pc-type-caption);
   line-height: 1.2;
 }
 
@@ -824,10 +825,17 @@ body.pc-dashboard-route #last-updated {
   color: var(--pc-text);
   background: var(--pc-surface-alt);
   border: 1px solid var(--pc-border);
-  font-size: 11px;
+  font-size: var(--pc-type-caption);
   font-weight: 700;
   line-height: 1.25;
+  max-inline-size: 100%;
+  overflow-wrap: anywhere;
+}
+
+/* The table owns enough column width for its normalized, single-word statuses. */
+.pc-dashboard-activity-table .pc-dashboard-status-pill {
   white-space: nowrap;
+  overflow-wrap: normal;
 }
 
 .pc-dashboard-status-pill.is-failed,
@@ -877,6 +885,7 @@ body.pc-dashboard-route #last-updated {
 /* Direct panel toggles remain reachable without reopening the navigation menu. */
 .pc-dashboard-activity-actions {
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-start;
   gap: 3px;
   white-space: nowrap;
@@ -884,9 +893,9 @@ body.pc-dashboard-route #last-updated {
 
 .pc-dashboard-activity-actions > .pc-dashboard-link-button,
 .pc-dashboard-activity-actions .pc-dashboard-action-trigger {
-  min-height: 23px;
+  min-height: 26px;
   padding: 2px 4px;
-  font-size: 10px;
+  font-size: var(--pc-type-label);
 }
 
 /* Keep the two navigation destinations compact without styling Calcite shadow DOM. */
@@ -931,7 +940,7 @@ body.pc-dashboard-route:has(.pc-dashboard-navigation-dropdown[open]) .pc-help-to
   color: var(--pc-button-secondary-text);
   background: var(--pc-button-secondary-bg);
   border: 1px solid var(--pc-button-secondary-border);
-  font-size: 11px;
+  font-size: var(--pc-type-caption);
   font-weight: 700;
   line-height: 1.2;
   text-decoration: none;
@@ -969,7 +978,7 @@ body.pc-dashboard-route:has(.pc-dashboard-navigation-dropdown[open]) .pc-help-to
   color: var(--pc-text-muted);
   background: var(--pc-surface, var(--calcite-color-foreground-1));
   border: 1px solid var(--pc-border, var(--calcite-color-border-3));
-  font-size: 11px;
+  font-size: var(--pc-type-caption);
 }
 
 .pc-dashboard-report-disclosure__content .pc-dashboard-link-button {
@@ -1031,7 +1040,7 @@ body.pc-dashboard-route:has(.pc-dashboard-navigation-dropdown[open]) .pc-help-to
 
 .pc-dashboard-status-chart__caption {
   color: var(--pc-text-muted);
-  font-size: 11px;
+  font-size: var(--pc-type-caption);
 }
 
 .pc-dashboard-status-legend {
@@ -1114,7 +1123,7 @@ body.pc-dashboard-route:has(.pc-dashboard-navigation-dropdown[open]) .pc-help-to
   min-width: 0;
   overflow: hidden;
   color: var(--pc-text);
-  font-size: 11px;
+  font-size: var(--pc-type-caption);
   font-weight: 700;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1122,7 +1131,7 @@ body.pc-dashboard-route:has(.pc-dashboard-navigation-dropdown[open]) .pc-help-to
 
 .pc-dashboard-breakdown-row__value {
   color: var(--pc-text);
-  font-size: 12px;
+  font-size: var(--pc-type-label);
   font-variant-numeric: tabular-nums;
   font-weight: 700;
   white-space: nowrap;
@@ -1142,7 +1151,7 @@ body.pc-dashboard-route:has(.pc-dashboard-navigation-dropdown[open]) .pc-help-to
   grid-template-rows: auto;
   align-items: center;
   gap: 7px;
-  min-height: 23px;
+  min-height: 26px;
   padding: 3px 5px;
   text-align: left;
 }
@@ -1170,7 +1179,7 @@ body.pc-dashboard-route:has(.pc-dashboard-navigation-dropdown[open]) .pc-help-to
 }
 
 .pc-dashboard-operation-chart .pc-dashboard-breakdown-row__value {
-  font-size: 11px;
+  font-size: var(--pc-type-caption);
   text-align: right;
 }
 
@@ -1178,7 +1187,7 @@ body.pc-dashboard-route:has(.pc-dashboard-navigation-dropdown[open]) .pc-help-to
   margin: 0;
   padding: 10px;
   color: var(--pc-text-muted);
-  font-size: 12px;
+  font-size: var(--pc-type-label);
   line-height: 1.35;
 }
 
@@ -1332,7 +1341,7 @@ body.pc-dashboard-route:has(.pc-dashboard-navigation-dropdown[open]) .pc-help-to
 .pc-dashboard-history-panel__eyebrow {
   overflow: hidden;
   color: var(--pc-text-muted);
-  font-size: 10px;
+  font-size: var(--pc-type-caption);
   font-weight: 700;
   letter-spacing: 0.04em;
   line-height: 1.2;
@@ -1346,7 +1355,7 @@ body.pc-dashboard-route:has(.pc-dashboard-navigation-dropdown[open]) .pc-help-to
   margin: 0;
   overflow: hidden;
   color: var(--pc-text);
-  font-size: 13px;
+  font-size: var(--pc-type-body);
   font-weight: 700;
   line-height: 1.25;
   text-overflow: ellipsis;
@@ -1357,7 +1366,7 @@ body.pc-dashboard-route:has(.pc-dashboard-navigation-dropdown[open]) .pc-help-to
   min-width: 0;
   overflow: hidden;
   color: var(--pc-text-muted);
-  font-size: 11px;
+  font-size: var(--pc-type-caption);
   font-weight: 600;
   line-height: 1.25;
   text-overflow: ellipsis;
@@ -1372,7 +1381,7 @@ body.pc-dashboard-route:has(.pc-dashboard-navigation-dropdown[open]) .pc-help-to
   border: 1px solid var(--pc-button-secondary-border);
   border-radius: 0;
   font: inherit;
-  font-size: 11px;
+  font-size: var(--pc-type-caption);
   font-weight: 700;
   line-height: 1.2;
   white-space: nowrap;
@@ -1429,7 +1438,7 @@ body.pc-dashboard-route:has(.pc-dashboard-navigation-dropdown[open]) .pc-help-to
 .pc-dashboard-history-context__label {
   overflow: hidden;
   color: var(--pc-text-muted);
-  font-size: 10px;
+  font-size: var(--pc-type-caption);
   font-weight: 700;
   letter-spacing: 0.04em;
   line-height: 1.2;
@@ -1445,7 +1454,7 @@ body.pc-dashboard-route:has(.pc-dashboard-navigation-dropdown[open]) .pc-help-to
 .pc-dashboard-history-context__title {
   overflow: hidden;
   color: var(--pc-text);
-  font-size: 12px;
+  font-size: var(--pc-type-label);
   font-weight: 700;
   line-height: 1.25;
   text-overflow: ellipsis;
@@ -1456,7 +1465,7 @@ body.pc-dashboard-route:has(.pc-dashboard-navigation-dropdown[open]) .pc-help-to
 .pc-dashboard-history-context__description {
   overflow: hidden;
   color: var(--pc-text-muted);
-  font-size: 11px;
+  font-size: var(--pc-type-caption);
   font-weight: 600;
   line-height: 1.35;
   text-overflow: ellipsis;
@@ -1509,7 +1518,7 @@ body.pc-dashboard-route:has(.pc-dashboard-navigation-dropdown[open]) .pc-help-to
   color: var(--pc-button-secondary-text);
   background: var(--pc-button-secondary-bg);
   border: 1px solid var(--pc-button-secondary-border);
-  font-size: 11px;
+  font-size: var(--pc-type-caption);
   font-weight: 700;
   line-height: 1.2;
 }
@@ -1542,7 +1551,7 @@ body.pc-dashboard-route:has(.pc-dashboard-navigation-dropdown[open]) .pc-help-to
   color: var(--pc-text);
   background: var(--pc-notice-error-bg, var(--pc-surface));
   border: 1px solid color-mix(in srgb, #d83020 45%, var(--pc-border));
-  font-size: 12px;
+  font-size: var(--pc-type-label);
   line-height: 1.35;
 }
 
@@ -1563,7 +1572,7 @@ body.pc-dashboard-route:has(.pc-dashboard-navigation-dropdown[open]) .pc-help-to
 .pc-dashboard-pagination__meta {
   overflow: hidden;
   color: var(--pc-text-muted);
-  font-size: 11px;
+  font-size: var(--pc-type-caption);
   font-weight: 700;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1581,7 +1590,7 @@ body.pc-dashboard-route:has(.pc-dashboard-navigation-dropdown[open]) .pc-help-to
   gap: 5px;
   align-items: center;
   color: var(--pc-text-muted);
-  font-size: 11px;
+  font-size: var(--pc-type-caption);
   font-weight: 700;
   white-space: nowrap;
 }
@@ -1594,7 +1603,7 @@ body.pc-dashboard-route:has(.pc-dashboard-navigation-dropdown[open]) .pc-help-to
   border: 1px solid var(--pc-border);
   border-radius: 0;
   font: inherit;
-  font-size: 11px;
+  font-size: var(--pc-type-caption);
   line-height: 1.2;
   outline: none;
 }
@@ -1618,7 +1627,7 @@ body.pc-dashboard-route:has(.pc-dashboard-navigation-dropdown[open]) .pc-help-to
   border: 1px solid var(--pc-button-secondary-border);
   border-radius: 0;
   font: inherit;
-  font-size: 11px;
+  font-size: var(--pc-type-caption);
   font-weight: 700;
   line-height: 1.2;
   cursor: pointer;
@@ -1711,7 +1720,7 @@ body.pc-dashboard-route:has(.pc-dashboard-navigation-dropdown[open]) .pc-help-to
 
 .pc-dashboard-reporting-counter__label {
   color: var(--pc-text-muted);
-  font-size: 10px;
+  font-size: var(--pc-type-caption);
   line-height: 1.25;
 }
 
@@ -1726,7 +1735,7 @@ body.pc-dashboard-route:has(.pc-dashboard-navigation-dropdown[open]) .pc-help-to
   margin: 0;
   padding: 5px 12px 8px;
   color: var(--pc-text-muted);
-  font-size: 10px;
+  font-size: var(--pc-type-caption);
   line-height: 1.4;
 }
 
@@ -1832,7 +1841,7 @@ body.pc-dashboard-route:has(.pc-dashboard-navigation-dropdown[open]) .pc-help-to
   align-items: center;
   gap: 5px;
   color: var(--pc-text-muted);
-  font-size: 10px;
+  font-size: var(--pc-type-caption);
 }
 
 .pc-dashboard-daily-chart__legend-item::before {
@@ -1871,7 +1880,7 @@ body.pc-dashboard-route:has(.pc-dashboard-navigation-dropdown[open]) .pc-help-to
   justify-content: space-between;
   gap: 10px;
   color: var(--pc-text);
-  font-size: 11px;
+  font-size: var(--pc-type-caption);
 }
 
 .pc-dashboard-specification-row__header strong {
@@ -1925,7 +1934,7 @@ body.pc-dashboard-route:has(.pc-dashboard-navigation-dropdown[open]) .pc-help-to
   gap: 5px 10px;
   padding: 0 12px 10px;
   color: var(--pc-text-muted);
-  font-size: 10px;
+  font-size: var(--pc-type-caption);
 }
 
 .pc-dashboard-distribution-specifications span {
@@ -1961,11 +1970,11 @@ body.pc-dashboard-route:has(.pc-dashboard-navigation-dropdown[open]) .pc-help-to
 }
 
 .pc-dashboard-insight .pc-dashboard-panel__title {
-  font-size: 11px;
+  font-size: var(--pc-type-caption);
 }
 
 .pc-dashboard-insight .pc-dashboard-panel__meta {
-  font-size: 10px;
+  font-size: var(--pc-type-caption);
 }
 
 .pc-dashboard-insight .pc-dashboard-reporting-totals {
@@ -2022,7 +2031,7 @@ body.pc-dashboard-route:has(.pc-dashboard-navigation-dropdown[open]) .pc-help-to
 .pc-dashboard-insights__trend-disclosure > summary {
   padding: 8px 12px;
   color: var(--pc-text);
-  font-size: 11px;
+  font-size: var(--pc-type-caption);
   font-weight: 700;
   cursor: pointer;
 }

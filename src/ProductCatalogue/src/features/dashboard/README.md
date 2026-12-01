@@ -22,7 +22,9 @@ Implemented scope:
 - Compact icon-only `Refresh` reloads the currently applied range and retains an accessible name and hover help.
 - An adjacent `HH:MM` value represents only the most recent accepted successful Dashboard load.
 - Summary cards for operational activity counts.
-- Compact activity list with product links.
+- Compact activity list with product links. Activity status labels fit on one line at the shared
+  typography scale; the status column reserves additional space without reducing text size.
+  Narrow layouts retain horizontal scrolling in the existing Activity table wrapper.
 - Debounced server-side search.
 - Server-side filters for type, status, importance, reports and product.
 - Cursor-paginated activity rows with a user-selectable page size of 25, 50, 100, or 200; 50 remains the default.
