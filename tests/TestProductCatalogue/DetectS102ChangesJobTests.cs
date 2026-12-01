@@ -46,7 +46,7 @@ public sealed class DetectBathymetricSurfaceChangesJobTests
     public async Task UnimplementedDetectorPreservesCheckpoint() {
         var repository = new InMemoryProductRepository();
         await repository.SetSuccessfulRunUtcAsync(CheckpointKey, PreviousUtc);
-        var job = CreateJob(repository, new BathymetricSurfaceChangeDetector(null!, null!, null!));
+        var job = CreateJob(repository, new BathymetricSurfaceChangeDetector(null!, null!));
 
         await Assert.ThrowsAsync<NotImplementedException>(() => job.RunAsync(CancellationToken.None));
 
@@ -75,7 +75,7 @@ public sealed class DetectBathymetricSurfaceChangesJobTests
         var repository = new InMemoryProductRepository();
         var futureUtc = ScanThroughUtc.AddMinutes(1);
         await repository.SetSuccessfulRunUtcAsync(CheckpointKey, futureUtc);
-        var job = CreateJob(repository, new BathymetricSurfaceChangeDetector(null!, null!, null!));
+        var job = CreateJob(repository, new BathymetricSurfaceChangeDetector(null!, null!));
 
         await job.RunAsync(CancellationToken.None);
 
