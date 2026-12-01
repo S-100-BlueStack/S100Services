@@ -163,6 +163,11 @@ This index records _status_, not a complete specification or new acceptance. Det
 PC-UX-R10 is accepted at `ff807a49`; see the post-R10 reconciliation above for its
 implementation and remaining verification boundaries.
 
+**PC-FE-045 — Dashboard Activity scroll retention:** Candidate on `35d435bb`;
+local acceptance pending. History and report panel-only renders retain the current
+Activity viewport, including asynchronous publication and panel switching. Normal
+Dashboard query renders are unchanged. See the [Dashboard contract](../src/features/dashboard/README.md).
+
 ### FH hardening history
 
 FH-001–FH-049 are the earlier frontend-hardening implementation register. In the recorded tracker, **FH-031 was rejected** and all other FH items were marked Done. This historical status is retained here as an index, not a new verification claim. Critical invariants still include refresh and popup reconciliation (FH-048), async operation visibility (FH-046/047), and general focus, accessibility and error handling. For per-item descriptions and original commits, consult the predecessor of this document in Git history and [the dated release review](frontend-release-readiness-review.md).

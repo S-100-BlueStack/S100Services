@@ -33,6 +33,12 @@ Implemented scope:
 - Review and Analyze links from activity rows.
 - Dashboard History panel that opens from activity-row `History` actions.
 - Dashboard History panel can be closed with `Close` or `Escape`.
+- History, IC-ENC and Validation panel-only renders retain the current Activity list's vertical
+  and horizontal scroll position, including request completion/failure, panel switching and close.
+  A visible-row anchor compensates for layout changes within the same ordered result. The snapshot
+  is taken immediately before each panel render; range, filters, sorting, paging, page size and
+  explicit Dashboard refresh keep their existing render behavior. Panel request and focus ownership
+  are unchanged.
 - Dashboard History panel shows selected activity context above the product timeline.
 - Dashboard highlights the activity row whose `History` action opened the panel.
 - Dashboard History panel loads product state lookups before normalizing backend history so numeric status IDs render as status names.

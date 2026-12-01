@@ -1276,13 +1276,67 @@ function updateDashboardFilters(partialFilters, { debounce = false } = {}) {
   );
 }
 
+function getDashboardActivityTableWrapper() {
+  return document
+    .getElementById("product-dashboard-page")
+    ?.querySelector(".pc-dashboard-activity__table-wrapper");
+}
+
+function getDashboardActivityViewportTop(wrapper) {
+  const top = wrapper.getBoundingClientRect().top + wrapper.clientTop;
+  const headerBottom = wrapper.querySelector("thead th")?.getBoundingClientRect().bottom;
+  return Math.max(top, headerBottom ?? top);
+}
+
+function captureDashboardActivityScroll() {
+  const wrapper = getDashboardActivityTableWrapper();
+  if (!wrapper) return null;
+
+  const scroll = { top: wrapper.scrollTop, left: wrapper.scrollLeft, anchor: null };
+  if (scroll.top <= 0) return scroll;
+
+  // Panel-only renders reuse the same ordered Activity rows. Anchor the first
+  // visible row below the sticky header in case the new layout changes row heights.
+  const viewportTop = getDashboardActivityViewportTop(wrapper);
+  const viewportBottom =
+    wrapper.getBoundingClientRect().top + wrapper.clientTop + wrapper.clientHeight;
+  for (const [index, row] of wrapper.querySelectorAll("tbody > tr").entries()) {
+    const rect = row.getBoundingClientRect();
+    if (rect.bottom > viewportTop && rect.top < viewportBottom) {
+      scroll.anchor = { index, offset: rect.top - viewportTop };
+      break;
+    }
+  }
+  return scroll;
+}
+
+function restoreDashboardActivityScroll(scroll) {
+  const wrapper = getDashboardActivityTableWrapper();
+  if (!wrapper || !scroll) return;
+
+  wrapper.scrollLeft = scroll.left;
+  wrapper.scrollTop = scroll.top;
+  if (!scroll.anchor) return;
+
+  const row = wrapper.querySelectorAll("tbody > tr")[scroll.anchor.index];
+  if (!row) return;
+
+  const rect = row.getBoundingClientRect();
+  const offset = Math.max(scroll.anchor.offset, 1 - rect.height);
+  wrapper.scrollTop += rect.top - getDashboardActivityViewportTop(wrapper) - offset;
+}
+
 function rerenderDashboardPage(focusState = null) {
   if (!lastRenderArgs) {
     return;
   }
 
+  // Capture at publication, not at request start, so scrolling while a panel
+  // loads wins. Query, sort and paging renders deliberately bypass this snapshot.
+  const activityScroll = captureDashboardActivityScroll();
   renderDashboardPage(lastRenderArgs);
   restoreDashboardControlFocus(focusState);
+  restoreDashboardActivityScroll(activityScroll);
 }
 
 function createActivityPagination({
