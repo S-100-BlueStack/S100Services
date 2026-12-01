@@ -17,7 +17,7 @@ requires a whole uint64 and sends an exact decimal integer token. Known
 structured rejections appear beside their fields. Other messages appear in
 the create status. Source URI continues to accept absolute references,
 including rooted DOS and UNC paths. Source timestamps, source-provided
-short IDs, charts, display scale and coordinate entry remain separate.
+short IDs, charts and display scale remain separate.
 
 **Simplified AOI** opens first and uses Rectangle (including square),
 Polygon and Circle. Use Rectangle for straightforward manual coverage. **Detailed geometry** is optional and uses Point, Polyline,
@@ -30,6 +30,45 @@ AOI and inactive visibility. Select graphics to edit or delete them. Use
 native Undo/Redo during an operation and Escape to cancel. Between operations,
 the toolbar's Undo and Redo apply to completed changes in the active draft,
 including Clear. Both histories are held in memory and Reset discards them.
+
+### Enter coordinates (CE-04)
+
+In Detailed geometry, open **Enter coordinates** when Sketch is idle. Choose
+Points (default), Polyline or Polygon and a coordinate format. All input is
+WGS 84 (EPSG:4326), two-dimensional. Decimal degrees defaults to Latitude,
+longitude; select Longitude, latitude explicitly when appropriate. For example,
+`55.7246167, 12.6333833`. DD accepts comma, semicolon, tab or whitespace as the
+pair separator; use semicolon or tab for decimal-comma tokens, e.g.
+`55,7246167; 12,6333833`. Degrees and decimal minutes uses explicit degree and
+prime/apostrophe marks and N/S and E/W hemispheres in either order. For example,
+`55° 43.477'N - 012° 38.003'E`. DDM accepts a hyphen, semicolon or whitespace
+between the coordinates and decimal commas in minutes. Signs and scientific
+notation are not accepted in DDM; signed DD is supported. Input must contain
+one complete pair per nonblank line, with no headers or extra columns. Errors
+identify physical line numbers. No automatic axis swapping, clamping or rounding
+is applied. JavaScript and native projection still have finite precision.
+
+Each batch is limited to 1,000 nonblank pairs and 131,072 UTF-16 code units
+(including whitespace). Points preserve repetitions and row order; a line has
+one path and at least two distinct positions. A polygon has one simple exterior
+ring with at least three distinct noncollinear positions; an open ring is closed
+and exterior winding is normalized to clockwise, with feedback. Unsupported
+world/date-line spans and locations outside the map's representable WGS 84 or
+Web Mercator extent are rejected. The complete combined draft must pass the
+existing geometry and readback display checks. No new server limit is implied.
+
+**Preview** shows the candidate only, with source-order numbers; **Fit** targets
+that preview while it is displayed. Input or setting changes clear the preview.
+**Add geometry** validates again and appends the batch as one completed detailed
+history change, then closes the editor. Preview, Cancel and Escape do not modify
+accepted geometry or history. While the editor is open, native Sketch edits,
+layer switching, inactive visibility, Clear, Undo/Redo and Create Package are
+locked; map navigation remains available. Reset and confirmed departure discard
+input and preview. Unsaved text participates in the existing leave protection.
+No coordinate text is persisted or submitted separately. Repeat Add for further
+groups. DMS, other CRS, Z/M, file import, holes/multipart paste grammar and editing
+existing Packages remain deferred; existing drawn multipart/hole geometry remains
+supported.
 
 The [map adapter](../map/packageCreator/README.md) prepares XY WGS 84
 coverage and groups. **Create Package** submits the actual simplified

@@ -66,6 +66,22 @@ service maps explicit validation paths from definite rejections. The page
 shows known errors beside fields and keeps general messages in the
 submission status.
 
+## DC-CREATOR-EDITOR-04 - Coordinate entry
+
+The Creator feature owns the text editor, explicit format/order selection,
+field feedback and leave protection. Its dependency-free coordinate parser
+validates bounded WGS 84 input and normalizes a single exterior ring. The map
+feature constructs editable XY shapes in the actual view reference and owns a
+separate transient coordinate preview layer with source-order labels. Preview
+and Add use the same detailed adapter preparation and complete prospective
+combination, including the existing response display budget. One token locks
+native Sketch and the controller's competing mutations; no second draft or
+history stack is introduced. Add records one accepted detailed change; preview
+and rejection leave both accepted drafts unchanged. Fit may target the temporary
+preview while it is present, and invalidation aborts its navigation. No coordinate
+text, preview labels or unaccepted geometry enter the create request. Existing
+manual coverage priority, calculated fallback and stored readback remain unchanged.
+
 ## OWNER-01-DISPLAY - Read-only Workspace responsibility
 
 The Main Map publishes ownership with the existing accepted Workspace catalogue.

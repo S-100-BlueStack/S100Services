@@ -35,6 +35,18 @@ feedback. The native Clear and Fit buttons use context-specific accessible
 names. The ArcGIS Sketch component still owns drawing, editing and operation
 controls. No additional component registration is needed.
 
+## DC-CREATOR-EDITOR-04 - Native coordinate entry controls
+
+Use a compact inline native section inside the existing Geometry fieldset,
+with labelled selects, multiline textarea, text buttons and live status/error
+regions. This deliberately follows the Creator's native form convention rather
+than adding Calcite inputs or a modal over the map. The coordinate controls have
+no form names because only accepted geometry is submitted. The browser retains
+native text selection and Undo/Redo; Escape closes the section and restores
+opener focus. Existing theme tokens and focus styles apply. No new component
+registration or private shadow DOM access is needed. The native Sketch toolbar
+and Calcite history actions keep their accepted allocation and positions.
+
 ## DC-PACKAGE-TIMELINE-04 - Native history avatars (2026-11-25)
 
 Keep the accepted native read-only timeline. A fixed-size native `img` with

@@ -61,6 +61,29 @@ independently of inactive draft visibility. After an invalid detailed edit
 the previous accepted snapshot remains visible and the draft reports a
 validation error until a valid edit or Clear.
 
+CE-04 coordinate entry uses the same controller and accepted snapshots. The
+pure parser yields ordered WGS 84 rows and (for polygons) a closed, clockwise
+ring. The map constructs fresh graphics in the actual WGS 84 or Web Mercator
+view reference; it rejects unrepresentable positions before projection rather
+than clamping. The existing detailed adapter prepares them and combines the
+complete prospective draft, including drawn shapes. The combined result is also
+checked against the existing Package geometry display budget (conservatively
+counting individual point features). Preview and Add repeat this validation.
+
+The controller accepts one owner token only when Detailed geometry is editable
+and native Sketch is settled. It disables native controls and click updates,
+blocks competing draft mutations and ignores obsolete native events until the
+editor closes. Preview uses its own GraphicsLayer and source-order text symbols;
+coincident anchors share the ordinal list. Neither candidate shapes nor labels
+enter Sketch's layer or accepted snapshots. Add appends fresh graphics through
+the existing prepared snapshot/history path, records one change and clears only
+the detailed redo stack. Failed preparation, combination or insertion does not
+publish a draft change. Reset, lock and disposal retire the token and preview.
+The map operators are loaded at readiness; parsing, preparation and publication
+are synchronous. Explicit preview Fit is cancellable on invalidation via the
+public MapView.goTo signal option. The accepted calculated envelope and existing
+stored preview remain separate.
+
 The confirmed preview reuses the selected-Package source, overlay and
 renderer and displays only stored shapes, including ordered point labels.
 A preview failure has its own read-only retry. Native persistence and

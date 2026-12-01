@@ -212,3 +212,21 @@
     overflow: auto;
   }
 }
+
+.dc-creator-coordinate-entry {
+  display: grid;
+  gap: 5px;
+  margin-block-start: 5px;
+  padding: 6px;
+  border: 1px solid var(--dc-border);
+}
+.dc-creator-coordinate-entry textarea {
+  font-family: monospace;
+  resize: vertical;
+  min-height: 5rem;
+}
+.dc-creator-coordinate-entry .dc-creator-error {
+  max-block-size: 8rem;
+  overflow: auto;
+  white-space: pre-line;
+}

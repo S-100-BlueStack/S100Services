@@ -61,6 +61,8 @@ export function createAoiSketch({
   let historyVersion = 0;
   let nativeAvailability;
   let nativeCommand;
+  let coordinateOwner;
+  let coordinateCommitted = false;
   const seenCreations = new WeakSet();
   let updateGraphic;
   let mode = DEFAULT_MODE;
@@ -95,6 +97,7 @@ export function createAoiSketch({
     const tool = component.activeTool;
     if (
       !editing ||
+      coordinateOwner ||
       cancelling ||
       events.signal.aborted ||
       !tool ||
@@ -148,7 +151,7 @@ export function createAoiSketch({
     const active = drafts[mode];
     const drawing = busy();
     const owner = nativeHistoryOwner();
-    const draftHistory = editing && !drawing && nativeIdle();
+    const draftHistory = editing && !coordinateOwner && !drawing && nativeIdle();
     const confirmedAvailability =
       owner && nativeAvailability?.owner === owner ? nativeAvailability : undefined;
     const counts = { point: 0, polyline: 0, polygon: 0 };
@@ -156,6 +159,8 @@ export function createAoiSketch({
     onState({
       mode,
       drawing,
+      coordinateEntryOpen: Boolean(coordinateOwner),
+      canEnterCoordinates: coordinateEntryAvailable(),
       nativeHistory: Boolean(owner),
       canUndo: draftHistory ? active.undo.length > 0 : confirmedAvailability?.undo === true,
       canRedo: draftHistory ? active.redo.length > 0 : confirmedAvailability?.redo === true,
@@ -185,8 +190,8 @@ export function createAoiSketch({
 
   function syncControls() {
     component.hidden = !editing;
-    component.inert = !editing || cancelling;
-    component.updateOnGraphicClickDisabled = !editing || cancelling;
+    component.inert = !editing || cancelling || Boolean(coordinateOwner);
+    component.updateOnGraphicClickDisabled = component.inert;
   }
 
   function restore({ freshGraphics = false } = {}) {
@@ -247,7 +252,7 @@ export function createAoiSketch({
   }
 
   function replay(from, to) {
-    if (!editing || busy() || events.signal.aborted) return false;
+    if (!editing || coordinateOwner || busy() || events.signal.aborted) return false;
     const draft = drafts[mode];
     const previous = draft[from].pop();
     if (!previous) return false;
@@ -261,7 +266,7 @@ export function createAoiSketch({
   }
 
   async function runHistory(action, opposite) {
-    if (!editing || events.signal.aborted) return false;
+    if (!editing || coordinateOwner || events.signal.aborted) return false;
     const owner = nativeHistoryOwner();
     if (!owner) {
       return nativeIdle() && replay(action, opposite);
@@ -304,6 +309,77 @@ export function createAoiSketch({
     publish();
   }
 
+  function coordinateEntryAvailable() {
+    return (
+      editing &&
+      mode === "detailed" &&
+      !coordinateOwner &&
+      !busy() &&
+      !nativeCommand &&
+      nativeIdle() &&
+      !events.signal.aborted
+    );
+  }
+
+  function assertCoordinateOwner(owner) {
+    if (
+      !owner ||
+      owner !== coordinateOwner ||
+      coordinateCommitted ||
+      !editing ||
+      mode !== "detailed" ||
+      busy() ||
+      nativeCommand ||
+      !nativeIdle() ||
+      events.signal.aborted
+    ) {
+      throw new Error("Coordinate entry is no longer available. Close the editor and try again.");
+    }
+  }
+
+  function coordinateChange(owner, graphics, append) {
+    const draft = drafts.detailed;
+    try {
+      assertCoordinateOwner(owner);
+      if (!graphics.length) throw new Error("Enter at least one valid position.");
+      const next = new Map(draft.accepted);
+      for (const graphic of graphics) {
+        if (next.has(graphic) || layer.graphics.includes(graphic)) {
+          throw new Error("Coordinate entry requires fresh draft graphics.");
+        }
+        save(graphic, next);
+      }
+      const result = detailedGeometry.combine([...next.values()].map(({ prepared }) => prepared));
+      detailedGeometry.validateDisplay(result, drafts.aoi.result);
+      if (!append) return { ok: true };
+      // Validation is complete before publishing any graphics or history. Keep
+      // the previous accepted state and redo stack if layer insertion fails.
+      assertCoordinateOwner(owner);
+      try {
+        for (const graphic of graphics) {
+          seenCreations.add(graphic);
+          layer.add(graphic);
+        }
+        if (graphics.some((graphic) => !layer.graphics.includes(graphic))) {
+          throw new Error("The coordinate batch could not be added to the editable layer.");
+        }
+        assertCoordinateOwner(owner);
+      } catch (error) {
+        restore();
+        throw error;
+      }
+      recordChange(draft);
+      draft.accepted = next;
+      draft.result = result;
+      draft.error = null;
+      coordinateCommitted = true;
+    } catch (error) {
+      return { ok: false, message: error.message };
+    }
+    publish();
+    return { ok: true };
+  }
+
   function rejectDrawing(message) {
     restore();
     drafts[mode].error = message;
@@ -321,7 +397,7 @@ export function createAoiSketch({
     component.addEventListener(
       name,
       ({ detail }) => {
-        if (!editing || cancelling) {
+        if (!editing || cancelling || coordinateOwner) {
           if (name === "arcgisCreate" && detail.graphic) seenCreations.add(detail.graphic);
           // Late SDK events must not change the accepted draft or its displayed areas.
           restore();
@@ -336,7 +412,7 @@ export function createAoiSketch({
   component.addEventListener(
     "arcgisPropertyChange",
     ({ detail }) => {
-      if (!editing || cancelling) return;
+      if (!editing || cancelling || coordinateOwner) return;
       if (!["activeTool", "geometrySimplificationInProgress", "state"].includes(detail?.name))
         return;
       if (detail.name === "activeTool") {
@@ -402,7 +478,7 @@ export function createAoiSketch({
     // Sketch can report ready before its terminal event. Give both notifications
     // a turn, and only settle the operation that was current when this was queued.
     settlement = setTimeout(() => {
-      if (!editing || cancelling || events.signal.aborted) return;
+      if (!editing || cancelling || coordinateOwner || events.signal.aborted) return;
       if (operation && operation === drag) {
         const { completion, graphic, rejected } = operation;
         if (!nativeIdle()) {
@@ -648,6 +724,7 @@ export function createAoiSketch({
       if (editing === value) return;
       editing = value;
       if (!editing) {
+        coordinateOwner = undefined;
         cancel();
         pointArmed = false;
         creation = undefined;
@@ -656,7 +733,7 @@ export function createAoiSketch({
       publish();
     },
     setMode(value) {
-      if (busy() || !editing || mode === value) return false;
+      if (coordinateOwner || busy() || !editing || mode === value) return false;
       pointArmed = false;
       mode = value;
       component.availableCreateTools = [...TOOLS[mode]];
@@ -667,7 +744,7 @@ export function createAoiSketch({
       return true;
     },
     setInactiveVisible(value) {
-      if (value === showInactive) return;
+      if (coordinateOwner || value === showInactive) return;
       showInactive = value;
       renderInactive();
       publish();
@@ -676,10 +753,27 @@ export function createAoiSketch({
       const active = areas(drafts[mode]);
       return showInactive ? active.concat(areas(inactiveDraft())) : active;
     },
+    beginCoordinateEntry(owner) {
+      if (!owner || !coordinateEntryAvailable()) return false;
+      coordinateOwner = owner;
+      coordinateCommitted = false;
+      syncControls();
+      publish();
+      return true;
+    },
+    endCoordinateEntry(owner) {
+      if (!owner || coordinateOwner !== owner) return;
+      coordinateOwner = undefined;
+      syncControls();
+      publish();
+    },
+    validateCoordinateBatch: (owner, graphics) => coordinateChange(owner, graphics, false),
+    addCoordinateBatch: (owner, graphics) => coordinateChange(owner, graphics, true),
     undo: () => runHistory("undo", "redo"),
     redo: () => runHistory("redo", "undo"),
     clear({ all = false } = {}) {
       if (all) {
+        coordinateOwner = undefined;
         cancel();
         pointArmed = false;
         creation = undefined;
@@ -691,7 +785,7 @@ export function createAoiSketch({
         component.label = LABELS[DEFAULT_MODE];
         showInactive = true;
       } else {
-        if (!editing || busy() || events.signal.aborted) return;
+        if (!editing || coordinateOwner || busy() || events.signal.aborted) return;
         const draft = drafts[mode];
         if (draft.accepted.size) {
           recordChange(draft);
@@ -701,11 +795,13 @@ export function createAoiSketch({
         draft.error = null;
       }
       layer.removeAll();
+      syncControls();
       renderInactive();
       publish();
     },
     async destroy() {
       events.abort();
+      coordinateOwner = undefined;
       clearTimeout(settlement);
       component.remove();
       await component.destroy();

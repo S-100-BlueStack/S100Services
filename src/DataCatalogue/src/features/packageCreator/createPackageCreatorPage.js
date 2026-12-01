@@ -8,6 +8,7 @@ import {
   PackageDraftError,
 } from "./createPackageRequest.js";
 import { createPackageCreationSession } from "./createPackageCreationSession.js";
+import { COORDINATE_ENTRY_MARKUP, createCoordinateEntry } from "./createCoordinateEntry.js";
 
 function geometryCount(count, name) {
   return `${count} ${name}${count === 1 ? "" : "s"}`;
@@ -106,6 +107,7 @@ export function createPackageCreatorPage({
               <p data-creator="aoiStatus"></p>
               <p data-creator="detailStatus"></p>
             </div>
+            ${COORDINATE_ENTRY_MARKUP}
           </div>
           <p id="dc-creator-geometry-error" data-creator="geometryError" class="dc-creator-error" tabindex="-1"></p>
           <p id="dc-creator-map-status" data-creator="mapStatus" role="status" tabindex="-1"></p>
@@ -196,6 +198,20 @@ export function createPackageCreatorPage({
     onState: renderSubmission,
   });
 
+  const coordinates = createCoordinateEntry({
+    element,
+    get,
+    getMap: () => map,
+    listen,
+    onChange: syncControls,
+    onAdded(batch) {
+      get("mapStatus").textContent = [
+        `Added ${geometryCount(batch.rows.length, "position")} to detailed geometry.`,
+        ...batch.notes,
+      ].join(" ");
+    },
+  });
+
   function blockUnload(event) {
     event.preventDefault();
     event.returnValue = "";
@@ -215,7 +231,7 @@ export function createPackageCreatorPage({
   }
 
   function draftChanged() {
-    return hasFields || sketch.hasDraft || sketch.drawing;
+    return hasFields || sketch.hasDraft || sketch.drawing || coordinates.hasInput();
   }
 
   function clearValidation(...fields) {
@@ -244,6 +260,14 @@ export function createPackageCreatorPage({
   function syncControls() {
     const { status: phase, checking } = session.snapshot();
     const editable = phase === "draft" || phase === "rejected";
+    const detailed = sketch.mode === "detailed";
+    coordinates.sync({
+      visible: detailed && phase !== "confirmed",
+      enabled: active && ready && editable && sketch.canEnterCoordinates === true,
+      valid: active && ready && editable && detailed,
+      locked: sketch.coordinateEntryOpen,
+    });
+    const coordinateOpen = coordinates.isOpen() || sketch.coordinateEntryOpen;
     const protect = (active && draftChanged()) || phase === "pending" || phase === "unknown";
     if (protect !== unloadGuard) {
       if (protect) window.addEventListener("beforeunload", blockUnload);
@@ -252,13 +276,16 @@ export function createPackageCreatorPage({
     }
     get("fields").disabled = !editable;
     get("submit").disabled =
-      !editable || !generalSubmissionCategory(categories) || !ready || sketch.drawing;
-    const switchDisabled = !editable || !ready || sketch.drawing;
+      !editable ||
+      !generalSubmissionCategory(categories) ||
+      !ready ||
+      sketch.drawing ||
+      coordinateOpen;
+    const switchDisabled = !editable || !ready || sketch.drawing || coordinateOpen;
     get("editAoi").disabled = switchDisabled;
     get("editDetails").disabled = switchDisabled;
     get("reset").disabled = !editable || !draftChanged();
     map?.setEditing(active && ready && editable);
-    const detailed = sketch.mode === "detailed";
     get("editAoi").setAttribute("aria-pressed", String(!detailed));
     get("editDetails").setAttribute("aria-pressed", String(detailed));
     const draftLabel = detailed ? "detailed geometry draft" : "simplified AOI draft";
@@ -269,19 +296,23 @@ export function createPackageCreatorPage({
         ? `${verb} within the active Sketch operation`
         : `${verb} completed change to the ${draftLabel}`;
       action.setAttribute("label", description);
-      action.disabled = !ready || !editable || !sketch[key];
+      action.disabled = !ready || !editable || coordinateOpen || !sketch[key];
       tooltip.textContent = description;
       tooltip.hidden = action.disabled;
     }
     const clearLabel = `Clear ${draftLabel}`;
     const confirmed = phase === "confirmed";
-    const fitLabel = confirmed ? "Fit stored Package geometry" : "Fit visible draft geometry";
+    const fitLabel = confirmed
+      ? "Fit stored Package geometry"
+      : coordinates.hasPreview()
+        ? "Fit coordinate preview"
+        : "Fit visible draft geometry";
     get("clear").setAttribute("aria-label", clearLabel);
     get("clear").title = clearLabel;
     get("fit").setAttribute("aria-label", fitLabel);
     get("fit").title = fitLabel;
     get("clear").disabled =
-      !editable || sketch.drawing || !(sketch.activeCount || sketch.activeError);
+      !editable || coordinateOpen || sketch.drawing || !(sketch.activeCount || sketch.activeError);
     const calculateMissing = !sketch.aoi;
     const calculatedPreview =
       !confirmed && calculateMissing && !sketch.detailError ? sketch.detailedGeometry?.aoi : null;
@@ -289,9 +320,11 @@ export function createPackageCreatorPage({
     get("fit").disabled =
       sketch.drawing ||
       !ready ||
-      !(confirmed ? previewReady : sketch.visibleCount || calculatedPreview);
+      !(confirmed
+        ? previewReady
+        : sketch.visibleCount || calculatedPreview || coordinates.hasPreview());
     const visibility = get("inactiveVisible");
-    visibility.disabled = !ready;
+    visibility.disabled = !ready || coordinateOpen;
     visibility.hidden = confirmed;
     visibility.setAttribute("aria-pressed", String(sketch.showInactive));
     visibility.title = sketch.showInactive ? "Hide inactive geometry" : "Show inactive geometry";
@@ -460,6 +493,7 @@ export function createPackageCreatorPage({
 
   function reset({ abandon = false, focus = true } = {}) {
     if (!session.reset({ abandon })) return;
+    coordinates.close({ focus: false });
     form.reset();
     syncRequiredFields();
     hasFields = false;
@@ -488,10 +522,12 @@ export function createPackageCreatorPage({
   listen(get("editDetails"), "click", () => {
     if (!get("editDetails").disabled) map.setMode("detailed");
   });
-  listen(get("inactiveVisible"), "click", () => map.setInactiveVisible(!sketch.showInactive));
+  listen(get("inactiveVisible"), "click", () => {
+    if (!get("inactiveVisible").disabled) map.setInactiveVisible(!sketch.showInactive);
+  });
   listen(form, "submit", (event) => {
     event.preventDefault();
-    if (get("submit").disabled) return;
+    if (get("submit").disabled || coordinates.isOpen() || sketch.coordinateEntryOpen) return;
     try {
       clearValidation();
       const fields = Object.fromEntries(new FormData(form));
@@ -534,7 +570,10 @@ export function createPackageCreatorPage({
     void map.showPackage(session.snapshot().item.id, { reload: true });
   });
   listen(get("reset"), "click", () => {
-    if (draftChanged() && confirm("Discard this Package draft, including both geometry layers?")) {
+    if (
+      draftChanged() &&
+      confirm("Discard this Package draft, including both geometry layers and coordinate input?")
+    ) {
       reset();
     }
   });
@@ -565,6 +604,7 @@ export function createPackageCreatorPage({
       categoryRead?.abort();
       categoryRead = null;
       if (draftChanged()) reset({ focus: false });
+      else coordinates.close({ focus: false });
       syncControls();
     },
     allowLeave() {
@@ -576,6 +616,8 @@ export function createPackageCreatorPage({
       return !draftChanged() || confirm("Discard this Package draft and leave Package Creator?");
     },
     destroy() {
+      active = false;
+      coordinates.close({ focus: false });
       lifetime.abort();
       window.removeEventListener("beforeunload", blockUnload);
       categoryRead?.abort();

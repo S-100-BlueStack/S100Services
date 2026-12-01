@@ -53,7 +53,10 @@ integration details.
   integrates both corrections. v2 was rejected during browser testing. The
   user confirmed all v3 drawing tools in the browser. v4 adds completed
   draft history and derives automatic calculation from manual coverage.
-  CE-04 coordinate input follows acceptance.
+  The user accepted and committed v6 with the local 8/12 rem Sketch width
+  adjustment at `34d430457d2f442497a9720eed5892423cba2544` on 2026-12-01.
+  Deployment was in progress; completion and exact final Windows test counts
+  were not supplied. CE-04 coordinate entry is a candidate pending local acceptance.
   Functional Compilation/QC remains deferred.
   Prospective Workspace matches and global Package search require separate
   backend contracts. The Assignment selector still offers `Search this page`.
@@ -63,7 +66,11 @@ integration details.
 ## DC-CREATOR-DUAL-GEOMETRY-01 - Explicit coverage and Creator editing layers
 
 **Baseline:** `74966724e2c1923a39520578f7cd7af5ee282bed`.
-**Status:** v6 toolbar correction awaits local browser acceptance. The user reported
+**Status:** v6 accepted and committed at
+`34d430457d2f442497a9720eed5892423cba2544` as reported by the user on
+2026-12-01, including the committed 8 rem Simplified AOI / 12 rem Detailed
+geometry widths. Deployment completion and exact final Windows checks remain
+unconfirmed. Historical delivery sequence: the user reported
 a successful API compile on v1 and a test compile failure. v2 added the direct
 test reference and was rejected after Rectangle/Square and Circle disappeared.
 The user confirmed all drawing tools in v3. v4 added draft Undo/Redo
@@ -90,6 +97,18 @@ conditional validation, field-specific rejections and the five detailed
 tools are carried forward from Contract Alignment. Source URI design
 remains with the backend owners. Existing Package editing and import UI
 remain separate.
+
+## DC-CREATOR-EDITOR-04 - Coordinate entry
+
+**Baseline:** `34d430457d2f442497a9720eed5892423cba2544`.
+**Status:** Frontend candidate; native SDK and local browser acceptance pending.
+In Detailed geometry, users can enter bounded WGS 84 DD/DDM Points, one Polyline
+or one Polygon with explicit order and row errors. Preview uses a separate
+read-only layer and labels source order; Add validates the whole prospective
+draft and records one completed history change. The existing geometry and
+submission path remains authoritative. See the [Creator README](../src/features/packageCreator/README.md)
+for the grammar, limits and interaction. No backend, API contract or dependency
+change. DMS, other CRS, file import and existing Package editing remain deferred.
 
 ## DC-CREATOR-GEOMETRY-BE-01 - Explicit simplified AOI creation
 
@@ -119,7 +138,7 @@ mutation-aware refresh retain the CE-02 behavior.
 
 Verify single-point and axis-aligned fallback storage, ordered point readback
 with duplicates, multipart surfaces and Workspace gap membership locally.
-Coordinate entry remains CE-04. Editing, import and functional Compilation/QC
+Coordinate entry is addressed by CE-04. Editing, import and functional Compilation/QC
 remain separate work.
 
 ## DC-CREATOR-EDITOR-02 - Standalone manual Package Creator

@@ -97,6 +97,11 @@ test("the Creator guards drafts, pending writes and explicit unknown abandonment
   let confirmationsAllowed = false;
   let creates = 0;
   let reads = 0;
+  let coordinateOwner;
+  let coordinatePreview;
+  let coordinateAdds = 0;
+  let coordinatePreviews = 0;
+  let rejectCoordinateBatch = false;
   const page = createPackageCreatorPage({
     readCategories: async () => {
       reads++;
@@ -136,6 +141,9 @@ test("the Creator guards drafts, pending writes and explicit unknown abandonment
         onSketchState({
           mode,
           drawing: drafts[mode]?.drawing ?? false,
+          coordinateEntryOpen: Boolean(coordinateOwner),
+          canEnterCoordinates:
+            drawingEnabled && mode === "detailed" && !coordinateOwner && !drafts[mode]?.drawing,
           nativeHistory: drafts[mode]?.nativeHistory ?? false,
           canUndo: drafts[mode]?.canUndo ?? false,
           canRedo: drafts[mode]?.canRedo ?? false,
@@ -163,7 +171,55 @@ test("the Creator guards drafts, pending writes and explicit unknown abandonment
       return {
         view: null,
         setEditing(value) {
+          if (drawingEnabled === value) return;
           drawingEnabled = value;
+          if (!value) {
+            coordinateOwner = undefined;
+            coordinatePreview = undefined;
+          }
+          publish();
+        },
+        beginCoordinateEntry(owner) {
+          if (!drawingEnabled || mode !== "detailed" || drafts[mode]?.drawing || coordinateOwner)
+            return false;
+          coordinateOwner = owner;
+          publish();
+          return true;
+        },
+        endCoordinateEntry(owner) {
+          if (coordinateOwner !== owner) return;
+          coordinateOwner = undefined;
+          coordinatePreview = undefined;
+          publish();
+        },
+        clearCoordinatePreview(owner) {
+          if (owner === coordinateOwner) coordinatePreview = undefined;
+        },
+        previewCoordinates(owner, batch) {
+          assert.equal(owner, coordinateOwner);
+          if (rejectCoordinateBatch)
+            return { ok: false, message: "Cannot combine detailed areas." };
+          coordinatePreviews++;
+          coordinatePreview = batch;
+          return { ok: true };
+        },
+        addCoordinates(owner, batch) {
+          assert.equal(owner, coordinateOwner);
+          if (rejectCoordinateBatch)
+            return { ok: false, message: "Cannot combine detailed areas." };
+          coordinateAdds++;
+          const points = batch.rows.map(({ position }) => position);
+          drafts.detailed = {
+            count: points.length,
+            canUndo: true,
+            counts: { point: points.length, polyline: 0, polygon: 0 },
+            detailedGeometry: {
+              aoi: fallback,
+              points: { points, spatialReference: { wkid: 4326 } },
+            },
+          };
+          publish();
+          return { ok: true };
         },
         setMode(next) {
           mode = next;
@@ -190,6 +246,8 @@ test("the Creator guards drafts, pending writes and explicit unknown abandonment
         },
         clear({ all } = {}) {
           if (all) {
+            coordinateOwner = undefined;
+            coordinatePreview = undefined;
             drafts = {};
             mode = "aoi";
             showInactive = true;
@@ -250,6 +308,105 @@ test("the Creator guards drafts, pending writes and explicit unknown abandonment
   assert.equal(drawingEnabled, true);
   assert.equal(inputs.severity.disabled, true);
   assert.equal(inputs.language.disabled, true);
+  assert.equal(get("coordinateOpen").hidden, true);
+  selectMode("detailed");
+  assert.equal(get("coordinateOpen").hidden, false);
+  assert.equal(get("coordinateOpen").disabled, false);
+  sketch({ drawing: true });
+  assert.equal(get("coordinateOpen").disabled, true);
+  sketch({ drawing: false });
+  get("coordinateOpen").click();
+  assert.equal(get("coordinatePanel").hidden, false);
+  assert.equal(get("coordinateText").focused, true);
+  assert.equal(get("coordinateType").value, "point");
+  assert.equal(get("coordinateFormat").value, "dd");
+  assert.equal(get("coordinateOrder").value, "lat-lon");
+  assert.equal(get("editAoi").disabled, true);
+  assert.equal(get("clear").disabled, true);
+  assert.equal(get("undoDraft").disabled, true);
+  assert.equal(get("redoDraft").disabled, true);
+  assert.equal(get("inactiveVisible").disabled, true);
+  assert.equal(get("submit").disabled, true);
+  function enterCoordinates(value) {
+    get("coordinateText").value = value;
+    get("coordinateText").dispatchEvent(new Event("input"));
+  }
+  enterCoordinates("55,12\n\ninvalid");
+  get("coordinatePreview").click();
+  get("coordinateAdd").click();
+  assert.match(get("coordinateError").textContent, /Line 3:/);
+  assert.equal(get("coordinateText").attributes.get("aria-invalid"), "true");
+  assert.equal(coordinateAdds, 0);
+  assert.equal(coordinatePreviews, 0);
+  assert.equal(page.allowLeave(), false);
+  const unload = new Event("beforeunload", { cancelable: true });
+  Object.defineProperty(unload, "returnValue", { writable: true, value: true });
+  window.dispatchEvent(unload);
+  assert.equal(unload.defaultPrevented, true);
+  enterCoordinates("55,12");
+  rejectCoordinateBatch = true;
+  get("coordinatePreview").click();
+  get("coordinateAdd").click();
+  assert.match(get("coordinateError").textContent, /Cannot combine detailed areas/);
+  assert.equal(get("coordinateText").value, "55,12");
+  assert.equal(get("coordinatePanel").hidden, false);
+  assert.equal(coordinateAdds, 0);
+  rejectCoordinateBatch = false;
+  get("coordinatePreview").click();
+  assert.equal(coordinatePreviews, 1);
+  assert.equal(coordinatePreview.rows.length, 1);
+  assert.equal(calculatedPreview, null);
+  assert.match(get("detailStatus").textContent, /0 points/);
+  assert.equal(get("fit").disabled, false);
+  assert.equal(get("fit").attributes.get("aria-label"), "Fit coordinate preview");
+  form.dispatchEvent(new Event("submit"));
+  assert.equal(creates, 0);
+  enterCoordinates("56,13");
+  assert.equal(coordinatePreview, undefined);
+  assert.equal(get("coordinateStatus").textContent, "");
+  get("coordinatePreview").click();
+  assert.equal(coordinatePreviews, 2);
+  get("coordinateFormat").value = "ddm";
+  get("coordinateFormat").dispatchEvent(new Event("change"));
+  assert.equal(get("coordinateOrderField").hidden, true);
+  assert.equal(get("coordinateOrder").disabled, true);
+  assert.equal(coordinatePreview, undefined);
+  enterCoordinates("55° 43,477'N - 012° 38,003'E");
+  get("coordinatePreview").click();
+  assert.equal(coordinatePreviews, 3);
+  const escape = new Event("keydown", { cancelable: true });
+  Object.defineProperty(escape, "key", { value: "Escape" });
+  root.dispatchEvent(escape);
+  assert.equal(escape.defaultPrevented, true);
+  assert.equal(get("coordinateOpen").focused, true);
+  assert.equal(get("coordinatePanel").hidden, true);
+  assert.equal(coordinatePreview, undefined);
+  assert.equal(coordinateOwner, undefined);
+  assert.equal(get("coordinateText").value, "");
+  assert.equal(page.allowLeave(), true);
+  get("coordinateOpen").click();
+  enterCoordinates("55,12");
+  get("coordinatePreview").click();
+  confirmationsAllowed = true;
+  get("reset").click();
+  confirmationsAllowed = false;
+  assert.equal(get("coordinatePanel").hidden, true);
+  assert.equal(coordinateOwner, undefined);
+  assert.equal(coordinatePreview, undefined);
+  assert.equal(get("coordinateText").value, "");
+  assert.equal(get("editAoi").attributes.get("aria-pressed"), "true");
+  assert.equal(creates, 0);
+  assert.equal(reads, 3);
+  selectMode("detailed");
+  get("coordinateOpen").click();
+  enterCoordinates("55,12");
+  get("coordinatePreview").click();
+  page.deactivate();
+  assert.equal(coordinateOwner, undefined);
+  assert.equal(coordinatePreview, undefined);
+  assert.equal(get("coordinateText").value, "");
+  page.activate();
+  assert.equal(get("coordinatePanel").hidden, true);
   const fields = {
     priority: "custom",
     severity: "9007199254740993",
@@ -461,21 +618,22 @@ test("the Creator guards drafts, pending writes and explicit unknown abandonment
   assert.equal(get("clear").disabled, false);
   get("clear").click();
   assert.equal(get("geometryError").textContent, "");
-  sketch({
-    count: 2,
-    canUndo: true,
-    counts: { point: 2, polyline: 0, polygon: 0 },
-    detailedGeometry: {
-      aoi: fallback,
-      points: {
-        points: [
-          [13, 56],
-          [12, 55],
-        ],
-        spatialReference: { wkid: 4326 },
-      },
-    },
-  });
+  get("coordinateOpen").click();
+  enterCoordinates("56,13\n55,12");
+  get("coordinatePreview").click();
+  assert.match(get("detailStatus").textContent, /0 points/);
+  assert.equal(calculatedPreview, null);
+  enterCoordinates("56,13\n55,12");
+  assert.equal(coordinatePreview, undefined);
+  get("coordinateAdd").click();
+  get("coordinateAdd").click();
+  assert.equal(coordinateAdds, 1);
+  assert.equal(coordinatePreview, undefined);
+  assert.equal(coordinateOwner, undefined);
+  assert.equal(get("coordinatePanel").hidden, true);
+  assert.match(get("mapStatus").textContent, /Added 2 positions/);
+  assert.equal(creates, 2);
+  assert.equal(reads, 3);
   assert.equal(get("fit").disabled, false);
   selectMode("aoi");
   sketch({ ...drawn, aoi: fallback });
@@ -524,6 +682,7 @@ test("the Creator guards drafts, pending writes and explicit unknown abandonment
   submit();
   assert.equal(creates, 3);
   assert.equal(get("editDetails").disabled, true);
+  assert.equal(get("coordinateOpen").disabled, true);
   resolve({ status: "rejected", message: "Retry with the same geometry." });
   await settle();
   sketch(drawn);
@@ -545,6 +704,7 @@ test("the Creator guards drafts, pending writes and explicit unknown abandonment
   assert.equal(get("result").hidden, false);
   assert.equal(get("draftHistory").hidden, true);
   assert.equal(get("fit").attributes.get("aria-label"), "Fit stored Package geometry");
+  assert.equal(get("coordinateOpen").hidden, true);
   assert.equal(previews.at(-1), "created");
   form.dispatchEvent(new Event("submit"));
   assert.equal(creates, 4);

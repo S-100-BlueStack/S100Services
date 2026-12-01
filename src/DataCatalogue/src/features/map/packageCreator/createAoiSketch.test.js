@@ -80,7 +80,12 @@ function fixture() {
         if (name === "invalid") throw new Error("Invalid detail shape.");
         return { type, name };
       },
+      validateDisplay(result) {
+        if (result.points.includes("invalid display")) throw new Error("Display budget exceeded.");
+      },
       combine(items) {
+        if (items.some(({ name }) => name === "invalid union"))
+          throw new Error("Cannot combine detailed areas.");
         if (!items.length) return null;
         return {
           points: items.filter(({ type }) => type === "point").map(({ name }) => name),
@@ -973,4 +978,203 @@ test("new native availability survives a delayed command from a cancelled operat
   await oldCommand;
   assert.equal(current().canUndo, true);
   await sketch.destroy();
+});
+
+function coordinateGraphic(name, type = "point") {
+  return {
+    geometry: area(name, type),
+    clone() {
+      return { ...this, geometry: this.geometry.clone() };
+    },
+  };
+}
+
+test("coordinate batch appends fresh editable graphics as one change and leaves manual history intact", async () => {
+  const { sketch, component, draw, graphics, current, fitted } = fixture();
+  sketch.setEditing(true);
+  assert.equal(sketch.beginCoordinateEntry({}), false);
+  draw("rectangle", "manual");
+  const manual = current().aoi;
+  sketch.setMode("detailed");
+  const drawn = draw("point", "drawn point");
+  draw("polyline", "drawn line");
+  draw("polygon", "drawn surface");
+  const before = current().detailedGeometry;
+  const owner = {};
+  assert.equal(current().canEnterCoordinates, true);
+  assert.equal(sketch.beginCoordinateEntry(owner), true);
+  assert.equal(current().coordinateEntryOpen, true);
+  assert.equal(component.inert, true);
+  assert.equal(component.updateOnGraphicClickDisabled, true);
+  assert.equal(component.cancelCount, 0);
+  const batch = [
+    coordinateGraphic("first"),
+    coordinateGraphic("repeat"),
+    coordinateGraphic("first"),
+  ];
+  assert.deepEqual(sketch.validateCoordinateBatch(owner, batch), { ok: true });
+  assert.equal(current().detailedGeometry, before);
+  assert.equal(graphics.size, 3);
+  assert.equal(current().canUndo, false);
+  assert.equal(await sketch.undo(), false);
+  assert.equal(await sketch.redo(), false);
+  assert.equal(sketch.setMode("aoi"), false);
+  sketch.setInactiveVisible(false);
+  assert.equal(current().showInactive, true);
+  sketch.clear();
+  assert.equal(graphics.size, 3);
+  assert.deepEqual(sketch.addCoordinateBatch(owner, batch), { ok: true });
+  assert.equal(current().aoi, manual);
+  assert.deepEqual(current().counts, { point: 4, polyline: 1, polygon: 1 });
+  assert.deepEqual(current().detailedGeometry.points, ["drawn point", "first", "repeat", "first"]);
+  assert.equal(graphics.has(drawn), true);
+  assert.equal(graphics.has(batch[0]), true);
+  assert.equal(graphics.has(batch[2]), true);
+  assert.equal(sketch.addCoordinateBatch(owner, [coordinateGraphic("duplicate click")]).ok, false);
+  sketch.endCoordinateEntry(owner);
+  assert.equal(component.inert, false);
+  assert.equal(component.updateOnGraphicClickDisabled, false);
+  assert.equal(await sketch.undo(), true);
+  assert.equal(current().detailedGeometry, before);
+  assert.deepEqual(current().counts, { point: 1, polyline: 1, polygon: 1 });
+  assert.equal(graphics.has(drawn), false);
+  assert.equal(await sketch.redo(), true);
+  assert.deepEqual(current().detailedGeometry.points, ["drawn point", "first", "repeat", "first"]);
+  assert.equal(graphics.has(batch[0]), false);
+  const edited = [...graphics].find((graphic) => graphic.geometry.name === "repeat");
+  component.emit("arcgisUpdate", { state: "start", graphics: [edited] });
+  edited.geometry = area("edited repeat", "point");
+  component.emit("arcgisUpdate", { state: "complete", graphics: [edited] });
+  assert.deepEqual(current().detailedGeometry.points, [
+    "drawn point",
+    "first",
+    "edited repeat",
+    "first",
+  ]);
+  graphics.delete(edited);
+  component.emit("arcgisDelete", { graphics: [edited] });
+  assert.deepEqual(current().detailedGeometry.points, ["drawn point", "first", "first"]);
+  assert.equal(sketch.setMode("aoi"), true);
+  assert.equal(await sketch.undo(), true);
+  assert.equal(current().aoi, null);
+  assert.equal(await sketch.redo(), true);
+  assert.equal(current().aoi, manual);
+  assert.equal(sketch.setMode("detailed"), true);
+  assert.deepEqual(fitted(), [
+    "drawn point",
+    "drawn line",
+    "drawn surface",
+    "first",
+    "first",
+    "manual",
+  ]);
+  sketch.clear();
+  assert.equal(current().activeCount, 0);
+  assert.equal(await sketch.undo(), true);
+  assert.equal(current().activeCount, 5);
+  sketch.clear({ all: true });
+  assert.equal(current().hasDraft, false);
+  assert.equal(current().mode, "aoi");
+  await sketch.destroy();
+});
+
+test("coordinate rejection is atomic and does not invalidate redo or accepted errors", async () => {
+  const { sketch, draw, graphics, current, layer } = fixture();
+  sketch.setEditing(true);
+  draw("rectangle", "manual");
+  sketch.setMode("detailed");
+  draw("point", "one");
+  draw("point", "two");
+  assert.equal(await sketch.undo(), true);
+  assert.equal(current().canRedo, true);
+  const owner = {};
+  const existing = [...graphics];
+  const before = current().detailedGeometry;
+  assert.equal(sketch.beginCoordinateEntry(owner), true);
+  const cases = [
+    [[coordinateGraphic("valid"), coordinateGraphic("invalid")], /Invalid detail/],
+    [[coordinateGraphic("invalid union", "polygon")], /Cannot combine/],
+    [[coordinateGraphic("invalid display")], /Display budget exceeded/],
+    [[existing[0]], /fresh draft graphics/],
+  ];
+  for (const [batch, reason] of cases) {
+    for (const action of ["validateCoordinateBatch", "addCoordinateBatch"]) {
+      const result = sketch[action](owner, batch);
+      assert.equal(result.ok, false);
+      assert.match(result.message, reason);
+      assert.deepEqual([...graphics], existing);
+      assert.equal(current().detailedGeometry, before);
+      assert.equal(current().detailError, null);
+    }
+  }
+  const add = layer.add;
+  layer.add = (graphic) => {
+    if (graphic.geometry.name === "layer failure") throw new Error("Layer insertion failed.");
+    return add(graphic);
+  };
+  assert.match(
+    sketch.addCoordinateBatch(owner, [
+      coordinateGraphic("valid"),
+      coordinateGraphic("layer failure"),
+    ]).message,
+    /Layer insertion failed/
+  );
+  assert.deepEqual([...graphics], existing);
+  layer.add = add;
+  sketch.endCoordinateEntry(owner);
+  assert.equal(current().canRedo, true);
+  const next = {};
+  assert.equal(sketch.beginCoordinateEntry(next), true);
+  assert.equal(
+    sketch.addCoordinateBatch(next, [
+      coordinateGraphic("new line", "polyline"),
+      coordinateGraphic("new area", "polygon"),
+    ]).ok,
+    true
+  );
+  sketch.endCoordinateEntry(next);
+  assert.equal(current().canRedo, false);
+  assert.equal(current().activeCount, 3);
+  assert.equal(await sketch.undo(), true);
+  assert.equal(current().activeCount, 1);
+  await sketch.destroy();
+});
+
+test("coordinate owner cannot commandeer Sketch or survive reset, submission lock or disposal", async () => {
+  const { sketch, component, draw, graphics, current, layer } = fixture();
+  sketch.setEditing(true);
+  sketch.setMode("detailed");
+  const retained = draw("point", "retained");
+  component.arm("polygon");
+  assert.equal(sketch.beginCoordinateEntry({}), false);
+  component.arm(null);
+  const owner = {};
+  assert.equal(sketch.beginCoordinateEntry(owner), true);
+  component.arm("polyline");
+  assert.equal(sketch.addCoordinateBatch(owner, [coordinateGraphic("blocked")]).ok, false);
+  component.arm(null);
+  const obsolete = coordinateGraphic("obsolete");
+  layer.add(obsolete);
+  component.emit("arcgisCreate", { state: "complete", tool: "point", graphic: obsolete });
+  assert.equal(graphics.has(obsolete), false);
+  assert.equal(graphics.has(retained), true);
+  sketch.clear({ all: true });
+  sketch.setMode("detailed");
+  const newer = {};
+  assert.equal(sketch.beginCoordinateEntry(newer), true);
+  sketch.endCoordinateEntry(owner);
+  assert.equal(current().coordinateEntryOpen, true);
+  assert.equal(sketch.addCoordinateBatch(owner, [coordinateGraphic("obsolete")]).ok, false);
+  sketch.setEditing(false);
+  assert.equal(
+    sketch.addCoordinateBatch(newer, [coordinateGraphic("submission blocked")]).ok,
+    false
+  );
+  assert.equal(sketch.beginCoordinateEntry({}), false);
+  sketch.setEditing(true);
+  const final = {};
+  assert.equal(sketch.beginCoordinateEntry(final), true);
+  await sketch.destroy();
+  assert.equal(sketch.addCoordinateBatch(final, [coordinateGraphic("disposed")]).ok, false);
+  assert.equal(graphics.size, 0);
 });
