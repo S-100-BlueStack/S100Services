@@ -1,7 +1,8 @@
 /*
-ProductCatalogue System schema for a fresh SQL Server database.
-Select the empty System database in SSMS and run the complete file as its owner.
-This script creates only application tables and indexes. It never drops or migrates data.
+ProductCatalogue System schema for a SQL Server database without ProductCatalogue tables.
+Select the intended database in SSMS and run the complete file as its owner.
+Existing objects outside the ProductCatalogue table names can coexist, including S-128 objects.
+The script creates ProductCatalogue tables and indexes in dbo. It never drops or migrates data.
 */
 SET NOCOUNT ON;
 SET XACT_ABORT ON;
@@ -16,7 +17,7 @@ SET NUMERIC_ROUNDABORT OFF;
 IF DB_ID() <= 4
     THROW 51100, 'Select the intended ProductCatalogue System database, not a SQL Server system database.', 1;
 IF @@TRANCOUNT <> 0
-    THROW 51101, 'Run this fresh-schema script outside an existing transaction.', 1;
+    THROW 51101, 'Run this schema creation script outside an existing transaction.', 1;
 
 DECLARE @ApplicationTables TABLE (TableName sysname NOT NULL PRIMARY KEY);
 INSERT @ApplicationTables (TableName) VALUES
@@ -49,8 +50,21 @@ INSERT @ApplicationTables (TableName) VALUES
 BEGIN TRY
     BEGIN TRANSACTION;
 
-    IF EXISTS (SELECT 1 FROM sys.objects WHERE is_ms_shipped = 0 AND parent_object_id = 0)
-        THROW 51102, 'Select an empty ProductCatalogue System database. Recreate the disposable database to apply schema changes.', 1;
+    -- An occupied target name can indicate a partial installation or an unrelated object.
+    -- Check the exact dbo names before any DDL so neither kind of object is reused.
+    DECLARE @ConflictingTableName sysname;
+    SELECT TOP (1) @ConflictingTableName = expected.TableName
+    FROM @ApplicationTables AS expected
+    WHERE OBJECT_ID(N'dbo.' + QUOTENAME(expected.TableName)) IS NOT NULL
+    ORDER BY expected.TableName;
+
+    IF @ConflictingTableName IS NOT NULL
+    BEGIN
+        DECLARE @ConflictMessage nvarchar(2048) = N'Cannot create the ProductCatalogue schema because '
+            + QUOTENAME(N'dbo') + N'.' + QUOTENAME(@ConflictingTableName)
+            + N' already exists. No tables were created.';
+        THROW 51102, @ConflictMessage, 1;
+    END;
 
 -- dbo.JobRunState
 CREATE TABLE dbo.JobRunState (
@@ -266,55 +280,48 @@ CREATE NONCLUSTERED INDEX [IX_ProductHistoryEvent_Pending]
         ON [dbo].[ProductHistoryEvent] ([UpdatedAtUtc] ASC, [OperationId] ASC)
         INCLUDE ([FinalizedAtUtc]) WHERE [FinalizedAtUtc] IS NULL;
 
-IF OBJECT_ID(N'dbo.ProductIcEncDeliveryFile', N'U') IS NULL
-BEGIN
-    CREATE TABLE dbo.ProductIcEncDeliveryFile (
-        delivery_id uniqueidentifier NOT NULL,
-        file_name varchar(128) COLLATE Latin1_General_100_BIN2 NOT NULL,
-        sha256 binary(32) NOT NULL,
-        crc varchar(8) COLLATE Latin1_General_100_BIN2 NULL,
-        CONSTRAINT PK_ProductIcEncDeliveryFile PRIMARY KEY (delivery_id, file_name),
-        CONSTRAINT FK_ProductIcEncDeliveryFile_Delivery FOREIGN KEY (delivery_id) REFERENCES dbo.ProductIcEncDelivery(delivery_id)
-    );
-    CREATE INDEX IX_ProductIcEncDeliveryFile_Name ON dbo.ProductIcEncDeliveryFile(file_name);
-END;
+CREATE TABLE dbo.ProductIcEncDeliveryFile (
+    delivery_id uniqueidentifier NOT NULL,
+    file_name varchar(128) COLLATE Latin1_General_100_BIN2 NOT NULL,
+    sha256 binary(32) NOT NULL,
+    crc varchar(8) COLLATE Latin1_General_100_BIN2 NULL,
+    CONSTRAINT PK_ProductIcEncDeliveryFile PRIMARY KEY (delivery_id, file_name),
+    CONSTRAINT FK_ProductIcEncDeliveryFile_Delivery FOREIGN KEY (delivery_id) REFERENCES dbo.ProductIcEncDelivery(delivery_id)
+);
+CREATE INDEX IX_ProductIcEncDeliveryFile_Name ON dbo.ProductIcEncDeliveryFile(file_name);
 
-IF OBJECT_ID(N'dbo.IcEncMailboxSync', N'U') IS NULL
-    CREATE TABLE dbo.IcEncMailboxSync (
-        mailbox_key char(64) NOT NULL CONSTRAINT PK_IcEncMailboxSync PRIMARY KEY,
-        initial_from_utc datetimeoffset(7) NOT NULL,
-        cursor_url nvarchar(max) NULL,
-        next_poll_at_utc datetime2(7) NOT NULL,
-        updated_at_utc datetime2(7) NOT NULL
-    );
+CREATE TABLE dbo.IcEncMailboxSync (
+    mailbox_key char(64) NOT NULL CONSTRAINT PK_IcEncMailboxSync PRIMARY KEY,
+    initial_from_utc datetimeoffset(7) NOT NULL,
+    cursor_url nvarchar(max) NULL,
+    next_poll_at_utc datetime2(7) NOT NULL,
+    updated_at_utc datetime2(7) NOT NULL
+);
 
-IF OBJECT_ID(N'dbo.IcEncInboundEmail', N'U') IS NULL
-BEGIN
-    CREATE TABLE dbo.IcEncInboundEmail (
-        inbound_id uniqueidentifier NOT NULL CONSTRAINT PK_IcEncInboundEmail PRIMARY KEY,
-        mailbox_key char(64) NOT NULL,
-        transport_id_hash binary(32) NOT NULL,
-        received_at_utc datetimeoffset(7) NOT NULL,
-        message_json nvarchar(max) NOT NULL,
-        result_json nvarchar(max) NULL,
-        review_json nvarchar(max) NULL,
-        status varchar(16) NOT NULL CONSTRAINT DF_IcEncInboundEmail_Status DEFAULT 'Pending',
-        delivery_id uniqueidentifier NULL,
-        revision_id uniqueidentifier NULL,
-        attempts int NOT NULL CONSTRAINT DF_IcEncInboundEmail_Attempts DEFAULT 0,
-        next_attempt_at_utc datetime2(7) NOT NULL,
-        last_error_code varchar(64) NULL,
-        created_at_utc datetime2(7) NOT NULL,
-        updated_at_utc datetime2(7) NOT NULL,
-        CONSTRAINT UX_IcEncInboundEmail_Message UNIQUE (mailbox_key, transport_id_hash),
-        CONSTRAINT CK_IcEncInboundEmail_MessageJson CHECK (ISJSON(message_json) = 1),
-        CONSTRAINT CK_IcEncInboundEmail_ResultJson CHECK (result_json IS NULL OR ISJSON(result_json) = 1),
-        CONSTRAINT CK_IcEncInboundEmail_ReviewJson CHECK (review_json IS NULL OR ISJSON(review_json) = 1),
-        CONSTRAINT CK_IcEncInboundEmail_Status CHECK (status IN ('Pending', 'Review', 'Applied', 'Recorded', 'DryRun', 'Dismissed'))
-    );
-    CREATE INDEX IX_IcEncInboundEmail_Pending ON dbo.IcEncInboundEmail(status, next_attempt_at_utc);
-    CREATE INDEX IX_IcEncInboundEmail_Delivery ON dbo.IcEncInboundEmail(delivery_id, received_at_utc);
-END;
+CREATE TABLE dbo.IcEncInboundEmail (
+    inbound_id uniqueidentifier NOT NULL CONSTRAINT PK_IcEncInboundEmail PRIMARY KEY,
+    mailbox_key char(64) NOT NULL,
+    transport_id_hash binary(32) NOT NULL,
+    received_at_utc datetimeoffset(7) NOT NULL,
+    message_json nvarchar(max) NOT NULL,
+    result_json nvarchar(max) NULL,
+    review_json nvarchar(max) NULL,
+    status varchar(16) NOT NULL CONSTRAINT DF_IcEncInboundEmail_Status DEFAULT 'Pending',
+    delivery_id uniqueidentifier NULL,
+    revision_id uniqueidentifier NULL,
+    attempts int NOT NULL CONSTRAINT DF_IcEncInboundEmail_Attempts DEFAULT 0,
+    next_attempt_at_utc datetime2(7) NOT NULL,
+    last_error_code varchar(64) NULL,
+    created_at_utc datetime2(7) NOT NULL,
+    updated_at_utc datetime2(7) NOT NULL,
+    CONSTRAINT UX_IcEncInboundEmail_Message UNIQUE (mailbox_key, transport_id_hash),
+    CONSTRAINT CK_IcEncInboundEmail_MessageJson CHECK (ISJSON(message_json) = 1),
+    CONSTRAINT CK_IcEncInboundEmail_ResultJson CHECK (result_json IS NULL OR ISJSON(result_json) = 1),
+    CONSTRAINT CK_IcEncInboundEmail_ReviewJson CHECK (review_json IS NULL OR ISJSON(review_json) = 1),
+    CONSTRAINT CK_IcEncInboundEmail_Status CHECK (status IN ('Pending', 'Review', 'Applied', 'Recorded', 'DryRun', 'Dismissed'))
+);
+CREATE INDEX IX_IcEncInboundEmail_Pending ON dbo.IcEncInboundEmail(status, next_attempt_at_utc);
+CREATE INDEX IX_IcEncInboundEmail_Delivery ON dbo.IcEncInboundEmail(delivery_id, received_at_utc);
 
 -- Scheduler owns execution via HTTP. These rows remain exclusively in the System database.
 CREATE TABLE dbo.ScheduledJob (
