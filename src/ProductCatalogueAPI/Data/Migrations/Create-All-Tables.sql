@@ -6,14 +6,14 @@ Updated 2026-11-09 from the supplied S100Services snapshot:
 In SSMS, select the existing database that will be used by SystemConnection
 (the S-128 database if co-locating application tables with the geodatabase),
 then execute this entire file as the database owner. No database name is assumed.
-The API and Worker must point SystemConnection at this same database.
+Configure the API SystemConnection to use this database.
 
 Includes the final schema from migrations 001, 002, 003, 004, 006, 007, 008, 009,
-010, 011 and BE108A_001, with their keys, constraints, defaults and indexes.
+010 through 016 and BE108A_001, with their keys, constraints, defaults and indexes.
 This replaces those migrations for a FRESH application schema only.
 No legacy JobTable conversion, seed products or checkpoint rows are needed.
 
-Creates 17 dbo application tables in one transaction. Stops if any expected
+Creates 22 dbo application tables in one transaction. Stops if any expected
 application object already exists; use incremental migrations for upgrades.
 Unrelated existing dbo/S100/S128/sde geodatabase objects are left untouched.
 Does not create a database, Hangfire objects, spatial tables, users or grants.
@@ -55,7 +55,12 @@ INSERT @ApplicationTables (TableName) VALUES
     (N'ProductHistoryEvent'),
     (N'ProductIcEncDeliveryFile'),
     (N'IcEncMailboxSync'),
-    (N'IcEncInboundEmail');
+    (N'IcEncInboundEmail'),
+    (N'ScheduledJob'),
+    (N'ScheduledJobAttempt'),
+    (N'ScheduledJobEmptyScan'),
+    (N'ScheduledEncMember'),
+    (N'ScheduledEncReceipt');
 
 BEGIN TRY
     BEGIN TRANSACTION;
@@ -464,6 +469,102 @@ BEGIN
     CREATE INDEX IX_IcEncInboundEmail_Delivery ON dbo.IcEncInboundEmail(delivery_id, received_at_utc);
 END;
 
+-- Scheduler owns execution via HTTP. These rows remain exclusively in the System database.
+CREATE TABLE dbo.ScheduledJob (
+    job_id uniqueidentifier NOT NULL CONSTRAINT PK_ScheduledJob PRIMARY KEY,
+    operation_id uniqueidentifier NOT NULL CONSTRAINT UQ_ScheduledJob_Operation UNIQUE,
+    job_type int NOT NULL,
+    state int NOT NULL,
+    created_at_utc datetimeoffset(7) NOT NULL,
+    available_at_utc datetimeoffset(7) NOT NULL,
+    finished_at_utc datetimeoffset(7) NULL,
+    scan_after_utc datetimeoffset(7) NULL,
+    scan_through_utc datetimeoffset(7) NOT NULL,
+    attempt int NOT NULL,
+    max_attempts int NOT NULL,
+    lease_id uniqueidentifier NULL,
+    lease_expires_at_utc datetimeoffset(7) NULL,
+    cancellation_requested bit NOT NULL CONSTRAINT DF_ScheduledJob_Cancellation DEFAULT (0),
+    last_failure int NULL,
+    CONSTRAINT CK_ScheduledJob_Type CHECK (job_type IN (1)),
+    CONSTRAINT CK_ScheduledJob_State CHECK (state BETWEEN 0 AND 5),
+    CONSTRAINT CK_ScheduledJob_Attempts CHECK (attempt BETWEEN 0 AND max_attempts AND max_attempts BETWEEN 1 AND 10),
+    CONSTRAINT CK_ScheduledJob_Window CHECK (scan_after_utc IS NULL OR scan_after_utc < scan_through_utc),
+    CONSTRAINT CK_ScheduledJob_Lease CHECK (
+        (state = 1 AND lease_id IS NOT NULL AND lease_expires_at_utc IS NOT NULL) OR
+        (state <> 1 AND lease_id IS NULL AND lease_expires_at_utc IS NULL)),
+    CONSTRAINT CK_ScheduledJob_Terminal CHECK (
+        (state IN (0, 1) AND finished_at_utc IS NULL) OR (state IN (2, 3, 4, 5) AND finished_at_utc IS NOT NULL))
+);
+
+CREATE UNIQUE INDEX UX_ScheduledJob_ActiveType ON dbo.ScheduledJob(job_type) WHERE finished_at_utc IS NULL;
+CREATE INDEX IX_ScheduledJob_TypeCreated ON dbo.ScheduledJob(job_type, created_at_utc DESC);
+
+CREATE TABLE dbo.ScheduledJobAttempt (
+    lease_id uniqueidentifier NOT NULL CONSTRAINT PK_ScheduledJobAttempt PRIMARY KEY,
+    job_id uniqueidentifier NOT NULL CONSTRAINT FK_ScheduledJobAttempt_Job REFERENCES dbo.ScheduledJob(job_id),
+    instance_id uniqueidentifier NOT NULL,
+    request_id uniqueidentifier NOT NULL,
+    worker_sid varchar(184) COLLATE Latin1_General_100_BIN2 NOT NULL,
+    claimed_at_utc datetimeoffset(7) NOT NULL,
+    receipt_kind int NULL,
+    receipt_state int NULL,
+    receipt_failure int NULL,
+    received_at_utc datetimeoffset(7) NULL,
+    CONSTRAINT UQ_ScheduledJobAttempt_ClaimRequest UNIQUE (worker_sid, instance_id, request_id),
+    CONSTRAINT CK_ScheduledJobAttempt_Receipt CHECK (
+        (receipt_kind IS NULL AND receipt_state IS NULL AND received_at_utc IS NULL AND receipt_failure IS NULL) OR
+        (receipt_kind IS NOT NULL AND receipt_kind BETWEEN 1 AND 3 AND receipt_state IS NOT NULL
+            AND receipt_state BETWEEN 0 AND 5 AND received_at_utc IS NOT NULL AND
+            ((receipt_kind = 1 AND receipt_failure IS NULL) OR (receipt_kind IN (2, 3) AND receipt_failure IS NOT NULL))))
+);
+
+ALTER TABLE dbo.ProductRevision ADD external_published_edition int NULL, external_published_update int NULL;
+ALTER TABLE dbo.ProductRevision ADD CONSTRAINT CK_ProductRevision_ExternalPublishedVersion CHECK (
+    (external_published_edition IS NULL AND external_published_update IS NULL) OR
+    (external_operation_id IS NOT NULL AND external_published_edition IS NOT NULL AND external_published_update IS NOT NULL
+       AND external_published_edition >= 0 AND external_published_update >= 0)
+);
+
+CREATE TABLE dbo.ScheduledJobEmptyScan (
+    lease_id uniqueidentifier NOT NULL CONSTRAINT PK_ScheduledJobEmptyScan PRIMARY KEY
+        CONSTRAINT FK_ScheduledJobEmptyScan_Attempt REFERENCES dbo.ScheduledJobAttempt(lease_id),
+    recorded_at_utc datetimeoffset(7) NOT NULL
+);
+
+ALTER TABLE dbo.ScheduledJob DROP CONSTRAINT CK_ScheduledJob_Type;
+ALTER TABLE dbo.ScheduledJob ADD CONSTRAINT CK_ScheduledJob_Type CHECK (job_type IN (1, 2, 3));
+DROP INDEX UX_ScheduledJob_ActiveType ON dbo.ScheduledJob;
+CREATE UNIQUE INDEX UX_ScheduledJob_ActiveType ON dbo.ScheduledJob(job_type)
+    WHERE finished_at_utc IS NULL AND job_type = 1;
+
+CREATE TABLE dbo.ScheduledEncMember (
+    export_job_id uniqueidentifier NOT NULL CONSTRAINT PK_ScheduledEncMember PRIMARY KEY
+        CONSTRAINT FK_ScheduledEncMember_Export REFERENCES dbo.ScheduledJob(job_id),
+    validation_job_id uniqueidentifier NULL CONSTRAINT FK_ScheduledEncMember_Validation REFERENCES dbo.ScheduledJob(job_id),
+    package_id uniqueidentifier NOT NULL,
+    track_id uniqueidentifier NOT NULL CONSTRAINT FK_ScheduledEncMember_Track REFERENCES dbo.ProductExportTrack(product_export_track_id),
+    revision_id uniqueidentifier NOT NULL CONSTRAINT FK_ScheduledEncMember_Revision REFERENCES dbo.ProductRevision(product_revision_id),
+    published_edition int NOT NULL,
+    published_update int NOT NULL,
+    edition int NOT NULL,
+    update_number int NOT NULL,
+    workflow_version binary(8) NOT NULL,
+    exchange_set_id uniqueidentifier NULL,
+    CONSTRAINT UQ_ScheduledEncMember_PackageTrack UNIQUE(package_id, track_id),
+    CONSTRAINT UQ_ScheduledEncMember_Revision UNIQUE(revision_id),
+    CONSTRAINT CK_ScheduledEncMember_Version CHECK(published_edition >= 0 AND published_update >= 0 AND edition > published_edition AND update_number = 0),
+    CONSTRAINT CK_ScheduledEncMember_Validation CHECK(validation_job_id IS NULL OR exchange_set_id IS NOT NULL)
+);
+CREATE UNIQUE INDEX UX_ScheduledEncMember_Validation ON dbo.ScheduledEncMember(validation_job_id) WHERE validation_job_id IS NOT NULL;
+CREATE INDEX IX_ScheduledJob_Claim ON dbo.ScheduledJob(job_type, available_at_utc, created_at_utc) WHERE finished_at_utc IS NULL;
+
+CREATE TABLE dbo.ScheduledEncReceipt (
+    lease_id uniqueidentifier NOT NULL CONSTRAINT PK_ScheduledEncReceipt PRIMARY KEY
+        CONSTRAINT FK_ScheduledEncReceipt_Attempt REFERENCES dbo.ScheduledJobAttempt(lease_id),
+    result_sha256 binary(32) NOT NULL
+);
+
     IF EXISTS (
         SELECT 1 FROM @ApplicationTables expected
         WHERE OBJECT_ID(N'dbo.' + QUOTENAME(expected.TableName), N'U') IS NULL
@@ -477,7 +578,7 @@ BEGIN CATCH
     THROW;
 END CATCH;
 
-PRINT N'Created all 17 Product Catalogue application tables in ' + QUOTENAME(DB_NAME()) + N'.';
+PRINT N'Created all 22 Product Catalogue application tables in ' + QUOTENAME(DB_NAME()) + N'.';
 SELECT N'dbo.' + expected.TableName AS created_table,
        (SELECT COUNT(*) FROM sys.columns c WHERE c.object_id = t.object_id) AS column_count,
        (SELECT COUNT(*) FROM sys.indexes i WHERE i.object_id = t.object_id AND i.index_id > 0) AS index_count

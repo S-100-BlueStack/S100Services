@@ -3,6 +3,8 @@ using System.Security.Claims;
 using System.Text.Json;
 using Asp.Versioning;
 using Hangfire;
+using ProductCatalogueAPI.Services.Artifacts;
+using ProductCatalogueAPI.Services.Scheduling;
 using Microsoft.AspNetCore.Authentication.Negotiate;
 using Microsoft.Extensions.Hosting;
 using ProductCatalogueAPI.BackgroundProcessing.Scheduling;
@@ -116,6 +118,9 @@ namespace ProductCatalogueAPI
                 var xmlPath = Path.Combine(AppContext.BaseDirectory, xmlFile);
                 if (File.Exists(xmlPath))
                     options.IncludeXmlComments(xmlPath);
+                var contractXml = Path.Combine(AppContext.BaseDirectory, "ProductCatalogue.Contracts.xml");
+                if (File.Exists(contractXml))
+                    options.IncludeXmlComments(contractXml);
                 options.OperationFilter<ExportTargetOperationFilter>();
                 options.OperationFilter<SwaggerAllowedValuesOperationFilter>();
             });
@@ -144,6 +149,16 @@ namespace ProductCatalogueAPI
             builder.Services.AddRouting(options => {
                 options.LowercaseUrls = true;
             });
+
+            builder.Services.AddOptions<ScheduledJobOptions>()
+                .Bind(builder.Configuration.GetSection(ScheduledJobOptions.SectionName))
+                .Validate(options => options.BathymetricIntervalSeconds is >= 30 and <= 86400
+                    && options.LeaseSeconds is >= 30 and <= 1800 && options.MaxAttempts is >= 1 and <= 10
+                    && options.RetryLimitSeconds is >= 5 and <= 3600, "Invalid ScheduledJobs configuration.")
+                .ValidateOnStart();
+            builder.Services.AddScoped<ScheduledJobRepository>();
+            builder.Services.AddScoped<EncCatalogueVersionFence>();
+            builder.Services.AddScoped<ProductArtifactQuery>();
 
             // Problem details & Exception handling
             builder.Services.AddProblemDetails();
@@ -210,15 +225,23 @@ namespace ProductCatalogueAPI
                 if (!groupPolicies.TryGetValue(policyName, out var sids) || sids is null || sids.Length == 0 || sids.Any(string.IsNullOrWhiteSpace))
                     throw new InvalidOperationException($"Authorization policy '{policyName}' must contain at least one non-empty SID.");
             }
+            const string executePolicy = "productmanager:execute";
             foreach (var policyName in groupPolicies.Keys) {
-                if (!requiredPolicies.Contains(policyName, StringComparer.Ordinal))
+                if (policyName != executePolicy && !requiredPolicies.Contains(policyName, StringComparer.Ordinal))
                     throw new InvalidOperationException($"Unknown authorization policy: {policyName}");
             }
+
+            var executionSids = groupPolicies.GetValueOrDefault(executePolicy) ?? [];
+            if (groupPolicies.ContainsKey(executePolicy) &&
+                (executionSids.Length == 0 || executionSids.Any(string.IsNullOrWhiteSpace)))
+                throw new InvalidOperationException($"Authorization policy '{executePolicy}' must contain at least one non-empty SID.");
 
             services.AddHttpContextAccessor();
             services.AddAuthentication(NegotiateDefaults.AuthenticationScheme).AddNegotiate();
             services.AddAuthorization(options => {
                 foreach (var policy in groupPolicies) {
+                    if (policy.Key == executePolicy)
+                        continue;
                     options.AddPolicy(policy.Key, p => {
                         p.RequireAuthenticatedUser();
                         var claimType = policy.Key == "productmanager:distribute"
@@ -227,6 +250,23 @@ namespace ProductCatalogueAPI
                         p.RequireClaim(claimType, policy.Value);
                     });
                 }
+                options.AddPolicy(executePolicy, p => {
+                    p.RequireAuthenticatedUser();
+                    p.RequireAssertion(context => {
+                        var identities = context.User.Identities.Where(identity => identity.IsAuthenticated)
+                            .SelectMany(identity => identity.FindAll(ClaimTypes.PrimarySid)).Take(2).ToArray();
+                        return identities.Length == 1
+                            && context.User.FindFirstValue(ClaimTypes.PrimarySid) == identities[0].Value
+                            && executionSids.Contains(identities[0].Value, StringComparer.Ordinal);
+                    });
+                });
+                // A scheduled execution account cannot bypass lease fencing through the older producer routes.
+                options.AddPolicy("productmanager:producer", p => {
+                    p.RequireAuthenticatedUser();
+                    p.RequireClaim(ClaimTypes.GroupSid, groupPolicies["productmanager:manage"]);
+                    p.RequireAssertion(context => !context.User.FindAll(ClaimTypes.PrimarySid)
+                        .Any(claim => executionSids.Contains(claim.Value, StringComparer.Ordinal)));
+                });
                 // Unannotated routes still require the baseline application access policy.
                 options.FallbackPolicy = options.GetPolicy("productmanager:access");
             });

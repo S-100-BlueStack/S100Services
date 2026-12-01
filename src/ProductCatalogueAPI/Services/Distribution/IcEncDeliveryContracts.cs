@@ -41,6 +41,10 @@ public interface IIcEncDeliveryRepository
     Task MarkUncertainAsync(Guid deliveryId, DateTime nowUtc, string reason, CancellationToken cancellationToken);
     /// <summary>Resolves an uncertain transfer after an operator independently verifies intake.</summary>
     Task<bool> ReconcileAsync(Guid deliveryId, bool receivedByIcEnc, string? owner, DateTime nowUtc, CancellationToken cancellationToken);
+    /// <summary>Resolves an exact orphaned live ENC delivery after external verification and worker shutdown.</summary>
+    Task<bool> ReconcileOrphanedEncAsync(Guid deliveryId, Guid revisionId, string jobId, bool received,
+        string evidenceReference, string? owner, CancellationToken token) => Task.FromResult(false);
+
 }
 
 /// <summary>Transports an already reserved immutable exchange set; simulation never invokes this boundary.</summary>

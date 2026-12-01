@@ -83,8 +83,10 @@ namespace ProductCatalogueAPI.Services.Operations
                 try {
                     if (encPackages is null)
                         throw new InvalidOperationException("ENC package builds are unavailable in this Worker.");
-                    await encPackages.CreateManualAsync(request.DatasetName, request.ExpectedEdition, request.ExpectedUpdate, cancellationToken);
-                    context.SetJobParameter(ExportJobParameterNames.ResultMessage, "The S-101 and S-57 package candidates were created.");
+                    var packageId = await encPackages.CreateManualAsync(request.DatasetName, request.ExpectedEdition, request.ExpectedUpdate, cancellationToken);
+                    context.SetJobParameter(ExportJobParameterNames.ResultMessage, encPackages.SchedulesCompilerJobs
+                        ? $"The verified ENC snapshot was reserved. Follow compiler and validation jobs at /jobs?packageId={packageId:D}."
+                        : "The S-101 and S-57 package candidates were created.");
                 }
                 catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
                 catch (Exception exception) {

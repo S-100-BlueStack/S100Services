@@ -28,6 +28,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\ProductManagerCore\ProductManagerCore.csproj" />
+    <ProjectReference Include="..\..\src\Scheduler\Scheduler.csproj" />
     <ProjectReference Include="..\..\src\ProductCatalogueAPI\ProductCatalogueAPI.csproj" />
   </ItemGroup>
 
@@ -67,6 +68,12 @@
     <Using Include="ProductCatalogueAPI.Services.Distribution" />
     <Using Include="ProductCatalogueAPI.Services.Export" />
     <Using Include="ProductCatalogueAPI.Services.Operations" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Using Include="ProductCatalogue.Contracts.BathymetricChangeReport" Alias="BathymetricChangeReport" />
+    <Using Include="ProductCatalogue.Contracts.ExternalProductExportResponse" Alias="ExternalProductExportResponse" />
+    <Using Include="ProductCatalogue.Contracts.ExternalProductExportStatus" Alias="ExternalProductExportStatus" />
   </ItemGroup>
 
 </Project>

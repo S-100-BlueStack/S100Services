@@ -9,13 +9,19 @@ namespace ProductCatalogueAPI.Filters;
 
 public sealed class MutationAuditLogFilter(ILogger<MutationAuditLogFilter> logger) : IAsyncActionFilter
 {
-    private static readonly string[] SensitiveTerms = ["password", "secret", "token", "authorization", "credential", "operatorKey"];
+    private static readonly string[] SensitiveTerms = ["password", "secret", "token", "authorization", "credential", "operatorKey", "leaseId", "evidenceReference"];
     private readonly ILogger<MutationAuditLogFilter> _logger = logger;
 
     public async Task OnActionExecutionAsync(ActionExecutingContext context, ActionExecutionDelegate next) {
         var method = context.HttpContext.Request.Method;
         if (HttpMethods.IsPost(method) || HttpMethods.IsPut(method) || HttpMethods.IsDelete(method)) {
-            var function = (context.ActionDescriptor as ControllerActionDescriptor)?.ActionName;
+            var descriptor = context.ActionDescriptor as ControllerActionDescriptor;
+            var function = descriptor?.ActionName;
+            if (descriptor?.ControllerName == "ScheduledJobs" &&
+                function is "Claim" or "ClaimAsync" or "Heartbeat" or "HeartbeatAsync" or "Verify" or "VerifyAsync") {
+                await next();
+                return;
+            }
             if (string.IsNullOrWhiteSpace(function))
                 function = context.ActionDescriptor.DisplayName ?? "UnknownAction";
             var arguments = string.Join(", ", context.ActionArguments

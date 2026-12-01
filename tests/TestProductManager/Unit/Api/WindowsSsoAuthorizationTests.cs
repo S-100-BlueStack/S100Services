@@ -17,6 +17,9 @@ public sealed class WindowsSsoAuthorizationTests : IDisposable
     private const string Access = "productmanager:access";
     private const string Manage = "productmanager:manage";
     private const string Distribute = "productmanager:distribute";
+    private const string Producer = "productmanager:producer";
+    private const string Execute = "productmanager:execute";
+    private const string ExecuteSid = "S-1-5-21-1-2-3-1004";
     private const string AccessSid = "S-1-5-21-1-2-3-1001";
     private const string ManageSid = "S-1-5-21-1-2-3-1002";
     private const string DistributeSid = "S-1-5-21-1-2-3-1003";
@@ -42,6 +45,8 @@ public sealed class WindowsSsoAuthorizationTests : IDisposable
     [InlineData(Access, ClaimTypes.GroupSid, AccessSid)]
     [InlineData(Manage, ClaimTypes.GroupSid, ManageSid)]
     [InlineData(Distribute, ClaimTypes.PrimarySid, DistributeSid)]
+    [InlineData(Execute, ClaimTypes.PrimarySid, ExecuteSid)]
+    [InlineData(Producer, ClaimTypes.GroupSid, ManageSid)]
     public async Task PoliciesRequireAnAuthenticatedPrincipalAndTheConfiguredSidClaim(string policy, string claimType, string sid) {
         using var services = CreateProvider();
         var authorization = services.GetRequiredService<IAuthorizationService>();
@@ -51,6 +56,18 @@ public sealed class WindowsSsoAuthorizationTests : IDisposable
         Assert.False((await authorization.AuthorizeAsync(Principal(claimType, "S-1-5-21-1-2-3-9999"), null, policy)).Succeeded);
         var wrongType = claimType == ClaimTypes.PrimarySid ? ClaimTypes.GroupSid : ClaimTypes.PrimarySid;
         Assert.False((await authorization.AuthorizeAsync(Principal(wrongType, sid), null, policy)).Succeeded);
+    }
+
+    [Fact]
+    public async Task ExecutionSidCannotUseExternalProducerMutationEvenIfItAlsoHasManage() {
+        using var services = CreateProvider();
+        var authorization = services.GetRequiredService<IAuthorizationService>();
+        var user = new ClaimsPrincipal(new ClaimsIdentity([
+            new Claim(ClaimTypes.PrimarySid, ExecuteSid), new Claim(ClaimTypes.GroupSid, ManageSid)
+        ], "Negotiate"));
+        Assert.True((await authorization.AuthorizeAsync(user, null, Execute)).Succeeded);
+        Assert.True((await authorization.AuthorizeAsync(user, null, Manage)).Succeeded);
+        Assert.False((await authorization.AuthorizeAsync(user, null, Producer)).Succeeded);
     }
 
     [Fact]
@@ -74,8 +91,8 @@ public sealed class WindowsSsoAuthorizationTests : IDisposable
                 Assert.Contains(data, item => item.Policy == expected);
                 var combined = await AuthorizationPolicy.CombineAsync(policies, data);
                 Assert.NotNull(combined);
-                var claimType = expected == Distribute ? ClaimTypes.PrimarySid : ClaimTypes.GroupSid;
-                var sid = expected switch { Access => AccessSid, Manage => ManageSid, _ => DistributeSid };
+                var claimType = expected is Distribute or Execute ? ClaimTypes.PrimarySid : ClaimTypes.GroupSid;
+                var sid = expected switch { Access => AccessSid, Manage or Producer => ManageSid, Execute => ExecuteSid, _ => DistributeSid };
                 Assert.True((await authorization.AuthorizeAsync(Principal(claimType, sid), null, combined!)).Succeeded);
                 Assert.False((await authorization.AuthorizeAsync(Principal(claimType, sid, authenticated: false), null, combined!)).Succeeded);
                 if (expected != Access)
@@ -85,8 +102,8 @@ public sealed class WindowsSsoAuthorizationTests : IDisposable
         }
 
         // A new route/controller must be deliberately included in the security review.
-        Assert.Equal(6, controllers.Length);
-        Assert.Equal(36, routeCount);
+        Assert.Equal(11, controllers.Length);
+        Assert.Equal(65, routeCount);
     }
 
     [Fact]
@@ -119,6 +136,7 @@ public sealed class WindowsSsoAuthorizationTests : IDisposable
                 "{{Access}}": ["{{AccessSid}}"],
                 "{{Manage}}": ["{{ManageSid}}"],
                 "{{Distribute}}": ["{{DistributeSid}}"],
+                "{{Execute}}": ["{{ExecuteSid}}"],
             }
             """);
         using var configuration = new ConfigurationManager();
@@ -136,7 +154,27 @@ public sealed class WindowsSsoAuthorizationTests : IDisposable
         if (controller == typeof(UploadController)) return Distribute;
         if (controller == typeof(ExportController)) return Manage;
         if (controller == typeof(EncPackageActionsController))
-            return action.Name is nameof(EncPackageActionsController.GetActions) or nameof(EncPackageActionsController.GetDiscardJob) ? Access : Manage;
+            return action.Name switch {
+                nameof(EncPackageActionsController.GetActions) or nameof(EncPackageActionsController.GetDiscardJob)
+                    or nameof(EncPackageActionsController.GetSendJob) => Access,
+                nameof(EncPackageActionsController.Send) => Distribute,
+                _ => Manage
+            };
+        if (controller == typeof(BathymetricSurfacesController))
+            return action.Name switch {
+                nameof(BathymetricSurfacesController.ReportChanges) or nameof(BathymetricSurfacesController.CompleteExport) => Producer,
+                nameof(BathymetricSurfacesController.RetireStaleExport) => Manage,
+                _ => Distribute
+            };
+        if (controller == typeof(ValidationEmailsController)) return Distribute;
+        if (controller == typeof(ScheduledJobsController))
+            return action.Name switch {
+                nameof(ScheduledJobsController.ListAsync) or nameof(ScheduledJobsController.GetAsync) => Access,
+                nameof(ScheduledJobsController.CancelAsync) => Manage,
+                _ => Execute
+            };
+        if (controller == typeof(EncExecutionController)) return Execute;
+        if (controller == typeof(ArtifactController)) return Manage;
         if (controller == typeof(ElectronicProductsController) || controller == typeof(LookupController) || controller == typeof(JobsController))
             return Access;
         throw new InvalidOperationException("Unreviewed controller authorization: " + controller.FullName);

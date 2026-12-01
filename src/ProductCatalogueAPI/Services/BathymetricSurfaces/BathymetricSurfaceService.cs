@@ -45,6 +45,16 @@ public sealed class BathymetricSurfaceService(IProductManager productManager, Pr
         return IsDatasetName(datasetName) ? (datasetName, product.editionNumber ?? 0) : null;
     }
 
+    /// <summary>Reads the exact dataset version directly from S-128 for a producer mutation or delivery fence.</summary>
+    internal async Task<ElectronicProductVersion?> ReadPublishedVersionAsync(string name, CancellationToken token) {
+        var version = await productManager.ElectronicProductManager.ReadElectronicProductVersionAsync(name, Specification.ToString(), token);
+        if (version is null || !IsDatasetName(version.DatasetName) || !string.Equals(version.DatasetName, name, StringComparison.OrdinalIgnoreCase))
+            return null;
+
+        // Some unissued bathymetric records predate explicit edition and update fields.
+        return version with { Edition = version.Edition ?? 0, Update = version.Update ?? 0 };
+    }
+
     /// <summary>Checks that a dataset name can be used in an API route and FTP directory.</summary>
     /// <param name="name">Name to check.</param>
     /// <returns>Whether the name meets the SQL size and permitted character constraints.</returns>

@@ -1,9 +1,13 @@
 namespace ProductCatalogueAPI.Options
 {
+    /// <summary>Delivery mode persisted in Hangfire invocations. Keep this CLR identity while those jobs can be restored.</summary>
     public enum SendToIcEncMode
     {
+        /// <summary>Delivery is disabled.</summary>
         Disabled = 0,
+        /// <summary>Records a simulation without contacting the provider.</summary>
         Simulation = 1,
+        /// <summary>Uses the configured live delivery provider.</summary>
         Live = 2
     }
 

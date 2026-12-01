@@ -21,10 +21,20 @@ public static class ValidationOutgoingManifest
     /// <param name="update">Revision update, validated against the actual filename.</param>
     /// <returns>Actual dataset members, including the exact outgoing update; ambiguous archives are rejected before sending.</returns>
     public static Entry[] Read(byte[] exchangeSet, string specification, string datasetName, int update) {
+        using var memory = new MemoryStream(exchangeSet, false);
+        return Read(memory, specification, datasetName, update);
+    }
+
+    /// <summary>Validates an exchange set from a seekable input without buffering its archive.</summary>
+    /// <param name="exchangeSet">Seekable ZIP input owned by the caller.</param>
+    /// <param name="specification">S57 or S101.</param>
+    /// <param name="datasetName">Exact compiled cell name.</param>
+    /// <param name="update">Reserved update number.</param>
+    /// <returns>Manifest entries after file identity, size and checksum validation.</returns>
+    public static Entry[] Read(Stream exchangeSet, string specification, string datasetName, int update) {
         if (update is < 0 or > 999 || string.IsNullOrWhiteSpace(datasetName) || !ValidationDatasetFile.IsDatasetFile(datasetName + ".000"))
             throw new ArgumentException("A supported exact dataset name and three-digit update are required.");
-        using var memory = new MemoryStream(exchangeSet, false);
-        using var zip = new ZipArchive(memory, ZipArchiveMode.Read);
+        using var zip = new ZipArchive(exchangeSet, ZipArchiveMode.Read, leaveOpen: true);
         var root = specification == "S57" ? "ENC_ROOT/" : specification == "S101" ? "S100_ROOT/" : throw new ArgumentException("Only S57 and S101 are supported.", nameof(specification));
         var files = zip.Entries.Where(e => e.FullName.Replace('\\', '/').StartsWith(root, StringComparison.OrdinalIgnoreCase) && ValidationDatasetFile.IsDatasetFile(GetFileName(e))).ToArray();
         var expected = datasetName + "." + update.ToString("000", CultureInfo.InvariantCulture);

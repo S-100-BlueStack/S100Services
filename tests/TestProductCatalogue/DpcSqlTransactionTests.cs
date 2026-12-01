@@ -560,6 +560,18 @@ internal sealed class DpcSqlDatabase : IAsyncDisposable
         Acknowledgements = new(factory);
         Mailbox = new(factory, TimeProvider.System, new ProductCatalogueAPI.Services.ValidationEmail.Providers.IcEnc.IcEncReportParser());
     }
+    internal ProductCatalogueAPI.Services.Scheduling.ScheduledJobRepository CreateScheduledJobs() =>
+        new(new Factory(_connection), Microsoft.Extensions.Options.Options.Create(
+            new ProductCatalogueAPI.Services.Scheduling.ScheduledJobOptions { BathymetricDetectionEnabled = true }));
+
+    internal ProductCatalogueAPI.Services.Artifacts.ProductArtifactQuery CreateArtifactQuery() => new(new Factory(_connection));
+
+    internal EncPackageRepository CreateEncPackageRepository() => Packages;
+
+    internal ProductExternalExportRepository CreateExternalExports() => new(new Factory(_connection), Workflows);
+
+    internal ProductCatalogueAPI.Services.Distribution.IcEncDeliveryRepository CreateDeliveryRepository() => new(new Factory(_connection));
+
     internal ServiceProvider BuildDeliveryHistoryOptions(IConfiguration configuration) {
         var services = new ServiceCollection();
         services.AddSingleton<DbConnectionFactory>(new Factory(_connection));
@@ -571,12 +583,19 @@ internal sealed class DpcSqlDatabase : IAsyncDisposable
         return services.BuildServiceProvider();
     }
 
-    internal static async Task<DpcSqlDatabase> CreateAsync() {
+    internal static async Task<DpcSqlDatabase> CreateAsync(bool freshSchema = false) {
         var db = new DpcSqlDatabase(Environment.GetEnvironmentVariable(ConnectionVariable)!);
         using (var connection = new SqlConnection(db._master))
             await connection.ExecuteAsync($"CREATE DATABASE [{db._databaseName}];");
         try {
             var directory = Path.Combine(AppContext.BaseDirectory, "DpcMigrations");
+            if (freshSchema) {
+                await db.ExecuteAsync(await File.ReadAllTextAsync(Path.Combine(directory, "Create-All-Tables.sql")));
+                await db.ExecuteAsync(await File.ReadAllTextAsync(Path.Combine(directory, "014_VerifyScheduledJobs.sql")));
+                await db.ExecuteAsync(await File.ReadAllTextAsync(Path.Combine(directory, "016_VerifyScheduledEncMembers.sql")));
+                return db;
+            }
+
             var files = Directory.GetFiles(directory, "*.sql")
                 .Where(path => Regex.IsMatch(Path.GetFileName(path), @"^\d{3}_.*\.sql$", RegexOptions.CultureInvariant))
                 .OrderBy(Path.GetFileName, StringComparer.Ordinal).ToArray();
@@ -584,6 +603,14 @@ internal sealed class DpcSqlDatabase : IAsyncDisposable
             Assert.Contains(files, path => Path.GetFileName(path) == "007_AddIcEncAcknowledgements.sql");
             foreach (var file in files) {
                 var sql = await File.ReadAllTextAsync(file);
+                if (Path.GetFileName(file) == "014_AddScheduledJobs.sql") {
+                    var verify = await File.ReadAllTextAsync(Path.Combine(directory, "014_VerifyScheduledJobs.sql"));
+                    await db.ExecuteAsync(verify.Replace("@ExpectScheduler bit = 1", "@ExpectScheduler bit = 0", StringComparison.Ordinal));
+                }
+                if (Path.GetFileName(file) == "016_AddScheduledEncMembers.sql") {
+                    var verify = await File.ReadAllTextAsync(Path.Combine(directory, "016_VerifyScheduledEncMembers.sql"));
+                    await db.ExecuteAsync(verify.Replace("@ExpectEnc bit = 1", "@ExpectEnc bit = 0", StringComparison.Ordinal));
+                }
                 foreach (var batch in Regex.Split(sql, @"^\s*GO\s*(?:--[^\r\n]*)?$", RegexOptions.Multiline | RegexOptions.IgnoreCase))
                     if (!string.IsNullOrWhiteSpace(batch)) await db.ExecuteAsync(batch);
             }

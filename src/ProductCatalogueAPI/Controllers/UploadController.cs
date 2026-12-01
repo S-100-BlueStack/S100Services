@@ -1,3 +1,6 @@
+using Hangfire;
+using Hangfire.Storage;
+using System.ComponentModel.DataAnnotations;
 using System.Security.Cryptography;
 using System.Text;
 using Microsoft.AspNetCore.Authorization;
@@ -18,6 +21,10 @@ using ProductCatalogueAPI.BackgroundProcessing.Execution;
 
 namespace ProductCatalogueAPI.Controllers
 {
+    /// <summary>Identifies a terminal publication job and independently verified outcome for its exact revision.</summary>
+    public sealed record ReconcileOrphanedEncDeliveryRequest(Guid RevisionId, [Required, StringLength(100)] string JobId,
+        [Required] bool? ReceivedByIcEnc, [Required] bool? WorkerStopped, [Required, StringLength(128)] string EvidenceReference);
+
     /// <summary>Result of an operator's direct check of the IC-ENC intake.</summary>
     public sealed record ReconcileIcEncDeliveryRequest(bool ReceivedByIcEnc);
     /// <summary>Manual fallback for a verified IC-ENC notice when automated email processing cannot complete.</summary>
@@ -333,6 +340,27 @@ namespace ProductCatalogueAPI.Controllers
                 User?.Identity?.Name, _timeProvider.GetUtcNow().UtcDateTime, cancellationToken))
                 return Conflict("The delivery is no longer uncertain or the product is no longer in transit.");
             return Ok();
+        }
+
+        /// <summary>Resolves a live handoff whose original publication worker stopped before recording the provider result.</summary>
+        [HttpPost("deliveries/{deliveryId:guid}/reconcile-orphan")]
+        public async Task<IActionResult> ReconcileOrphanedDelivery(Guid deliveryId, [FromBody] ReconcileOrphanedEncDeliveryRequest request,
+            CancellationToken cancellationToken, [FromHeader(Name = "X-ICENC-Operator-Key")] string? operatorKey = null) {
+            if (_sendToIcEncOptions.CurrentValue.Mode != SendToIcEncMode.Live || _deliveryRepository is null)
+                return StatusCode(StatusCodes.Status503ServiceUnavailable);
+            if (!HasLiveOperatorKey(operatorKey))
+                return Forbid();
+            if (deliveryId == Guid.Empty || request.RevisionId == Guid.Empty || request.ReceivedByIcEnc is not bool received ||
+                request.WorkerStopped != true || string.IsNullOrWhiteSpace(request.JobId) || string.IsNullOrWhiteSpace(request.EvidenceReference) ||
+                request.EvidenceReference.Any(ch => !char.IsAsciiLetterOrDigit(ch) && ch is not ('-' or '_' or '.' or '#' or '/')))
+                return BadRequest("Provide the original job, revision, confirmed provider outcome, stopped worker and an opaque evidence reference.");
+
+            using (var storage = JobStorage.Current.GetConnection()) {
+                if (storage.GetStateData(request.JobId)?.Name is not ("Deleted" or "Failed" or "Succeeded"))
+                    return Conflict("The original job must have a verifiable terminal state.");
+            }
+            return await _deliveryRepository.ReconcileOrphanedEncAsync(deliveryId, request.RevisionId, request.JobId, received,
+                request.EvidenceReference, User.Identity?.Name, cancellationToken) ? Ok() : Conflict();
         }
 
         /// <summary>

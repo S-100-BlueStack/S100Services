@@ -18,6 +18,8 @@ public sealed class ProductExternalExportRepository(DbConnectionFactory connecti
     private const string ExportSelect = """
         SELECT t.product_export_track_id AS TrackId, p.dataset_name AS DatasetName,
             r.product_revision_id AS RevisionId, r.external_operation_id AS ExportId, r.edition_number AS Edition,
+            COALESCE(r.external_published_edition, t.published_edition) AS ReservedPublishedEdition,
+            COALESCE(r.external_published_update, t.published_update) AS ReservedPublishedUpdate,
             t.state AS State, COALESCE(delivery.completed_at_utc, t.updated_at_utc) AS UpdatedAtUtc,
             delivery.delivery_id AS DeliveryId, delivery.status AS DeliveryStatus,
             delivery.is_simulation AS IsSimulation, diagnostic.product_artifact_id AS ValidationArtifactId,
@@ -25,7 +27,7 @@ public sealed class ProductExternalExportRepository(DbConnectionFactory connecti
         FROM dbo.ProductExportTrack t{0}
         JOIN dbo.Product p ON p.product_id = t.product_id
         OUTER APPLY (
-            SELECT TOP (1) product_revision_id, external_operation_id, edition_number
+            SELECT TOP (1) product_revision_id, external_operation_id, edition_number, external_published_edition, external_published_update
             FROM dbo.ProductRevision WHERE product_export_track_id = t.product_export_track_id
             ORDER BY created_at_utc DESC, product_revision_id DESC
         ) r
@@ -62,9 +64,9 @@ public sealed class ProductExternalExportRepository(DbConnectionFactory connecti
     /// <param name="owner">Authenticated producer identity, when available.</param>
     /// <param name="token">Cancels the batch and rolls back incomplete locks.</param>
     /// <returns>The current exports or null when the batch contains a conflicting dataset.</returns>
-    internal async Task<ExternalProductExportResponse[]?> StartAsync((string DatasetName, int PublishedEdition)[] products, Guid exportId, ProductSpecification specification, ExportEngineKind engine, string? owner, CancellationToken token) {
+    internal async Task<ExternalProductExportResponse[]?> StartAsync((string DatasetName, int PublishedEdition, int PublishedUpdate)[] products, Guid exportId, ProductSpecification specification, ExportEngineKind engine, string? owner, CancellationToken token) {
         foreach (var product in products)
-            await workflow.GetOrCreateTrackAsync(product.DatasetName, specification, engine, product.PublishedEdition, 0, token);
+            await workflow.GetOrCreateTrackAsync(product.DatasetName, specification, engine, product.PublishedEdition, product.PublishedUpdate, token);
 
         await using var connection = (DbConnection)connectionFactory.Create();
         await connection.OpenAsync(token);
@@ -102,11 +104,11 @@ public sealed class ProductExternalExportRepository(DbConnectionFactory connecti
                               AND d.status IN ('Delivered', 'Accepted', 'Rejected')
                     ) editions);
                 INSERT dbo.ProductRevision (product_revision_id, product_export_track_id, revision_type, edition_number,
-                    update_number, dataset_yaml, created_by, created_at_utc, external_operation_id)
-                VALUES (NEWID(), @TrackId, 'NewEdition', @Edition, 0, N'', @Owner, @Now, @ExportId);
+                    update_number, dataset_yaml, created_by, created_at_utc, external_operation_id, external_published_edition, external_published_update)
+                VALUES (NEWID(), @TrackId, 'NewEdition', @Edition, 0, N'', @Owner, @Now, @ExportId, @PublishedEdition, @PublishedUpdate);
 
                 SELECT @Edition AS Edition, @Now AS UpdatedAtUtc;
-                """, new { current.TrackId, ExportId = exportId, PublishedEdition = publishedEdition, Owner = owner }, transaction, cancellationToken: token));
+                """, new { current.TrackId, ExportId = exportId, PublishedEdition = publishedEdition, product.PublishedUpdate, Owner = owner }, transaction, cancellationToken: token));
             if (candidate is null)
                 return null;
 
@@ -124,6 +126,8 @@ public sealed class ProductExternalExportRepository(DbConnectionFactory connecti
     /// <param name="name">Dataset name from the export reservation.</param>
     /// <param name="specification">Exact export track owning the export.</param>
     /// <param name="exportId">Export identifier that must match the active reservation.</param>
+    /// <param name="publishedEdition">Edition just read in S-128.</param>
+    /// <param name="publishedUpdate">Update just read in S-128.</param>
     /// <param name="passed">Whether the producer's validator passed the export.</param>
     /// <param name="edition">Edition declared in the exchange catalogue, required on success.</param>
     /// <param name="exchangeSet">Producer's exchange-set ZIP.</param>
@@ -132,7 +136,7 @@ public sealed class ProductExternalExportRepository(DbConnectionFactory connecti
     /// <param name="token">Cancels artifact persistence and the state transition.</param>
     /// <returns>The current export or null for a stale lock, mismatched edition or conflicting replay.</returns>
     internal async Task<ExternalProductExportResponse?> CompleteAsync(string name, ProductSpecification specification, Guid exportId,
-        bool passed, int? edition, byte[]? exchangeSet, byte[]? artifact, string? owner, CancellationToken token) {
+        int publishedEdition, int publishedUpdate, bool passed, int? edition, byte[]? exchangeSet, byte[]? artifact, string? owner, CancellationToken token) {
         var zipHash = exchangeSet is null ? null : SHA256.HashData(exchangeSet);
         var artifactHash = artifact is null ? null : SHA256.HashData(artifact);
 
@@ -160,6 +164,9 @@ public sealed class ProductExternalExportRepository(DbConnectionFactory connecti
                 """, new { RevisionId = revisionId, ZipHash = zipHash, ArtifactHash = artifactHash }, transaction, cancellationToken: token));
             return identical ? current.ToResponse() : null;
         }
+
+        if (!current.MatchesPublishedVersion(publishedEdition, publishedUpdate))
+            return null;
 
         var now = DateTime.UtcNow;
         var diagnosticId = artifact is null ? (Guid?)null : Guid.NewGuid();
@@ -196,19 +203,28 @@ public sealed class ProductExternalExportRepository(DbConnectionFactory connecti
     /// <param name="name">Authoritative catalogue dataset name.</param>
     /// <param name="specification">Exact export track being delivered.</param>
     /// <param name="exportId">Exact export selected when the job was queued.</param>
+    /// <param name="publishedEdition">Edition just read in S-128.</param>
+    /// <param name="publishedUpdate">Update just read in S-128.</param>
     /// <param name="jobId">Hangfire identity associated with the reservation.</param>
     /// <param name="isSimulation">Whether this handoff bypasses external transport.</param>
     /// <param name="token">Cancels the SQL reservation.</param>
     /// <returns>The immutable submission or null if the current export is ineligible.</returns>
     internal async Task<IcEncDelivery?> ReserveDeliveryAsync(string name, ProductSpecification specification, Guid exportId,
-        string jobId, bool isSimulation, CancellationToken token) {
+        int publishedEdition, int publishedUpdate, string jobId, bool isSimulation, CancellationToken token) {
         await using var connection = (DbConnection)connectionFactory.Create();
         await connection.OpenAsync(token);
         await using var transaction = await connection.BeginTransactionAsync(IsolationLevel.Serializable, token);
 
         var current = await ReadLockedAsync(connection, transaction, name, specification, token);
         if (current is null || current.ExportId != exportId || current.RevisionId is not Guid revisionId || current.Edition is not int edition ||
+            !current.MatchesPublishedVersion(publishedEdition, publishedUpdate) ||
             current.IsHeld || current.State != ProductState.ReadyForDistribution || current.DeliveryStatus is not null)
+            return null;
+
+        // Reconciled absence permits a new operator-requested job, never a replay of the original job.
+        if (await connection.ExecuteScalarAsync<int>(new CommandDefinition("""
+            SELECT COUNT(*) FROM dbo.ProductIcEncDelivery WHERE product_revision_id = @RevisionId AND job_id = @JobId;
+            """, new { RevisionId = revisionId, JobId = jobId }, transaction, cancellationToken: token)) != 0)
             return null;
 
         var exchangeSet = await connection.QuerySingleAsync<byte[]>(new CommandDefinition("""
@@ -227,6 +243,53 @@ public sealed class ProductExternalExportRepository(DbConnectionFactory connecti
         await ApplyStateAsync(connection, transaction, current.TrackId, ProductState.InTransit, edition, now, "IC-ENC delivery", token);
         await transaction.CommitAsync(token);
         return new(deliveryId, current.DatasetName, specification, edition, 0, exchangeSet) { RevisionId = revisionId, TrackId = current.TrackId, ReservedAtUtc = now };
+    }
+
+    /// <summary>Closes an unsent producer revision when S-128 no longer matches its reserved observation.</summary>
+    internal async Task<bool> RetireStaleAsync(string name, ProductSpecification specification, Guid exportId, int? publishedEdition,
+        int? publishedUpdate, string? owner, CancellationToken token) {
+        await using var connection = (DbConnection)connectionFactory.Create();
+        await connection.OpenAsync(token);
+        await using var transaction = await connection.BeginTransactionAsync(IsolationLevel.Serializable, token);
+        var current = await ReadLockedAsync(connection, transaction, name, specification, token);
+        if (current is null || current.ExportId != exportId || current.Edition is not int edition || current.IsHeld ||
+            current.DeliveryStatus is not null || current.State is not (ProductState.Exporting or ProductState.ReadyForDistribution) ||
+            publishedEdition is int actualEdition && publishedUpdate is int actualUpdate && current.MatchesPublishedVersion(actualEdition, actualUpdate))
+            return false;
+
+        await ApplyStateAsync(connection, transaction, current.TrackId, ProductState.Error, edition, DateTime.UtcNow, owner, token,
+            "EXTERNAL_SOURCE_VERSION_CHANGED", "The unsent producer reservation no longer matches S-128.");
+        await transaction.CommitAsync(token);
+        return true;
+    }
+
+    /// <summary>Reconciles the exact orphaned live delivery after independently verifying the provider and stopped worker.</summary>
+    internal async Task<bool> ReconcileOrphanedAsync(string name, ProductSpecification specification, Guid exportId, Guid deliveryId,
+        string jobId, bool received, string evidenceReference, string? owner, CancellationToken token) {
+        await using var connection = (DbConnection)connectionFactory.Create();
+        await connection.OpenAsync(token);
+        await using var transaction = await connection.BeginTransactionAsync(IsolationLevel.Serializable, token);
+        var current = await ReadLockedAsync(connection, transaction, name, specification, token);
+        if (current is null || current.ExportId != exportId || current.RevisionId is not Guid revisionId ||
+            current.Edition is not int edition || current.State != ProductState.InTransit || current.DeliveryId != deliveryId ||
+            current.IsSimulation != false || current.DeliveryStatus is not ("Sending" or "Uncertain"))
+            return false;
+
+        var now = DateTime.UtcNow;
+        var affected = await connection.ExecuteAsync(new CommandDefinition("""
+            UPDATE dbo.ProductIcEncDelivery SET status = @Status, completed_at_utc = @Now, error_message = NULL
+            WHERE delivery_id = @DeliveryId AND product_export_track_id = @TrackId AND product_revision_id = @RevisionId
+                AND job_id = @JobId AND is_simulation = 0 AND status IN ('Sending', 'Uncertain');
+            """, new { DeliveryId = deliveryId, current.TrackId, RevisionId = revisionId, JobId = jobId,
+                Status = received ? "Delivered" : "NotDelivered", Now = now }, transaction, cancellationToken: token));
+        if (affected != 1)
+            return false;
+
+        await ApplyStateAsync(connection, transaction, current.TrackId,
+            received ? ProductState.InTransit : ProductState.ReadyForDistribution, edition, now, owner, token,
+            "IC_ENC_ORPHAN_RECONCILED", $"{(received ? "Receipt confirmed" : "Absence confirmed")}. Evidence: {evidenceReference}.");
+        await transaction.CommitAsync(token);
+        return true;
     }
 
     /// <summary>Locks the shared track until the enclosing transaction commits or rolls back.</summary>
@@ -299,6 +362,12 @@ public sealed class ProductExternalExportRepository(DbConnectionFactory connecti
         public ProductState State { get; set; }
         public DateTime UpdatedAtUtc { get; set; }
         public Guid? DeliveryId { get; set; }
+        public int ReservedPublishedEdition { get; set; }
+        public int ReservedPublishedUpdate { get; set; }
+
+        public bool MatchesPublishedVersion(int edition, int update) =>
+            ReservedPublishedEdition == edition && ReservedPublishedUpdate == update && Edition > edition;
+
         public string? DeliveryStatus { get; set; }
         public bool? IsSimulation { get; set; }
         public Guid? ValidationArtifactId { get; set; }
@@ -319,7 +388,7 @@ public sealed class ProductExternalExportRepository(DbConnectionFactory connecti
                 _ => ExternalProductExportStatus.Idle
             };
             return new(DatasetName, ExportId, Edition, status, DateTime.SpecifyKind(UpdatedAtUtc, DateTimeKind.Utc), ValidationArtifactId, DeliveryId,
-                IsSimulation is bool simulation ? (simulation ? SendToIcEncMode.Simulation : SendToIcEncMode.Live) : null);
+                IsSimulation is bool simulation ? (simulation ? ProductCatalogue.Contracts.SendToIcEncMode.Simulation : ProductCatalogue.Contracts.SendToIcEncMode.Live) : null);
         }
     }
 }

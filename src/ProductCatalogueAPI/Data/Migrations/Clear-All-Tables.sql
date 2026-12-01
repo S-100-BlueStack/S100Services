@@ -1,4 +1,4 @@
--- Stop API and Worker before clearing job data. Hangfire's Schema row is
+-- Stop API, legacy Worker and Scheduler before clearing development job data. Hangfire's Schema row is
 -- installation metadata, not job data, and must survive a development reset.
 SET NOCOUNT ON;
 SET XACT_ABORT ON;
@@ -32,7 +32,12 @@ INSERT @ApplicationTables VALUES
     (N'ProductHistoryEvent'),
     (N'ProductIcEncDeliveryFile'),
     (N'IcEncMailboxSync'),
-    (N'IcEncInboundEmail');
+    (N'IcEncInboundEmail'),
+    (N'ScheduledJob'),
+    (N'ScheduledJobAttempt'),
+    (N'ScheduledJobEmptyScan'),
+    (N'ScheduledEncMember'),
+    (N'ScheduledEncReceipt');
 
 DECLARE @Targets TABLE (
     ObjectId int PRIMARY KEY,

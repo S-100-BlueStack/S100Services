@@ -1,4 +1,5 @@
 using Hangfire;
+using ProductCatalogueAPI.Options;
 using ProductCatalogueAPI.Contracts;
 using ProductCatalogueAPI.Jobs;
 using ProductCatalogueAPI.BackgroundProcessing.Execution;
@@ -43,7 +44,7 @@ namespace ProductCatalogueAPI.BackgroundProcessing
                     StatusUrl = statusUrl,
                     Mode = request.Mode.ToString(),
                     DeliveryStatus = SendToIcEncContract.NotDeliveredStatus,
-                    Message = request.Mode == ProductCatalogueAPI.Options.SendToIcEncMode.Live
+                    Message = request.Mode == SendToIcEncMode.Live
                         ? SendToIcEncContract.LiveAcceptedMessage
                         : request.AllowSevenCsValidationFailure
                         ? SendToIcEncContract.ManualValidationOverrideAcceptedMessage

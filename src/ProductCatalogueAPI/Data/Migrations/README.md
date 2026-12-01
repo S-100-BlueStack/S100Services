@@ -67,8 +67,16 @@ Configure both `SendToIcEnc:Mode` and `ValidationEmail:Mode` to `Simulation` in 
 
 Apply `013_AddExternalExportOperation.sql` to the System database before deploying the bathymetric API and worker. It adds a nullable producer operation ID and a unique per-track index to `dbo.ProductRevision`. The fresh schema includes both. Existing revisions retain null operation IDs. See [Bathymetric surface workflow](../../docs/s102-change-detection.md) for the producer and delivery contracts.
 
+## Scheduler queue (014)
+
+Use [Scheduler deployment and verification](../../docs/scheduler-foundation.md) for pre-upgrade and post-upgrade checks. Apply `014_AddScheduledJobs.sql` after 013. The fresh creation script includes both scheduling tables. This migration adds job and attempt data to the System database. It leaves existing product, revision, archive replay, delivery and checkpoint rows intact. It does not import Hangfire invocations.
+
+## Execution fences and ENC queue (015 and 016)
+
+Apply `015_HardenScheduledAndExternalOperations.sql` after 014, then `016_AddScheduledEncMembers.sql`. Follow the preflight and verification modes in [Scheduler review remediation](../../docs/scheduler-review-remediation.md). These additions retain scheduled attempts, producer revisions and delivery evidence. They do not import or delete Hangfire invocations.
+
 ## Development clearing and Hangfire metadata
 
-`Clear-All-Tables.sql` clears the existing dbo application allowlist and Hangfire job data. It preserves Hangfire's `Schema` table, including the installed version row, so the next startup does not try to reinstall existing tables as a fresh store. This metadata is configuration, not queue content. Other schemas and non-allowlisted dbo tables remain excluded. Stop API and Worker before running this destructive script.
+`Clear-All-Tables.sql` clears the existing dbo application allowlist and Hangfire job data. It preserves Hangfire's `Schema` table, including the installed version row, so the next startup does not try to reinstall existing tables as a fresh store. This metadata is configuration, not queue content. Other schemas and non-allowlisted dbo tables remain excluded. Stop the API, legacy Worker and Scheduler before running this destructive development script.
 
 If a previous clear already removed that version row, the store needs one-time native Hangfire reinitialization or a fresh Hangfire-only development database. Preserving an empty table cannot reconstruct the lost value. Do not insert a guessed schema version or suppress real installer failures. No recovery SQL is included. See `../../docs/export-validation-logging.md` for the logging and startup diagnosis.

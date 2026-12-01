@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Xml;
 using Hangfire;
+using Hangfire.Storage;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Options;
@@ -33,7 +34,7 @@ public sealed class BathymetricSurfacesController(BathymetricSurfaceService cata
     /// <param name="request">Canonical dataset names and a stable producer-generated export identifier.</param>
     /// <param name="cancellationToken">Cancels acquisition of the batch.</param>
     /// <returns>Current export states, or a problem response if any dataset cannot be locked.</returns>
-    [Authorize("productmanager:manage")]
+    [Authorize("productmanager:producer")]
     [HttpPost("changes")]
     [ProducesResponseType(typeof(ApiResponse<ExternalProductExportResponse[]>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
@@ -42,14 +43,14 @@ public sealed class BathymetricSurfacesController(BathymetricSurfaceService cata
         if (request.ExportId == Guid.Empty)
             return Problem(statusCode: StatusCodes.Status400BadRequest, title: "A non-empty exportId is required.");
 
-        var products = new Dictionary<string, (string DatasetName, int PublishedEdition)>(StringComparer.OrdinalIgnoreCase);
+        var products = new Dictionary<string, (string DatasetName, int PublishedEdition, int PublishedUpdate)>(StringComparer.OrdinalIgnoreCase);
         foreach (var input in request.DatasetNames) {
             if (!BathymetricSurfaceService.IsDatasetName(input))
                 return Problem(statusCode: StatusCodes.Status400BadRequest, title: "Use a dataset name of at most 64 characters with ASCII letters, digits, underscores or hyphens, and an optional .H5 extension.");
 
-            if (catalogue.ResolveDataset(input) is not { } product)
+            if (await catalogue.ReadPublishedVersionAsync(input, cancellationToken) is not { } product)
                 return Problem(statusCode: StatusCodes.Status404NotFound, title: "Bathymetric dataset not found.", detail: input);
-            products.TryAdd(product.DatasetName, product);
+            products.TryAdd(product.DatasetName, (product.DatasetName, product.Edition!.Value, product.Update!.Value));
         }
 
         var ordered = products.Values.OrderBy(product => product.DatasetName, StringComparer.OrdinalIgnoreCase).ToArray();
@@ -66,7 +67,7 @@ public sealed class BathymetricSurfacesController(BathymetricSurfaceService cata
     /// <param name="completion">Producer's validation result and optional diagnostic, with a ZIP required on success.</param>
     /// <param name="cancellationToken">Cancels file reads and persistence.</param>
     /// <returns>The updated export, or a problem response when the output is invalid or the export reservation is stale.</returns>
-    [Authorize("productmanager:manage")]
+    [Authorize("productmanager:producer")]
     [HttpPost("{datasetName}/exports/{exportId:guid}/complete")]
     [Consumes("multipart/form-data")]
     [RequestSizeLimit(BathymetricUploadLimits.RequestBytes)]
@@ -99,9 +100,12 @@ public sealed class BathymetricSurfacesController(BathymetricSurfaceService cata
             return Problem(statusCode: StatusCodes.Status400BadRequest, title: "The exchange catalogue is invalid XML.");
         }
 
-        // The producer can finish an existing lock even if its entry was removed from the S-128 catalogue during the export.
-        var name = catalogue.ResolveDataset(datasetName)?.DatasetName ?? datasetName;
-        var result = await repository.CompleteAsync(name, BathymetricSurfaceService.Specification, exportId, passed, edition, exchangeSet,
+        var published = await catalogue.ReadPublishedVersionAsync(datasetName, cancellationToken);
+        if (published is null)
+            return Problem(statusCode: StatusCodes.Status409Conflict, title: "The reserved dataset is absent or renamed in S-128.");
+
+        var result = await repository.CompleteAsync(published.DatasetName, BathymetricSurfaceService.Specification, exportId,
+            published.Edition!.Value, published.Update!.Value, passed, edition, exchangeSet,
             artifact, User.Identity?.Name, cancellationToken);
         return result is null
             ? Problem(statusCode: StatusCodes.Status409Conflict, title: "Export ID, edition or output conflicts with the current dataset export.")
@@ -163,11 +167,50 @@ public sealed class BathymetricSurfacesController(BathymetricSurfaceService cata
         var current = (await repository.GetCurrentAsync(name, BathymetricSurfaceService.Specification, cancellationToken)).SingleOrDefault();
         if (current is null || current.ExportId != exportId || current.DeliveryId != deliveryId
             || current.Status != ExternalProductExportStatus.DeliveryNeedsReview
-            || current.DeliveryMode != SendToIcEncMode.Live
+            || current.DeliveryMode != ProductCatalogue.Contracts.SendToIcEncMode.Live
             || !await deliveryRepository.ReconcileAsync(deliveryId, received, User.Identity?.Name, clock.GetUtcNow().UtcDateTime, cancellationToken))
             return Problem(statusCode: StatusCodes.Status409Conflict, title: "The active bathymetric delivery is not eligible for reconciliation.");
 
         return Ok();
+    }
+
+    /// <summary>Closes an exact unsent reservation after confirming its published version or catalogue identity changed.</summary>
+    [Authorize("productmanager:manage")]
+    [HttpPost("{datasetName}/exports/{exportId:guid}/retire-stale")]
+    public async Task<IActionResult> RetireStaleExport(string datasetName, Guid exportId, CancellationToken cancellationToken) {
+        if (!BathymetricSurfaceService.IsDatasetName(datasetName) || exportId == Guid.Empty)
+            return BadRequest();
+
+        var published = await catalogue.ReadPublishedVersionAsync(datasetName, cancellationToken);
+        var changed = await repository.RetireStaleAsync(datasetName, BathymetricSurfaceService.Specification, exportId,
+            published?.Edition, published?.Update, User.Identity?.Name, cancellationToken);
+        return changed ? NoContent() : Conflict();
+    }
+
+    /// <summary>Records an independently verified result for an orphaned live delivery reserved by a terminal job.</summary>
+    [Authorize("productmanager:distribute")]
+    [HttpPost("{datasetName}/exports/{exportId:guid}/deliveries/{deliveryId:guid}/reconcile-orphan")]
+    public async Task<IActionResult> ReconcileOrphanedDelivery(string datasetName, Guid exportId, Guid deliveryId,
+        [FromBody] ReconcileOrphanedBathymetricDeliveryRequest request, CancellationToken cancellationToken,
+        [FromHeader(Name = "X-ICENC-Operator-Key")] string? operatorKey = null) {
+        if (!HasOperatorKey(deliveryOptions.CurrentValue.OperatorKey, operatorKey))
+            return Forbid();
+        if (!BathymetricSurfaceService.IsDatasetName(datasetName) || exportId == Guid.Empty || deliveryId == Guid.Empty ||
+            request.ReceivedByIcEnc is not bool received || request.WorkerStopped != true ||
+            string.IsNullOrWhiteSpace(request.JobId) || string.IsNullOrWhiteSpace(request.EvidenceReference) ||
+            request.EvidenceReference.Any(ch => !char.IsAsciiLetterOrDigit(ch) && ch is not ('-' or '_' or '.' or '#' or '/')))
+            return BadRequest("Provide the original job, confirmed provider outcome, stopped worker and an opaque evidence reference.");
+
+        // Use the state store only as additional proof. An operator must also confirm the worker is stopped
+        // and obtain independent evidence for the exact remote handoff before releasing the reservation.
+        using (var storage = JobStorage.Current.GetConnection()) {
+            var state = storage.GetStateData(request.JobId)?.Name;
+            if (state is not ("Deleted" or "Failed" or "Succeeded"))
+                return Conflict("The original job must have a verifiable terminal state.");
+        }
+
+        return await repository.ReconcileOrphanedAsync(datasetName, BathymetricSurfaceService.Specification, exportId, deliveryId,
+            request.JobId, received, request.EvidenceReference, User.Identity?.Name, cancellationToken) ? Ok() : Conflict();
     }
 
     /// <summary>Checks the live delivery key against a fixed-length digest.</summary>

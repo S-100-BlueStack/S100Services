@@ -14,11 +14,12 @@ namespace ProductCatalogueAPI.Jobs;
 /// <summary>Submits one exact bathymetric export from the Hangfire worker.</summary>
 /// <param name="repository">Reserves and records delivery independently of ENC.</param>
 /// <param name="deliveryRepository">Records transfer outcomes in the shared IC-ENC delivery ledger.</param>
+/// <param name="catalogue">Reads the current authoritative S-128 version before transfer.</param>
 /// <param name="clock">Provides UTC outcome timestamps.</param>
 /// <param name="options">Supplies the bathymetric FTPS intake and simulation profile.</param>
 /// <param name="logger">Records delivery decisions without logging credentials or payloads.</param>
 public sealed class SendBathymetricSurfaceJob(ProductExternalExportRepository repository, IIcEncDeliveryRepository deliveryRepository,
-    TimeProvider clock, IOptionsMonitor<BathymetricSurfaceDeliveryOptions> options,
+    BathymetricSurfaceService catalogue, TimeProvider clock, IOptionsMonitor<BathymetricSurfaceDeliveryOptions> options,
     ILogger<SendBathymetricSurfaceJob> logger)
 {
     /// <summary>Claims the selected current export and submits its exchange set at most once without reconciliation.</summary>
@@ -36,8 +37,12 @@ public sealed class SendBathymetricSurfaceJob(ProductExternalExportRepository re
         if (!settings.CanSend(mode))
             throw new InvalidOperationException("The queued bathymetric delivery mode is unavailable.");
 
-        var delivery = await repository.ReserveDeliveryAsync(datasetName, BathymetricSurfaceService.Specification, exportId,
-            jobId, mode == SendToIcEncMode.Simulation, cancellationToken);
+        var version = await catalogue.ReadPublishedVersionAsync(datasetName, cancellationToken);
+        if (version is null)
+            throw new InvalidOperationException("The selected dataset is absent or renamed in S-128.");
+
+        var delivery = await repository.ReserveDeliveryAsync(version.DatasetName, BathymetricSurfaceService.Specification, exportId,
+            version.Edition!.Value, version.Update!.Value, jobId, mode == SendToIcEncMode.Simulation, cancellationToken);
         if (delivery is null) {
             logger.LogInformation("Bathymetric send skipped because the export is no longer ready. DatasetName: {DatasetName}. ExportId: {ExportId}.", datasetName, exportId);
             return;
@@ -45,6 +50,8 @@ public sealed class SendBathymetricSurfaceJob(ProductExternalExportRepository re
 
         try {
             if (mode == SendToIcEncMode.Live) {
+                if (await catalogue.ReadPublishedVersionAsync(version.DatasetName, cancellationToken) != version)
+                    throw new InvalidOperationException("The authoritative bathymetric version changed before transfer.");
                 await UploadAsync(settings, delivery.DatasetName, delivery.Id, delivery.ExchangeSet, cancellationToken);
                 await deliveryRepository.MarkDeliveredAsync(delivery.Id, clock.GetUtcNow().UtcDateTime, CancellationToken.None);
             }
@@ -69,6 +76,17 @@ public sealed class SendBathymetricSurfaceJob(ProductExternalExportRepository re
             throw new InvalidOperationException("The bathymetric submission needs reconciliation before it can be sent again.");
         }
     }
+
+    /// <summary>Runs invocations persisted by the interim Scheduler foundation using the shared mode type.</summary>
+    /// <param name="datasetName">Canonical bathymetric dataset name.</param>
+    /// <param name="exportId">Exact export selected by the operator.</param>
+    /// <param name="mode">Mode persisted by the interim build.</param>
+    /// <param name="cancellationToken">Worker shutdown or job cancellation.</param>
+    /// <param name="context">Original durable Hangfire context.</param>
+    /// <returns>The same delivery operation and recovery behavior as the historical signature.</returns>
+    [AutomaticRetry(Attempts = 0, OnAttemptsExceeded = AttemptsExceededAction.Fail)]
+    public Task RunAsync(string datasetName, Guid exportId, ProductCatalogue.Contracts.SendToIcEncMode mode, CancellationToken cancellationToken, PerformContext? context) =>
+        RunAsync(datasetName, exportId, (SendToIcEncMode)mode, cancellationToken, context);
 
     /// <summary>Stages a complete exchange set outside the intake and promotes it after verifying file sizes.</summary>
     /// <param name="settings">Validated bathymetric FTPS profile.</param>

@@ -219,6 +219,13 @@ public sealed class IcEncDeliveryRepository(DbConnectionFactory connectionFactor
             track.Edition != edition || track.Update != update)
             return null;
 
+        // A recovered absence requires a new operator-requested send, never a replay of the orphaned invocation.
+        if (!simulation && await connection.ExecuteScalarAsync<int>(new CommandDefinition("""
+            SELECT COUNT(*) FROM dbo.ProductIcEncDelivery WITH (UPDLOCK, HOLDLOCK)
+            WHERE product_export_track_id = @TrackId AND job_id = @JobId AND is_simulation = 0;
+            """, new { TrackId = track.Id, JobId = jobId }, transaction, cancellationToken: cancellationToken)) != 0)
+            return null;
+
         // A replaced candidate can have the same version. Only the latest matching revision is eligible.
         var artifact = await connection.QuerySingleOrDefaultAsync<DeliveryArtifact>(new CommandDefinition("""
             SELECT TOP 1 r.product_revision_id AS RevisionId, a.content AS Content
@@ -299,6 +306,43 @@ public sealed class IcEncDeliveryRepository(DbConnectionFactory connectionFactor
                        delivery.TrackId, delivery.Edition, delivery.Update, Owner = owner, NowUtc = nowUtc,
                        HistoryId = Guid.NewGuid() }, transaction, cancellationToken: cancellationToken));
         transaction.Commit();
+        return true;
+    }
+
+    /// <inheritdoc/>
+    public async Task<bool> ReconcileOrphanedEncAsync(Guid deliveryId, Guid revisionId, string jobId, bool received,
+        string evidenceReference, string? owner, CancellationToken token) {
+        using var connection = connectionFactory.Create();
+        if (connection is DbConnection dbConnection) await dbConnection.OpenAsync(token);
+        else connection.Open();
+        using var tx = connection.BeginTransaction(IsolationLevel.Serializable);
+        var affected = await connection.ExecuteScalarAsync<int>(new CommandDefinition("""
+            DECLARE @TrackId uniqueidentifier, @Edition int, @Update int;
+            SELECT @TrackId = t.product_export_track_id, @Edition = r.edition_number, @Update = r.update_number
+            FROM dbo.ProductIcEncDelivery d WITH (UPDLOCK, HOLDLOCK)
+            JOIN dbo.ProductExportTrack t WITH (UPDLOCK, HOLDLOCK) ON t.product_export_track_id = d.product_export_track_id
+            JOIN dbo.ProductRevision r ON r.product_revision_id = d.product_revision_id AND r.product_export_track_id = t.product_export_track_id
+            WHERE d.delivery_id = @DeliveryId AND d.product_revision_id = @RevisionId AND d.job_id = @JobId AND d.is_simulation = 0
+                AND d.status IN ('Sending','Uncertain') AND t.product_specification IN ('S57','S101') AND t.state = @InTransit
+                AND t.candidate_edition = r.edition_number AND t.candidate_update = r.update_number
+                AND NOT EXISTS (SELECT 1 FROM dbo.ProductRevision newer WHERE newer.product_export_track_id = t.product_export_track_id
+                    AND (newer.created_at_utc > r.created_at_utc OR (newer.created_at_utc = r.created_at_utc AND newer.product_revision_id > r.product_revision_id)));
+            IF @TrackId IS NULL BEGIN SELECT 0; RETURN; END;
+
+            DECLARE @Now datetime2(7) = SYSUTCDATETIME();
+            UPDATE dbo.ProductIcEncDelivery SET status = @Status, completed_at_utc = @Now, error_message = NULL WHERE delivery_id = @DeliveryId;
+            UPDATE dbo.ProductExportTrack SET state = @TrackState, updated_at_utc = @Now WHERE product_export_track_id = @TrackId;
+            INSERT dbo.ProductStateHistory(product_state_history_id, product_export_track_id, state, edition_number, update_number,
+                owner, occurred_at_utc, error_code, error_message)
+            VALUES (NEWID(), @TrackId, @TrackState, @Edition, @Update, @Owner, @Now, 'IC_ENC_ORPHAN_RECONCILED', @Evidence);
+            SELECT 1;
+            """, new { DeliveryId = deliveryId, RevisionId = revisionId, JobId = jobId, InTransit = ProductState.InTransit,
+                Status = received ? "Delivered" : "NotDelivered", TrackState = received ? ProductState.InTransit : ProductState.ReadyForDistribution,
+                Owner = owner, Evidence = $"{(received ? "Receipt confirmed" : "Absence confirmed")}. Evidence: {evidenceReference}." },
+            tx, cancellationToken: token));
+        if (affected != 1)
+            return false;
+        tx.Commit();
         return true;
     }
 

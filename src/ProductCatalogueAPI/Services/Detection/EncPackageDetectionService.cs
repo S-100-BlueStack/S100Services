@@ -15,6 +15,9 @@ namespace ProductCatalogueAPI.Services.Detection;
 /// <summary>Scans S-101 source edits and builds both ENC candidates from one persisted YAML snapshot.</summary>
 public interface IEncPackageDetectionService
 {
+    /// <summary>Whether a verified manual snapshot hands off to the durable compiler queue.</summary>
+    bool SchedulesCompilerJobs => false;
+
     /// <summary>Runs one coalesced scan; an overlapping invocation returns without advancing the watermark.</summary>
     Task RunAsync(CancellationToken cancellationToken);
 
@@ -32,6 +35,9 @@ public interface IEncPackageDetectionService
 public sealed class EncPackageDetectionService(IProductRepository productRepository, IProductWorkflowRepository workflowRepository, IEncPackageRepository packages, IProductManager productManager, IExportOperationService exports, IDatasetLockService locks, TimeProvider clock, ILogger<EncPackageDetectionService> logger, IConfiguration configuration, IEncPackageFinalizationService? finalization = null) : IEncPackageDetectionService
 {
     private readonly IElectronicProductManager _products = productManager.ElectronicProductManager;
+
+    /// <inheritdoc/>
+    public bool SchedulesCompilerJobs => packages is EncPackageRepository && configuration.GetValue<bool>("ScheduledJobs:EncExecutionEnabled");
 
     /// <inheritdoc/>
     public async Task<Guid> CreateManualAsync(string sourceName, int? expectedEdition, int? expectedUpdate, CancellationToken cancellationToken) {
@@ -94,6 +100,11 @@ public sealed class EncPackageDetectionService(IProductRepository productReposit
         }
         await AcknowledgeSourceFailuresAsync(s101, s57, cancellationToken);
         var package = new EncPackage { Id = Guid.NewGuid(), SourceDatasetName = sourceName, S57DatasetName = s57Name, ScanFromUtc = scanFrom, DetectedAtUtc = now, BuiltAtUtc = clock.GetUtcNow().UtcDateTime, DatasetYaml = yaml, SummaryYaml = summary };
+        if (SchedulesCompilerJobs && packages is EncPackageRepository scheduled) {
+            if (!await TryScheduleVerifiedAsync(scheduled, package, s101Version, s57Version, s101.NextNewEdition, s57.NextNewEdition, cancellationToken))
+                throw new ExportOperationRejectedException("The ENC package or one of its exact versions changed before reservation.");
+            return package.Id;
+        }
         if (!await packages.TryCreatePendingAsync(package, cancellationToken))
             throw new ExportOperationRejectedException("Another package already owns this source.");
         Exception? failure = null;
@@ -479,6 +490,16 @@ public sealed class EncPackageDetectionService(IProductRepository productReposit
             }
 
             var package = new EncPackage { Id = Guid.NewGuid(), SourceDatasetName = sourceName, S57DatasetName = s57Name, ScanFromUtc = packageScanFromUtc, DetectedAtUtc = scanStartedUtc, BuiltAtUtc = clock.GetUtcNow().UtcDateTime, DatasetYaml = yaml, SummaryYaml = summary };
+            if (SchedulesCompilerJobs && packages is EncPackageRepository scheduler) {
+                if (!await TryScheduleVerifiedAsync(scheduler, package, s101Version, s57Version, edition, s57.NextNewEdition, cancellationToken)) {
+                    await packages.MarkReplayAsync(sourceName, packageScanFromUtc, cancellationToken);
+                    continue;
+                }
+
+                retiredReplay[sourceName] = acknowledgedReplayFromUtc ?? packageScanFromUtc;
+                continue;
+            }
+
             if (!await packages.TryCreatePendingAsync(package, cancellationToken)) {
                 await packages.MarkReplayAsync(sourceName, packageScanFromUtc, cancellationToken);
                 continue;
@@ -515,6 +536,17 @@ public sealed class EncPackageDetectionService(IProductRepository productReposit
     /// <param name="cancellationToken">Cancels reconciliation without consuming archive progress.</param>
     /// <returns>The durable exclusive import boundary, or null for an existing unconfigured installation.</returns>
     /// <exception cref="InvalidOperationException">Configuration is invalid or an old package is protected from replacement.</exception>
+    private Task<bool> TryScheduleVerifiedAsync(EncPackageRepository scheduler, EncPackage package, ElectronicProductVersion s101,
+        ElectronicProductVersion s57, int target101, int target57, CancellationToken token) {
+        if (s101.Edition is not int edition101 || s101.Update is not int update101 ||
+            s57.Edition is not int edition57 || s57.Update is not int update57)
+            return Task.FromResult(false);
+
+        return scheduler.TryCreateScheduledAsync(package,
+            new(new(edition101, update101, target101), new(edition57, update57, target57),
+                Math.Clamp(configuration.GetValue("ScheduledJobs:MaxAttempts", 3), 1, 10)), token);
+    }
+
     private async Task<DateTime?> ApplyImportBaselineAsync(DateTime nowUtc, CancellationToken cancellationToken) {
         var configured = DpcArchiveBaseline.ReadConfigured(configuration, nowUtc);
         var persisted = await productRepository.GetLastSuccessfulRunUtcAsync(DpcArchiveBaseline.StateKey);
@@ -624,6 +656,9 @@ public sealed class EncPackageDetectionService(IProductRepository productReposit
     }
 
     private async Task RecoverIncompletePackageAsync(EncPackage package, CancellationToken cancellationToken) {
+        if (packages is EncPackageRepository scheduler && await scheduler.IsScheduledPackageAsync(package.Id, cancellationToken))
+            return;
+
         // An existing failure does not prevent the never-started counterpart from using the persisted snapshot.
         foreach (var (name, specification) in new[] { (package.SourceDatasetName, ProductSpecification.S101), (package.S57DatasetName, ProductSpecification.S57) }) {
             if (specification == ProductSpecification.S101 && package.S101Discarded || specification == ProductSpecification.S57 && package.S57Discarded)

@@ -1,0 +1,125 @@
+using System.Text.Json.Serialization;
+
+namespace ProductCatalogue.Contracts;
+
+/// <summary>Identifies work that the API can issue to an execution service.</summary>
+[JsonConverter(typeof(JsonStringEnumConverter<ScheduledJobType>))]
+public enum ScheduledJobType
+{
+    /// <summary>Reads the bathymetric sources over a fixed UTC window.</summary>
+    DetectBathymetricChanges = 1,
+    /// <summary>Compiles one exact member of a verified ENC snapshot.</summary>
+    ExportEncMember = 2,
+    /// <summary>Runs provider validation against the exact compiled exchange set.</summary>
+    ValidateEncMember = 3
+}
+
+/// <summary>Reports queue progress independently of any product workflow state.</summary>
+[JsonConverter(typeof(JsonStringEnumConverter<ScheduledJobState>))]
+public enum ScheduledJobState
+{
+    /// <summary>Waiting until an execution slot and retry time are available.</summary>
+    Pending = 0,
+    /// <summary>Assigned to an execution identity under a time-limited lease.</summary>
+    Running = 1,
+    /// <summary>The API accepted the result and committed its applicable domain changes.</summary>
+    Succeeded = 2,
+    /// <summary>The attempt budget was exhausted or the job received a permanent failure.</summary>
+    Failed = 3,
+    /// <summary>An operator stopped further claims and the lease was released or expired.</summary>
+    Cancelled = 4,
+    /// <summary>The job no longer matches the domain state that it was created against.</summary>
+    Superseded = 5
+}
+
+/// <summary>Classifies execution failures without transporting exception text or credentials.</summary>
+[JsonConverter(typeof(JsonStringEnumConverter<JobFailureCode>))]
+public enum JobFailureCode
+{
+    /// <summary>An execution prerequisite could not be used.</summary>
+    ExecutionFailed = 1,
+    /// <summary>The execution operation has no implementation on this worker.</summary>
+    ExecutionNotImplemented = 2,
+    /// <summary>The worker lost its lease before the API accepted a result.</summary>
+    LeaseExpired = 3
+}
+
+/// <summary>Requests one job against a free execution slot.</summary>
+/// <param name="InstanceId">Stable process identifier used alongside the authenticated Windows SID.</param>
+/// <param name="RequestId">Stable claim identifier to reuse if the HTTP outcome is unknown.</param>
+/// <param name="Capability">The job type that this slot can execute.</param>
+public sealed record ClaimJobRequest(Guid InstanceId, Guid RequestId, ScheduledJobType Capability);
+
+/// <summary>Identifies the exact execution attempt for verification, renewal and result submission.</summary>
+/// <param name="InstanceId">Process identifier supplied at claim time.</param>
+/// <param name="OperationId">API-issued operation identifier.</param>
+/// <param name="LeaseId">API-issued identifier for this execution attempt.</param>
+public sealed record JobLease(Guid InstanceId, Guid OperationId, Guid LeaseId);
+
+/// <summary>Fixes the source window for an operation across all retries.</summary>
+/// <param name="AfterUtc">Exclusive lower bound, or null for the source's initial baseline.</param>
+/// <param name="ThroughUtc">Inclusive upper bound selected by the API.</param>
+public sealed record BathymetricScanPlan(DateTimeOffset? AfterUtc, DateTimeOffset ThroughUtc);
+
+/// <summary>Returns the authoritative plan and lease for a claimed execution.</summary>
+/// <param name="JobId">Stable queue identifier.</param>
+/// <param name="JobType">Discriminator that determines which typed execution plan applies.</param>
+/// <param name="Lease">Execution attempt identity.</param>
+/// <param name="LeaseLifetime">API-calculated remaining lease time measured at the server.</param>
+/// <param name="Attempt">Execution attempt number, beginning at one.</param>
+/// <param name="BathymetricScan">Required source window when the job type is bathymetric detection.</param>
+public sealed record ClaimedJob(Guid JobId, ScheduledJobType JobType, JobLease Lease, TimeSpan LeaseLifetime, int Attempt, BathymetricScanPlan? BathymetricScan)
+{
+    /// <summary>Exact member, published observation and reserved candidate when this is an ENC job.</summary>
+    public EncMemberPlan? EncMember { get; init; }
+}
+
+/// <summary>Defines the immutable identifiers and versions checked before any ENC executor mutation.</summary>
+/// <param name="PackageId">Verified shared source snapshot identifier.</param>
+/// <param name="SourceDatasetName">S-101 source whose snapshot both members use.</param>
+/// <param name="DatasetName">Exact compiled cell.</param>
+/// <param name="Specification">S101 or S57.</param>
+/// <param name="RevisionId">Reserved candidate revision.</param>
+/// <param name="PublishedEdition">Observed S-128 edition.</param>
+/// <param name="PublishedUpdate">Observed S-128 update.</param>
+/// <param name="Edition">Reserved export edition.</param>
+/// <param name="Update">Reserved export update.</param>
+/// <param name="WorkflowVersion">Base64 SQL workflow concurrency token.</param>
+/// <param name="SourceThroughUtc">Archive cutoff for the verified source snapshot.</param>
+/// <param name="ExchangeSetId">Exact immutable input when this is a validation job.</param>
+public sealed record EncMemberPlan(Guid PackageId, string SourceDatasetName, string DatasetName, string Specification, Guid RevisionId,
+    int PublishedEdition, int PublishedUpdate, int Edition, int Update, string WorkflowVersion, DateTimeOffset SourceThroughUtc, Guid? ExchangeSetId);
+
+/// <summary>Confirms a successful scan against the exact bounds issued by the API.</summary>
+/// <param name="Lease">The execution attempt that processed the full window.</param>
+/// <param name="BathymetricScan">The completed source window, checked against the durable plan.</param>
+public sealed record CompleteJobRequest(JobLease Lease, BathymetricScanPlan BathymetricScan);
+
+/// <summary>Signals that the worker could not finish an execution attempt.</summary>
+/// <param name="Lease">The execution attempt that failed.</param>
+/// <param name="Code">A restricted diagnostic code. The API decides whether to retry.</param>
+public sealed record FailJobRequest(JobLease Lease, JobFailureCode Code);
+
+/// <summary>Returns the outcome committed when the attempt's receipt was first accepted.</summary>
+/// <param name="State">Job state immediately after processing this attempt.</param>
+public sealed record JobReceipt(ScheduledJobState State);
+
+/// <summary>Returns the remaining execution time without disclosing internal job data.</summary>
+/// <param name="LeaseLifetime">Remaining lease lifetime measured at the server.</param>
+public sealed record JobLeaseStatus(TimeSpan LeaseLifetime);
+
+/// <summary>Summarizes queue progress for operators without exposing execution credentials.</summary>
+/// <param name="JobId">Stable queue identifier.</param>
+/// <param name="OperationId">Stable identifier for the scheduled operation.</param>
+/// <param name="JobType">Type of scheduled work.</param>
+/// <param name="State">Current queue state.</param>
+/// <param name="CreatedAtUtc">UTC creation time.</param>
+/// <param name="AvailableAtUtc">Earliest permitted execution time.</param>
+/// <param name="FinishedAtUtc">UTC terminal time, when available.</param>
+/// <param name="Attempt">Number of lease assignments.</param>
+/// <param name="MaxAttempts">Attempt budget for this operation.</param>
+/// <param name="CancellationRequested">Whether an operator requested cancellation.</param>
+/// <param name="LastFailure">Most recent accepted failure or observed lease expiration.</param>
+public sealed record ScheduledJobStatus(Guid JobId, Guid OperationId, ScheduledJobType JobType, ScheduledJobState State,
+    DateTimeOffset CreatedAtUtc, DateTimeOffset AvailableAtUtc, DateTimeOffset? FinishedAtUtc, int Attempt,
+    int MaxAttempts, bool CancellationRequested, JobFailureCode? LastFailure);

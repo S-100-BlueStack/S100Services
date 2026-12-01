@@ -275,8 +275,12 @@ public sealed partial class EncPackageRepository(DbConnectionFactory connectionF
         return TryCreateCoreAsync(package, true, cancellationToken);
     }
 
+    /// <summary>Reserves compiler jobs and both immutable ENC member revisions with the verified snapshot.</summary>
+    internal Task<bool> TryCreateScheduledAsync(EncPackage package, EncQueueReservation reservation, CancellationToken token) =>
+        TryCreateCoreAsync(package, queueMembers: true, token, reservation);
+
     /// <summary>Commits a new source snapshot together with both pending states and durable restart discovery.</summary>
-    private async Task<bool> TryCreateCoreAsync(EncPackage package, bool queueMembers, CancellationToken cancellationToken) {
+    private async Task<bool> TryCreateCoreAsync(EncPackage package, bool queueMembers, CancellationToken cancellationToken, EncQueueReservation? reservation = null) {
         using var connection = _connectionFactory.Create();
         connection.Open();
         using var transaction = connection.BeginTransaction(IsolationLevel.Serializable);
@@ -293,6 +297,9 @@ public sealed partial class EncPackageRepository(DbConnectionFactory connectionF
             """, WithUtcTimes(package, ("ScanFromUtc", package.ScanFromUtc), ("DetectedAtUtc", package.DetectedAtUtc), ("BuiltAtUtc", package.BuiltAtUtc)), transaction, cancellationToken: cancellationToken));
         if (affected == 1 && queueMembers && !await QueueMissingMembersAsync(connection, transaction, package, package.DetectedAtUtc, cancellationToken, requireUnstarted: true))
             return false;
+        if (affected == 1 && reservation is not null &&
+            !await ReserveScheduledPairAsync(connection, transaction, package, reservation, cancellationToken))
+            return false;
         if (affected == 1 && !queueMembers)
             await connection.ExecuteAsync(new CommandDefinition("DELETE FROM dbo.EncPackageReplay WHERE source_dataset_name = @SourceDatasetName AND scan_from_utc >= @ScanFromUtc;", new { package.SourceDatasetName, package.ScanFromUtc }, transaction, cancellationToken: cancellationToken));
         transaction.Commit();
@@ -308,8 +315,9 @@ public sealed partial class EncPackageRepository(DbConnectionFactory connectionF
             LEFT JOIN dbo.ProductExportTrack t101 ON t101.product_id = p101.product_id AND t101.product_specification = 'S101'
             LEFT JOIN dbo.Product p57 ON p57.dataset_name = ep.s57_dataset_name
             LEFT JOIN dbo.ProductExportTrack t57 ON t57.product_id = p57.product_id AND t57.product_specification = 'S57'
-            WHERE (ep.s101_discarded = 0 AND (t101.product_export_track_id IS NULL OR t101.state IN (@Idle, @Pending, @Exporting, @Validating)))
-               OR (ep.s57_discarded = 0 AND (t57.product_export_track_id IS NULL OR t57.state IN (@Idle, @Pending, @Exporting, @Validating)));
+            WHERE NOT EXISTS (SELECT 1 FROM dbo.ScheduledEncMember m WHERE m.package_id = ep.package_id)
+              AND ((ep.s101_discarded = 0 AND (t101.product_export_track_id IS NULL OR t101.state IN (@Idle, @Pending, @Exporting, @Validating)))
+               OR (ep.s57_discarded = 0 AND (t57.product_export_track_id IS NULL OR t57.state IN (@Idle, @Pending, @Exporting, @Validating))));
             """, new { Idle = ProductState.Idle, Pending = ProductState.ChangesDetected, Exporting = ProductState.Exporting, Validating = ProductState.Validating }, cancellationToken: cancellationToken));
         return names.ToArray();
     }

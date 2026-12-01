@@ -15,7 +15,8 @@ internal static class EncPackageInterruptedExportRecovery
         IProductWorkflowRepository workflow, IEncPackageRepository packages,
         TimeProvider clock, ILogger logger, CancellationToken cancellationToken) {
         ArgumentNullException.ThrowIfNull(expectedPackage);
-        if (expectedPackage.Id == Guid.Empty)
+        if (expectedPackage.Id == Guid.Empty ||
+            packages is EncPackageRepository scheduler && await scheduler.IsScheduledPackageAsync(expectedPackage.Id, cancellationToken))
             return 0;
 
         // Package ownership is re-read after taking the locks; a snapshot from an
