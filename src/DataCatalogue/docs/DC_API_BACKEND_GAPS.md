@@ -43,6 +43,21 @@ Workspace membership using the target's spatial reference, tolerance and
 routing. These checks do not require a new API. If a case fails, capture
 its submitted geometry, stored readback or error and native class settings.
 
+## DC-CREATOR-CONTRACT-ALIGNMENT-01 - Deployment follow-ups
+
+The existing absolute Source URI contract applies while the backend owners
+review source-file locations. Creator requires description text when a
+language is selected. The inspected backend accepts an omitted description
+array. The reported deployed rejection remains unverified. If it persists
+with language set to Not specified and no description, capture the HTTP
+status and sanitized response, including any structured errors.
+
+Verify Rectangle and Circle round-trip as detailed polygon surfaces on the
+native target. If independent simplified coverage alongside detail groups is
+needed, it requires an explicit backend contract. The current grouped branch
+derives stored coverage from the projected details. AOI only remains the
+explicit path for manually drawn simplified coverage.
+
 ## OWNER-01 - Workspace responsibility actions
 
 The OWNER-01-DISPLAY candidate reads existing ownership fields from the accepted

@@ -4,7 +4,7 @@ import { createBasemapSelector } from "../map/basemaps/createBasemapSelector.js"
 import { packageGeometryMessage } from "../map/packages/createPackageGeometryOverlay.js";
 import {
   createPackageRequest,
-  manualPackageCategories,
+  generalSubmissionCategory,
   PackageDraftError,
 } from "./createPackageRequest.js";
 import { createPackageCreationSession } from "./createPackageCreationSession.js";
@@ -29,30 +29,30 @@ export function createPackageCreatorPage({
       <h1>Package Creator</h1>
       <form data-creator="form" novalidate>
         <fieldset data-creator="fields" aria-label="Package draft">
+          <p class="dc-creator-help">Fields marked * are required.</p>
           <fieldset class="dc-creator-group">
             <legend>Package details</legend>
             <div class="dc-creator-pair">
-              <label><span>Category <span aria-hidden="true">*</span></span>
-                <select name="category" required aria-describedby="dc-creator-category-help dc-creator-category-status dc-creator-category-error"></select>
-              </label>
+              <p aria-describedby="dc-creator-category-error dc-creator-category-status">Category<br /><strong>General submission</strong></p>
               <label>Priority
-                <select name="priority">
+                <select name="priority" aria-describedby="dc-creator-severity-error">
                   <option value="">Not prioritized</option>
                   <option value="highest">Highest priority</option>
                   <option value="custom">Custom severity</option>
                 </select>
               </label>
             </div>
-            <p class="dc-creator-help" id="dc-creator-category-help">Category can automatically bind the Package to Workstreams.</p>
-            <p id="dc-creator-category-error" data-creator="categoryError" class="dc-creator-error"></p>
+            <p class="dc-creator-help">Category can automatically bind the Package to Workstreams.</p>
+            <p id="dc-creator-category-error" data-creator="categoryError" class="dc-creator-error" tabindex="-1"></p>
             <div id="dc-creator-category-status" data-creator="categoryStatus" role="status"></div>
-            <button type="button" data-creator="reloadCategories" hidden>Reload categories</button>
+            <button type="button" data-creator="reloadCategories" hidden>Retry category read</button>
             <label data-creator="severityField" hidden><span>Severity <span aria-hidden="true">*</span></span>
               <input name="severity" inputmode="numeric" spellcheck="false" aria-describedby="dc-creator-severity-help dc-creator-severity-error" disabled />
               <span class="dc-creator-help" id="dc-creator-severity-help">Whole number from 0 to 18446744073709551615.</span>
             </label>
             <p id="dc-creator-severity-error" data-creator="severityError" class="dc-creator-error"></p>
-            <label>Title <input name="title" /></label>
+            <label>Title <input name="title" aria-describedby="dc-creator-title-error" /></label>
+            <p id="dc-creator-title-error" data-creator="titleError" class="dc-creator-error"></p>
           </fieldset>
           <fieldset class="dc-creator-group">
             <legend>Source</legend>
@@ -62,19 +62,27 @@ export function createPackageCreatorPage({
             <p class="dc-creator-help" id="dc-creator-source-help">Use an absolute URI. Enter the case number separately.</p>
             <p id="dc-creator-uri-error" data-creator="absoluteUriError" class="dc-creator-error"></p>
             <div class="dc-creator-pair">
-              <label>Source name <input name="source" aria-describedby="dc-creator-provenance" /></label>
-              <label>Source type <input name="type" aria-describedby="dc-creator-provenance" /></label>
+              <div>
+                <label>Source name <input name="source" aria-describedby="dc-creator-provenance dc-creator-source-error" /></label>
+                <p id="dc-creator-source-error" data-creator="sourceError" class="dc-creator-error"></p>
+              </div>
+              <div>
+                <label>Source type <input name="type" aria-describedby="dc-creator-provenance dc-creator-type-error" /></label>
+                <p id="dc-creator-type-error" data-creator="typeError" class="dc-creator-error"></p>
+              </div>
             </div>
             <p class="dc-creator-help" id="dc-creator-provenance">Describe the originating dataset or document and its type.</p>
-            <label>Case / reference number <input name="refId" /></label>
+            <label>Case / reference number <input name="refId" aria-describedby="dc-creator-refId-error" /></label>
+            <p id="dc-creator-refId-error" data-creator="refIdError" class="dc-creator-error"></p>
           </fieldset>
           <fieldset class="dc-creator-group">
             <legend>Description</legend>
-            <label>Description text <textarea name="description" rows="2" aria-describedby="dc-creator-description-error"></textarea></label>
+            <label><span>Description text <span data-creator="descriptionRequired" aria-hidden="true" hidden>*</span></span>
+              <textarea name="description" rows="2" aria-describedby="dc-creator-description-error"></textarea></label>
             <p id="dc-creator-description-error" data-creator="descriptionError" class="dc-creator-error"></p>
             <div class="dc-creator-pair">
               <label>Language
-                <select name="descriptionLanguage">
+                <select name="descriptionLanguage" aria-describedby="dc-creator-description-language-error">
                   <option value="">Not specified</option>
                   <option value="da">Danish (da)</option>
                   <option value="en">English (en)</option>
@@ -86,19 +94,21 @@ export function createPackageCreatorPage({
                 <span class="dc-creator-help" id="dc-creator-language-help">For example, de.</span>
               </label>
             </div>
+            <p id="dc-creator-description-language-error" data-creator="descriptionLanguageError" class="dc-creator-error"></p>
             <p id="dc-creator-language-error" data-creator="languageError" class="dc-creator-error"></p>
           </fieldset>
         </fieldset>
         <fieldset class="dc-creator-group">
-          <legend>Geometry</legend>
+          <legend data-creator="geometryLegend">Geometry (required)</legend>
           <label data-creator="modeField">Creation mode
-            <select data-creator="mode" aria-describedby="dc-creator-geometry-help dc-creator-submission dc-creator-map-status">
-              <option value="aoi">AOI</option>
+            <select data-creator="mode" aria-describedby="dc-creator-geometry-help dc-creator-submission dc-creator-map-status dc-creator-geometry-error">
               <option value="detailed">Detailed geometry</option>
+              <option value="aoi">AOI only</option>
             </select>
           </label>
           <p id="dc-creator-geometry-help" class="dc-creator-help" data-creator="aoiHelp"></p>
           <p id="dc-creator-submission" data-creator="submissionGeometry"></p>
+          <p id="dc-creator-geometry-error" data-creator="geometryError" class="dc-creator-error" tabindex="-1"></p>
           <p id="dc-creator-map-status" data-creator="mapStatus" role="status" tabindex="-1"></p>
           <button type="button" data-creator="retryPreview" hidden>Retry stored geometry</button>
         </fieldset>
@@ -132,11 +142,12 @@ export function createPackageCreatorPage({
   `;
   const get = (name) => element.querySelector(`[data-creator="${name}"]`);
   const form = get("form");
-  const categorySelect = form.elements.namedItem("category");
+  const sourceUri = form.elements.namedItem("absoluteUri");
   const priority = form.elements.namedItem("priority");
   const severity = form.elements.namedItem("severity");
   const languageChoice = form.elements.namedItem("descriptionLanguage");
   const language = form.elements.namedItem("language");
+  const description = form.elements.namedItem("description");
   const status = get("status");
   const lifetime = new AbortController();
   const listen = (node, name, callback) =>
@@ -147,10 +158,10 @@ export function createPackageCreatorPage({
   let active = false;
   let categories = null;
   let categoryRead = null;
-  const emptySketch = { mode: "aoi", drawing: false, count: 0, hasDraft: false };
+  const emptySketch = { mode: "detailed", drawing: false, count: 0, hasDraft: false };
   let sketch = emptySketch;
   let hasFields = false;
-  let invalidField;
+  const invalidFields = new Map();
   let ready = false;
   let previewReady = false;
   let unloadGuard = false;
@@ -166,7 +177,7 @@ export function createPackageCreatorPage({
     event.returnValue = "";
   }
 
-  function syncOptionalFields() {
+  function syncRequiredFields() {
     const customSeverity = priority.value === "custom";
     const customLanguage = languageChoice.value === "other";
     get("severityField").hidden = !customSeverity;
@@ -175,18 +186,35 @@ export function createPackageCreatorPage({
     get("languageField").hidden = !customLanguage;
     language.disabled = !customLanguage;
     language.required = customLanguage;
+    description.required = Boolean(languageChoice.value);
+    get("descriptionRequired").hidden = !description.required;
   }
 
   function draftChanged() {
     return hasFields || sketch.hasDraft || sketch.drawing;
   }
 
-  function clearValidation() {
-    if (!invalidField) return;
-    const field = form.elements.namedItem(invalidField);
-    field.removeAttribute("aria-invalid");
-    get(`${invalidField}Error`).textContent = "";
-    invalidField = null;
+  function clearValidation(...fields) {
+    for (const name of fields.length ? fields : invalidFields.keys()) {
+      const field = invalidFields.get(name);
+      if (!field) continue;
+      field.removeAttribute("aria-invalid");
+      get(`${name}Error`).textContent = "";
+      invalidFields.delete(name);
+    }
+  }
+
+  function showValidation(name, message) {
+    const error = get(`${name}Error`);
+    const fields = {
+      geometry: get("mode"),
+      severity: severity.disabled ? priority : severity,
+    };
+    const field = fields[name] ?? form.elements.namedItem(name) ?? error;
+    field.setAttribute("aria-invalid", "true");
+    error.textContent = message;
+    invalidFields.set(name, field);
+    return name === "geometry" ? error : field;
   }
 
   function syncControls() {
@@ -199,11 +227,11 @@ export function createPackageCreatorPage({
       unloadGuard = protect;
     }
     get("fields").disabled = !editable;
-    get("submit").disabled = !editable || !categories?.length || !ready || sketch.drawing;
+    get("submit").disabled =
+      !editable || !generalSubmissionCategory(categories) || !ready || sketch.drawing;
     get("mode").disabled = !editable || !ready || sketch.drawing;
     get("reset").disabled = !editable || !draftChanged();
     map?.setEditing(active && ready && editable);
-    categorySelect.disabled = !categories?.length;
     const detailed = sketch.mode === "detailed";
     get("mode").value = sketch.mode;
     const draftLabel = detailed ? "detailed geometry draft" : "AOI draft";
@@ -216,10 +244,15 @@ export function createPackageCreatorPage({
     get("clear").disabled = !editable || !sketch.count || sketch.drawing;
     get("fit").disabled = sketch.drawing || !ready || (!sketch.count && !previewReady);
     get("aoiHelp").textContent = detailed
-      ? "Draw points, lines and surfaces. Press Escape to cancel. The saved AOI encloses all details, including gaps."
-      : "Draw rectangles, polygons or circles. Select an area to edit or delete it. Press Escape to cancel.";
-    get("submissionGeometry").textContent = formatGeometrySummary(sketch, phase);
-    get("submit").textContent = detailed ? "Create with detailed geometry" : "Create with AOI";
+      ? "Draw points, lines or surfaces, including rectangles and circles. The saved AOI can cover gaps between details. Press Escape to cancel."
+      : "Draw simplified coverage using rectangles, polygons or circles. Select an area to edit or delete it. Press Escape to cancel.";
+    const summary = formatGeometrySummary(sketch, phase);
+    const inactiveLabel = detailed ? "AOI-only" : "Detailed geometry";
+    get("submissionGeometry").textContent =
+      summary && sketch.inactiveCount
+        ? `${summary} ${inactiveLabel} draft is kept and excluded from this submission.`
+        : summary;
+    get("submit").textContent = detailed ? "Create with detailed geometry" : "Create with AOI only";
     get("reloadCategories").disabled = !editable || Boolean(categoryRead);
     get("reconcile").disabled = Boolean(checking);
     get("abandon").disabled = Boolean(checking);
@@ -230,7 +263,7 @@ export function createPackageCreatorPage({
     const prefix =
       phase === "pending" || phase === "unknown" ? "Submitted geometry" : "Will submit";
     if (state.mode === "aoi") {
-      return `${prefix}: AOI (${geometryCount(state.count, "area")}).`;
+      return `${prefix}: AOI only (${geometryCount(state.count, "area")}).`;
     }
     const { point = 0, polyline = 0, polygon = 0 } = state.counts ?? {};
     return `${prefix}: Detailed geometry (${geometryCount(point, "point")}, ${geometryCount(polyline, "line")}, ${geometryCount(polygon, "surface")}).`;
@@ -248,15 +281,10 @@ export function createPackageCreatorPage({
         signal: AbortSignal.any([controller.signal, AbortSignal.timeout(20_000)]),
       });
       if (controller.signal.aborted) return;
-      categories = manualPackageCategories(loaded);
-      const selected = categorySelect.value;
-      categorySelect.replaceChildren(
-        new Option("Select category", ""),
-        ...categories.map(({ id, name }) => new Option(name, id))
-      );
-      categorySelect.value = categories.some(({ id }) => id === selected) ? selected : "";
-      if (categories.length) get("categoryStatus").textContent = "";
-      else get("categoryStatus").textContent = "No categories are available for manual creation.";
+      categories = loaded;
+      get("categoryStatus").textContent = generalSubmissionCategory(categories)
+        ? ""
+        : "General submission is missing from the category catalogue.";
     } catch (error) {
       if (!controller.signal.aborted) {
         get("categoryStatus").textContent = `Categories unavailable: ${error.message}`;
@@ -264,7 +292,7 @@ export function createPackageCreatorPage({
     } finally {
       if (!controller.signal.aborted) {
         categoryRead = null;
-        get("reloadCategories").hidden = Boolean(categories?.length);
+        get("reloadCategories").hidden = Boolean(generalSubmissionCategory(categories));
         syncControls();
       }
     }
@@ -307,6 +335,7 @@ export function createPackageCreatorPage({
     get("draftActions").hidden = confirmed;
     get("aoiHelp").hidden = confirmed || unknown || phase === "pending";
     get("modeField").hidden = confirmed;
+    get("geometryLegend").textContent = confirmed ? "Stored geometry" : "Geometry (required)";
     if (confirmed) map?.setEditing(false);
     get("result").hidden = !confirmed;
     get("reconcile").hidden = !unknown || !knownId;
@@ -330,7 +359,15 @@ export function createPackageCreatorPage({
       void map?.showPackage(item.id);
     } else status.textContent = "";
     syncControls();
-    if (active && (confirmed || unknown || phase === "rejected")) status.focus();
+    if (phase === "rejected") {
+      let first;
+      for (const [name, messages] of Object.entries(state.fieldErrors ?? {})) {
+        const target = name === "language" && language.disabled ? "descriptionLanguage" : name;
+        const control = showValidation(target, messages.join(" "));
+        first ??= control;
+      }
+      if (active) (first ?? status).focus();
+    } else if (active && (confirmed || unknown)) status.focus();
   }
 
   function makeMap() {
@@ -347,6 +384,13 @@ export function createPackageCreatorPage({
           syncControls();
         },
         onSketchState(state) {
+          if (
+            state.mode !== sketch.mode ||
+            state.aoi !== sketch.aoi ||
+            state.detailedGeometry !== sketch.detailedGeometry
+          ) {
+            clearValidation("geometry");
+          }
           sketch = state;
           if (session.snapshot().status !== "confirmed") {
             const label = sketch.mode === "detailed" ? "Detailed geometry" : "AOI";
@@ -377,8 +421,7 @@ export function createPackageCreatorPage({
   function reset({ abandon = false, focus = true } = {}) {
     if (!session.reset({ abandon })) return;
     form.reset();
-    syncOptionalFields();
-    categorySelect.value = "";
+    syncRequiredFields();
     hasFields = false;
     clearValidation();
     sketch = emptySketch;
@@ -386,13 +429,17 @@ export function createPackageCreatorPage({
     map?.clear({ all: true });
     void map?.showPackage(null);
     syncControls();
-    if (focus) categorySelect.focus();
+    if (focus) sourceUri.focus();
   }
 
   listen(form, "input", (event) => {
     if (event.target === get("mode")) return;
-    clearValidation();
-    syncOptionalFields();
+    const name = event.target.name;
+    clearValidation(name);
+    if (name === "descriptionLanguage") clearValidation("description", "language");
+    if (name === "language") clearValidation("descriptionLanguage");
+    if (name === "priority") clearValidation("severity");
+    syncRequiredFields();
     hasFields = [...new FormData(form).values()].some(Boolean);
     syncControls();
   });
@@ -410,15 +457,8 @@ export function createPackageCreatorPage({
       const request = createPackageRequest(fields, categories, sketch.aoi, sketch.detailedGeometry);
       void session.submit(request);
     } catch (error) {
-      if (error instanceof PackageDraftError && error.field !== "geometry") {
-        invalidField = error.field;
-        const field = form.elements.namedItem(invalidField);
-        get(`${invalidField}Error`).textContent = error.message;
-        field.setAttribute("aria-invalid", "true");
-        field.focus();
-      } else if (error instanceof PackageDraftError) {
-        get("mapStatus").textContent = error.message;
-        get("mapStatus").focus();
+      if (error instanceof PackageDraftError) {
+        showValidation(error.field, error.message).focus();
       } else {
         status.textContent = error.message;
         status.focus();
@@ -454,7 +494,7 @@ export function createPackageCreatorPage({
     }
   });
 
-  syncOptionalFields();
+  syncRequiredFields();
   syncControls();
   return {
     element,
@@ -462,7 +502,7 @@ export function createPackageCreatorPage({
       active = true;
       if (!map) makeMap();
       syncControls();
-      if (!categories) void loadCategories();
+      if (!generalSubmissionCategory(categories)) void loadCategories();
     },
     deactivate() {
       active = false;

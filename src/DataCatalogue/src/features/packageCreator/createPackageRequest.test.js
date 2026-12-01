@@ -1,16 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createPackageRequest, manualPackageCategories } from "./createPackageRequest.js";
+import { createPackageRequest } from "./createPackageRequest.js";
 
-const categories = manualPackageCategories([
-  { id: "ENC" },
-  { id: "Landdata" },
-  { id: "CoastAndRock" },
-  { id: "WorkZone" },
-  { id: "MarineAggregateExtraction" },
-  { id: "enc" },
-  { id: "Other", name: "Live name" },
-]);
+const categories = [{ id: "GeneralSubmission", name: "General Submissions" }, { id: "WorkZone" }];
 const aoi = {
   rings: [
     [
@@ -24,15 +16,15 @@ const aoi = {
   spatialReference: { wkid: 4326 },
 };
 
-test("manual category policy mirrors exact archive-only IDs", () => {
-  assert.deepEqual(
-    categories.map(({ id }) => id),
-    ["WorkZone", "MarineAggregateExtraction", "enc", "Other"]
-  );
-  assert.throws(
-    () => createPackageRequest({ category: "ENC" }, categories, aoi),
-    /Select a category/
-  );
+test("Creator requires the exact catalogue ID and ignores the caller's category", () => {
+  const fields = { category: "WorkZone", absoluteUri: "urn:example:item" };
+  assert.equal(createPackageRequest(fields, categories, aoi).category, "GeneralSubmission");
+  for (const unavailable of [null, [], [{ id: "generalsubmission" }, { id: "WorkZone" }]]) {
+    assert.throws(() => createPackageRequest(fields, unavailable, aoi), {
+      field: "category",
+      message: /General submission is unavailable/,
+    });
+  }
 });
 
 test("absolute source reference is preserved and unset optionals are omitted", () => {
@@ -40,10 +32,12 @@ test("absolute source reference is preserved and unset optionals are omitted", (
     "https://example.invalid/a%20b?x=1#reference",
     "urn:example:item",
     "file:///C:/examples/shape",
+    String.raw`C:\source files\shape.zip`,
+    String.raw`\\example.invalid\share\shape.zip`,
     "database://e5c5898f-55b0-46b5-91e6-18031613b873",
   ]) {
     assert.deepEqual(createPackageRequest({ category: "WorkZone", absoluteUri }, categories, aoi), {
-      category: "WorkZone",
+      category: "GeneralSubmission",
       absoluteUri,
       esriJSON: JSON.stringify(aoi),
     });
@@ -136,4 +130,15 @@ test("description language choices preserve the optional contract", () => {
       ),
     /Enter a language code/
   );
+});
+
+test("blank description is valid without a language and rejected when a language is selected", () => {
+  const fields = { absoluteUri: "urn:example:item", description: " ", language: "de" };
+  assert.equal(Object.hasOwn(createPackageRequest(fields, categories, aoi), "descriptions"), false);
+  for (const descriptionLanguage of ["da", "en", "other"]) {
+    assert.throws(() => createPackageRequest({ ...fields, descriptionLanguage }, categories, aoi), {
+      field: "description",
+      message: /Enter a description for the selected description language/,
+    });
+  }
 });

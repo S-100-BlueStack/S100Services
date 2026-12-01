@@ -93,16 +93,33 @@ function fixture() {
   return { component, draw, graphics, sketch, current, fitted, view, layer, states };
 }
 
+test("Detailed geometry starts and resets with five native tools", async () => {
+  const { sketch, component, current } = fixture();
+  const detailedTools = ["point", "polyline", "polygon", "rectangle", "circle"];
+  assert.deepEqual(component.availableCreateTools, detailedTools);
+  sketch.setEditing(true);
+  component.arm("rectangle");
+  assert.equal(current().mode, "detailed");
+  component.arm(null);
+  assert.equal(sketch.setMode("aoi"), true);
+  sketch.clear({ all: true });
+  assert.equal(current().mode, "detailed");
+  assert.deepEqual(component.availableCreateTools, detailedTools);
+  assert.equal(current().inactiveCount, 0);
+  await sketch.destroy();
+});
+
 test("native rectangle, polygon and circle draw independently and Fit reads all accepted areas", async () => {
   const { sketch, component, draw, fitted, current, layer, view } = fixture();
   assert.equal(await sketch.ready, component);
   assert.equal(component.view, view);
   assert.equal(component.layer, layer);
-  assert.deepEqual(component.availableCreateTools, ["rectangle", "polygon", "circle"]);
   assert.equal(component.defaultUpdateOptions.tool, "reshape");
   assert.equal(component.hidden, true);
   sketch.setEditing(true);
+  assert.equal(sketch.setMode("aoi"), true);
   assert.equal(component.updateOnGraphicClickDisabled, false);
+  assert.deepEqual(component.availableCreateTools, ["rectangle", "polygon", "circle"]);
   component.arm("polygon");
   assert.equal(current().drawing, true);
   for (const tool of component.availableCreateTools) draw(tool, tool);
@@ -116,6 +133,7 @@ test("native rectangle, polygon and circle draw independently and Fit reads all 
 test("selection/update commits one area, cancellation and invalid operations restore snapshots", async () => {
   const { sketch, component, draw, graphics, fitted, current } = fixture();
   sketch.setEditing(true);
+  assert.equal(sketch.setMode("aoi"), true);
   const first = draw("rectangle", "first");
   const second = draw("polygon", "second");
 
@@ -151,6 +169,7 @@ test("selection/update commits one area, cancellation and invalid operations res
 test("native deletion and Clear do not turn a late update into a new area", async () => {
   const { sketch, component, draw, graphics, current, fitted } = fixture();
   sketch.setEditing(true);
+  assert.equal(sketch.setMode("aoi"), true);
   const first = draw("rectangle", "first");
   const second = draw("polygon", "second");
   graphics.delete(first);
@@ -168,6 +187,7 @@ test("native deletion and Clear do not turn a late update into a new area", asyn
 test("lock cancels a selected edit, ignores late create/delete, and teardown stops publication", async () => {
   const { sketch, component, draw, graphics, current, states } = fixture();
   sketch.setEditing(true);
+  assert.equal(sketch.setMode("aoi"), true);
   const accepted = draw("rectangle", "accepted");
   component.emit("arcgisUpdate", { state: "start", graphics: [accepted] });
   accepted.geometry = area("during edit");
@@ -192,9 +212,16 @@ test("lock cancels a selected edit, ignores late create/delete, and teardown sto
 test("mode switching isolates drafts, rejects stale completions and preserves point insertion order", async () => {
   const { sketch, component, draw, current, graphics, layer } = fixture();
   sketch.setEditing(true);
+  assert.equal(sketch.setMode("aoi"), true);
   const aoi = draw("rectangle", "manual");
   assert.equal(sketch.setMode("detailed"), true);
-  assert.deepEqual(component.availableCreateTools, ["point", "polyline", "polygon"]);
+  assert.deepEqual(component.availableCreateTools, [
+    "point",
+    "polyline",
+    "polygon",
+    "rectangle",
+    "circle",
+  ]);
   assert.equal(current().hasDraft, true);
   assert.equal(graphics.size, 0);
 
@@ -210,6 +237,8 @@ test("mode switching isolates drafts, rejects stale completions and preserves po
   draw("point", "B");
   draw("polyline", "line");
   draw("polygon", "surface");
+  draw("rectangle", "rectangle surface");
+  draw("circle", "circle surface");
   component.emit("arcgisUpdate", { state: "start", graphics: [first] });
   assert.equal(sketch.setMode("aoi"), false);
   first.geometry = area("C", "point");
@@ -219,7 +248,9 @@ test("mode switching isolates drafts, rejects stale completions and preserves po
   assert.equal(graphics.has(second), false);
   draw("point", "A");
   assert.deepEqual(current().detailedGeometry.points, ["C", "B", "A"]);
-  assert.deepEqual(current().counts, { point: 3, polyline: 1, polygon: 1 });
+  assert.deepEqual(current().counts, { point: 3, polyline: 1, polygon: 3 });
+  assert.equal(current().inactiveCount, 1);
+  assert.equal(current().count, 7);
 
   assert.equal(sketch.setMode("aoi"), true);
   layer.add(first);
@@ -240,15 +271,16 @@ test("mode switching isolates drafts, rejects stale completions and preserves po
 test("reset cancels the active operation, clears both drafts and blocks stale events", async () => {
   const { sketch, component, draw, current, graphics, layer, states } = fixture();
   sketch.setEditing(true);
+  assert.equal(sketch.setMode("aoi"), true);
   draw("polygon", "manual");
   sketch.setMode("detailed");
   draw("point", "detail");
   component.arm("polyline");
   sketch.clear({ all: true });
-  assert.equal(current().mode, "aoi");
+  assert.equal(current().mode, "detailed");
   assert.equal(current().hasDraft, false);
   assert.equal(current().drawing, true);
-  assert.equal(sketch.setMode("detailed"), false);
+  assert.equal(sketch.setMode("aoi"), false);
   await setImmediate();
   assert.equal(component.cancelCount, 1);
   const lateGraphic = { geometry: area("late") };
@@ -256,7 +288,7 @@ test("reset cancels the active operation, clears both drafts and blocks stale ev
   component.emit("arcgisCreate", { state: "complete", tool: "polygon", graphic: lateGraphic });
   assert.equal(graphics.size, 0);
   assert.equal(current().drawing, false);
-  assert.equal(sketch.setMode("detailed"), true);
+  assert.equal(sketch.setMode("aoi"), true);
   assert.equal(current().hasDraft, false);
   component.arm("point");
   sketch.setEditing(false);
@@ -269,14 +301,15 @@ test("reset cancels the active operation, clears both drafts and blocks stale ev
 test("a pre-reset polygon cannot complete a newly armed Polygon in the other draft", async () => {
   const { sketch, component, current, graphics, layer, fitted } = fixture();
   sketch.setEditing(true);
+  assert.equal(sketch.setMode("aoi"), true);
   component.arm("polygon");
   const obsolete = { geometry: area("old AOI") };
   component.emit("arcgisCreate", { state: "start", tool: "polygon", graphic: obsolete });
 
   sketch.clear({ all: true });
-  assert.equal(sketch.setMode("detailed"), false);
+  assert.equal(sketch.setMode("aoi"), false);
   await setImmediate();
-  assert.equal(sketch.setMode("detailed"), true);
+  assert.equal(current().mode, "detailed");
   component.arm("polygon");
 
   // Sketch normally inserts a completed graphic into the editable layer.
@@ -304,6 +337,7 @@ test("a pre-reset polygon cannot complete a newly armed Polygon in the other dra
 test("replayed start, active, cancel and complete events leave a newer Polygon intact", async () => {
   const { sketch, component, current, graphics, layer, fitted } = fixture();
   sketch.setEditing(true);
+  assert.equal(sketch.setMode("aoi"), true);
   const obsolete = { geometry: area("cancelled area") };
   const create = (state, graphic) =>
     component.emit("arcgisCreate", { state, tool: "polygon", graphic });
@@ -346,7 +380,6 @@ test("replayed start, active, cancel and complete events leave a newer Polygon i
 test("one-click Point retains ownership through dearming and ignores known graphic replays", async () => {
   const { sketch, component, current, fitted, layer } = fixture();
   sketch.setEditing(true);
-  sketch.setMode("detailed");
   const point = (name) => ({ geometry: area(name, "point") });
   const complete = (graphic) =>
     component.emit("arcgisCreate", { state: "complete", tool: "point", graphic });
@@ -382,6 +415,7 @@ test("one-click Point retains ownership through dearming and ignores known graph
 test("events for a different graphic cannot end the current update", async () => {
   const { sketch, component, draw, current, fitted, layer } = fixture();
   sketch.setEditing(true);
+  assert.equal(sketch.setMode("aoi"), true);
   const older = draw("rectangle", "older");
   const currentGraphic = draw("rectangle", "current");
   const update = (state, graphic, aborted = false) =>

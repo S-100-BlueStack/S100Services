@@ -13,10 +13,11 @@ part of the current 2026-11-12 auto-match-only requirement.
 
 ## Manual Creator AOIs
 
-The backend derives a rectangular envelope for Detailed geometry creation
-and other grouped geometry paths, including import. A Workspace can intersect
-the saved envelope in a gap between the detailed features. Manual AOI-only creation stores the drawn coverage as one
-polygon, which may be nonrectangular or multipart. The same backend rule uses
+Detailed geometry is the default Creator mode. The backend derives a
+rectangular envelope for grouped geometry, including import. A Workspace can
+intersect the saved envelope in a gap between the detailed Features. The
+explicit AOI only mode stores the drawn coverage as one polygon, which may
+be nonrectangular or multipart. The same backend rule uses
 the active Workstream binding and intersection with the current stored AOI.
 For a disjoint manual AOI, a Workspace wholly within the gap between parts
 must not match. Verify this with the native target feature class and indexes

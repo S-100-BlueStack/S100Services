@@ -1,7 +1,9 @@
 const TOOLS = {
   aoi: ["rectangle", "polygon", "circle"],
-  detailed: ["point", "polyline", "polygon"],
+  detailed: ["point", "polyline", "polygon", "rectangle", "circle"],
 };
+
+const DEFAULT_MODE = "detailed";
 
 function newDraft() {
   return { accepted: new Map(), result: null };
@@ -24,7 +26,7 @@ export function createAoiSketch({
     layer,
     autoDestroyDisabled: true,
     defaultGraphicsLayerDisabled: true,
-    availableCreateTools: [...TOOLS.aoi],
+    availableCreateTools: [...TOOLS[DEFAULT_MODE]],
     creationMode: "single",
     defaultUpdateOptions: { tool: "reshape", multipleSelectionEnabled: false },
     polygonSymbol: symbol,
@@ -38,7 +40,7 @@ export function createAoiSketch({
     relativePosition: "bottom-left",
     layout: "horizontal",
     visualScale: "s",
-    label: "Edit AOI areas",
+    label: "Edit detailed geometry",
   });
 
   const events = new AbortController();
@@ -48,7 +50,7 @@ export function createAoiSketch({
   let creation;
   const seenCreations = new WeakSet();
   let updateGraphic;
-  let mode = "aoi";
+  let mode = DEFAULT_MODE;
   const drafts = { aoi: newDraft(), detailed: newDraft() };
 
   function busy() {
@@ -75,6 +77,7 @@ export function createAoiSketch({
       detailedGeometry: mode === "detailed" ? result : null,
       hasDraft: Object.values(drafts).some(({ accepted }) => accepted.size > 0),
       count: accepted.size,
+      inactiveCount: drafts[mode === "detailed" ? "aoi" : "detailed"].accepted.size,
       counts,
       message,
     });
@@ -313,9 +316,9 @@ export function createAoiSketch({
       if (all) {
         drafts.aoi = newDraft();
         drafts.detailed = newDraft();
-        mode = "aoi";
-        component.availableCreateTools = [...TOOLS.aoi];
-        component.label = "Edit AOI areas";
+        mode = DEFAULT_MODE;
+        component.availableCreateTools = [...TOOLS[DEFAULT_MODE]];
+        component.label = "Edit detailed geometry";
       } else drafts[mode] = newDraft();
       layer.removeAll();
       publish();

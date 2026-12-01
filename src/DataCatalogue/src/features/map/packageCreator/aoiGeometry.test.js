@@ -56,7 +56,7 @@ test("one source-plane union preserves disjoint rings, holes and precision in th
     },
   });
   const aoi = aoiGeometry.combine(sources.map(aoiGeometry.prepare));
-  const fields = { category: "WorkZone", absoluteUri: "urn:example:aoi" };
+  const fields = { category: "GeneralSubmission", absoluteUri: "urn:example:aoi" };
   assert.deepEqual(createPackageRequest(fields, [{ id: fields.category }], aoi), {
     ...fields,
     esriJSON: JSON.stringify({ rings: [first, second, hole], spatialReference: { wkid: 4326 } }),
@@ -125,7 +125,7 @@ test("installed ArcGIS operators dissolve overlaps and keep gaps between disjoin
   const reference = { wkid: 4326 };
   const make = (...bounds) =>
     new Polygon({ rings: [rectangle(...bounds)], spatialReference: reference });
-  const { aoi: ops } = await loadCreatorGeometry({ isWebMercator: false });
+  const { aoi: ops, detailed } = await loadCreatorGeometry({ isWebMercator: false });
   const aggregate = (...areas) => Polygon.fromJSON(ops.combine(areas.map(ops.prepare)));
   const first = make(10, 55, 11, 56);
   const separate = aggregate(first, make(13, 55, 14, 56));
@@ -164,4 +164,12 @@ test("installed ArcGIS operators dissolve overlaps and keep gaps between disjoin
   assert.ok(circleAoi.rings[0].length > 10);
   assert.equal(intersects(circleAoi, point(12, 55.5)), true);
   assert.equal(intersects(circleAoi, point(12.45, 55.95)), false);
+
+  const grouped = detailed.combine([first, circle].map(detailed.prepare));
+  const surfaces = Polygon.fromJSON(grouped.surfaces);
+  assert.equal(surfaces.rings.length, 2);
+  assert.equal(intersects(surfaces, point(10.5, 55.5)), true);
+  assert.equal(intersects(surfaces, point(12, 55.5)), true);
+  assert.equal(intersects(surfaces, point(12.45, 55.95)), false);
+  assert.equal(intersects(Polygon.fromJSON(grouped.aoi), point(12.45, 55.95)), true);
 });

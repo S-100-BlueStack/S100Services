@@ -1,11 +1,10 @@
 import { normalizeSeverity } from "../../shared/domain/severity.js";
 
-const ARCHIVE_ONLY = new Set(["ENC", "Landdata", "CoastAndRock"]);
+const GENERAL_SUBMISSION = "GeneralSubmission";
 const HTML_ENTITIES = { "&": "&amp;", "<": "&lt;", ">": "&gt;" };
 
-export function manualPackageCategories(categories) {
-  // Mirrors ChartSubmissionArchive.Supports, which compares exact category IDs.
-  return categories.filter(({ id }) => !ARCHIVE_ONLY.has(id));
+export function generalSubmissionCategory(categories) {
+  return categories?.find(({ id }) => id === GENERAL_SUBMISSION);
 }
 
 function isAbsoluteUri(value) {
@@ -31,8 +30,11 @@ export class PackageDraftError extends Error {
 }
 
 export function createPackageRequest(fields, categories, aoi, details) {
-  if (!categories.some(({ id }) => id === fields.category)) {
-    throw new PackageDraftError("category", "Select a category that accepts manual creation.");
+  if (!generalSubmissionCategory(categories)) {
+    throw new PackageDraftError(
+      "category",
+      "General submission is unavailable. Retry the category read."
+    );
   }
   if (!isAbsoluteUri(fields.absoluteUri)) {
     throw new PackageDraftError(
@@ -41,7 +43,7 @@ export function createPackageRequest(fields, categories, aoi, details) {
     );
   }
   const request = {
-    category: fields.category,
+    category: GENERAL_SUBMISSION,
     absoluteUri: fields.absoluteUri,
   };
   if (fields.priority === "highest") request.severity = "0";

@@ -5,6 +5,43 @@ import { UNPRIORITIZED_SEVERITY } from "../domain/severity.js";
 const CANONICAL_ID = /^[0-9a-z]{18}$/;
 const REJECTION_STATUSES = new Set([400, 401, 403, 404, 409]);
 
+const VALIDATION_FIELDS = new Map([
+  ["category", "category"],
+  ["absoluteuri", "absoluteUri"],
+  ["severity", "severity"],
+  ["metadata.title", "title"],
+  ["metadata.source", "source"],
+  ["metadata.type", "type"],
+  ["metadata.refid", "refId"],
+  ["esrijson", "geometry"],
+  ["detailedgeometry", "geometry"],
+  ["detailedgeometry.aoi", "geometry"],
+  ["detailedgeometry.points", "geometry"],
+  ["detailedgeometry.curves", "geometry"],
+  ["detailedgeometry.surfaces", "geometry"],
+]);
+
+function rejectionFeedback(error, status) {
+  if (!(error instanceof CatalogueApiError)) return { message: `HTTP ${status}.` };
+  if (!error.errors || typeof error.errors !== "object") return { message: error.message };
+
+  const fieldErrors = {};
+  const general = [];
+  for (const [path, value] of Object.entries(error.errors)) {
+    const messages = [value].flat().filter((entry) => typeof entry === "string" && entry.trim());
+    if (!messages.length) continue;
+    const key = path.toLowerCase().replace(/^\$\./, "");
+    const description = /^descriptions\[0\]\.(language|description)$/.exec(key);
+    const field = VALIDATION_FIELDS.get(key) ?? description?.[1];
+    if (field) (fieldErrors[field] ??= []).push(...messages);
+    else general.push(...messages);
+  }
+  return {
+    message: error.problemMessage ? [error.problemMessage, ...general].join(" ") : error.message,
+    fieldErrors,
+  };
+}
+
 function locationIdentity(location, endpoint) {
   if (!location) return null;
   try {
@@ -70,7 +107,7 @@ export function createManualPackageService({ client, catalogue, timeoutMs = 30_0
         if (REJECTION_STATUSES.has(status)) {
           return {
             status: "rejected",
-            message: error instanceof CatalogueApiError ? error.message : `HTTP ${status}.`,
+            ...rejectionFeedback(error, status),
           };
         }
         return {

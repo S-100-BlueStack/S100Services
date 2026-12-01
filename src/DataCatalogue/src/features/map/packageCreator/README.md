@@ -3,8 +3,9 @@
 A separate MapView uses shared basemap settings, the default view constraints
 and a Creator-specific position slot. The sketch owner attaches one public
 `arcgis-sketch` component to an editable GraphicsLayer. The toolbar sits
-inside the map above attribution. AOI mode has Rectangle, Polygon and Circle.
-Detailed geometry mode has Point, Polyline and Polygon with distinct symbols.
+inside the map above attribution. Detailed geometry starts with Point,
+Polyline, Polygon, Rectangle and Circle. Rectangle and Circle produce
+polygon surfaces. AOI only offers Rectangle, Polygon and Circle.
 Select graphics to edit or delete them. Native Undo/Redo is available during
 the current operation. Escape cancels the operation.
 
@@ -15,7 +16,9 @@ geometry. Submission and mode switch are blocked during active or unsettled
 operations. Pending, unknown and confirmed creation lock Sketch and its
 map-click update path. Clear removes the active draft. Fit uses all accepted
 graphics in the active draft, with a usable scale for a single point.
-Reset cancels an active edit and clears both drafts.
+Reset cancels an active edit, clears both drafts and restores Detailed
+geometry. A create operation remains tied to its own graphic when the same
+tool is used again. The single-click Point path retains its accepted behavior.
 
 Both modes validate XY in WGS 84 or Web Mercator and reject world copies,
 continuous date-line spans and invalid geometry. True curves are densified
@@ -25,10 +28,11 @@ deviation 0.0000001°. The adapter revalidates output and adds no rounding.
 Polygon grouping uses planar union in the view reference to dissolve overlap
 while preserving disjoint parts and unfilled holes.
 
-AOI mode sends the combined polygon as the manual stored coverage geometry.
+AOI only sends the combined polygon as the manual stored coverage geometry.
 Detailed geometry mode iterates accepted point members in creation order,
 preserves duplicate coordinates and copies line paths separately. The surface
-group is one polygon. Independent draft graphics stay editable. The input
+group is one polygon. Union can dissolve boundaries between drawn objects
+in that group. Independent draft graphics stay editable before submission. The input
 rectangle encloses the converted groups and expands only collapsed axes.
 The backend computes the saved AOI from projected detail extents. That AOI
 can cover spaces between the details.

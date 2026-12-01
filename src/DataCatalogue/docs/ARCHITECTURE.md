@@ -39,13 +39,24 @@ normal startup. The Creator has no independent membership loader.
 
 ## DC-CREATOR-EDITOR-03 - Creator geometry modes
 
-The Creator page presents the active mode and its accepted graphic counts.
+The Creator page starts in Detailed geometry and presents the active counts
+and any unsent inactive draft. AOI only remains available for explicit
+simplified coverage.
 One Sketch controller owns the active graphics layer and an accepted snapshot
 per mode. Inactive graphics stay outside the layer and are unavailable to
 Sketch hit testing. Native operations settle before a mode switch. The map
 adapter prepares grouped WGS 84 geometry and an input rectangle for the
 existing request assembler. The same create session and stored geometry overlay
 handle both modes. Workspace membership uses the backend's stored AOI.
+
+## DC-CREATOR-CONTRACT-ALIGNMENT-01 - Draft validation
+
+The Creator request assembler owns the fixed `GeneralSubmission` ID and
+validates its presence in the existing complete category read. The page
+owns the read lifecycle, conditional field indicators and focus. The manual
+creation service maps explicit validation paths from definite rejections.
+The page renders known errors beside native controls and retains general
+messages in the submission status.
 
 ## OWNER-01-DISPLAY - Read-only Workspace responsibility
 

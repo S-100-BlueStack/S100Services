@@ -22,16 +22,16 @@ const aoi = {
   spatialReference: { wkid: 4326 },
 };
 const request = {
-  category: "WorkZone",
+  category: "GeneralSubmission",
   absoluteUri: "urn:example:source",
   esriJSON: JSON.stringify(aoi),
   metaData: { refId: 'case "42"', title: 'Line 1\n"},"severity":0' },
 };
 const item = {
   id,
-  category: "WorkZone",
+  category: "GeneralSubmission",
   absoluteUri: "example:source",
-  metaData: { shortId: "WZ-001-26", refId: 'case "42"' },
+  metaData: { shortId: "GS-001-26", refId: 'case "42"' },
   hasPipeline: true,
   assignmentStatus: "assigned",
   pipelineBindings: [{ id: `${id}::S101`, pipelineId: "S101" }],
@@ -117,6 +117,55 @@ test("explicit rejections expose status and safe ProblemDetails for the draft", 
   }
 });
 
+test("structured validation reaches the session only after a definite rejection", async () => {
+  const problem = {
+    title: "Invalid Package",
+    detail: "Correct the draft.",
+    errors: {
+      AbsoluteUri: ["Check the source."],
+      "$.descriptions[0].description": ["Check <description>."],
+      "Descriptions[0].Language": ["Check language."],
+      "MetaData.Title": ["Check title."],
+      "detailedGeometry.surfaces": ["Check the surfaces."],
+      "Descriptions[1].Language": ["Unsupported second entry."],
+      "unknown.absoluteUri": ["Other issue."],
+      "": ["General issue."],
+    },
+  };
+  for (const code of [400, 500]) {
+    const { service, calls } = fixture(() => response(code, JSON.stringify(problem)));
+    const session = createPackageCreationSession({
+      service,
+      onCatalogueChange() {},
+      onState() {},
+    });
+    await session.submit(request);
+    const result = session.snapshot();
+    if (code === 400) {
+      assert.deepEqual(result, {
+        status: "rejected",
+        message:
+          "Invalid Package Correct the draft. Unsupported second entry. Other issue. General issue.",
+        fieldErrors: {
+          absoluteUri: ["Check the source."],
+          description: ["Check <description>."],
+          language: ["Check language."],
+          title: ["Check title."],
+          geometry: ["Check the surfaces."],
+        },
+      });
+    } else {
+      assert.equal(result.status, "unknown");
+      assert.equal(Object.hasOwn(result, "fieldErrors"), false);
+    }
+    assert.deepEqual(
+      calls.map(({ method }) => method),
+      ["POST"]
+    );
+    session.destroy();
+  }
+});
+
 test("5xx, network errors, non-201 and mismatched receipt are never confirmed or retried", async () => {
   const body = JSON.stringify({ ...item, severity: 0 });
   for (const reply of [
@@ -126,7 +175,7 @@ test("5xx, network errors, non-201 and mismatched receipt are never confirmed or
     },
     () => response(200, body),
     () => response(201, body, { Location: "/api/v1/packages/999999999999999999" }),
-    () => response(201, body.replace("WorkZone", "Other")),
+    () => response(201, body.replace("GeneralSubmission", "Other")),
   ]) {
     const { service, calls } = fixture(reply);
     assert.equal((await service.create({ ...request, severity: "0" })).status, "unknown");

@@ -18,14 +18,18 @@ the semantics and limitations known at delivery.
 ## DC-CREATOR-EDITOR-02 - Manual Package creation
 
 - `GET /v1/dispatcher/categories` returns the complete catalogue page. The
-  manual form excludes exact IDs ENC, Landdata and CoastAndRock based on
-  `ChartSubmissionArchive.Supports`. No category capability flag exists.
-  Server validation owns category activity and identifier prefix eligibility.
+  Creator requires presence of exact ID `GeneralSubmission`, seeded as
+  General Submissions. This is a Creator policy. The API retains its category
+  rules and owns activity, identifier prefix eligibility and automatic binding.
+  The catalogue response has no eligibility flag.
 - `POST /v1/packages` uses `category`, absolute `absoluteUri`, and a polygon
   JSON string in `esriJSON`. With `importFromArchive` omitted the API uses
   explicit mode. Optional `metaData` includes `title`, `type`, `source`,
   and `refId` when supplied. One optional `descriptions` entry carries
-  `description` and optional `language`. Blank Severity omits it for the
+  `description` and optional `language`. Creator requires text when a language
+  is selected and a code for Other. The backend description array is nullable.
+  Source URI handling remains governed by the existing absolute URI contract.
+  Blank Severity omits it for the
   backend default `18446744073709551615`. Explicit Severity is a JSON integer.
 - For AOI-only manual creation, the repository stores the parsed polygon as one
   `PackageCoverage` shape. Creator can send a nonrectangular or multipart
@@ -50,7 +54,10 @@ For the Creator, top-level `esriJSON` and `detailedGeometry.aoi` carry the
 same WGS 84 envelope polygon JSON string. Optional `points`, `curves`, and
 `surfaces` members carry Esri JSON strings containing a multipoint, a
 polyline and a polygon respectively. Supply at least one nonempty group.
-The Creator omits absent groups and `importFromArchive`.
+The Creator omits absent groups and `importFromArchive`. Detailed geometry is
+the Creator default. Sketch Rectangle and Circle contribute polygon surfaces
+along with Polygon. The API parses `detailedGeometry.aoi` in this branch.
+The request still supplies the required top-level `esriJSON`.
 
 The backend projects the detail groups to the AOI feature class reference
 and derives a rectangle around the projected groups. It uses the projected

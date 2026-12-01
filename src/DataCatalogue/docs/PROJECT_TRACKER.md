@@ -46,17 +46,35 @@ integration details.
   UX refinements, then visually reviewed v3 and authorized extended AOI drawing.
   CE-02 v4 was accepted and committed at
   `3699e2a8cc7ed4cdf2b86d302d537525d56ebfc5` as reported by the user.
-  DC-CREATOR-EDITOR-03 is available as a frontend candidate for local testing.
+  The user reported local testing and committed CE-03 v2 at
+  `74966724e2c1923a39520578f7cd7af5ee282bed` on 2026-11-30.
+  DC-CREATOR-CONTRACT-ALIGNMENT-01 is a candidate for local acceptance.
+  CE-04 coordinate input follows acceptance.
   Functional Compilation/QC remains deferred.
   Prospective Workspace matches and global Package search require separate
   backend contracts. The Assignment selector still offers `Search this page`.
 - Dated candidate and demo entries retain the state at delivery. Read newer
   acceptance records above those entries for current status.
 
+## DC-CREATOR-CONTRACT-ALIGNMENT-01 - Manual Creator alignment
+
+**Baseline:** `74966724e2c1923a39520578f7cd7af5ee282bed`.
+**Status:** Frontend candidate. Local browser and native round-trip acceptance
+are pending.
+
+Manual Creator uses General submission. Detailed geometry is the default
+with five Sketch tools. AOI only retains explicit multipart coverage.
+Required and conditional fields are visible, and known structured rejections
+identify affected fields. Source URI policy remains with the backend owners.
+CE-04 coordinate input follows acceptance. Existing Package editing and
+import remain separate work.
+
 ## DC-CREATOR-EDITOR-03 - Detailed geometry
 
 **Baseline:** `3699e2a8cc7ed4cdf2b86d302d537525d56ebfc5`.
-**Status:** Frontend candidate, awaiting local browser and native storage acceptance.
+**Status:** CE-03 v2 accepted locally and committed at
+`74966724e2c1923a39520578f7cd7af5ee282bed` on 2026-11-30 as reported by
+the user. Exact local browser and native test counts were not supplied.
 
 Creator supports independent AOI and Detailed geometry drafts. Native Sketch
 adds point, polyline and polygon drawing. The active mode, feature counts and
