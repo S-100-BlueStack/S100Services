@@ -22,8 +22,8 @@ public sealed class SchedulerCutoverSqlTests
 {
     private const string Sid = "S-1-5-21-1-2-3-1001";
     private const string OtherSid = "S-1-5-21-1-2-3-1002";
-    private const string Source = "101DK001";
-    private const string Mapped = "DK001";
+    private const string Source = "101DK005ESBJG";
+    private const string Mapped = "DK5ESBJG";
     private const string Bathymetric = "DKB001";
 
     /// <summary>A lost receipt is replayable, another SID cannot write, and a newer scan is retained while a snapshot is active.</summary>
@@ -63,7 +63,7 @@ public sealed class SchedulerCutoverSqlTests
         Assert.Equal(ScheduledJobState.Succeeded, (await workflow.AcceptScanAsync(later.JobId, Sid,
             new(later.Lease, [new(Source, laterReplay.AfterUtc, [], [changed, newer])]), default))?.State);
 
-        var snapshotResult = new EncSnapshotResult(snapshot.Lease, "CellName: 101DK001.000", [changed.FeatureId], []);
+        var snapshotResult = new EncSnapshotResult(snapshot.Lease, "CellName: 101DK005ESBJG.000", [changed.FeatureId], []);
         Assert.Null(await workflow.AcceptSnapshotAsync(snapshot.JobId, OtherSid, snapshotResult, default));
         Assert.Equal(ScheduledJobState.Succeeded, (await workflow.AcceptSnapshotAsync(snapshot.JobId, Sid, snapshotResult, default))?.State);
         Assert.Equal(2, (await queue.ListAsync(true, default, snapshot.JobId)).Count);
@@ -75,7 +75,7 @@ public sealed class SchedulerCutoverSqlTests
     [DpcSqlFact]
     public async Task BathymetricResultReservesTheExactExportAndRejectsChangedReplay() {
         await using var db = await DpcSqlDatabase.CreateAsync();
-        var queue = db.CreateScheduledJobs();
+        var queue = db.CreateScheduledJobs(bathymetricProducer: true);
         var scan = await ClaimAsync(queue, ScheduledJobType.DetectBathymetricChanges);
         var result = new BathymetricScanResult(scan.Lease, scan.BathymetricScan!, [Bathymetric]);
         (string, int, int)[] observed = [(Bathymetric, 5, 1)];
@@ -89,50 +89,191 @@ public sealed class SchedulerCutoverSqlTests
             await db.QueryAsync<DateTime>("SELECT last_successful_run_utc FROM dbo.JobRunState;"));
     }
 
-    /// <summary>A live handoff cannot be prepared twice and only its current lease can stream or report the result.</summary>
+    /// <summary>Without a configured producer an affected batch cannot reserve or advance its source checkpoint.</summary>
     [DpcSqlFact]
-    public async Task PublicationUsesOneDurableHandoffAndAReplayableExactReceipt() {
+    public async Task BathymetricScanDoesNotConsumeChangesWithoutAProducer() {
+        await using var db = await DpcSqlDatabase.CreateAsync();
+        var queue = db.CreateScheduledJobs();
+        var scan = await ClaimAsync(queue, ScheduledJobType.DetectBathymetricChanges);
+        var result = new BathymetricScanResult(scan.Lease, scan.BathymetricScan!, [Bathymetric]);
+        Assert.Null(await queue.SubmitBathymetricScanAsync(scan.JobId, Sid, result, [(Bathymetric, 5, 1)], default));
+        Assert.Equal(0, await db.QueryAsync<int>("SELECT COUNT(*) FROM dbo.ProductRevision;"));
+        Assert.Equal(0, await db.QueryAsync<int>("SELECT COUNT(*) FROM dbo.JobRunState;"));
+    }
+
+    /// <summary>A lost paired dispatch cannot reserve again; verified absence permits only the missing member to retry.</summary>
+    [DpcSqlFact]
+    public async Task LivePairRetainsTheReceiptWhenTheSecondHandoffIsUncertain() {
+        await using var db = await DpcSqlDatabase.CreateAsync();
+        var queue = db.CreateScheduledJobs();
+        var catalogue = CatalogueProxy.Create();
+        var publication = CreatePublication(db, queue, catalogue, SendToIcEncMode.Live);
+        var (package, members) = await SeedReadyPairAsync(db);
+        var id = await publication.QueuePairAsync(Source, package.Id, members, default, SendToIcEncMode.Live);
+        Assert.Equal(id, await publication.QueuePairAsync(Source, package.Id, members, default, SendToIcEncMode.Live));
+        var job = await ClaimAsync(queue, ScheduledJobType.PublishProduct);
+        Assert.Null(await publication.PrepareAsync(id, job.Lease, OtherSid, default));
+        var firstDispatch = Assert.IsType<PublicationDispatch>(await publication.PrepareAsync(id, job.Lease, Sid, default));
+        Assert.Equal(2, firstDispatch.PairTransfers!.Length);
+        Assert.Null(await publication.PrepareAsync(id, job.Lease, Sid, default));
+        Assert.True(await publication.IsTransferCurrentAsync(id, job.Lease, Sid, default));
+        var s101 = Assert.Single(firstDispatch.PairTransfers, member => member.Specification == "S101");
+        var s57 = Assert.Single(firstDispatch.PairTransfers, member => member.Specification == "S57");
+        Assert.True(await queue.StreamPublicationAsync(id, job.Lease, Sid, s101.DeliveryId, async (stream, hash, length, token) => {
+            var bytes = ExchangeSet("S101", Source);
+            Assert.Equal(Convert.ToHexString(SHA256.HashData(bytes)), hash);
+            Assert.Equal(bytes.LongLength, length);
+            using var output = new MemoryStream();
+            await stream.CopyToAsync(output, token);
+            Assert.Equal(bytes, output.ToArray());
+        }, default));
+        var confirmed = new PublicationResult(job.Lease, s101.DeliveryId, true);
+        Assert.Null(await publication.SubmitAsync(id, OtherSid, confirmed, default));
+        Assert.Equal(ScheduledJobState.Running, (await publication.SubmitAsync(id, Sid, confirmed, default))?.State);
+        Assert.Equal(ScheduledJobState.Running, (await publication.SubmitAsync(id, Sid, confirmed, default))?.State);
+        Assert.Null(await publication.FinishPairAsync(id, job.Lease, Sid, default));
+        Assert.Equal(ScheduledJobState.Running, (await publication.SubmitAsync(id, Sid, new(job.Lease, s57.DeliveryId, false), default))?.State);
+        Assert.Equal(ScheduledJobState.Succeeded, (await publication.FinishPairAsync(id, job.Lease, Sid, default))?.State);
+
+        var blockedId = await publication.QueuePairAsync(Source, package.Id, members, default, SendToIcEncMode.Live);
+        var blocked = await ClaimAsync(queue, ScheduledJobType.PublishProduct);
+        Assert.Equal(blockedId, blocked.JobId);
+        Assert.Null(await publication.PrepareAsync(blockedId, blocked.Lease, Sid, default));
+        Assert.True(await queue.CancelAsync(blockedId, default));
+        await db.ExecuteAsync("UPDATE dbo.ScheduledJob SET lease_expires_at_utc = DATEADD(second, -1, SYSUTCDATETIME()) WHERE job_id = @Id;", new { Id = blockedId });
+        Assert.True(await queue.IsTerminalPublicationAsync(blockedId, default));
+        Assert.True(await db.CreateDeliveryRepository().ReconcileAsync(s57.DeliveryId, false, "operator", DateTime.UtcNow, default));
+        var retryId = await publication.QueuePairAsync(Source, package.Id, members, default, SendToIcEncMode.Live);
+        var retry = await ClaimAsync(queue, ScheduledJobType.PublishProduct);
+        var dispatch = Assert.IsType<PublicationDispatch>(await publication.PrepareAsync(retryId, retry.Lease, Sid, default));
+        var replacement = Assert.Single(dispatch.PairTransfers!);
+        Assert.Equal("S57", replacement.Specification);
+        Assert.NotEqual(s57.DeliveryId, replacement.DeliveryId);
+        Assert.Equal("Delivered", await db.QueryAsync<string>("SELECT status FROM dbo.ProductIcEncDelivery WHERE delivery_id = @Id;", new { Id = s101.DeliveryId }));
+    }
+
+    /// <summary>Paired simulation queues exact mailbox evidence atomically and never opens a provider handoff.</summary>
+    [DpcSqlFact]
+    public async Task SimulatedPairPersistsTwoBoundMessagesUnderOneLease() {
+        await using var db = await DpcSqlDatabase.CreateAsync();
+        var queue = db.CreateScheduledJobs();
+        var publication = CreatePublication(db, queue, CatalogueProxy.Create(), SendToIcEncMode.Simulation);
+        var (package, members) = await SeedReadyPairAsync(db);
+        var id = await publication.QueuePairAsync(Source, package.Id, members, default);
+        var job = await ClaimAsync(queue, ScheduledJobType.PublishProduct);
+        var plan = Assert.IsType<PublicationDispatch>(await publication.PrepareAsync(id, job.Lease, Sid, default));
+        Assert.True(plan.Simulation);
+        Assert.Null(await publication.SimulateAsync(id, job.Lease, OtherSid, default));
+        Assert.Equal(ScheduledJobState.Succeeded, (await publication.SimulateAsync(id, job.Lease, Sid, default))?.State);
+        Assert.Equal(ScheduledJobState.Succeeded, (await publication.SimulateAsync(id, job.Lease, Sid, default))?.State);
+        Assert.Equal(2, await db.QueryAsync<int>("SELECT COUNT(*) FROM dbo.ProductIcEncDelivery WHERE status = 'Delivered' AND is_simulation = 1;"));
+        Assert.Equal(2, await db.QueryAsync<int>("SELECT COUNT(*) FROM dbo.IcEncInboundEmail;"));
+        Assert.Empty(await db.Acknowledgements.GetPendingAsync(default));
+    }
+
+    /// <summary>Live bathymetric queueing is gated; simulation holds the candidate until an exact test decision arrives.</summary>
+    [DpcSqlFact]
+    public async Task BathymetricDeliveryWaitsForAnExactDecision() {
         await using var db = await DpcSqlDatabase.CreateAsync();
         var queue = db.CreateScheduledJobs();
         var exports = db.CreateExternalExports();
-        var catalogue = CatalogueProxy.Create();
-        var source = new BathymetricSurfaceService(catalogue, exports);
-        var publication = new ScheduledPublication(queue, catalogue, db.Workflows,
-            new FixedOptions<SendToIcEncOptions>(new()), new FixedOptions<BathymetricSurfaceDeliveryOptions>(new() {
-                Mode = SendToIcEncMode.Live, OperatorKey = "fixture"
-            }), source, new IcEncResponseGenerator(), Options.Create(new ValidationEmailOptions()),
-            new EncCatalogueVersionFence(queue, catalogue), TimeProvider.System);
-
-        var exportId = Guid.NewGuid();
-        var reserved = Assert.Single((await exports.StartAsync([(Bathymetric, 5, 1)], exportId,
-            ProductSpecification.S102, ExportEngineKind.Hdf5, "producer", default))!);
-        var bytes = "immutable exchange set"u8.ToArray();
-        Assert.NotNull(await exports.CompleteAsync(Bathymetric, ProductSpecification.S102, exportId, 5, 1, true,
-            reserved.Edition, bytes, null, "producer", default));
-
-        var id = Assert.IsType<Guid>(await publication.QueueExternalAsync(Bathymetric, exportId, SendToIcEncMode.Live, default));
-        Assert.Equal(id, await publication.QueueExternalAsync(Bathymetric, exportId, SendToIcEncMode.Live, default));
+        var publication = CreatePublication(db, queue, CatalogueProxy.Create(), SendToIcEncMode.Simulation);
+        var id = Guid.NewGuid();
+        var reserved = Assert.Single((await exports.StartAsync([(Bathymetric, 5, 1)], id, ProductSpecification.S102, ExportEngineKind.Hdf5, "producer", default))!);
+        Assert.NotNull(await exports.CompleteAsync(Bathymetric, ProductSpecification.S102, id, 5, 1, true,
+            reserved.Edition, "immutable exchange set"u8.ToArray(), null, "producer", default));
+        Assert.Null(await publication.QueueExternalAsync(Bathymetric, id, SendToIcEncMode.Live, default));
+        var jobId = Assert.IsType<Guid>(await publication.QueueExternalAsync(Bathymetric, id, SendToIcEncMode.Simulation, default));
         var job = await ClaimAsync(queue, ScheduledJobType.PublishProduct);
-        Assert.Equal(id, job.JobId);
-        Assert.Null(await publication.PrepareAsync(id, job.Lease, OtherSid, default));
-        var dispatch = Assert.IsType<PublicationDispatch>(await publication.PrepareAsync(id, job.Lease, Sid, default));
-        var delivery = Assert.IsType<PublicationInput>(dispatch.Transfer);
-        Assert.Null(await publication.PrepareAsync(id, job.Lease, Sid, default));
+        Assert.Equal(ScheduledJobState.Succeeded, (await publication.SimulateAsync(jobId, job.Lease, Sid, default))?.State);
+        Assert.Null(await exports.StartAsync([(Bathymetric, 5, 1)], Guid.NewGuid(), ProductSpecification.S102, ExportEngineKind.Hdf5, "producer", default));
+        Assert.False(await exports.AbandonAsync(Bathymetric, ProductSpecification.S102, id, "operator", default));
+        var delivery = await db.QueryAsync<Guid>("SELECT delivery_id FROM dbo.ProductIcEncDelivery;");
+        Assert.False(await exports.RecordSimulatedDecisionAsync(Bathymetric, ProductSpecification.S102, Guid.NewGuid(), delivery, true, "operator", default));
+        Assert.True(await exports.RecordSimulatedDecisionAsync(Bathymetric, ProductSpecification.S102, id, delivery, true, "operator", default));
+        Assert.False(await exports.RecordSimulatedDecisionAsync(Bathymetric, ProductSpecification.S102, id, delivery, false, "operator", default));
+        Assert.Equal(5, await db.QueryAsync<int>("SELECT published_edition FROM dbo.ProductExportTrack;"));
+        Assert.NotNull(await exports.StartAsync([(Bathymetric, 5, 1)], Guid.NewGuid(), ProductSpecification.S102, ExportEngineKind.Hdf5, "producer", default));
+    }
 
-        using var output = new MemoryStream();
-        Assert.True(await queue.StreamPublicationAsync(id, job.Lease, Sid, delivery.DeliveryId, async (stream, hash, length, token) => {
-            Assert.Equal(Convert.ToHexString(SHA256.HashData(bytes)), hash);
-            Assert.Equal(bytes.LongLength, length);
-            await stream.CopyToAsync(output, token);
-        }, default));
-        Assert.Equal(bytes, output.ToArray());
-        var result = new PublicationResult(job.Lease, delivery.DeliveryId, false);
-        Assert.Null(await publication.SubmitAsync(id, OtherSid, result, default));
-        var receipt = await publication.SubmitAsync(id, Sid, result, default);
-        Assert.Equal(ScheduledJobState.Succeeded, receipt?.State);
-        Assert.Equal(receipt, await publication.SubmitAsync(id, Sid, result, default));
-        Assert.Null(await publication.SubmitAsync(id, Sid, result with { Delivered = true }, default));
-        Assert.Equal("Uncertain", await db.QueryAsync<string>("SELECT status FROM dbo.ProductIcEncDelivery;"));
+    /// <summary>Rebuilding an acknowledged member reserves only its replacement and keeps the accepted sibling's original snapshot.</summary>
+    [DpcSqlFact]
+    public async Task MixedPairRebuildReservesOnlyTheFailedMember() {
+        await using var db = await DpcSqlDatabase.CreateAsync();
+        var queue = db.CreateScheduledJobs();
+        var catalogue = CatalogueProxy.Create();
+        var publication = CreatePublication(db, queue, catalogue, SendToIcEncMode.Live);
+        var (package, members) = await SeedReadyPairAsync(db);
+        var sendId = await publication.QueuePairAsync(Source, package.Id, members, default, SendToIcEncMode.Live);
+        var send = await ClaimAsync(queue, ScheduledJobType.PublishProduct);
+        var dispatch = Assert.IsType<PublicationDispatch>(await publication.PrepareAsync(sendId, send.Lease, Sid, default));
+        foreach (var transfer in dispatch.PairTransfers!) {
+            Assert.NotNull(await publication.SubmitAsync(sendId, Sid, new(send.Lease, transfer.DeliveryId, true), default));
+            var specification = Enum.Parse<ProductSpecification>(transfer.Specification);
+            var outcome = specification == ProductSpecification.S101 ? IcEncDecision.Accepted : IcEncDecision.Rejected;
+            Assert.NotNull(await db.Acknowledgements.RecordAsync(new(transfer.DatasetName, specification,
+                transfer.Edition, transfer.Update, outcome, "fixture mail", IcEncAcknowledgementSource.Email,
+                SourceEventId: Guid.NewGuid().ToString("D"), DeliveryId: transfer.DeliveryId), DateTime.UtcNow, default));
+        }
+        Assert.NotNull(await publication.FinishPairAsync(sendId, send.Lease, Sid, default));
+        Assert.Equal(EncPackageFailureAcknowledgementStatus.Acknowledged,
+            (await db.Packages.TryAcknowledgeFailureAsync(Source, package.Id, [dispatch.PairTransfers!.Single(t => t.Specification == "S57").DeliveryId], "test", DateTime.UtcNow)).Status);
+        var workflow = new ScheduledEncWorkflow(queue, catalogue, Options.Create(new ScheduledJobOptions()),
+            new ConfigurationBuilder().Build(), TimeProvider.System);
+        var snapshotId = Assert.IsType<Guid>(await workflow.QueueManualAsync(Source, default));
+        var job = await ClaimAsync(queue, ScheduledJobType.BuildEncSnapshot);
+        Assert.Equal(snapshotId, job.JobId);
+        Assert.NotNull(await workflow.ReadSnapshotAsync(snapshotId, job.Lease, Sid, default));
+        Assert.Equal(ScheduledJobState.Succeeded, (await workflow.AcceptSnapshotAsync(snapshotId, Sid,
+            new(job.Lease, "CellName: 101DK005ESBJG.000\n# rebuilt S-57", [], []), default))?.State);
+
+        var s101 = (await db.Workflows.GetTrackAsync(Source, ProductSpecification.S101))!;
+        var s57 = (await db.Workflows.GetTrackAsync(Mapped, ProductSpecification.S57))!;
+        Assert.Equal(ProductState.AcceptedForDistribution, s101.State);
+        Assert.Equal(ProductState.Exporting, s57.State);
+        Assert.Equal(8, s57.CandidateEdition);
+        Assert.Equal(3, await db.QueryAsync<int>("SELECT COUNT(*) FROM dbo.ScheduledEncMember WHERE package_id = @Id;", new { package.Id }));
+        Assert.Equal("CellName: 101DK005ESBJG.000", await db.QueryAsync<string>(
+            "SELECT dataset_yaml FROM dbo.ProductRevision WHERE product_revision_id = @Revision;",
+            new { Revision = members.Single(m => m.Specification == ProductSpecification.S101).RevisionId }));
+        Assert.Empty(await db.Acknowledgements.GetPendingAsync(default));
+    }
+
+    private static ScheduledPublication CreatePublication(DpcSqlDatabase db, ScheduledJobRepository queue, IS128Catalogue catalogue, SendToIcEncMode mode) =>
+        new(queue, catalogue, db.Workflows, new FixedOptions<SendToIcEncOptions>(new() { Mode = mode }),
+            new FixedOptions<BathymetricSurfaceDeliveryOptions>(new() { Mode = mode }),
+            new BathymetricSurfaceService(catalogue, db.CreateExternalExports()), new IcEncResponseGenerator(),
+            Options.Create(new ValidationEmailOptions { Mode = ValidationEmailMode.Simulation }), new EncCatalogueVersionFence(queue, catalogue), TimeProvider.System);
+
+    private static async Task<(EncPackage Package, EncPackageSendMember[] Members)> SeedReadyPairAsync(DpcSqlDatabase db) {
+        await db.Workflows.GetOrCreateTrackAsync(Source, ProductSpecification.S101, ExportEngineKind.IsoIec8211, 3, 5);
+        await db.Workflows.GetOrCreateTrackAsync(Mapped, ProductSpecification.S57, ExportEngineKind.IsoIec8211, 6, 2);
+        var now = DateTime.UtcNow;
+        var package = new EncPackage { Id = Guid.NewGuid(), SourceDatasetName = Source, S57DatasetName = Mapped,
+            ScanFromUtc = now.AddMinutes(-2), DetectedAtUtc = now.AddMinutes(-1), DatasetYaml = "CellName: 101DK005ESBJG.000", SummaryYaml = "fixture" };
+        Assert.True(await db.CreateEncPackageRepository().TryCreateScheduledAsync(package, new(new(3, 5, 4), new(6, 2, 7), 2), default));
+        var members = new List<EncPackageSendMember>();
+        foreach (var (name, specification, edition) in new[] { (Source, ProductSpecification.S101, 4), (Mapped, ProductSpecification.S57, 7) }) {
+            var track = (await db.Workflows.GetTrackAsync(name, specification))!;
+            var revision = (await db.Workflows.GetLatestRevisionIdAsync(track.Id, default))!.Value;
+            await db.Workflows.AddArtifactAsync(new(track.Id, revision, ProductArtifactKind.ExchangeSet, name + ".zip",
+                "application/zip", ExchangeSet(specification.ToString(), name), now));
+            await db.Workflows.SetStateAsync(track.Id, ProductState.ReadyForDistribution, "fixture", now);
+            members.Add(new(name, specification, edition, 0, revision));
+        }
+        return (package, members.ToArray());
+    }
+
+    private static byte[] ExchangeSet(string specification, string name) {
+        using var buffer = new MemoryStream();
+        using (var zip = new System.IO.Compression.ZipArchive(buffer, System.IO.Compression.ZipArchiveMode.Create, leaveOpen: true)) {
+            var root = specification == "S101" ? "S100_ROOT" : "ENC_ROOT";
+            var entry = zip.CreateEntry($"{root}/{name}.000");
+            entry.LastWriteTime = new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
+            using var stream = entry.Open();
+            stream.Write("exact test dataset"u8);
+        }
+        return buffer.ToArray();
     }
 
     /// <summary>Automatic publication is opt-in and admits a ready simulated pair at most once.</summary>
@@ -151,7 +292,7 @@ public sealed class SchedulerCutoverSqlTests
         await db.Workflows.GetOrCreateTrackAsync(Mapped, ProductSpecification.S57, ExportEngineKind.IsoIec8211, 6, 2);
         var package = new EncPackage { Id = Guid.NewGuid(), SourceDatasetName = Source, S57DatasetName = Mapped,
             ScanFromUtc = DateTime.UtcNow.AddMinutes(-2), DetectedAtUtc = DateTime.UtcNow.AddMinutes(-1),
-            DatasetYaml = "CellName: 101DK001.000", SummaryYaml = "fixture" };
+            DatasetYaml = "CellName: 101DK005ESBJG.000", SummaryYaml = "fixture" };
         Assert.True(await db.CreateEncPackageRepository().TryCreateScheduledAsync(package,
             new(new(3, 5, 4), new(6, 2, 7), 2), default));
         await db.ExecuteAsync("UPDATE dbo.ProductExportTrack SET state = @Ready;", new { Ready = (int)ProductState.ReadyForDistribution });
@@ -161,12 +302,12 @@ public sealed class SchedulerCutoverSqlTests
         var tick = await ClaimAsync(queue, ScheduledJobType.SchedulePublication);
         Assert.Null(await publication.ScheduleSimulationAsync(tick.JobId, tick.Lease, OtherSid, default));
         Assert.Equal(ScheduledJobState.Succeeded, (await publication.ScheduleSimulationAsync(tick.JobId, tick.Lease, Sid, default))?.State);
-        Assert.Single((await queue.ListAsync(false, default)).Where(j => j.JobType == ScheduledJobType.PublishProduct));
+        Assert.Single(await queue.ListAsync(false, default), j => j.JobType == ScheduledJobType.PublishProduct);
 
         await db.ExecuteAsync("UPDATE dbo.ScheduledJob SET created_at_utc = DATEADD(second, -65, created_at_utc) WHERE job_id = @JobId;", tick);
         var next = await ClaimAsync(queue, ScheduledJobType.SchedulePublication);
         Assert.Equal(ScheduledJobState.Succeeded, (await publication.ScheduleSimulationAsync(next.JobId, next.Lease, Sid, default))?.State);
-        Assert.Single((await queue.ListAsync(false, default)).Where(j => j.JobType == ScheduledJobType.PublishProduct));
+        Assert.Single(await queue.ListAsync(false, default), j => j.JobType == ScheduledJobType.PublishProduct);
         Assert.Equal(0, await db.QueryAsync<int>("SELECT COUNT(*) FROM dbo.ProductIcEncDelivery;"));
     }
 

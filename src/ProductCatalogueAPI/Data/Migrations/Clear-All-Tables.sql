@@ -21,8 +21,6 @@ INSERT @ApplicationTables VALUES
     (N'ProductStateHistory'),
     (N'ProductRevision'),
     (N'ProductArtifact'),
-    (N'ProductChangeSummary'),
-    (N'ProductChange'),
     (N'ProductExportTrackFreezeHold'),
     (N'EncPackage'),
     (N'EncPackageReplay'),
@@ -65,6 +63,9 @@ WHERE t.is_ms_shipped = 0
       )
 
   );
+
+IF (SELECT COUNT(*) FROM @Targets) <> (SELECT COUNT(*) FROM @ApplicationTables)
+    THROW 51208, 'The ProductCatalogue schema is incomplete. No rows were deleted.', 1;
 
 DECLARE @Remaining TABLE (ObjectId int PRIMARY KEY);
 DECLARE @Order TABLE (

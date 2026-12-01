@@ -15,8 +15,8 @@ public sealed partial class ScheduledJobRepository
             if (job?.ScanPlan() != result.Window || await ReadCheckpointAsync(db, tx, token) != result.Window.AfterUtc)
                 return false;
 
-            if (products.Length > 0 && await ProductExternalExportRepository.StartAsync(db, tx, products, job.OperationId,
-                ProductSpecification.S102, ExportEngineKind.Hdf5, "Bathymetric Scheduler", token) is null)
+            if (products.Length > 0 && (!options.Value.BathymetricProducerEnabled || await ProductExternalExportRepository.StartAsync(db, tx, products, job.OperationId,
+                ProductSpecification.S102, ExportEngineKind.Hdf5, "Bathymetric Scheduler", token) is null))
                 return false;
 
             await db.ExecuteAsync(new CommandDefinition("""

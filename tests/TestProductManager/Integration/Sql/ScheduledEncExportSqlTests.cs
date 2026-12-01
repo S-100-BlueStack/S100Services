@@ -110,6 +110,84 @@ public sealed class ScheduledEncExportSqlTests
         Assert.Equal(0, await db.QueryAsync<int>("SELECT COUNT(*) FROM dbo.ProductArtifact;"));
     }
 
+    /// <summary>A hold before claim preserves the same queued export or validation job for release.</summary>
+    [DpcSqlTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task HeldQueuedWorkKeepsItsExecutableReservation(bool validation) {
+        await using var db = await DpcSqlDatabase.CreateAsync();
+        var (queue, track, target, type) = await SeedHoldScenarioAsync(db, validation);
+        Assert.True(await db.Workflows.SetManualFreezeAsync(track.Id, "test", DateTime.UtcNow));
+        if (!validation)
+            Assert.NotNull(await queue.ClaimAsync(Request(type), Sid, default)); // S-57 remains executable.
+        Assert.Null(await queue.ClaimAsync(Request(type), Sid, default));
+        Assert.Equal(ScheduledJobState.Pending, (await queue.GetAsync(target, default))?.State);
+        Assert.True(await db.Workflows.ClearManualFreezeAsync(track.Id, "test", DateTime.UtcNow));
+        Assert.Equal(target, (await queue.ClaimAsync(Request(type), Sid, default))?.JobId);
+    }
+
+    /// <summary>Holding running work fences late writes and the expired attempt leaves the exact revision executable.</summary>
+    [DpcSqlTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task HeldRunningWorkRejectsTheOldLeaseAndResumesAfterExpiry(bool validation) {
+        await using var db = await DpcSqlDatabase.CreateAsync();
+        var (queue, track, target, type) = await SeedHoldScenarioAsync(db, validation);
+        var claim = await queue.ClaimAsync(Request(type), Sid, default);
+        if (claim?.JobId != target)
+            claim = await queue.ClaimAsync(Request(type), Sid, default);
+        Assert.NotNull(claim);
+        Assert.Equal(target, claim.JobId);
+        if (!validation)
+            await queue.ClaimAsync(Request(type), Sid, default);
+        Assert.True(await db.Workflows.SetManualFreezeAsync(track.Id, "test", DateTime.UtcNow));
+        Assert.Null(await queue.CheckLeaseAsync(target, claim.Lease, Sid, renew: true, default));
+        Assert.Null(await queue.SubmitEncAsync(target, claim.Lease, Sid, true, validation ? true : null, [], new byte[32], default));
+        Assert.False(await db.Workflows.ClearManualFreezeAsync(track.Id, "test", DateTime.UtcNow));
+        await db.ExecuteAsync("UPDATE dbo.ScheduledJob SET lease_expires_at_utc = DATEADD(second, -1, SYSUTCDATETIME()) WHERE job_id = @Id;", new { Id = target });
+        Assert.Null(await queue.ClaimAsync(Request(type), Sid, default));
+        Assert.True(await db.Workflows.ClearManualFreezeAsync(track.Id, "test", DateTime.UtcNow));
+        Assert.Equal(ScheduledJobState.Pending, (await queue.GetAsync(target, default))?.State);
+        await db.ExecuteAsync("UPDATE dbo.ScheduledJob SET available_at_utc = DATEADD(second, -1, SYSUTCDATETIME()) WHERE job_id = @Id;", new { Id = target });
+        var retry = Assert.IsType<ClaimedJob>(await queue.ClaimAsync(Request(type), Sid, default));
+        Assert.Equal(target, retry.JobId);
+        Assert.Equal(claim.EncMember!.RevisionId, retry.EncMember!.RevisionId);
+        Assert.NotEqual(claim.Lease.LeaseId, retry.Lease.LeaseId);
+    }
+
+    /// <summary>A changed workflow token supersedes a queued attempt and settles the exact stranded candidate.</summary>
+    [DpcSqlTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SupersededQueuedWorkCannotLeaveTheExactCandidateInProgress(bool validation) {
+        await using var db = await DpcSqlDatabase.CreateAsync();
+        var (queue, track, target, type) = await SeedHoldScenarioAsync(db, validation);
+        await db.ExecuteAsync("UPDATE dbo.ProductExportTrack SET updated_at_utc = SYSUTCDATETIME() WHERE product_export_track_id = @Id;", new { track.Id });
+        for (var attempt = 0; attempt < 2; attempt++)
+            await queue.ClaimAsync(Request(type), Sid, default);
+        Assert.Equal(ScheduledJobState.Superseded, (await queue.GetAsync(target, default))?.State);
+        Assert.Equal(ProductState.Error, (await db.Workflows.GetTrackAsync(Source, ProductSpecification.S101))!.State);
+    }
+
+    private static async Task<(ScheduledJobRepository Queue, ProductExportTrackRecord Track, Guid Target, ScheduledJobType Type)> SeedHoldScenarioAsync(DpcSqlDatabase db, bool validation) {
+        await SeedTracksAsync(db);
+        var queue = db.CreateScheduledJobs();
+        Assert.True(await db.CreateEncPackageRepository().TryCreateScheduledAsync(Package(), Expected(), default));
+        var track = (await db.Workflows.GetTrackAsync(Source, ProductSpecification.S101))!;
+        var target = await db.QueryAsync<Guid>("SELECT export_job_id FROM dbo.ScheduledEncMember WHERE track_id = @Id;", new { track.Id });
+        if (!validation)
+            return (queue, track, target, ScheduledJobType.ExportEncMember);
+        var export = await queue.ClaimAsync(Request(ScheduledJobType.ExportEncMember), Sid, default);
+        if (export?.JobId != target)
+            export = await queue.ClaimAsync(Request(ScheduledJobType.ExportEncMember), Sid, default);
+        Assert.NotNull(export);
+        var compiled = await queue.SubmitEncAsync(target, export.Lease, Sid, true, null,
+            [Part("ExchangeSet"), Part("CompilerIndex"), Part("CatalogueSignature")], SHA256.HashData("compiler result"u8), default);
+        Assert.Equal(ScheduledJobState.Succeeded, compiled?.State);
+        target = await db.QueryAsync<Guid>("SELECT validation_job_id FROM dbo.ScheduledEncValidation WHERE export_job_id = @Id;", new { Id = target });
+        return (queue, track, target, ScheduledJobType.ValidateEncMember);
+    }
+
     private static async Task SeedTracksAsync(DpcSqlDatabase db) {
         await db.Workflows.GetOrCreateTrackAsync(Source, ProductSpecification.S101, ExportEngineKind.IsoIec8211, 3, 5);
         await db.Workflows.GetOrCreateTrackAsync(Mapped, ProductSpecification.S57, ExportEngineKind.IsoIec8211, 6, 2);

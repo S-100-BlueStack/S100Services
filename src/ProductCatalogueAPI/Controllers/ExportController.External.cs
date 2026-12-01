@@ -113,6 +113,17 @@ public sealed partial class ExportController
         return changed ? NoContent() : Conflict();
     }
 
+    /// <summary>Abandons an exact unsent reservation so an interrupted producer can reserve a new export.</summary>
+    [Authorize("productmanager:manage")]
+    [HttpPost("bathymetric/{datasetName}/exports/{exportId:guid}/abandon")]
+    public async Task<IActionResult> AbandonBathymetricExport(string datasetName, Guid exportId,
+        [FromServices] ProductExternalExportRepository repository, CancellationToken token) {
+        if (!BathymetricSurfaceService.IsDatasetName(datasetName) || exportId == Guid.Empty)
+            return BadRequest();
+        return await repository.AbandonAsync(datasetName, BathymetricSurfaceService.Specification,
+            exportId, User.Identity?.Name, token) ? NoContent() : Conflict();
+    }
+
     private static async Task<byte[]?> ReadFileAsync(IFormFile? file, string extension, int limit, CancellationToken token) {
         if (file is null)
             return null;

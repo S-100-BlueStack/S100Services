@@ -34,3 +34,7 @@ public sealed record ReconcileBathymetricDeliveryRequest([Required] bool? Receiv
 public sealed record ReconcileOrphanedBathymetricDeliveryRequest(
     [Required, StringLength(100)] string JobId, [Required] bool? ReceivedByIcEnc, [Required] bool? WorkerStopped,
     [Required, StringLength(128)] string EvidenceReference);
+
+/// <summary>Explicit test outcome for a simulated bathymetric handoff. The route supplies its exact identity.</summary>
+/// <param name="Accepted">True to accept the test candidate, or false to reject it.</param>
+public sealed record SimulateBathymetricDecisionRequest(bool? Accepted);

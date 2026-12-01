@@ -42,7 +42,10 @@ public sealed record PublicationInput(Guid DeliveryId, string DatasetName, strin
 public sealed record PublicationResult(JobLease Lease, Guid DeliveryId, bool Delivered);
 
 /// <summary>Specifies simulation or the one-time transfer payload.</summary>
-public sealed record PublicationDispatch(bool Simulation, PublicationInput? Transfer);
+public sealed record PublicationDispatch(bool Simulation, PublicationInput? Transfer) {
+    /// <summary>Exact transfer handoffs reserved together for a paired ENC send.</summary>
+    public PublicationInput[]? PairTransfers { get; init; }
+}
 
 /// <summary>Requests bytes for the exact prepared delivery under its original lease.</summary>
 public sealed record PublicationDownload(JobLease Lease, Guid DeliveryId);

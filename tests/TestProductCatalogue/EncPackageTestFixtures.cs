@@ -153,7 +153,7 @@ internal sealed class DpcMemoryPackages(InMemoryProductRepository workflows, Dpc
     public Task<EncPackageDiscardResult> TryDiscardPackageAsync(Guid expectedPackageId, string actor, DateTime nowUtc, CancellationToken cancellationToken = default) => throw new NotSupportedException();
     public async Task<bool> CanRefreshAsync(Guid expectedPackageId, CancellationToken cancellationToken = default) {
         var package = await GetByIdAsync(expectedPackageId, cancellationToken);
-        if (package is null || package.ErrorMessage == EncPackageFailureRules.SendFailureMessage) return false;
+        if (package is null) return false;
         foreach (var (name, spec) in new[] { (package.SourceDatasetName, ProductSpecification.S101), (package.S57DatasetName, ProductSpecification.S57) }) {
             var track = await workflows.GetTrackAsync(name, spec, cancellationToken);
             if (track is null || track.IsManuallyFrozen || track.State is ProductState.Exporting or ProductState.Validating or ProductState.InTransit) return false;

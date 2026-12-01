@@ -22,12 +22,14 @@ public sealed partial class ExportController
     [ProducesResponseType(StatusCodes.Status503ServiceUnavailable)]
     public async Task<IActionResult> Acknowledge(string sourceName, [FromBody] EncPackageAcknowledgeRequest request, [FromServices] IEncPackageActionService actions, CancellationToken cancellationToken) {
         if (!actions.Enabled) return StatusCode(503, new { code = "PACKAGE_ACTIONS_DISABLED", message = "ENC package actions are disabled." });
-        if (request is null || request.PackageId == Guid.Empty || string.IsNullOrWhiteSpace(sourceName) || sourceName.Length > 64)
-            return BadRequest(new { code = "PACKAGE_ACTION_INVALID", message = "An exact source and failed package are required." });
-        var result = await actions.AcknowledgeFailureAsync(sourceName, request.PackageId, User.Identity?.Name ?? "Authenticated operator", cancellationToken);
+        if (request is null || request.PackageId == Guid.Empty || request.RejectedDeliveryIds is not { Length: >= 1 and <= 2 } ||
+            request.RejectedDeliveryIds.Any(id => id == Guid.Empty) ||
+            request.RejectedDeliveryIds.Distinct().Count() != request.RejectedDeliveryIds.Length || string.IsNullOrWhiteSpace(sourceName) || sourceName.Length > 64)
+            return BadRequest(new { code = "PACKAGE_ACTION_INVALID", message = "An exact source, package and rejected deliveries are required." });
+        var result = await actions.AcknowledgeFailureAsync(sourceName, request.PackageId, request.RejectedDeliveryIds, User.Identity?.Name ?? "Authenticated operator", cancellationToken);
         return result.Status == EncPackageFailureAcknowledgementStatus.Conflict
             ? Conflict(new { code = "PACKAGE_ACKNOWLEDGE_UNAVAILABLE", message = "The package changed, has no acknowledgeable failure, is held, is building or is completing successful publication. Refresh before retrying." })
-            : Ok(new { packageId = request.PackageId, sourceDatasetName = sourceName.Trim().ToUpperInvariant(), status = ProductCatalogueAPI.Models.EncPackageStatus.Idle,
+            : Ok(new { packageId = request.PackageId, sourceDatasetName = sourceName.Trim().ToUpperInvariant(),
                 acknowledgedAtUtc = result.AcknowledgedAtUtc, alreadyAcknowledged = result.Status == EncPackageFailureAcknowledgementStatus.AlreadyAcknowledged });
     }
 

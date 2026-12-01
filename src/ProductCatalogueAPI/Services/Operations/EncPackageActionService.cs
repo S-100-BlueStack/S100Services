@@ -20,7 +20,7 @@ public interface IEncPackageActionService
     /// <param name="actor">Authenticated operator.</param>
     /// <param name="cancellationToken">Cancels lock acquisition and persistence before commit.</param>
     /// <returns>Committed acknowledgement, stable retry receipt or conflict.</returns>
-    Task<EncPackageFailureAcknowledgementResult> AcknowledgeFailureAsync(string sourceName, Guid packageId, string actor, CancellationToken cancellationToken = default) =>
+    Task<EncPackageFailureAcknowledgementResult> AcknowledgeFailureAsync(string sourceName, Guid packageId, Guid[] rejectedDeliveryIds, string actor, CancellationToken cancellationToken = default) =>
         Task.FromResult(new EncPackageFailureAcknowledgementResult(EncPackageFailureAcknowledgementStatus.Conflict));
     /// <summary>Queues both eligible members of the verified current package for simulated delivery.</summary>
     Task<string?> QueueSendAsync(string sourceName, Guid packageId, CancellationToken cancellationToken = default) => Task.FromResult<string?>(null);
@@ -45,6 +45,8 @@ public sealed record EncPackageActionSnapshot(
     public bool CanSend { get; init; }
     /// <summary>Whether an operator can retire this failed pair, including a healthy accepted/in-transit sibling.</summary>
     public bool CanAcknowledge { get; init; }
+    /// <summary>Exact rejected deliveries to return unchanged when acknowledging this package failure.</summary>
+    public Guid[] RejectedDeliveryIds { get; init; } = [];
     /// <summary>The aggregate status of both export members at the time eligibility was read.</summary>
     public EncPackageStatus Status { get; init; }
     /// <summary>UTC creation time of the active shared package snapshot, when recorded.</summary>
@@ -84,16 +86,21 @@ public sealed class EncPackageActionService(
         var tracksReady = EncPackageActionEligibility.CanActOnUnsentPackage(s101, s57);
         var canAct = !active.S101Discarded && !active.S57Discarded && tracksReady;
         var canDiscard = EncPackageActionEligibility.CanDiscard(active, s101, s57);
-        var pairReady = EncPackageSendEligibility.CanSend(active, s101, s57);
+        var pairReady = !active.IsPaused && !active.S101Discarded && !active.S57Discarded && string.IsNullOrWhiteSpace(active.ErrorMessage) &&
+            CanRetainOrSend(s101) && CanRetainOrSend(s57) &&
+            (s101?.State == ProductState.ReadyForDistribution || s57?.State == ProductState.ReadyForDistribution);
         IReadOnlyList<EncPackageEligibleMember> eligible = pairReady
             ? [new("s101", active.SourceDatasetName), new("s57", active.S57DatasetName)] : [];
         var restriction = s101 is null || s57 is null ? "MEMBER_TRACK_MISSING" :
             !tracksReady ? "MEMBERS_NOT_READY" : null;
+        var rejected = EncPackageFailureRules.CanAcknowledge(active, s101, s57)
+            ? await packages.GetCurrentRejectedDeliveryIdsAsync(active.Id, cancellationToken) : [];
         return new(active.Id, active.SourceDatasetName, control.IsPaused,
             control.RowVersion is null ? null : Convert.ToBase64String(control.RowVersion),
             canAct && !control.IsPaused, canAct && control.IsPaused, canDiscard, eligible, restriction) {
-            CanSend = SimulationEnabled() && pairReady,
-            CanAcknowledge = EncPackageFailureRules.CanAcknowledge(active, s101, s57),
+            CanSend = SendMode() != SendToIcEncMode.Disabled && pairReady,
+            CanAcknowledge = rejected.Length > 0,
+            RejectedDeliveryIds = rejected,
             Status = EncPackageStatusResolver.Resolve(active, s57, s101),
             BuiltAtUtc = active.BuiltAtUtc,
             ErrorMessage = EncPackageStatusResolver.GetErrorMessage(active, s57, s101)
@@ -101,11 +108,18 @@ public sealed class EncPackageActionService(
     }
 
     /// <summary>Both modes are server configuration; no frontend build flag grants send permission.</summary>
-    private bool SimulationEnabled() {
-        var email = new ValidationEmailOptions();
-        configuration.GetSection(ValidationEmailOptions.SectionName).Bind(email);
-        return configuration.GetValue<SendToIcEncMode>("SendToIcEnc:Mode") == SendToIcEncMode.Simulation && email.Mode == ValidationEmailMode.Simulation;
+    private SendToIcEncMode SendMode() {
+        var mode = configuration.GetValue<SendToIcEncMode>("SendToIcEnc:Mode");
+        if (mode == SendToIcEncMode.Live)
+            return mode;
+        return mode == SendToIcEncMode.Simulation &&
+            configuration.GetValue<ValidationEmailMode>("ValidationEmail:Mode") == ValidationEmailMode.Simulation
+            ? mode : SendToIcEncMode.Disabled;
     }
+
+    private static bool CanRetainOrSend(ProductExportTrackRecord? track) =>
+        track is { IsManuallyFrozen: false, CandidateEdition: > 0, CandidateUpdate: >= 0 and <= 999,
+            State: ProductState.ReadyForDistribution or ProductState.InTransit or ProductState.AcceptedForDistribution };
 
     /// <inheritdoc/>
     public async Task<string?> QueueSendAsync(string sourceName, Guid packageId, CancellationToken cancellationToken = default) {
@@ -116,11 +130,12 @@ public sealed class EncPackageActionService(
             var specification = member.Key == "s101" ? ProductSpecification.S101 : ProductSpecification.S57;
             var track = await workflows.GetTrackAsync(member.DatasetName, specification, cancellationToken);
             var revision = track is null ? null : await workflows.GetLatestRevisionIdAsync(track.Id, cancellationToken);
-            if (track is null || track.State != ProductState.ReadyForDistribution || track.CandidateEdition is null || track.CandidateUpdate is null || revision is null) return null;
-            members.Add(new(member.DatasetName, specification, track.CandidateEdition.Value, track.CandidateUpdate.Value, revision.Value));
+            if (!CanRetainOrSend(track) || track is null || track.CandidateEdition is not int edition || track.CandidateUpdate is not int update || revision is null) return null;
+            members.Add(new(member.DatasetName, specification, edition, update, revision.Value));
         }
-        if (members.Count != 2) return null;
-        return (await publication.QueuePairAsync(snapshot.SourceDatasetName, packageId, members.ToArray(), cancellationToken)).ToString("D");
+        var mode = SendMode();
+        if (members.Count != 2 || mode == SendToIcEncMode.Disabled) return null;
+        return (await publication.QueuePairAsync(snapshot.SourceDatasetName, packageId, members.ToArray(), cancellationToken, mode)).ToString("D");
     }
 
     public async Task<EncPackagePauseWriteResult> SetPausedAsync(string sourceName, Guid packageId, byte[]? expectedVersion, bool paused, CancellationToken cancellationToken = default) {
@@ -133,7 +148,7 @@ public sealed class EncPackageActionService(
     }
 
     /// <inheritdoc/>
-    public async Task<EncPackageFailureAcknowledgementResult> AcknowledgeFailureAsync(string sourceName, Guid packageId, string actor, CancellationToken cancellationToken = default) {
+    public async Task<EncPackageFailureAcknowledgementResult> AcknowledgeFailureAsync(string sourceName, Guid packageId, Guid[] rejectedDeliveryIds, string actor, CancellationToken cancellationToken = default) {
         if (!Enabled || locks is null || string.IsNullOrWhiteSpace(sourceName) || packageId == Guid.Empty)
             return new(EncPackageFailureAcknowledgementStatus.Conflict);
         var source = sourceName.Trim().ToUpperInvariant();
@@ -141,12 +156,12 @@ public sealed class EncPackageActionService(
         if (sourceLock is null) return new(EncPackageFailureAcknowledgementStatus.Conflict);
         var package = await packages.GetByIdAsync(packageId, cancellationToken);
         if (package is null)
-            return await packages.TryAcknowledgeFailureAsync(source, packageId, actor, clock.GetUtcNow().UtcDateTime, cancellationToken);
+            return await packages.TryAcknowledgeFailureAsync(source, packageId, rejectedDeliveryIds, actor, clock.GetUtcNow().UtcDateTime, cancellationToken);
         if (!string.Equals(package.SourceDatasetName, source, StringComparison.OrdinalIgnoreCase))
             return new(EncPackageFailureAcknowledgementStatus.Conflict);
         await using var memberLock = await locks.TryAcquireAsync(ProductTrackLockKey.For(package.S57DatasetName, ProductSpecification.S57), cancellationToken);
         if (memberLock is null) return new(EncPackageFailureAcknowledgementStatus.Conflict);
-        return await packages.TryAcknowledgeFailureAsync(source, packageId, actor, clock.GetUtcNow().UtcDateTime, cancellationToken);
+        return await packages.TryAcknowledgeFailureAsync(source, packageId, rejectedDeliveryIds, actor, clock.GetUtcNow().UtcDateTime, cancellationToken);
     }
 
     public async Task<string?> QueueDiscardAsync(string sourceName, Guid packageId, CancellationToken cancellationToken = default) {
@@ -164,7 +179,6 @@ public static class EncPackageActionEligibility
         s101 is not null && s57 is not null && IsPreSendFinal(s101) && IsPreSendFinal(s57);
 
     public static bool CanDiscard(EncPackage package, ProductExportTrackRecord? s101, ProductExportTrackRecord? s57) =>
-        package.ErrorMessage != EncPackageFailureRules.SendFailureMessage &&
         s101 is not null && s57 is not null && s101.State != ProductState.Rejected && s57.State != ProductState.Rejected &&
         (package.S101Discarded ? IsAlreadyDiscarded(s101) : IsPreSendFinal(s101)) &&
         (package.S57Discarded ? IsAlreadyDiscarded(s57) : IsPreSendFinal(s57)) &&

@@ -113,6 +113,11 @@ public sealed partial class ScheduledJobRepository(DbConnectionFactory connectio
             SELECT TOP (1) {Columns} FROM dbo.ScheduledJob j WITH (UPDLOCK)
             WHERE j.job_type = @JobType AND j.finished_at_utc IS NULL
               AND (@Recurring = 1 OR j.state = 0 OR j.lease_expires_at_utc <= TODATETIMEOFFSET(SYSUTCDATETIME(), '+00:00'))
+              AND (j.state <> 0 OR NOT EXISTS (
+                 SELECT 1 FROM dbo.ScheduledEncMember m
+                 LEFT JOIN dbo.ScheduledEncValidation v ON v.export_job_id = m.export_job_id AND v.validation_job_id = j.job_id
+                 JOIN dbo.ProductExportTrackFreezeHold h ON h.product_export_track_id = m.track_id
+                 WHERE m.export_job_id = j.job_id OR v.validation_job_id = j.job_id))
             ORDER BY CASE WHEN j.state = 1 THEN 0 ELSE 1 END, j.available_at_utc, j.created_at_utc, j.job_id;
             """, parameters, tx, cancellationToken: token));
         var now = await UtcNowAsync(db, tx, token);
@@ -135,6 +140,12 @@ public sealed partial class ScheduledJobRepository(DbConnectionFactory connectio
 
         var encPlan = IsEncJob(job.JobType) ? await ReadEncRowAsync(db, tx, job.JobId, requireCurrent: true, token) : null;
         if (IsEncJob(job.JobType) && encPlan is null) {
+            // A hold can commit after the queue selection but before the exact track is locked.
+            if (await ReadEncRowAsync(db, tx, job.JobId, requireCurrent: true, token, ignoreHold: true) is not null)
+                return null;
+            var stranded = await ReadEncRowAsync(db, tx, job.JobId, requireCurrent: true, token, ignoreHold: true, ignoreWorkflowVersion: true);
+            if (stranded is not null)
+                await SetEncStateAsync(db, tx, stranded, ProductState.Error, "ENC_SCHEDULED_ATTEMPT_ENDED", token);
             await db.ExecuteAsync(new CommandDefinition("""
                 UPDATE dbo.ScheduledJob SET state = 5, finished_at_utc = @Now WHERE job_id = @JobId;
                 """, new { job.JobId, Now = now }, tx, cancellationToken: token));
@@ -242,7 +253,7 @@ public sealed partial class ScheduledJobRepository(DbConnectionFactory connectio
         }
 
         if (job.State == ScheduledJobState.Pending && IsEncJob(job.JobType)) {
-            var member = await ReadEncRowAsync(db, tx, jobId, requireCurrent: true, token);
+            var member = await ReadEncRowAsync(db, tx, jobId, requireCurrent: true, token, ignoreHold: true, ignoreWorkflowVersion: true);
             if (member is not null)
                 await SetEncStateAsync(db, tx, member, ProductState.Error, "ENC_SCHEDULED_ATTEMPT_ENDED", token);
         }
@@ -326,7 +337,7 @@ public sealed partial class ScheduledJobRepository(DbConnectionFactory connectio
         int receiptKind, JobFailureCode? failure, CancellationToken token) {
         if (IsEncJob(job.JobType) &&
             (next is ScheduledJobState.Failed or ScheduledJobState.Cancelled)) {
-            var member = await ReadEncRowAsync(db, tx, job.JobId, requireCurrent: true, token);
+            var member = await ReadEncRowAsync(db, tx, job.JobId, requireCurrent: true, token, ignoreHold: true, ignoreWorkflowVersion: true);
             if (member is not null)
                 await SetEncStateAsync(db, tx, member, ProductState.Error, "ENC_SCHEDULED_ATTEMPT_ENDED", token);
         }

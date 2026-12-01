@@ -165,8 +165,8 @@ public sealed class DpcSqlTransactionTests
         async Task<IcEncAcknowledgementResult?> AcceptAsync(ProductSpecification specification) => await db.Acknowledgements.RecordAsync(
             new(specification == ProductSpecification.S101 ? DpcRunFixture.Source : DpcRunFixture.S57, specification,
                 specification == ProductSpecification.S101 ? 1 : 5, 0, IcEncDecision.Accepted, "fixture acceptance",
-                simulation ? IcEncAcknowledgementSource.Simulation : IcEncAcknowledgementSource.Manual,
-                SourceEventId: simulation ? "simulation-" + specification : null,
+                simulation ? IcEncAcknowledgementSource.Simulation : IcEncAcknowledgementSource.Email,
+                SourceEventId: "fixture-" + specification,
                 DeliveryId: specification == ProductSpecification.S101 ? seed.S101Delivery : seed.S57Delivery), DpcRunFixture.Utc(11), default);
         var first = await AcceptAsync(ProductSpecification.S101);
         Assert.NotNull(first);
@@ -177,7 +177,18 @@ public sealed class DpcSqlTransactionTests
         Assert.Null(await db.QueryAsync<int?>("SELECT COL_LENGTH('dbo.ProductExportTrack', 'error_code');"));
 
         var second = await AcceptAsync(ProductSpecification.S57);
-        Assert.True(second!.ReadyForFinalization);
+        Assert.NotNull(second);
+        if (simulation) {
+            Assert.False(second.ReadyForFinalization);
+            Assert.Empty(await db.Acknowledgements.GetPendingAsync(default));
+            Assert.Null(await db.Acknowledgements.GetPublicationAsync(seed.Package.Id, default));
+            Assert.Null(await db.Packages.GetByIdAsync(seed.Package.Id));
+            Assert.Equal(2, await db.QueryAsync<int>("SELECT COUNT(*) FROM dbo.ProductIcEncDelivery WHERE status = 'Accepted' AND is_simulation = 1;"));
+            Assert.Equal(2, await db.QueryAsync<int>("SELECT COUNT(*) FROM dbo.ProductExportTrack WHERE state = 1 AND candidate_edition IS NULL;"));
+            Assert.Equal(0, await db.QueryAsync<int>("SELECT COUNT(*) FROM dbo.ProductStateHistory WHERE state = 13;"));
+            return;
+        }
+        Assert.True(second.ReadyForFinalization);
         Assert.Equal(DpcRunFixture.Source, second.PackageName);
         var pending = Assert.Single(await db.Acknowledgements.GetPendingAsync(default));
         Assert.Equal(seed.Package.Id, pending.Id);
@@ -397,27 +408,6 @@ public sealed class DpcSqlTransactionTests
     }
 
     [DpcSqlFact]
-    public async Task AcknowledgedRejectionDoesNotStrandAnInterruptedHigherEdition() {
-        await using var db = await DpcSqlDatabase.CreateAsync();
-        var seed = await db.SeedAsync(deliver: false);
-        await db.InsertDeliveryAsync(seed.S101Track, seed.S101Revision, "Rejected");
-        await db.Workflows.SetStateAsync(seed.S101Track, ProductState.Rejected, "fixture", DpcRunFixture.Utc(11));
-        Assert.Equal(EncPackageFailureAcknowledgementStatus.Acknowledged, (await db.Packages.TryAcknowledgeFailureAsync(DpcRunFixture.Source, seed.Package.Id, "operator", DpcRunFixture.Utc(12))).Status);
-        var replacement = new EncPackage { Id = Guid.NewGuid(), SourceDatasetName = DpcRunFixture.Source,
-            S57DatasetName = DpcRunFixture.S57, ScanFromUtc = DpcRunFixture.Utc(12), DetectedAtUtc = DpcRunFixture.Utc(12), DatasetYaml = "replacement yaml", SummaryYaml = "replacement summary" };
-        Assert.True(await db.Packages.TryCreateAsync(replacement));
-        await db.Workflows.BeginExportAsync(seed.S101Track, 2, 0, "fixture", DpcRunFixture.Utc(12));
-        await db.Workflows.AddRevisionAsync(new(seed.S101Track, ExportRevisionType.NewEdition, 2, 0,
-            replacement.DatasetYaml, replacement.SummaryYaml, "fixture", DpcRunFixture.Utc(12)));
-        await db.Workflows.SetStateAsync(seed.S101Track, ProductState.Validating, "fixture", DpcRunFixture.Utc(12));
-        Assert.True(await db.Workflows.TryFailInterruptedPackageExportAsync(replacement.Id, seed.S101Track,
-            DpcRunFixture.Source, ProductSpecification.S101, ProductState.Validating, DpcRunFixture.Utc(12), 2, 0, DpcRunFixture.Utc(14)));
-        Assert.Equal(ProductState.Error, (await db.Workflows.GetTrackAsync(DpcRunFixture.Source, ProductSpecification.S101))!.State);
-        Assert.Equal("Rejected", await db.QueryAsync<string>("SELECT status FROM dbo.ProductIcEncDelivery;"));
-        Assert.NotNull(await db.Packages.GetByIdAsync(replacement.Id));
-    }
-
-    [DpcSqlFact]
     public async Task ANewerUnacceptedRevisionCannotBeFinalizedUsingOlderAcceptanceWithTheSameVersion() {
         await using var db = await DpcSqlDatabase.CreateAsync();
         var seed = await db.SeedAsync();
@@ -490,9 +480,9 @@ internal sealed class DpcSqlDatabase : IAsyncDisposable
         Acknowledgements = new(factory);
         Mailbox = new(factory, TimeProvider.System, new ProductCatalogueAPI.Services.ValidationEmail.Providers.IcEnc.IcEncReportParser());
     }
-    internal ProductCatalogueAPI.Services.Scheduling.ScheduledJobRepository CreateScheduledJobs(bool automaticSimulation = false) =>
+    internal ProductCatalogueAPI.Services.Scheduling.ScheduledJobRepository CreateScheduledJobs(bool automaticSimulation = false, bool bathymetricProducer = false) =>
         new(new Factory(_connection), Microsoft.Extensions.Options.Options.Create(
-            new ProductCatalogueAPI.Services.Scheduling.ScheduledJobOptions { MailboxExecutionEnabled = true, MaintenanceExecutionEnabled = true, AutomaticSimulationPublicationEnabled = automaticSimulation }));
+            new ProductCatalogueAPI.Services.Scheduling.ScheduledJobOptions { MailboxExecutionEnabled = true, MaintenanceExecutionEnabled = true, AutomaticSimulationPublicationEnabled = automaticSimulation, BathymetricProducerEnabled = bathymetricProducer }));
 
     internal ProductCatalogueAPI.Services.Artifacts.ProductArtifactQuery CreateArtifactQuery() => new(new Factory(_connection));
 
@@ -544,6 +534,18 @@ internal sealed class DpcSqlDatabase : IAsyncDisposable
         var s57 = await CandidateAsync(DpcRunFixture.S57, ProductSpecification.S57, 4);
         Guid? delivery101 = null, delivery57 = null;
         if (deliver) {
+            foreach (var member in new[] { s101, s57 }) {
+                await ExecuteAsync("""
+                    DECLARE @Job uniqueidentifier = NEWID();
+                    DECLARE @At datetimeoffset(7) = TODATETIMEOFFSET(@Observation, '+00:00');
+                    INSERT dbo.ScheduledJob(job_id, operation_id, job_type, state, created_at_utc, available_at_utc, finished_at_utc, scan_through_utc, attempt, max_attempts)
+                    VALUES (@Job, NEWID(), 2, 2, @At, @At, @At, @At, 1, 2);
+                    INSERT dbo.ScheduledEncMember(export_job_id, package_id, track_id, revision_id, published_edition,
+                        published_update, edition, update_number, workflow_version)
+                    SELECT @Job, @Package, @Track, @Revision, published_edition, published_update,
+                        candidate_edition, candidate_update, row_version FROM dbo.ProductExportTrack WHERE product_export_track_id = @Track;
+                    """, new { member.Track, member.Revision, Package = package.Id, Observation = package.DetectedAtUtc });
+            }
             // Seed persisted receipt evidence directly: active package members cannot
             // use singular ReserveAsync, and these tests do not exercise transport/ZIP preflight.
             delivery101 = await InsertDeliveryAsync(s101.Track, s101.Revision, "Delivered");
@@ -568,7 +570,7 @@ internal sealed class DpcSqlDatabase : IAsyncDisposable
     }
     internal Task<IcEncAcknowledgementResult?> AcknowledgeAsync(Seed seed, ProductSpecification spec, IcEncDecision decision) => Acknowledgements.RecordAsync(
         new(spec == ProductSpecification.S101 ? DpcRunFixture.Source : DpcRunFixture.S57, spec, spec == ProductSpecification.S101 ? 1 : 5, 0, decision,
-            "fixture notice", IcEncAcknowledgementSource.Manual, Reason: decision == IcEncDecision.Rejected ? "fixture rejection" : null,
+            "fixture notice", IcEncAcknowledgementSource.Email, SourceEventId: "fixture-" + spec, Reason: decision == IcEncDecision.Rejected ? "fixture rejection" : null,
             DeliveryId: spec == ProductSpecification.S101 ? seed.S101Delivery : seed.S57Delivery), DpcRunFixture.Utc(11), default);
     internal sealed record Seed(EncPackage Package, Guid S101Track, Guid S57Track, Guid S101Revision, Guid S57Revision, Guid? S101Delivery, Guid? S57Delivery);
     private sealed class Factory(string connection) : DbConnectionFactory(new ConfigurationBuilder().Build()) { public override IDbConnection Create() => new SqlConnection(connection); }

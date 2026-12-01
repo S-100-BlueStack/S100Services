@@ -105,7 +105,6 @@ public sealed partial class EncPackageRepository(DbConnectionFactory connectionF
             $"{SelectHeaderSql} WITH (UPDLOCK, HOLDLOCK) WHERE package_id = @PackageId;",
             new { PackageId = expectedPackageId }, transaction, cancellationToken: cancellationToken));
         if (package is null) return new(EncPackageDiscardStatus.NotFound, []);
-        if (package.ErrorMessage == EncPackageFailureRules.SendFailureMessage) return new(EncPackageDiscardStatus.Conflict, []);
 
         // A pending replay may contain edits newer than this snapshot. Without a durable
         // per-source discard tombstone, deleting that replay or processing it blindly is unsafe.
@@ -359,7 +358,7 @@ public sealed partial class EncPackageRepository(DbConnectionFactory connectionF
 
     /// <summary>Checks the entire pair before queueing an idle member; caller owns the package and both Product locks.</summary>
     private static async Task<bool> QueueMissingMembersAsync(IDbConnection connection, IDbTransaction transaction, EncPackage package, DateTime nowUtc, CancellationToken cancellationToken, bool requireUnstarted = false) {
-        if (package.S101Discarded || package.S57Discarded || package.ErrorMessage == EncPackageFailureRules.SendFailureMessage) return false; // Explicit historical discards require operator reconciliation.
+        if (package.S101Discarded || package.S57Discarded) return false; // Explicit historical discards require operator reconciliation.
         var rows = (await connection.QueryAsync<QueueTrack>(new CommandDefinition("""
             SELECT t.product_export_track_id AS Id, t.state AS State, t.candidate_previous_state AS PreviousState,
                    t.candidate_edition AS Edition, t.candidate_update AS [Update],

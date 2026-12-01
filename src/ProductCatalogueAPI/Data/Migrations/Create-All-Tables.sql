@@ -26,8 +26,6 @@ INSERT @ApplicationTables (TableName) VALUES
     (N'ProductStateHistory'),
     (N'ProductRevision'),
     (N'ProductArtifact'),
-    (N'ProductChangeSummary'),
-    (N'ProductChange'),
     (N'ProductExportTrackFreezeHold'),
     (N'EncPackage'),
     (N'EncPackageReplay'),
@@ -51,18 +49,8 @@ INSERT @ApplicationTables (TableName) VALUES
 BEGIN TRY
     BEGIN TRANSACTION;
 
-    DECLARE @ExistingObject sysname;
-    SELECT TOP (1) @ExistingObject = expected.TableName
-    FROM @ApplicationTables expected
-    WHERE OBJECT_ID(N'dbo.' + QUOTENAME(expected.TableName)) IS NOT NULL
-    ORDER BY expected.TableName;
-    IF @ExistingObject IS NOT NULL
-    BEGIN
-        DECLARE @ExistingMessage nvarchar(2048) =
-            N'Fresh schema creation stopped: dbo.' + @ExistingObject +
-            N' already exists. No existing objects were changed. Use incremental migrations for an existing installation.';
-        THROW 51102, @ExistingMessage, 1;
-    END;
+    IF EXISTS (SELECT 1 FROM sys.objects WHERE is_ms_shipped = 0 AND parent_object_id = 0)
+        THROW 51102, 'Select an empty ProductCatalogue System database. Recreate the disposable database to apply schema changes.', 1;
 
 -- dbo.JobRunState
 CREATE TABLE dbo.JobRunState (
@@ -99,8 +87,10 @@ CREATE TABLE dbo.ProductExportTrack (
     CONSTRAINT UQ_ProductExportTrack_ProductSpecification UNIQUE (product_id, product_specification),
     CONSTRAINT CK_ProductExportTrack_ProductSpecification CHECK (product_specification IN ('S57', 'S101', 'S102', 'S122')),
     CONSTRAINT CK_ProductExportTrack_ExportEngine CHECK (export_engine IN ('IsoIec8211', 'Hdf5', 'Gml')),
+    CONSTRAINT CK_ProductExportTrack_State CHECK (state IN (1, 2, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15)),
+    CONSTRAINT CK_ProductExportTrack_PreviousState CHECK (candidate_previous_state IN (1, 2, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15)),
     CONSTRAINT CK_ProductExportTrack_PublishedVersion CHECK (published_edition >= 0 AND published_update >= 0),
-    CONSTRAINT CK_ProductExportTrack_CandidateVersion CHECK ((candidate_edition IS NULL AND candidate_update IS NULL) OR (candidate_edition >= 0 AND candidate_update >= 0))
+    CONSTRAINT CK_ProductExportTrack_CandidateVersion CHECK ((candidate_edition IS NULL AND candidate_update IS NULL) OR (candidate_edition IS NOT NULL AND candidate_update IS NOT NULL AND candidate_edition >= 0 AND candidate_update >= 0))
 );
 
 -- dbo.ProductStateHistory
@@ -115,6 +105,7 @@ CREATE TABLE dbo.ProductStateHistory (
     error_code nvarchar(64) NULL,
     error_message nvarchar(1024) NULL,
     CONSTRAINT FK_ProductStateHistory_ProductExportTrack FOREIGN KEY (product_export_track_id) REFERENCES dbo.ProductExportTrack(product_export_track_id),
+    CONSTRAINT CK_ProductStateHistory_State CHECK (state IN (1, 2, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15)),
     CONSTRAINT CK_ProductStateHistory_Version CHECK (edition_number >= 0 AND update_number >= 0)
 );
 
@@ -134,6 +125,7 @@ CREATE TABLE dbo.ProductRevision (
     created_at_utc datetime2(7) NOT NULL,
     external_operation_id uniqueidentifier NULL,
     CONSTRAINT FK_ProductRevision_ProductExportTrack FOREIGN KEY (product_export_track_id) REFERENCES dbo.ProductExportTrack(product_export_track_id),
+    CONSTRAINT UQ_ProductRevision_IdTrack UNIQUE (product_revision_id, product_export_track_id),
     CONSTRAINT CK_ProductRevision_Type CHECK (revision_type IN ('NewEdition', 'Update')),
     CONSTRAINT CK_ProductRevision_Version CHECK (edition_number >= 0 AND update_number >= 0)
 );
@@ -157,41 +149,11 @@ CREATE TABLE dbo.ProductArtifact (
     metadata_json nvarchar(max) NULL,
     created_at_utc datetime2(7) NOT NULL,
     CONSTRAINT FK_ProductArtifact_ProductExportTrack FOREIGN KEY (product_export_track_id) REFERENCES dbo.ProductExportTrack(product_export_track_id),
-    CONSTRAINT FK_ProductArtifact_ProductRevision FOREIGN KEY (product_revision_id) REFERENCES dbo.ProductRevision(product_revision_id),
+    CONSTRAINT FK_ProductArtifact_ProductRevision FOREIGN KEY (product_revision_id, product_export_track_id) REFERENCES dbo.ProductRevision(product_revision_id, product_export_track_id),
     CONSTRAINT CK_ProductArtifact_MetadataJson CHECK (metadata_json IS NULL OR ISJSON(metadata_json) = 1)
 );
 
 CREATE INDEX IX_ProductArtifact_TrackKindCreatedAt ON dbo.ProductArtifact(product_export_track_id, artifact_kind, created_at_utc DESC);
-
--- dbo.ProductChangeSummary
-CREATE TABLE dbo.ProductChangeSummary (
-    product_change_summary_id uniqueidentifier NOT NULL CONSTRAINT PK_ProductChangeSummary PRIMARY KEY,
-    product_export_track_id uniqueidentifier NOT NULL,
-    work_date date NOT NULL,
-    summary_yaml nvarchar(max) NOT NULL,
-    first_detected_at_utc datetime2(7) NOT NULL,
-    last_detected_at_utc datetime2(7) NOT NULL,
-    is_closed bit NOT NULL CONSTRAINT DF_ProductChangeSummary_IsClosed DEFAULT (0),
-    closed_at_utc datetime2(7) NULL,
-    CONSTRAINT FK_ProductChangeSummary_ProductExportTrack FOREIGN KEY (product_export_track_id) REFERENCES dbo.ProductExportTrack(product_export_track_id),
-    CONSTRAINT UQ_ProductChangeSummary_TrackWorkDate UNIQUE (product_export_track_id, work_date),
-    CONSTRAINT CK_ProductChangeSummary_Closed CHECK ((is_closed = 0 AND closed_at_utc IS NULL) OR (is_closed = 1 AND closed_at_utc IS NOT NULL))
-);
-
--- dbo.ProductChange
-CREATE TABLE dbo.ProductChange (
-    product_change_id uniqueidentifier NOT NULL CONSTRAINT PK_ProductChange PRIMARY KEY,
-    product_change_summary_id uniqueidentifier NOT NULL,
-    feature_id nvarchar(128) NOT NULL,
-    feature_code nvarchar(128) NOT NULL,
-    attribute_path nvarchar(512) NOT NULL,
-    deleted bit NOT NULL,
-    detected_at_utc datetime2(7) NOT NULL,
-    CONSTRAINT FK_ProductChange_ProductChangeSummary FOREIGN KEY (product_change_summary_id) REFERENCES dbo.ProductChangeSummary(product_change_summary_id) ON DELETE CASCADE,
-    CONSTRAINT UQ_ProductChange_SummaryFeatureAttribute UNIQUE (product_change_summary_id, feature_id, attribute_path)
-);
-
-CREATE INDEX IX_ProductChange_Summary ON dbo.ProductChange(product_change_summary_id, feature_id, attribute_path);
 
 -- dbo.ProductExportTrackFreezeHold
 CREATE TABLE dbo.ProductExportTrackFreezeHold (
@@ -249,7 +211,7 @@ CREATE TABLE dbo.ProductIcEncDelivery (
     notice_reference nvarchar(256) NULL,
     rejection_reason nvarchar(1000) NULL,
     CONSTRAINT FK_ProductIcEncDelivery_Track FOREIGN KEY (product_export_track_id) REFERENCES dbo.ProductExportTrack(product_export_track_id),
-    CONSTRAINT FK_ProductIcEncDelivery_Revision FOREIGN KEY (product_revision_id) REFERENCES dbo.ProductRevision(product_revision_id),
+    CONSTRAINT FK_ProductIcEncDelivery_Revision FOREIGN KEY (product_revision_id, product_export_track_id) REFERENCES dbo.ProductRevision(product_revision_id, product_export_track_id),
     CONSTRAINT CK_ProductIcEncDelivery_Status CHECK (status IN ('Sending', 'Delivered', 'Uncertain', 'NotDelivered', 'Accepted', 'Rejected')),
     CONSTRAINT CK_ProductIcEncDelivery_AcknowledgementSource CHECK (acknowledgement_source IS NULL OR acknowledgement_source IN ('Email', 'Manual', 'Simulation'))
 );
@@ -303,108 +265,6 @@ CREATE NONCLUSTERED INDEX [IX_ProductHistoryEvent_DatasetName_OccurredAtUtc]
 CREATE NONCLUSTERED INDEX [IX_ProductHistoryEvent_Pending]
         ON [dbo].[ProductHistoryEvent] ([UpdatedAtUtc] ASC, [OperationId] ASC)
         INCLUDE ([FinalizedAtUtc]) WHERE [FinalizedAtUtc] IS NULL;
-
--- Preserve the existing audit table contract, including its exact index set.
-
-DECLARE @TableId int = OBJECT_ID(N'dbo.ProductHistoryEvent', N'U');
-IF @TableId IS NULL
-    THROW 51084, 'BE108A: dbo.ProductHistoryEvent must be a user table.', 1;
-IF EXISTS (SELECT 1 FROM sys.tables WHERE object_id = @TableId
-           AND (is_memory_optimized <> 0 OR temporal_type <> 0 OR is_filetable <> 0))
-    THROW 51085, 'BE108A: incompatible audit table storage mode.', 1;
-DECLARE @ExpectedColumns TABLE (Name sysname, TypeName sysname, MaxLength smallint, Scale tinyint, IsNullable bit);
-INSERT @ExpectedColumns VALUES
-    (N'Id', N'uniqueidentifier', 16, 0, 0),
-    (N'OperationId', N'uniqueidentifier', 16, 0, 0),
-    (N'StateRecordId', N'uniqueidentifier', 16, 0, 1),
-    (N'DatasetName', N'nvarchar', 512, 0, 0),
-    (N'EventType', N'nvarchar', 128, 0, 0),
-    (N'Outcome', N'nvarchar', 64, 0, 1),
-    (N'Code', N'nvarchar', 256, 0, 1),
-    (N'SafeMessage', N'nvarchar', 2048, 0, 1),
-    (N'CorrelationId', N'nvarchar', 256, 0, 1),
-    (N'JobId', N'nvarchar', 256, 0, 1),
-    (N'ExportTarget', N'nvarchar', 64, 0, 1),
-    (N'OperationMetadataJson', N'nvarchar', 8000, 0, 1),
-    (N'CreatedAtUtc', N'datetime2', 8, 7, 0),
-    (N'UpdatedAtUtc', N'datetime2', 8, 7, 0),
-    (N'ExecutionStartedAtUtc', N'datetime2', 8, 7, 1),
-    (N'FinalizedAtUtc', N'datetime2', 8, 7, 1),
-    (N'OccurredAtUtc', N'datetime2', 8, 7, 1);
-IF (SELECT COUNT(*) FROM sys.columns WHERE object_id = @TableId) <> (SELECT COUNT(*) FROM @ExpectedColumns)
-    THROW 51086, 'BE108A: unexpected audit columns.', 1;
-IF EXISTS (
-    SELECT 1 FROM @ExpectedColumns e
-    LEFT JOIN sys.columns c ON c.object_id = @TableId AND c.name = e.Name
-    WHERE c.column_id IS NULL OR c.system_type_id <> TYPE_ID(e.TypeName) OR c.user_type_id <> TYPE_ID(e.TypeName)
-       OR c.max_length <> e.MaxLength OR c.scale <> e.Scale OR c.is_nullable <> e.IsNullable
-       OR c.is_computed <> 0 OR c.is_identity <> 0 OR c.generated_always_type <> 0
-       OR c.default_object_id <> 0 OR c.rule_object_id <> 0 OR c.is_sparse <> 0
-       OR c.is_column_set <> 0 OR c.is_rowguidcol <> 0 OR c.is_filestream <> 0
-       OR c.is_hidden <> 0 OR c.is_masked <> 0 OR c.encryption_type IS NOT NULL
-       OR (e.TypeName = N'nvarchar' AND c.is_ansi_padded <> 1)
-)
-    THROW 51087, 'BE108A: incompatible audit column type, size, nullability, default or generation contract.', 1;
-IF EXISTS (SELECT 1 FROM sys.check_constraints WHERE parent_object_id = @TableId)
-   OR EXISTS (SELECT 1 FROM sys.foreign_keys WHERE parent_object_id = @TableId OR referenced_object_id = @TableId)
-   OR EXISTS (SELECT 1 FROM sys.triggers WHERE parent_id = @TableId)
-   OR EXISTS (SELECT 1 FROM sys.security_predicates WHERE target_object_id = @TableId)
-    THROW 51088, 'BE108A: unexpected audit constraint, trigger or security predicate.', 1;
-
-DECLARE @ExpectedIndexes TABLE (Name sysname, IndexType tinyint, IsUnique bit, IsPrimary bit, IsConstraint bit, FilterDefinition nvarchar(256));
-INSERT @ExpectedIndexes VALUES
-    (N'PK_ProductHistoryEvent', 1, 1, 1, 0, NULL),
-    (N'UQ_ProductHistoryEvent_OperationId', 2, 1, 0, 1, NULL),
-    (N'IX_ProductHistoryEvent_DatasetName_OccurredAtUtc', 2, 0, 0, 0, NULL),
-    (N'IX_ProductHistoryEvent_Pending', 2, 0, 0, 0, N'FinalizedAtUtcISNULL');
-IF (SELECT COUNT(*) FROM sys.indexes WHERE object_id = @TableId) <> 4
-    THROW 51089, 'BE108A: unexpected audit index set.', 1;
-IF EXISTS (
-    SELECT 1 FROM @ExpectedIndexes e
-    LEFT JOIN sys.indexes i ON i.object_id = @TableId AND i.name = e.Name
-    WHERE i.index_id IS NULL OR i.type <> e.IndexType OR i.is_unique <> e.IsUnique
-       OR i.is_primary_key <> e.IsPrimary OR i.is_unique_constraint <> e.IsConstraint
-       OR i.is_disabled <> 0 OR i.is_hypothetical <> 0 OR i.ignore_dup_key <> 0
-       OR i.has_filter <> CASE WHEN e.FilterDefinition IS NULL THEN 0 ELSE 1 END
-       OR ISNULL(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(i.filter_definition,
-           N'[', N''), N']', N''), N'(', N''), N')', N''), N' ', N''), CHAR(13), N''), CHAR(10), N''), N'')
-          COLLATE Latin1_General_100_BIN2 <> ISNULL(e.FilterDefinition, N'') COLLATE Latin1_General_100_BIN2
-)
-    THROW 51090, 'BE108A: incompatible audit key/index uniqueness, type, enabled state or filter.', 1;
-IF (SELECT COUNT(*) FROM sys.key_constraints WHERE parent_object_id = @TableId) <> 2
-   OR NOT EXISTS (SELECT 1 FROM sys.key_constraints k JOIN sys.indexes i
-       ON i.object_id = k.parent_object_id AND i.index_id = k.unique_index_id
-       WHERE k.parent_object_id = @TableId AND k.name = N'PK_ProductHistoryEvent'
-         AND k.type = N'PK' AND i.name = k.name)
-   OR NOT EXISTS (SELECT 1 FROM sys.key_constraints k JOIN sys.indexes i
-       ON i.object_id = k.parent_object_id AND i.index_id = k.unique_index_id
-       WHERE k.parent_object_id = @TableId AND k.name = N'UQ_ProductHistoryEvent_OperationId'
-         AND k.type = N'UQ' AND i.name = k.name)
-    THROW 51091, 'BE108A: incompatible primary or operation key constraint.', 1;
-DECLARE @ExpectedKeys TABLE (IndexName sysname, ColumnName sysname, KeyOrdinal int, IsDescending bit, IsIncluded bit);
-INSERT @ExpectedKeys VALUES
-    (N'PK_ProductHistoryEvent', N'Id', 1, 0, 0),
-    (N'UQ_ProductHistoryEvent_OperationId', N'OperationId', 1, 0, 0),
-    (N'IX_ProductHistoryEvent_DatasetName_OccurredAtUtc', N'DatasetName', 1, 0, 0),
-    (N'IX_ProductHistoryEvent_DatasetName_OccurredAtUtc', N'OccurredAtUtc', 2, 1, 0),
-    (N'IX_ProductHistoryEvent_Pending', N'UpdatedAtUtc', 1, 0, 0),
-    (N'IX_ProductHistoryEvent_Pending', N'OperationId', 2, 0, 0),
-    (N'IX_ProductHistoryEvent_Pending', N'FinalizedAtUtc', 0, 0, 1);
-IF EXISTS (
-    SELECT i.name, c.name, ic.key_ordinal, ic.is_descending_key, ic.is_included_column
-    FROM sys.indexes i JOIN sys.index_columns ic ON ic.object_id = i.object_id AND ic.index_id = i.index_id
-    JOIN sys.columns c ON c.object_id = ic.object_id AND c.column_id = ic.column_id
-    WHERE i.object_id = @TableId
-    EXCEPT SELECT IndexName, ColumnName, KeyOrdinal, IsDescending, IsIncluded FROM @ExpectedKeys
-) OR EXISTS (
-    SELECT IndexName, ColumnName, KeyOrdinal, IsDescending, IsIncluded FROM @ExpectedKeys
-    EXCEPT
-    SELECT i.name, c.name, ic.key_ordinal, ic.is_descending_key, ic.is_included_column
-    FROM sys.indexes i JOIN sys.index_columns ic ON ic.object_id = i.object_id AND ic.index_id = i.index_id
-    JOIN sys.columns c ON c.object_id = ic.object_id AND c.column_id = ic.column_id
-    WHERE i.object_id = @TableId
-)
-    THROW 51092, 'BE108A: incompatible audit index columns, order or includes.', 1;
 
 IF OBJECT_ID(N'dbo.ProductIcEncDeliveryFile', N'U') IS NULL
 BEGIN
@@ -519,16 +379,18 @@ CREATE TABLE dbo.ScheduledEncMember (
         CONSTRAINT FK_ScheduledEncMember_Export REFERENCES dbo.ScheduledJob(job_id),
     package_id uniqueidentifier NOT NULL,
     track_id uniqueidentifier NOT NULL CONSTRAINT FK_ScheduledEncMember_Track REFERENCES dbo.ProductExportTrack(product_export_track_id),
-    revision_id uniqueidentifier NOT NULL CONSTRAINT FK_ScheduledEncMember_Revision REFERENCES dbo.ProductRevision(product_revision_id),
+    revision_id uniqueidentifier NOT NULL,
+    CONSTRAINT FK_ScheduledEncMember_Revision FOREIGN KEY (revision_id, track_id) REFERENCES dbo.ProductRevision(product_revision_id, product_export_track_id),
     published_edition int NOT NULL,
     published_update int NOT NULL,
     edition int NOT NULL,
     update_number int NOT NULL,
     workflow_version binary(8) NOT NULL,
-    CONSTRAINT UQ_ScheduledEncMember_PackageTrack UNIQUE(package_id, track_id),
     CONSTRAINT UQ_ScheduledEncMember_Revision UNIQUE(revision_id),
     CONSTRAINT CK_ScheduledEncMember_Version CHECK(published_edition >= 0 AND published_update >= 0 AND edition > published_edition AND update_number = 0)
 );
+CREATE INDEX IX_ScheduledEncMember_PackageTrack ON dbo.ScheduledEncMember(package_id, track_id, edition DESC);
+
 CREATE TABLE dbo.ScheduledEncValidation (
     validation_job_id uniqueidentifier NOT NULL CONSTRAINT PK_ScheduledEncValidation PRIMARY KEY
         CONSTRAINT FK_ScheduledEncValidation_Job REFERENCES dbo.ScheduledJob(job_id),

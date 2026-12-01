@@ -32,7 +32,7 @@ public sealed class BathymetricSurfaceChangeDetectorTests
         }, CancellationToken.None);
     }
 
-    /// <summary>Calls the real detector directly with a one-hour UTC scan window and an offline ProductCatalogue client.</summary>
+    /// <summary>Calls the real detector directly with a one-hour UTC scan window.</summary>
     /// <returns>A task that completes when the detector completes its scan.</returns>
     [Fact]
     public async Task RunDetectorDirectly() {
@@ -40,21 +40,13 @@ public sealed class BathymetricSurfaceChangeDetectorTests
             return;
 
         using var dataManager = new BathyDataManager();
-        using var http = new HttpClient(new OfflineApiHandler()) { BaseAddress = new Uri("https://productcatalogue.invalid/") };
-        var detector = new BathymetricSurfaceChangeDetector(dataManager, new BathymetricSurfaceClient(http));
+        var detector = new BathymetricSurfaceChangeDetector(dataManager);
 
         var scanThroughUtc = DateTime.UtcNow;
-        await detector.DetectAsync(scanThroughUtc.AddHours(-1), scanThroughUtc, CancellationToken.None);
+        await Assert.ThrowsAsync<NotImplementedException>(() => detector.DetectAsync(scanThroughUtc.AddHours(-1), scanThroughUtc, CancellationToken.None));
     }
 
 
-    /// <summary>Stops the manual run at the first ProductCatalogue API call.</summary>
-    private sealed class OfflineApiHandler : HttpMessageHandler
-    {
-        /// <inheritdoc/>
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
-            throw new InvalidOperationException("The manual bathymetric detector test blocks ProductCatalogue API calls.");
-    }
 }
 
 

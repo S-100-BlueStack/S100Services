@@ -13,7 +13,11 @@ namespace S100FC.ProductCatalogue
     }
 
     /// <summary>Contains the accepted versions and the immutable source snapshot to publish together in S-128.</summary>
-    public sealed record EncPackagePublication(Guid PackageId, string S57DatasetName, int S57Edition, int S57Update, string S101DatasetName, int S101Edition, int S101Update, DateTime DetectedAtUtc, string DatasetYaml, byte[] CompilerIndex, byte[] CatalogueSignature, (int S57Edition, int S57Update, int S101Edition, int S101Update) ExpectedBase);
+    public sealed record EncPackagePublication(Guid PackageId, string S57DatasetName, int S57Edition, int S57Update, string S101DatasetName, int S101Edition, int S101Update, DateTime DetectedAtUtc, string DatasetYaml, byte[] CompilerIndex, byte[] CatalogueSignature, (int S57Edition, int S57Update, int S101Edition, int S101Update) ExpectedBase)
+    {
+        /// <summary>Source observation for the accepted S-57 revision when it was built from a different snapshot.</summary>
+        public DateTime? S57DetectedAtUtc { get; init; }
+    }
 
     public interface INauticalProductManager
     {
@@ -79,13 +83,7 @@ namespace S100FC.ProductCatalogue
         /// <exception cref="NotSupportedException">The product manager does not provide direct S-128 geometry access.</exception>
         Task<Dictionary<string, Polygon>> GetDatasetAoiGeometriesAsync(string productSpecification, CancellationToken cancellationToken = default) =>
             throw new NotSupportedException("The product manager does not provide S-128 AOI geometries.");
-        Task<bool> IsDirtyAsync(string name);
         Task<string> GetDatasetBoundary(string name);
-        Task<Dictionary<string, ArchiveRow>> GetPendingEditsAsync(string name);
-        Task<Dictionary<string, Dictionary<string, ArchiveRow>>> GetPendingEditsAsync(DateTime sinceUtc);
-        /// <summary>Returns net archive changes between an exclusive UTC cursor and an inclusive, fixed UTC cutoff.</summary>
-        Task<Dictionary<string, Dictionary<string, ArchiveRow>>> GetPendingEditsAsync(DateTime sinceUtc, DateTime throughUtc) =>
-            throw new NotSupportedException("This product manager does not support bounded UTC archive scans.");
         ElectronicProduct? ElectronicProduct(string name);
         ElectronicProduct? ElectronicProduct(string name, string productSpecification);
         /// <summary>

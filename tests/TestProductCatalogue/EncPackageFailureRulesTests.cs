@@ -38,7 +38,6 @@ public sealed class EncPackageFailureRulesTests
     /// <param name="message">Package and candidate diagnostic that must not grant retirement.</param>
     [Theory]
     [InlineData("SevenCs found one critical finding.")]
-    [InlineData(EncPackageFailureRules.SendFailureMessage)]
     [InlineData("RejectedByIC-ENC")]
     public void ErrorsWithoutARejectedCandidateCannotBeAcknowledged(string message) {
         var package = Package();

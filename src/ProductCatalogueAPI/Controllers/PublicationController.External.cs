@@ -38,8 +38,11 @@ public sealed partial class PublicationController
         if (!settings.AllowsRequest(mode))
             return Problem(statusCode: StatusCodes.Status503ServiceUnavailable, title: "Bathymetric surface delivery is disabled or unavailable.");
 
-        if (mode == SendToIcEncMode.Live && !HasOperatorKey(settings.OperatorKey, operatorKey))
-            return Forbid();
+        if (mode == SendToIcEncMode.Live) {
+            if (!HasOperatorKey(settings.OperatorKey, operatorKey))
+                return Forbid();
+            return Problem(statusCode: StatusCodes.Status503ServiceUnavailable, title: "Live bathymetric publication requires a verified IC-ENC decision adapter and S-128 writer.");
+        }
 
         if (!BathymetricSurfaceService.IsDatasetName(datasetName) || catalogue.ResolveDataset(datasetName)?.DatasetName is not string name)
             return Problem(statusCode: StatusCodes.Status404NotFound, title: "Bathymetric dataset not found.");
@@ -51,6 +54,20 @@ public sealed partial class PublicationController
         cancellationToken.ThrowIfCancellationRequested();
         var jobId = await publication.QueueExternalAsync(name, exportId, mode, cancellationToken);
         return jobId is Guid queued ? Accepted($"jobs/{queued:D}", new BathymetricSendResponse(queued.ToString("D"), exportId)) : Conflict();
+    }
+
+    /// <summary>Applies an explicit test decision to one already delivered simulated bathymetric revision.</summary>
+    [Authorize("productmanager:distribute")]
+    [HttpPost("bathymetric/{datasetName}/exports/{exportId:guid}/deliveries/{deliveryId:guid}/simulate-decision")]
+    public async Task<IActionResult> SimulateBathymetricDecision(string datasetName, Guid exportId, Guid deliveryId,
+        [FromBody] SimulateBathymetricDecisionRequest request, [FromServices] ProductExternalExportRepository repository,
+        [FromServices] IOptionsMonitor<BathymetricSurfaceDeliveryOptions> deliveryOptions, CancellationToken token) {
+        if (deliveryOptions.CurrentValue.Mode != SendToIcEncMode.Simulation)
+            return StatusCode(StatusCodes.Status503ServiceUnavailable);
+        if (!BathymetricSurfaceService.IsDatasetName(datasetName) || exportId == Guid.Empty || deliveryId == Guid.Empty || request.Accepted is not bool accepted)
+            return BadRequest();
+        return await repository.RecordSimulatedDecisionAsync(datasetName, BathymetricSurfaceService.Specification, exportId,
+            deliveryId, accepted, User.Identity?.Name, token) ? NoContent() : Conflict();
     }
 
     /// <summary>Reconciles an uncertain transfer after the operator verifies the outcome with IC-ENC.</summary>

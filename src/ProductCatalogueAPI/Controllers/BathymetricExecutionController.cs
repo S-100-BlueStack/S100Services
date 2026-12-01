@@ -16,7 +16,7 @@ public sealed class BathymetricExecutionController(ScheduledJobRepository jobs, 
     /// <summary>Durably reserves identified datasets and advances only the issued source cutoff.</summary>
     [HttpPost]
     public async Task<ActionResult<JobReceipt>> Result(Guid id, BathymetricScanResult result, CancellationToken token) {
-        if (result.DatasetNames.Length > 100)
+        if (result.DatasetNames is null || result.DatasetNames.Length > 100)
             return BadRequest("A bathymetric scan supports at most 100 unique datasets.");
         var sid = User.FindFirstValue(ClaimTypes.PrimarySid)!;
         if (await jobs.GetAsync(id, token) is not { JobType: ScheduledJobType.DetectBathymetricChanges })

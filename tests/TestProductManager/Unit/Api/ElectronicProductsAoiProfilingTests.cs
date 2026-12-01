@@ -257,7 +257,7 @@ namespace TestProductCatalogueAPI.Unit.Api
                 responses.Where(response => response.Attributes?.DatasetName == firstDatasetName)
             );
             Assert.Equal(electronicProductManager.Aois[firstDatasetName], firstResponse.Geometry);
-            Assert.Equal(ProductStatus.Frozen, firstResponse.Attributes?.Status);
+            Assert.Equal(ProductStatus.Idle, firstResponse.Attributes?.Status);
             Assert.Equal(22_000, firstResponse.Attributes?.DisplayScale);
             Assert.Equal(4, firstResponse.Attributes?.UsageBand);
             Assert.Equal(PackageLayer.ENC, firstResponse.Attributes?.Package?.Layer);
@@ -272,8 +272,8 @@ namespace TestProductCatalogueAPI.Unit.Api
             Assert.Equal(45_000, secondResponse.Attributes?.DisplayScale);
             Assert.Equal(3, secondResponse.Attributes?.UsageBand);
 
-            Assert.Equal(1, repository.BatchCallCount);
-            Assert.Equal(new[] { firstDatasetName, secondDatasetName }, repository.RequestedNames);
+            Assert.Equal(0, repository.BatchCallCount);
+            Assert.Empty(repository.RequestedNames);
 
             var completionEntry = Assert.Single(
                 logger.Entries.Where(entry => entry.Properties.ContainsKey("ControllerDurationMs"))
@@ -291,6 +291,30 @@ namespace TestProductCatalogueAPI.Unit.Api
             Assert.True(Assert.IsType<double>(completionEntry.Properties["GeometryRetrievalMs"]) >= 0d);
             Assert.True(Assert.IsType<double>(completionEntry.Properties["ProductStateRetrievalMs"]) >= 0d);
             Assert.True(Assert.IsType<double>(completionEntry.Properties["MappingMs"]) >= 0d);
+        }
+
+        [Fact]
+        public async Task StandaloneS101FootprintAndStatusRetainCatalogueMetadata() {
+            const string name = "101DK0000001E";
+            const string geometry = "{\"rings\":[]}";
+            var catalogue = new FakeElectronicProductManager(new() { [name] = geometry },
+                new() { [name] = CreateElectronicProduct(name, 90_000, 3) }, mapped: false);
+            using var cache = new MemoryCache(new MemoryCacheOptions());
+            var controller = new ProductController(new RecordingLogger<ProductController>(), cache, catalogue,
+                new RecordingProductRepository(new()), new InMemoryProductRepository()) {
+                ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() }
+            };
+
+            var aois = Assert.IsType<List<AOIResponse>>(Assert.IsType<OkObjectResult>(await controller.GetAllElectronicProductsAOI()).Value);
+            var aoi = Assert.Single(aois);
+            Assert.Equal(geometry, aoi.Geometry);
+            Assert.NotNull(aoi.Attributes);
+            Assert.False(aoi.Attributes.PairedActionsAvailable);
+            Assert.Null(aoi.Attributes.Package);
+            var status = Assert.IsType<ApiResponse<Attributes>>(
+                Assert.IsType<OkObjectResult>(await controller.GetElectronicProductPackageStatus(name, default)).Value).Data;
+            Assert.Equal(name, status!.DatasetName);
+            Assert.False(status.PairedActionsAvailable);
         }
 
         [Fact]
@@ -445,7 +469,8 @@ namespace TestProductCatalogueAPI.Unit.Api
         private sealed class FakeElectronicProductManager(
             Dictionary<string, string> aois,
             Dictionary<string, ElectronicProduct> products,
-            ProductMappingIntegrityException? resolveExportProductError = null
+            ProductMappingIntegrityException? resolveExportProductError = null,
+            bool mapped = true
         ) : IS128Catalogue
         {
             public IReadOnlyDictionary<string, string> Aois { get; } = aois;
@@ -476,7 +501,7 @@ namespace TestProductCatalogueAPI.Unit.Api
                 FindBySpecification(name, productSpecification);
 
             public IReadOnlyList<ElectronicProduct> GetMappedElectronicProducts(string name, string productSpecification) {
-                if (!products.TryGetValue(name, out var source))
+                if (!mapped || !products.TryGetValue(name, out var source))
                     return [];
                 if (productSpecification == "S57" && source.productSpecification?.name == "S-101")
                     return [products.GetValueOrDefault($"57{name}") ?? CreateElectronicProduct($"57{name}", Convert.ToInt32(source.optimumDisplayScale), Convert.ToInt32(source.specificUsage), "S-57")];

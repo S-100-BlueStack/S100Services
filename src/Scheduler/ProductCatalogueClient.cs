@@ -24,8 +24,8 @@ internal sealed class ProductCatalogueClient(HttpClient http, HttpClient? transf
         return status is null ? null : status with { LeaseLifetime = status.LeaseLifetime - Stopwatch.GetElapsedTime(started) };
     }
 
-    internal Task<JobReceipt?> CompleteAsync(ClaimedJob job, BathymetricScanPlan plan, CancellationToken token) =>
-        PostAsync<JobReceipt>($"jobs/{job.JobId:D}/bathymetric/result", new BathymetricScanResult(job.Lease, plan, []), HttpStatusCode.Conflict, token);
+    internal Task<JobReceipt?> CompleteAsync(ClaimedJob job, BathymetricScanPlan plan, string[] datasetNames, CancellationToken token) =>
+        PostAsync<JobReceipt>($"jobs/{job.JobId:D}/bathymetric/result", new BathymetricScanResult(job.Lease, plan, datasetNames), HttpStatusCode.Conflict, token);
 
     internal Task<JobReceipt?> FailAsync(ClaimedJob job, JobFailureCode code, CancellationToken token) =>
         PostAsync<JobReceipt>($"jobs/{job.JobId:D}/fail", new FailJobRequest(job.Lease, code), HttpStatusCode.Conflict, token);
@@ -76,6 +76,9 @@ internal sealed class ProductCatalogueClient(HttpClient http, HttpClient? transf
 
     internal Task<JobReceipt?> CompletePublicationAsync(ClaimedJob job, PublicationResult result, CancellationToken token) =>
         PostAsync<JobReceipt>($"jobs/{job.JobId:D}/publication/result", result, HttpStatusCode.Conflict, token);
+
+    internal Task<JobReceipt?> FinishPairPublicationAsync(ClaimedJob job, CancellationToken token) =>
+        PostAsync<JobReceipt>($"jobs/{job.JobId:D}/publication/finish-pair", job.Lease, HttpStatusCode.Conflict, token);
 
     internal Task<JobReceipt?> DiscardAsync(ClaimedJob job, CancellationToken token) =>
         PostAsync<JobReceipt>($"jobs/{job.JobId:D}/discard", job.Lease, HttpStatusCode.Conflict, token, transfer ?? http);

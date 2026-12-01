@@ -8,11 +8,11 @@ public sealed class DetectBathymetricSurfaceChangesJobTests
 {
     private static readonly DateTimeOffset Through = new(2026, 11, 24, 9, 0, 0, TimeSpan.Zero);
 
-    /// <summary>A completed scan returns the exact fixed UTC bounds, including an empty initial checkpoint.</summary>
+    /// <summary>A completed scan uses the issued UTC bounds and returns the detector’s actual affected datasets.</summary>
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task CompletedScanReturnsIssuedPlan(bool hasPreviousCheckpoint) {
+    public async Task CompletedScanReturnsAffectedDatasets(bool hasPreviousCheckpoint) {
         var plan = new BathymetricScanPlan(hasPreviousCheckpoint ? Through.AddHours(-1) : null, Through);
         using var cancellation = new CancellationTokenSource();
         var job = new DetectBathymetricSurfaceChangesJob(new TestDetector((lastRunUtc, throughUtc, token) => {
@@ -21,10 +21,10 @@ public sealed class DetectBathymetricSurfaceChangesJobTests
             Assert.Equal(Through.UtcDateTime, throughUtc);
             Assert.Equal(DateTimeKind.Utc, throughUtc.Kind);
             Assert.Equal(cancellation.Token, token);
-            return Task.CompletedTask;
+            return Task.FromResult<IReadOnlyList<string>>(["AFFECTED001"]);
         }));
 
-        Assert.Equal(plan, await job.RunAsync(plan, cancellation.Token));
+        Assert.Equal(new[] { "AFFECTED001" }, await job.RunAsync(plan, cancellation.Token));
     }
 
     /// <summary>A detector exception prevents a completion result.</summary>
@@ -42,7 +42,7 @@ public sealed class DetectBathymetricSurfaceChangesJobTests
         using var cancellation = new CancellationTokenSource();
         var job = new DetectBathymetricSurfaceChangesJob(new TestDetector((_, _, _) => {
             cancellation.Cancel();
-            return Task.CompletedTask;
+            return Task.FromResult<IReadOnlyList<string>>([]);
         }));
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
@@ -58,9 +58,9 @@ public sealed class DetectBathymetricSurfaceChangesJobTests
             job.RunAsync(new BathymetricScanPlan(Through, Through), CancellationToken.None));
     }
 
-    private sealed class TestDetector(Func<DateTime?, DateTime, CancellationToken, Task> detect) : IBathymetricSurfaceChangeDetector
+    private sealed class TestDetector(Func<DateTime?, DateTime, CancellationToken, Task<IReadOnlyList<string>>> detect) : IBathymetricSurfaceChangeDetector
     {
-        public Task DetectAsync(DateTime? lastSuccessfulRunUtc, DateTime scanThroughUtc, CancellationToken cancellationToken) =>
+        public Task<IReadOnlyList<string>> DetectAsync(DateTime? lastSuccessfulRunUtc, DateTime scanThroughUtc, CancellationToken cancellationToken) =>
             detect(lastSuccessfulRunUtc, scanThroughUtc, cancellationToken);
     }
 }

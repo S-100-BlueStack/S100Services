@@ -32,7 +32,7 @@ namespace ProductCatalogueAPI.Controllers
     public sealed partial class ProductController(ILogger<ProductController> logger, IMemoryCache cache, IS128Catalogue productManager, IProductRepository repository, IProductWorkflowRepository workflowRepository, IProductHistoryEventService historyEventService = null!, IProductWorkspaceFreshnessRepository workspaceFreshnessRepository = null!, IEncPackageRepository? packageRepository = null, IDashboardReportingRepository? dashboardReportingRepository = null, IProductIcEncDeliveryHistoryRepository? deliveryHistoryRepository = null) : ControllerBase
     {
         private const string AoiCacheKeyPrefix = "electronic-products-aoi";
-        private static readonly TimeSpan AoiCacheLifetime = TimeSpan.FromHours(24);
+        private static readonly TimeSpan AoiCacheLifetime = TimeSpan.FromMinutes(2);
         private const int WorkspaceFreshnessDatasetLimit = 50;
 
         private readonly ILogger<ProductController> _logger = logger;
@@ -213,7 +213,7 @@ namespace ProductCatalogueAPI.Controllers
                 geometryCount = aois.Count;
 
                 mappingStopwatch.Start();
-                var mappedProducts = new List<(string DatasetName, string Geometry, ElectronicProduct Product, ElectronicProduct S57)>(aois.Count);
+                var mappedProducts = new List<(string DatasetName, string Geometry, ElectronicProduct Product, ElectronicProduct? S57)>(aois.Count);
 
                 foreach (var aoi in aois)
                 {
@@ -234,65 +234,39 @@ namespace ProductCatalogueAPI.Controllers
                     if (!MatchesProductSpecification(electronicProduct, ProductSpecification.S101))
                         continue;
 
-                    var relatedS57 = _electronicProductManager.GetMappedElectronicProducts(aoi.Key, ProductSpecification.S57.ToString());
-                    if (relatedS57.Count != 1 || string.IsNullOrWhiteSpace(relatedS57[0].datasetName) || !MatchesProductSpecification(relatedS57[0], ProductSpecification.S57)) {
-                        skippedProductCount++;
-                        _logger.LogWarning("ENC AOI has no unique mapped S-57 product. SourceDatasetName: {SourceDatasetName}.", aoi.Key);
-                        continue;
-                    }
-                    mappedProducts.Add((aoi.Key, aoi.Value, electronicProduct, relatedS57[0]));
+                    var relatedS57 = ResolveMappedS57(aoi.Key);
+                    mappedProducts.Add((aoi.Key, aoi.Value, electronicProduct, relatedS57));
                 }
 
                 mappingStopwatch.Stop();
 
-                var currentProductsByName = new Dictionary<string, ProductRecord>(StringComparer.OrdinalIgnoreCase);
-
-                if (mappedProducts.Count > 0)
-                {
-                    repositoryCallCount = 1;
-                    IEnumerable<ProductRecord> currentProducts;
-
-                    productStateRetrievalStopwatch.Start();
-                    try
-                    {
-                        currentProducts = await _repository.GetCurrentByNamesAsync(mappedProducts.Select(product => product.DatasetName), ProductSpecification.S101);
-                    }
-                    finally
-                    {
-                        productStateRetrievalStopwatch.Stop();
-                    }
-
-                    mappingStopwatch.Start();
-                    foreach (var currentProduct in currentProducts)
-                    {
-                        currentProductsByName[currentProduct.Name] = currentProduct;
-                    }
-                    mappingStopwatch.Stop();
-                }
-
-                var allNames = mappedProducts.SelectMany(product => new[] { product.DatasetName, product.S57.datasetName! });
-                var tracks = await _workflowRepository.GetTracksByNamesAsync(allNames);
+                var allNames = mappedProducts.SelectMany(product => product.S57?.datasetName is string name
+                    ? new[] { product.DatasetName, name } : [product.DatasetName]);
+                productStateRetrievalStopwatch.Start();
+                repositoryCallCount = _packageRepository is null ? 1 : 2;
+                var tracks = await _workflowRepository.GetTracksByNamesAsync(allNames, cancellationToken);
                 var tracksByName = tracks.GroupBy(track => track.DatasetName, StringComparer.OrdinalIgnoreCase)
                     .ToDictionary(group => group.Key, group => group.ToArray(), StringComparer.OrdinalIgnoreCase);
                 var packages = _packageRepository is null
                     ? new Dictionary<string, EncPackage>(StringComparer.OrdinalIgnoreCase)
                     : await _packageRepository.GetActiveAsync(mappedProducts.Select(product => product.DatasetName), includeSourceYaml: false);
+                productStateRetrievalStopwatch.Stop();
                 var responses = new List<AOIResponse>(mappedProducts.Count);
 
                 mappingStopwatch.Start();
                 foreach (var mappedProduct in mappedProducts)
                 {
-                    currentProductsByName.TryGetValue(mappedProduct.DatasetName, out var current);
                     tracksByName.TryGetValue(mappedProduct.DatasetName, out var s101Tracks);
-                    tracksByName.TryGetValue(mappedProduct.S57.datasetName!, out var s57Tracks);
+                    var s57Tracks = mappedProduct.S57?.datasetName is string mapped ? tracksByName.GetValueOrDefault(mapped) : null;
                     var s101Track = s101Tracks?.FirstOrDefault(track => track.ProductSpecification == ProductSpecification.S101);
                     var s57Track = s57Tracks?.FirstOrDefault(track => track.ProductSpecification == ProductSpecification.S57);
                     packages.TryGetValue(mappedProduct.DatasetName, out var activePackage);
                     responses.Add(new AOIResponse
                     {
                         Geometry = mappedProduct.Geometry,
-                        Attributes = CreateEncPackageAttributes(selectedLayer, mappedProduct.Product, mappedProduct.S57,
-                            current, s101Track, s57Track, activePackage)
+                        Attributes = mappedProduct.S57 is { } member
+                            ? CreateEncPackageAttributes(selectedLayer, mappedProduct.Product, member, s101Track, s57Track, activePackage)
+                            : CreateStandaloneAttributes(mappedProduct.Product, s101Track)
                     });
                 }
                 mappingStopwatch.Stop();
@@ -349,27 +323,21 @@ namespace ProductCatalogueAPI.Controllers
                 return NotFound(new ApiResponse { Success = false, Message = "No matching S-101 ENC source exists.", DurationMs = sw.ElapsedMilliseconds });
 
             var sourceName = product.datasetName!.Trim();
-            var mapped = _electronicProductManager.GetMappedElectronicProducts(sourceName, ProductSpecification.S57.ToString());
-            if (mapped.Count != 1 || string.IsNullOrWhiteSpace(mapped[0].datasetName) ||
-                !MatchesProductSpecification(mapped[0], ProductSpecification.S57) ||
-                string.Equals(sourceName, mapped[0].datasetName!.Trim(), StringComparison.OrdinalIgnoreCase))
-                return Conflict(new ApiResponse { Success = false, Message = "The ENC source does not have one valid mapped S-57 product.", DurationMs = sw.ElapsedMilliseconds });
-
-            var s57 = mapped[0];
-            var tracks = await _workflowRepository.GetTracksByNamesAsync([sourceName, s57.datasetName!], cancellationToken);
+            var s57 = ResolveMappedS57(sourceName);
+            var tracks = await _workflowRepository.GetTracksByNamesAsync(s57?.datasetName is string target
+                ? [sourceName, target] : [sourceName], cancellationToken);
             var s101Track = tracks.FirstOrDefault(track => track.ProductSpecification == ProductSpecification.S101 &&
                 string.Equals(track.DatasetName, sourceName, StringComparison.OrdinalIgnoreCase));
             var s57Track = tracks.FirstOrDefault(track => track.ProductSpecification == ProductSpecification.S57 &&
-                string.Equals(track.DatasetName, s57.datasetName, StringComparison.OrdinalIgnoreCase));
-            var active = _packageRepository is null
+                string.Equals(track.DatasetName, s57?.datasetName, StringComparison.OrdinalIgnoreCase));
+            var active = s57 is null || _packageRepository is null
                 ? null
                 : (await _packageRepository.GetActiveAsync([sourceName], cancellationToken, includeSourceYaml: false))
                     .GetValueOrDefault(sourceName);
-            var current = (await _repository.GetCurrentByNamesAsync([sourceName], ProductSpecification.S101))
-                .FirstOrDefault(record => string.Equals(record.Name, sourceName, StringComparison.OrdinalIgnoreCase));
             return Ok(new ApiResponse<Attributes>
             {
-                Data = CreateEncPackageAttributes(PackageLayer.ENC, product, s57, current, s101Track, s57Track, active),
+                Data = s57 is null ? CreateStandaloneAttributes(product, s101Track)
+                    : CreateEncPackageAttributes(PackageLayer.ENC, product, s57, s101Track, s57Track, active),
                 TotalHits = 1,
                 DurationMs = sw.ElapsedMilliseconds
             });
@@ -968,14 +936,33 @@ namespace ProductCatalogueAPI.Controllers
             var s101Track = tracks.FirstOrDefault(track => track.ProductSpecification == ProductSpecification.S101 && string.Equals(track.DatasetName, sourceName, StringComparison.OrdinalIgnoreCase));
             var s57Track = tracks.FirstOrDefault(track => track.ProductSpecification == ProductSpecification.S57 && string.Equals(track.DatasetName, s57.datasetName, StringComparison.OrdinalIgnoreCase));
             var active = _packageRepository is null ? null : (await _packageRepository.GetActiveAsync([sourceName], cancellationToken, includeSourceYaml: false)).GetValueOrDefault(sourceName);
-            var current = (await _repository.GetCurrentByNamesAsync([sourceName], ProductSpecification.S101)).FirstOrDefault(record => string.Equals(record.Name, sourceName, StringComparison.OrdinalIgnoreCase));
-            return CreateEncPackageAttributes(PackageLayer.ENC, source, s57, current, s101Track, s57Track, active);
+            return CreateEncPackageAttributes(PackageLayer.ENC, source, s57, s101Track, s57Track, active);
         }
+
+        private ElectronicProduct? ResolveMappedS57(string sourceName) {
+            var mapped = _electronicProductManager.GetMappedElectronicProducts(sourceName, ProductSpecification.S57.ToString());
+            return mapped is [var member] && MatchesProductSpecification(member, ProductSpecification.S57) &&
+                !string.IsNullOrWhiteSpace(member.datasetName) &&
+                !string.Equals(sourceName.Trim(), member.datasetName.Trim(), StringComparison.OrdinalIgnoreCase) ? member : null;
+        }
+
+        private static Attributes CreateStandaloneAttributes(ElectronicProduct product, ProductExportTrackRecord? track) => new() {
+            DatasetName = product.datasetName,
+            ProductSpecification = nameof(ProductSpecification.S101),
+            PairedActionsAvailable = false,
+            DisplayScale = product.optimumDisplayScale,
+            UsageBand = product.specificUsage,
+            Edition = product.editionNumber,
+            Update = product.updateNumber,
+            IssueDate = product.issueDate,
+            Status = track?.IsManuallyFrozen == true ? ProductStatus.Frozen : (ProductStatus)(track?.State ?? ProductState.Idle),
+            ErrorMessage = PublicExportError.For(track)
+        };
 
         /// <summary>Shared status projection for complete AOI loads and single-product status reads.</summary>
         private static Attributes CreateEncPackageAttributes(
             PackageLayer layer, ElectronicProduct product, ElectronicProduct s57,
-            ProductRecord? current, ProductExportTrackRecord? s101Track,
+            ProductExportTrackRecord? s101Track,
             ProductExportTrackRecord? s57Track, EncPackage? activePackage)
         {
             var status = EncPackageStatusResolver.Resolve(activePackage, s57Track, s101Track);
@@ -994,6 +981,7 @@ namespace ProductCatalogueAPI.Controllers
             {
                 DatasetName = product.datasetName,
                 Package = package,
+                PairedActionsAvailable = true,
                 Status = status switch
                 {
                     EncPackageStatus.Error => ProductStatus.Error,

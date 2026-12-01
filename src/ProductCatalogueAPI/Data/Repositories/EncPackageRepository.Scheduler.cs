@@ -7,11 +7,13 @@ namespace ProductCatalogueAPI.Data.Repositories;
 
 public sealed partial class EncPackageRepository
 {
-    private static async Task<bool> ReserveScheduledPairAsync(IDbConnection db, IDbTransaction tx, EncPackage package, EncQueueReservation reservation, CancellationToken token) {
+    internal static async Task<bool> ReserveScheduledPairAsync(IDbConnection db, IDbTransaction tx, EncPackage package, EncQueueReservation reservation, CancellationToken token, ProductSpecification? only = null) {
         foreach (var (specification, name, plan) in new[] {
             (ProductSpecification.S101, package.SourceDatasetName, reservation.S101),
             (ProductSpecification.S57, package.S57DatasetName, reservation.S57)
         }) {
+            if (only.HasValue && specification != only.Value)
+                continue;
             var queued = await db.ExecuteScalarAsync<int>(new CommandDefinition("""
                 DECLARE @TrackId uniqueidentifier, @ObservedTarget int;
                 SELECT @TrackId = t.product_export_track_id,

@@ -31,7 +31,7 @@ public sealed partial class PublicationController
     }
 
     /// <summary>Associates a reviewed message with an exact transmission and reprocesses it. DryRun remains authoritative.</summary>
-    /// <remarks>Requires the same operator key as the existing manual acknowledgement endpoint. Parsing contradictions cannot be overridden here.</remarks>
+    /// <remarks>Requires the IC-ENC operator key. Parsing contradictions cannot be overridden here.</remarks>
     [HttpPost("validation-emails/{id:guid}/review")]
     [ProducesResponseType(typeof(ApiResponse<ValidationEmailProcessingResult>), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]

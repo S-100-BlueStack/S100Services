@@ -93,7 +93,6 @@ namespace ProductCatalogueAPI
                 var contractXml = Path.Combine(AppContext.BaseDirectory, "ProductCatalogue.Contracts.xml");
                 if (File.Exists(contractXml))
                     options.IncludeXmlComments(contractXml);
-                options.OperationFilter<ExportTargetOperationFilter>();
                 options.OperationFilter<SwaggerAllowedValuesOperationFilter>();
             });
 #if DEBUG

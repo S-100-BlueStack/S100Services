@@ -31,7 +31,7 @@ public sealed partial class ExportController(IS128Catalogue products, IEncPackag
         if (product.ProductSpecification != ProductSpecification.S101)
             return BadRequest("Provide the S-101 package name.");
         var job = await exports.QueueManualAsync(product.DatasetName, token);
-        return job is Guid id ? Accepted($"jobs/{id:D}", new { jobId = id, packageId = id }) : Conflict("The package or its mapped member is unavailable.");
+        return job is Guid id ? Accepted($"jobs/{id:D}", new { jobId = id }) : Conflict("The package or its mapped member is unavailable.");
     }
 
     /// <summary>Queues a discard of the exact current candidate or its owning pair.</summary>
@@ -71,8 +71,9 @@ public sealed partial class ExportController(IS128Catalogue products, IEncPackag
             return Conflict("The selected product is busy.");
         var track = await workflows.GetTrackAsync(product.DatasetName, product.ProductSpecification, token);
         if (!enabled) {
-            if (track is { IsManuallyFrozen: true })
-                await workflows.ClearManualFreezeAsync(track.Id, User.Identity?.Name, clock.GetUtcNow().UtcDateTime, token);
+            if (track is { IsManuallyFrozen: true } &&
+                !await workflows.ClearManualFreezeAsync(track.Id, User.Identity?.Name, clock.GetUtcNow().UtcDateTime, token))
+                return Conflict("The previous execution lease must expire before this hold can be released.");
             return NoContent();
         }
         if (track is null) {

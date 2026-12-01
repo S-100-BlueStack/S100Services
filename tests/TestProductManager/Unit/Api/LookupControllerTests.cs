@@ -18,26 +18,14 @@ namespace TestProductCatalogueAPI.Unit.Api
             using var document = JsonDocument.Parse(json);
 
             var items = document.RootElement.EnumerateArray().ToArray();
-            Assert.Equal(4, items.Length);
-            Assert.Equal(new[] { "S57", "S101", "S102", "S122" }, items.Select(item => item.GetProperty("Name").GetString()));
+            Assert.Equal(2, items.Length);
+            Assert.Equal(new[] { "S57", "S101" }, items.Select(item => item.GetProperty("Name").GetString()));
             foreach (var item in items) {
                 Assert.Single(item.EnumerateObject());
                 Assert.False(item.TryGetProperty("Id", out _));
             }
 
             Assert.DoesNotContain("Both", json);
-        }
-
-        [Fact]
-        public void ExportTypesExposeOnlyCurrentlySupportedProductSpecifications() {
-            var result = Assert.IsType<OkObjectResult>(Controller(SendToIcEncMode.Disabled).GetExportTypes());
-            var json = JsonSerializer.Serialize(result.Value);
-            using var document = JsonDocument.Parse(json);
-
-            var items = document.RootElement.EnumerateArray().ToArray();
-            Assert.Equal(new[] { "S57", "S101" }, items.Select(item => item.GetProperty("Name").GetString()));
-            foreach (var item in items)
-                Assert.Single(item.EnumerateObject());
         }
 
         [Fact]

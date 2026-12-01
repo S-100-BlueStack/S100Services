@@ -7,7 +7,6 @@ using ProductCatalogueAPI.Contracts;
 using ProductCatalogueAPI.Data.Models;
 using ProductCatalogueAPI.Services.Distribution;
 using ProductCatalogueAPI.Options;
-using ProductCatalogueAPI.Services.Export;
 
 namespace ProductCatalogueAPI.Controllers
 {
@@ -16,6 +15,7 @@ namespace ProductCatalogueAPI.Controllers
     [Route("[controller]")]
     public class LookupController(IOptionsMonitor<SendToIcEncOptions> sendToIcEncOptions) : ControllerBase
     {
+        private static readonly string[] EncExportTargets = [nameof(ProductSpecification.S57), nameof(ProductSpecification.S101)];
         private readonly IOptionsMonitor<SendToIcEncOptions> _sendToIcEncOptions = sendToIcEncOptions;
 
         [HttpGet("capabilities")]
@@ -41,11 +41,11 @@ namespace ProductCatalogueAPI.Controllers
         /// <summary>Lists recognized specifications and their implemented workflow capabilities.</summary>
         [HttpGet("productspecifications")]
         public IActionResult GetProductSpecifications() => Ok(new[] {
-            new { Name = "S-57", Export = true, ExternalExport = false, Validation = false, Publication = true },
-            new { Name = "S-101", Export = true, ExternalExport = false, Validation = true, Publication = true },
-            new { Name = "S-102", Export = false, ExternalExport = true, Validation = false, Publication = true },
-            new { Name = "S-122", Export = false, ExternalExport = false, Validation = false, Publication = false },
-            new { Name = "S-128", Export = false, ExternalExport = false, Validation = false, Publication = false }
+            new { Name = "S-57", Export = true, ExternalExport = false, Validation = false, Publication = true, SimulationPublication = true },
+            new { Name = "S-101", Export = true, ExternalExport = false, Validation = true, Publication = true, SimulationPublication = true },
+            new { Name = "S-102", Export = false, ExternalExport = true, Validation = false, Publication = false, SimulationPublication = true },
+            new { Name = "S-122", Export = false, ExternalExport = false, Validation = false, Publication = false, SimulationPublication = false },
+            new { Name = "S-128", Export = false, ExternalExport = false, Validation = false, Publication = false, SimulationPublication = false }
         });
 
         [HttpGet("productstates")]
@@ -81,7 +81,7 @@ namespace ProductCatalogueAPI.Controllers
 
         [HttpGet("exportformats")]
         public IActionResult GetExportFormats() {
-            var values = ExportTargetContract.AllowedTargets
+            var values = EncExportTargets
                 .Select(name => new {
                     Name = name
                 });
@@ -93,15 +93,5 @@ namespace ProductCatalogueAPI.Controllers
         [HttpGet("packagelayers")]
         public IActionResult GetPackageLayers() => Ok(Enum.GetValues<PackageLayer>().Select(layer => new { Id = (int)layer, Name = layer.ToString() }));
 
-        /// <summary>Gets the product-specific export types whose encoders are currently implemented.</summary>
-        [HttpGet("exporttypes")]
-        public IActionResult GetExportTypes() {
-            var values = ExportTargetContract.SupportedTargets
-                .Select(name => new {
-                    Name = name
-                });
-
-            return Ok(values);
-        }
     }
 }

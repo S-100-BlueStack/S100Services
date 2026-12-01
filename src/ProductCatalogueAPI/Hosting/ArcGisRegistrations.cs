@@ -15,12 +15,10 @@ namespace ProductCatalogueAPI.Hosting
         /// </summary>
         /// <param name="services">The service collection that receives the Product Catalogue registrations.</param>
         /// <param name="configuration">The application configuration containing the S-128 connection settings.</param>
-        /// <param name="executionLane">The diagnostic name of the process-owned ArcGIS execution lane.</param>
         /// <returns>A task that completes after the ArcGIS-backed surface reader has been initialized.</returns>
         public static async Task AddS100ProductCatalogue(
             this IServiceCollection services,
-            ConfigurationManager configuration,
-            string executionLane = "API"
+            ConfigurationManager configuration
         ) {
             S128ConnectionPrerequisite connection;
             try {
@@ -49,12 +47,11 @@ namespace ProductCatalogueAPI.Hosting
                         ),
                         _ => throw new InvalidOperationException("Unsupported S-128 connection type.")
                     };
-                }, executionLane);
+                }, "S-128 surface reader");
 
                 services.AddSingleton<IS128Catalogue>(_ => reader);
                 Log.Information(
-                    "Read-only S-128 surface reader initialized. ArcGisExecutionLane: {ArcGisExecutionLane}. ProcessId: {ProcessId}",
-                    executionLane,
+                    "Read-only S-128 surface reader initialized. ProcessId: {ProcessId}",
                     Environment.ProcessId
                 );
             }

@@ -161,7 +161,11 @@ internal sealed class SchedulerWorker(ProductCatalogueClient client, IServicePro
             var detector = services.GetRequiredService<DetectBathymetricSurfaceChangesJob>();
             var plan = job.BathymetricScan ?? throw new InvalidDataException("A leased bathymetric scan requires an exact source window.");
             var result = await detector.RunAsync(plan, token);
-            return await client.CompleteAsync(job, result, token);
+            return await client.CompleteAsync(job, plan, result, token);
+        }
+        catch (S100FC.ProductCatalogue.Archive.EncSourceArchiveDisabledException exception) when (!token.IsCancellationRequested) {
+            logger.LogWarning("ENC source archive unavailable. JobId: {JobId}. {Diagnostic}", job.JobId, exception.Message);
+            return await client.FailAsync(job, JobFailureCode.ExecutionFailed, token);
         }
         catch (Exception exception) when (!token.IsCancellationRequested) {
             logger.LogWarning("Scheduler execution failed. JobId: {JobId}. Attempt: {Attempt}. FailureType: {FailureType}.",

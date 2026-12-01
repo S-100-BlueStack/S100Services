@@ -359,102 +359,6 @@ public sealed class ProductRepository(DbConnectionFactory connectionFactory) : I
     }
 
     /// <inheritdoc/>
-    public async Task<bool> TryFailInterruptedPackageExportAsync(Guid expectedPackageId, Guid expectedTrackId,
-        string datasetName, ProductSpecification specification, ProductState expectedState,
-        DateTime expectedUpdatedAtUtc, int candidateEdition, int candidateUpdate,
-        DateTime occurredAtUtc, CancellationToken cancellationToken = default) {
-        if (expectedPackageId == Guid.Empty || expectedTrackId == Guid.Empty || string.IsNullOrWhiteSpace(datasetName))
-            throw new ArgumentException("An exact ENC package, Product track and dataset are required.");
-        if (specification is not (ProductSpecification.S101 or ProductSpecification.S57) ||
-            expectedState is not (ProductState.Exporting or ProductState.Validating) ||
-            candidateEdition < 0 || candidateUpdate < 0 ||
-            expectedUpdatedAtUtc == default || occurredAtUtc.Kind != DateTimeKind.Utc)
-            throw new ArgumentException("Interrupted export recovery requires an exact in-progress candidate and UTC timestamps.");
-
-        using var connection = _connectionFactory.Create();
-        connection.Open();
-        using var transaction = connection.BeginTransaction(IsolationLevel.Serializable);
-        // The scan and both Product locks must be held by the caller. SQL also
-        // verifies snapshot ownership, state, candidate version and timestamp.
-        // Bind datetime2(7) explicitly; a SqlDateTime conversion would round
-        // the expected timestamp and produce a false compare-and-set conflict.
-        var parameters = new DynamicParameters(new {
-            TrackId = expectedTrackId,
-            PackageId = expectedPackageId,
-            DatasetName = datasetName.Trim(),
-            Specification = specification.ToString(),
-            ExpectedState = expectedState,
-            CandidateEdition = candidateEdition,
-            CandidateUpdate = candidateUpdate,
-            Error = ProductState.Error,
-            ErrorCode = "ENC_EXPORT_INTERRUPTED",
-            Message = "The candidate build was interrupted. Discard it before another package is created.",
-            HistoryId = Guid.NewGuid()
-        });
-        parameters.Add("ExpectedUpdatedAtUtc", expectedUpdatedAtUtc, DbType.DateTime2);
-        parameters.Add("OccurredAtUtc", occurredAtUtc, DbType.DateTime2);
-        var recovered = await connection.ExecuteScalarAsync<bool>(new CommandDefinition("""
-            DECLARE @Affected int = 0;
-            DECLARE @PackageOwned bit = 0;
-            -- Follow package-discard lock ordering: package first, then Product track.
-            SELECT @PackageOwned = 1
-            FROM dbo.EncPackage WITH (UPDLOCK, HOLDLOCK)
-            WHERE package_id = @PackageId
-              AND ((@Specification = 'S101' AND source_dataset_name = @DatasetName AND s101_discarded = 0)
-                OR (@Specification = 'S57' AND s57_dataset_name = @DatasetName AND s57_discarded = 0));
-            IF @PackageOwned = 1
-            BEGIN
-                UPDATE t
-                   SET state = @Error, updated_at_utc = @OccurredAtUtc
-                FROM dbo.ProductExportTrack AS t WITH (UPDLOCK, HOLDLOCK)
-                INNER JOIN dbo.Product AS p ON p.product_id = t.product_id
-                WHERE t.product_export_track_id = @TrackId
-                  AND p.dataset_name = @DatasetName
-                  AND t.product_specification = @Specification
-                  AND t.state = @ExpectedState
-                  AND t.updated_at_utc = @ExpectedUpdatedAtUtc
-                  AND t.candidate_edition = @CandidateEdition
-                  AND t.candidate_update = @CandidateUpdate
-                  AND NOT EXISTS (
-                      SELECT 1 FROM dbo.ProductExportTrackFreezeHold WITH (UPDLOCK, HOLDLOCK)
-                      WHERE product_export_track_id = t.product_export_track_id
-                  )
-                  AND NOT EXISTS (
-                      SELECT 1 FROM dbo.ProductIcEncDelivery AS d WITH (UPDLOCK, HOLDLOCK)
-                      INNER JOIN dbo.ProductRevision AS r ON r.product_revision_id = d.product_revision_id
-                      WHERE d.product_export_track_id = t.product_export_track_id
-                        AND r.edition_number = t.candidate_edition
-                        AND r.update_number = t.candidate_update
-                        AND d.status <> 'NotDelivered'
-                        AND r.product_revision_id = (SELECT TOP (1) current_revision.product_revision_id
-                            FROM dbo.ProductRevision current_revision WITH (UPDLOCK, HOLDLOCK)
-                            WHERE current_revision.product_export_track_id = t.product_export_track_id
-                              AND current_revision.edition_number = t.candidate_edition AND current_revision.update_number = t.candidate_update
-                            ORDER BY current_revision.created_at_utc DESC, current_revision.product_revision_id DESC)
-                  );
-                SET @Affected = @@ROWCOUNT;
-            END;
-            IF @Affected = 1
-            BEGIN
-                UPDATE dbo.EncPackage
-                SET error_message = COALESCE(error_message, @Message)
-                WHERE package_id = @PackageId;
-                IF @@ROWCOUNT <> 1
-                    THROW 51001, 'The ENC package changed during interrupted export recovery.', 1;
-                INSERT INTO dbo.ProductStateHistory
-                    (product_state_history_id, product_export_track_id, state, edition_number, update_number,
-                     owner, occurred_at_utc, error_code, error_message)
-                VALUES
-                    (@HistoryId, @TrackId, @Error, @CandidateEdition, @CandidateUpdate,
-                     'system', @OccurredAtUtc, @ErrorCode, @Message);
-            END;
-            SELECT CAST(@Affected AS bit);
-            """, parameters, transaction, cancellationToken: cancellationToken));
-        transaction.Commit();
-        return recovered;
-    }
-
-    /// <inheritdoc/>
     public async Task<Guid> CompleteExportWithHistoryAsync(Guid trackId, string? owner, DateTime occurredAtUtc, CancellationToken cancellationToken = default) {
         using var connection = _connectionFactory.Create();
         connection.Open();
@@ -607,8 +511,8 @@ public sealed class ProductRepository(DbConnectionFactory connectionFactory) : I
             SELECT @TrackId, @OccurredAtUtc, @Owner
             WHERE EXISTS (
                 SELECT 1
-                FROM dbo.ProductExportTrack
-                WHERE product_export_track_id = @TrackId
+                FROM dbo.ProductExportTrack WITH (UPDLOCK, HOLDLOCK)
+                WHERE product_export_track_id = @TrackId AND state NOT IN (@InTransit, @Accepted)
             )
               AND NOT EXISTS (
                 SELECT 1
@@ -617,7 +521,7 @@ public sealed class ProductRepository(DbConnectionFactory connectionFactory) : I
             );
 
             SELECT CONVERT(bit, CASE WHEN @@ROWCOUNT = 1 THEN 1 ELSE 0 END);
-            """, new { TrackId = trackId, Owner = owner, OccurredAtUtc = occurredAtUtc }, cancellationToken: cancellationToken));
+            """, new { TrackId = trackId, Owner = owner, OccurredAtUtc = occurredAtUtc, InTransit = ProductState.InTransit, Accepted = ProductState.AcceptedForDistribution }, cancellationToken: cancellationToken));
     }
 
     /// <inheritdoc/>
@@ -625,7 +529,13 @@ public sealed class ProductRepository(DbConnectionFactory connectionFactory) : I
         using var connection = _connectionFactory.Create();
         return await connection.QuerySingleAsync<bool>(new CommandDefinition("""
             DELETE FROM dbo.ProductExportTrackFreezeHold
-            WHERE product_export_track_id = @TrackId;
+            WHERE product_export_track_id = @TrackId
+              AND NOT EXISTS (
+                SELECT 1 FROM dbo.ScheduledEncMember m
+                JOIN dbo.ScheduledJob j ON j.job_id = m.export_job_id OR EXISTS (
+                    SELECT 1 FROM dbo.ScheduledEncValidation v WHERE v.export_job_id = m.export_job_id AND v.validation_job_id = j.job_id)
+                WHERE m.track_id = @TrackId AND j.state = 1
+                  AND j.lease_expires_at_utc > TODATETIMEOFFSET(SYSUTCDATETIME(), '+00:00'));
 
             SELECT CONVERT(bit, CASE WHEN @@ROWCOUNT = 1 THEN 1 ELSE 0 END);
             """, new { TrackId = trackId }, cancellationToken: cancellationToken));

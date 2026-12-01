@@ -40,5 +40,10 @@ public sealed class PublicationExecutionController(ScheduledPublication publicat
     public async Task<ActionResult<JobReceipt>> Result(Guid id, PublicationResult result, CancellationToken token) =>
         await publication.SubmitAsync(id, Sid, result, token) is { } receipt ? Ok(receipt) : Conflict();
 
+    /// <summary>Completes the paired operation once all exact transfer receipts have been recorded.</summary>
+    [HttpPost("finish-pair")]
+    public async Task<ActionResult<JobReceipt>> FinishPair(Guid id, JobLease lease, CancellationToken token) =>
+        await publication.FinishPairAsync(id, lease, Sid, token) is { } receipt ? Ok(receipt) : Conflict();
+
     private string Sid => User.FindFirstValue(ClaimTypes.PrimarySid)!;
 }

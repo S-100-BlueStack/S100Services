@@ -51,6 +51,8 @@ public sealed class IcEncAcknowledgementService(IEncPackageAcknowledgementReposi
         var simulation = acknowledgement.Source == IcEncAcknowledgementSource.Simulation;
         if (simulation ? options.CurrentValue.Mode != SendToIcEncMode.Simulation || emailOptions?.Value.Mode != ValidationEmailMode.Simulation : options.CurrentValue.Mode != SendToIcEncMode.Live)
             throw new InvalidOperationException("The notice provenance does not match the configured delivery and email modes.");
+        if (acknowledgement.Source == IcEncAcknowledgementSource.Manual && acknowledgement.Decision == IcEncDecision.Accepted)
+            throw new ArgumentException("Live acceptance requires a matched IC-ENC mailbox notice.", nameof(acknowledgement));
         if (acknowledgement.Specification is not (ProductSpecification.S57 or ProductSpecification.S101) ||
             string.IsNullOrWhiteSpace(acknowledgement.DatasetName) || acknowledgement.DatasetName.Length > 64 ||
             acknowledgement.Edition < 0 || acknowledgement.Update < 0 ||

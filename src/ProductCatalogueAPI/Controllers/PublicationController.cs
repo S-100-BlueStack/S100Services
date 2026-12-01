@@ -26,7 +26,7 @@ namespace ProductCatalogueAPI.Controllers
 
     /// <summary>Result of an operator's direct check of the IC-ENC intake.</summary>
     public sealed record ReconcileIcEncDeliveryRequest(bool ReceivedByIcEnc);
-    /// <summary>Manual fallback for a verified IC-ENC notice when automated email processing cannot complete.</summary>
+    /// <summary>Operator fallback for a verified IC-ENC rejection when automated email processing cannot complete.</summary>
     public sealed record ManualIcEncAcknowledgementRequest(string DatasetName, string ProductSpecification, int Edition, int Update, string Decision, string NoticeReference, string? Reason = null, Guid? DeliveryId = null);
 
     [Authorize("productmanager:distribute")]
@@ -121,7 +121,7 @@ namespace ProductCatalogueAPI.Controllers
         }
 
         /// <summary>
-        /// Manually applies a verified IC-ENC acceptance or rejection. The mailbox workflow
+        /// Manually applies a verified IC-ENC rejection. The mailbox workflow
         /// calls the same acknowledgement service using Email as the source and a stable message ID.
         /// A transfer receipt is not evidence of acceptance.
         /// </summary>
@@ -139,8 +139,8 @@ namespace ProductCatalogueAPI.Controllers
             if (request is null || !Enum.TryParse<ProductSpecification>(request.ProductSpecification, true, out var specification) ||
                 specification is not (ProductSpecification.S57 or ProductSpecification.S101) ||
                 !Enum.TryParse<IcEncDecision>(request.Decision, true, out var decision) ||
-                !Enum.IsDefined(decision))
-                return BadRequest("Specify S57 or S101 and Accepted or Rejected.");
+                decision != IcEncDecision.Rejected)
+                return BadRequest("Specify S57 or S101 and Rejected. Live acceptance requires a matched IC-ENC mailbox notice.");
 
             try {
                 var result = await _acknowledgementService.RecordAsync(new IcEncAcknowledgement(request.DatasetName,

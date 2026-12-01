@@ -91,7 +91,7 @@ public sealed class ProductExternalExportRepository(DbConnectionFactory connecti
                 continue;
             }
             if (current.IsHeld || current.State is ProductState.Exporting or ProductState.Validating or ProductState.Frozen
-                || current.State == ProductState.InTransit && current.DeliveryStatus != "Delivered")
+                || current.State == ProductState.InTransit)
                 return null;
 
             var publishedEdition = product.PublishedEdition;
@@ -269,6 +269,56 @@ public sealed class ProductExternalExportRepository(DbConnectionFactory connecti
             transaction, cancellationToken: token));
         await ApplyStateAsync(connection, transaction, current.TrackId, ProductState.InTransit, edition, now, "IC-ENC delivery", token);
         return new(deliveryId, current.DatasetName, specification, edition, 0, exchangeSet) { RevisionId = revisionId, TrackId = current.TrackId, ReservedAtUtc = now };
+    }
+
+    /// <summary>Releases an exact unsent candidate without needing the original producer or a changed S-128 version.</summary>
+    internal async Task<bool> AbandonAsync(string name, ProductSpecification specification, Guid exportId, string? owner, CancellationToken token) {
+        await using var connection = (DbConnection)connectionFactory.Create();
+        await connection.OpenAsync(token);
+        await using var transaction = await connection.BeginTransactionAsync(IsolationLevel.Serializable, token);
+        var current = await ReadLockedAsync(connection, transaction, name, specification, token);
+        if (current is null || current.ExportId != exportId || current.Edition is not int edition || current.IsHeld ||
+            current.DeliveryStatus is not null || current.State is not (ProductState.Exporting or ProductState.ReadyForDistribution))
+            return false;
+        await ApplyStateAsync(connection, transaction, current.TrackId, ProductState.Error, edition, DateTime.UtcNow, owner,
+            token, "EXTERNAL_RESERVATION_ABANDONED", "An operator released the unsent producer reservation.");
+        await transaction.CommitAsync(token);
+        return true;
+    }
+
+    /// <summary>Records a decision for an exact simulated delivery without promoting its authoritative version.</summary>
+    internal async Task<bool> RecordSimulatedDecisionAsync(string name, ProductSpecification specification, Guid exportId,
+        Guid deliveryId, bool accepted, string? owner, CancellationToken token) {
+        await using var connection = (DbConnection)connectionFactory.Create();
+        await connection.OpenAsync(token);
+        await using var transaction = await connection.BeginTransactionAsync(IsolationLevel.Serializable, token);
+        var current = await ReadLockedAsync(connection, transaction, name, specification, token);
+        if (current is null || current.ExportId != exportId || current.DeliveryId != deliveryId ||
+            current.IsSimulation != true || current.Edition is not int edition)
+            return false;
+        var decision = accepted ? "Accepted" : "Rejected";
+        if (current.DeliveryStatus == decision)
+            return true;
+        if (current.State != ProductState.InTransit || current.DeliveryStatus != "Delivered")
+            return false;
+
+        var now = DateTime.UtcNow;
+        var recorded = await connection.ExecuteAsync(new CommandDefinition("""
+            UPDATE dbo.ProductIcEncDelivery
+            SET status = @Decision, acknowledgement_source = 'Simulation', acknowledged_at_utc = @Now
+            WHERE delivery_id = @DeliveryId AND is_simulation = 1 AND status = 'Delivered';
+            """, new { DeliveryId = deliveryId, Decision = decision, Now = now }, transaction, cancellationToken: token));
+        if (recorded != 1)
+            return false;
+        await ApplyStateAsync(connection, transaction, current.TrackId, accepted ? ProductState.Idle : ProductState.Error,
+            edition, now, owner, token, accepted ? "SIMULATION_COMPLETED" : "SIMULATION_REJECTED");
+        if (accepted)
+            await connection.ExecuteAsync(new CommandDefinition("""
+                UPDATE dbo.ProductExportTrack SET candidate_edition = NULL, candidate_update = NULL, candidate_previous_state = NULL
+                WHERE product_export_track_id = @TrackId;
+                """, new { current.TrackId }, transaction, cancellationToken: token));
+        await transaction.CommitAsync(token);
+        return true;
     }
 
     /// <summary>Closes an unsent producer revision when S-128 no longer matches its reserved observation.</summary>

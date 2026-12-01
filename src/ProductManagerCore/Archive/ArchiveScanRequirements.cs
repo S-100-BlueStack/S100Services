@@ -14,9 +14,15 @@ internal static class ArchiveScanRequirements
     /// <param name="connectionLabel">The connection filename, never its contents or credentials.</param>
     /// <param name="className">The required source class or table.</param>
     /// <param name="archiveEnabled">Whether the opened class exposes its archive.</param>
-    /// <exception cref="InvalidOperationException">The scan cannot safely compare all source classes.</exception>
+    /// <exception cref="EncSourceArchiveDisabledException">The scan cannot safely compare all source classes.</exception>
     internal static void Verify(string connectionLabel, string className, bool archiveEnabled) {
         if (!archiveEnabled)
-            throw new InvalidOperationException($"DPC archive scan is incomplete: connection '{connectionLabel}', class '{className}' is not archive enabled. The watermark and candidates were preserved.");
+            throw new EncSourceArchiveDisabledException(connectionLabel, className);
     }
 }
+
+/// <summary>Identifies an archive-disabled source class without exposing connection contents.</summary>
+/// <param name="connectionLabel">Safe basename of the source connection.</param>
+/// <param name="className">Known ENC source class that requires archive history.</param>
+public sealed class EncSourceArchiveDisabledException(string connectionLabel, string className)
+    : InvalidOperationException($"Enable archive history for ENC source class '{className}' on '{connectionLabel}' before restarting the scan.") { }

@@ -117,9 +117,9 @@ public sealed class ValidationEmailRepository(DbConnectionFactory connections, T
     }
 
     /// <summary>Persists retry delay without logging exception text or losing the original message.</summary>
-    public async Task FailedAsync(Guid id, CancellationToken cancellationToken) {
+    public async Task FailedAsync(Guid id, CancellationToken cancellationToken, bool workflowSimulation = false) {
         using var connection = await OpenAsync(cancellationToken);
-        await connection.ExecuteAsync(new CommandDefinition("UPDATE dbo.IcEncInboundEmail SET status = 'Pending', attempts = attempts + 1, next_attempt_at_utc = @Next, last_error_code = 'INFRASTRUCTURE_FAILURE', updated_at_utc = @Now WHERE inbound_id = @Id;", new { Id = id, Next = clock.GetUtcNow().AddMinutes(5).UtcDateTime, Now = clock.GetUtcNow().UtcDateTime }, cancellationToken: cancellationToken));
+        await connection.ExecuteAsync(new CommandDefinition("UPDATE dbo.IcEncInboundEmail SET status = 'Pending', attempts = attempts + 1, next_attempt_at_utc = @Next, last_error_code = @ErrorCode, updated_at_utc = @Now WHERE inbound_id = @Id;", new { Id = id, ErrorCode = workflowSimulation ? "SIMULATION_DECISION_RETRY" : "INFRASTRUCTURE_FAILURE", Next = clock.GetUtcNow().AddMinutes(5).UtcDateTime, Now = clock.GetUtcNow().UtcDateTime }, cancellationToken: cancellationToken));
     }
 
     /// <summary>Lists bounded audit summaries, optionally filtered by exact delivery and processing state.</summary>
@@ -167,30 +167,6 @@ public sealed class ValidationEmailRepository(DbConnectionFactory connections, T
         if (!message.IsSimulation || message.Id != ValidationSimulationIdentity.MessageId(sourceKey)) throw new ArgumentException("Only marked synthetic evidence can enter simulation storage.", nameof(message));
         await InsertAsync(SimulationMailboxKey, message, cancellationToken);
         return await FindSimulationAsync(sourceKey, cancellationToken) ?? throw new InvalidOperationException("The simulated email was not durably captured.");
-    }
-
-    /// <summary>Exposes a failed generated workflow response on its exact still-current package, including failures on later polling ticks.</summary>
-    /// <param name="message">Original synthetic message whose permanent transmission binding must still match.</param>
-    /// <param name="cancellationToken">Cancels the guarded System DB update.</param>
-    /// <returns>Completion without changing any candidate or external decision.</returns>
-    public async Task RecordWorkflowProcessingFailureAsync(ValidationEmailMessage message, CancellationToken cancellationToken) {
-        var outgoing = message.SimulatedOutgoingFile;
-        if (!message.IsSimulation || !message.SimulationWorkflow || outgoing is null || !outgoing.IsSimulation) return;
-        using var connection = await OpenAsync(cancellationToken);
-        await connection.ExecuteAsync(new CommandDefinition("""
-            UPDATE ep SET error_message = @Message
-            FROM dbo.EncPackage ep
-            JOIN dbo.Product p ON (@Specification = 'S101' AND p.dataset_name = ep.source_dataset_name)
-                OR (@Specification = 'S57' AND p.dataset_name = ep.s57_dataset_name)
-            JOIN dbo.ProductExportTrack t ON t.product_id = p.product_id AND t.product_specification = @Specification AND t.product_export_track_id = @TrackId
-            JOIN dbo.ProductIcEncDelivery d ON d.delivery_id = @DeliveryId AND d.product_export_track_id = t.product_export_track_id
-                AND d.product_revision_id = @RevisionId AND d.is_simulation = 1 AND d.status = 'Delivered'
-            JOIN dbo.ProductRevision r ON r.product_revision_id = d.product_revision_id AND r.product_export_track_id = t.product_export_track_id
-            WHERE t.state = @InTransit AND t.candidate_edition = r.edition_number AND t.candidate_update = r.update_number
-              AND r.product_revision_id = (SELECT TOP (1) product_revision_id FROM dbo.ProductRevision
-                  WHERE product_export_track_id = t.product_export_track_id ORDER BY created_at_utc DESC, product_revision_id DESC);
-            """, new { outgoing.Specification, outgoing.TrackId, outgoing.DeliveryId, outgoing.RevisionId,
-                InTransit = ProductCatalogueAPI.Data.Models.ProductState.InTransit, Message = ProductCatalogueAPI.Services.Operations.EncPackageFailureRules.SendFailureMessage }, cancellationToken: cancellationToken));
     }
 
     private sealed class SimulationRow

@@ -101,33 +101,6 @@ internal sealed class InMemoryProductRepository : IProductRepository, IProductWo
     public Task SetStateAsync(Guid trackId, ProductState state, string? owner, DateTime occurredAtUtc, string? errorCode = null, string? errorMessage = null, CancellationToken cancellationToken = default) { lock (_gate) { var track = FindTrack(trackId); track.State = state; track.UpdatedAtUtc = occurredAtUtc; track.ErrorCode = errorCode; track.ErrorMessage = errorMessage; } return Task.CompletedTask; }
 
     /// <inheritdoc/>
-    public Task<bool> TryFailInterruptedPackageExportAsync(Guid expectedPackageId, Guid expectedTrackId,
-        string datasetName, ProductSpecification specification, ProductState expectedState,
-        DateTime expectedUpdatedAtUtc, int candidateEdition, int candidateUpdate,
-        DateTime occurredAtUtc, CancellationToken cancellationToken = default) {
-        cancellationToken.ThrowIfCancellationRequested();
-        lock (_gate) {
-            if (expectedPackageId == Guid.Empty || expectedTrackId == Guid.Empty ||
-                specification is not (ProductSpecification.S101 or ProductSpecification.S57) ||
-                expectedState is not (ProductState.Exporting or ProductState.Validating) || occurredAtUtc.Kind != DateTimeKind.Utc)
-                throw new ArgumentException("Interrupted export recovery requires an exact package and in-progress track.");
-            var track = _tracks.Values.FirstOrDefault(current => current.Id == expectedTrackId);
-            if (track is null || !string.Equals(track.DatasetName, datasetName, StringComparison.OrdinalIgnoreCase) ||
-                track.ProductSpecification != specification || track.State != expectedState ||
-                track.UpdatedAtUtc != expectedUpdatedAtUtc || track.CandidateEdition != candidateEdition ||
-                track.CandidateUpdate != candidateUpdate || track.IsManuallyFrozen)
-                return Task.FromResult(false);
-            // In-memory track storage has no ENC package table. The caller checks
-            // the package identity; SQL enforces that guard in the same transaction.
-            track.State = ProductState.Error;
-            track.UpdatedAtUtc = occurredAtUtc;
-            track.ErrorCode = "ENC_EXPORT_INTERRUPTED";
-            track.ErrorMessage = "The candidate build was interrupted. Discard it before another package is created.";
-            return Task.FromResult(true);
-        }
-    }
-
-    /// <inheritdoc/>
     public Task<Guid> CompleteExportWithHistoryAsync(Guid trackId, string? owner, DateTime occurredAtUtc, CancellationToken cancellationToken = default) {
         cancellationToken.ThrowIfCancellationRequested();
         lock (_gate) {

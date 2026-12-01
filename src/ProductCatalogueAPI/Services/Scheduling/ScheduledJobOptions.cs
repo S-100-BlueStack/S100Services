@@ -15,6 +15,9 @@ public sealed class ScheduledJobOptions
     /// <summary>Enables automatic publication admission only in the configured paired simulation workflow.</summary>
     public bool AutomaticSimulationPublicationEnabled { get; set; }
 
+    /// <summary>Permits scans to reserve affected datasets when an external bathymetric export producer is operating.</summary>
+    public bool BathymetricProducerEnabled { get; set; }
+
     /// <summary>Number of seconds a worker owns an execution unless it renews the lease.</summary>
     public int LeaseSeconds { get; set; } = 120;
 

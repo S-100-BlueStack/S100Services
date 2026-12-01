@@ -75,11 +75,6 @@ internal static class Program
             builder.Services.AddSingleton<EncPublicationWriter>();
 
         if (settings.BathymetricDetectionEnabled) {
-            var baseAddress = settings.GetApiBaseUri();
-            builder.Services.AddSingleton(_ => new BathymetricSurfaceClient(new HttpClient(CreateHandler()) {
-                BaseAddress = baseAddress,
-                Timeout = TimeSpan.FromMinutes(10)
-            }, allowProducerWrites: false));
             builder.Services.AddSingleton<IBathymetricSurfaceChangeDetector, BathymetricSurfaceChangeDetector>();
             builder.Services.AddSingleton<DetectBathymetricSurfaceChangesJob>();
         }

@@ -3,7 +3,6 @@ using Microsoft.AspNetCore.Mvc.ApiExplorer;
 using Microsoft.OpenApi;
 using ProductCatalogueAPI.Filters;
 using ProductCatalogueAPI.OpenApi;
-using ProductCatalogueAPI.Services.Export;
 using Swashbuckle.AspNetCore.SwaggerGen;
 
 namespace TestProductCatalogueAPI.Unit.Api;
@@ -11,51 +10,6 @@ namespace TestProductCatalogueAPI.Unit.Api;
 /// <summary>Checks the generated Swagger contract against the OpenAPI model used by Swashbuckle 10.</summary>
 public sealed class OpenApiCompatibilityTests
 {
-    /// <summary>Export targets remain optional string values with the canonical default in serialized JSON.</summary>
-    [Fact]
-    public void ExportTargetSchemaSerializesItsEnumAndDefault() {
-        var operation = new OpenApiOperation();
-        new ExportTargetOperationFilter().Apply(operation, CreateContext(nameof(FilterActions.Export)));
-
-        var parameter = Assert.IsType<OpenApiParameter>(Assert.Single(operation.Parameters!));
-        Assert.Equal(ParameterLocation.Query, parameter.In);
-        Assert.False(parameter.Required);
-        var json = SerializeParameter(parameter);
-        Assert.Equal(ExportTargetContract.QueryParameterName, json["name"]!.GetValue<string>());
-        Assert.Equal("string", json["schema"]!["type"]!.GetValue<string>());
-        Assert.Equal(ExportTargetContract.AllowedTargets, json["schema"]!["enum"]!.AsArray().Select(value => value!.GetValue<string>()));
-        Assert.Equal(ExportTargetContract.DefaultTarget, json["schema"]!["default"]!.GetValue<string>());
-    }
-
-    /// <summary>Existing export-target parameters are updated without duplicating the query argument.</summary>
-    [Fact]
-    public void ExportTargetReusesAnExistingInlineParameter() {
-        var parameter = new OpenApiParameter { Name = ExportTargetContract.QueryParameterName, In = ParameterLocation.Query, Required = true };
-        var operation = new OpenApiOperation { Parameters = [parameter] };
-
-        new ExportTargetOperationFilter().Apply(operation, CreateContext(nameof(FilterActions.Export)));
-
-        Assert.Same(parameter, Assert.Single(operation.Parameters));
-        Assert.False(parameter.Required);
-        Assert.Equal(JsonSchemaType.String, parameter.Schema!.Type);
-    }
-
-    /// <summary>Referenced export parameters become local overrides without changing their shared definitions.</summary>
-    [Fact]
-    public void ExportTargetDoesNotMutateAReferencedParameter() {
-        var shared = new OpenApiParameter { Name = ExportTargetContract.QueryParameterName, In = ParameterLocation.Query, Required = true };
-        var document = new OpenApiDocument { Components = new OpenApiComponents { Parameters = new Dictionary<string, IOpenApiParameter> { ["ExportTarget"] = shared } } };
-        document.RegisterComponents();
-        var operation = new OpenApiOperation { Parameters = [new OpenApiParameterReference("ExportTarget", document)] };
-
-        new ExportTargetOperationFilter().Apply(operation, CreateContext(nameof(FilterActions.Export)));
-
-        var parameter = Assert.IsType<OpenApiParameter>(Assert.Single(operation.Parameters));
-        Assert.NotSame(shared, parameter);
-        Assert.True(shared.Required);
-        Assert.False(parameter.Required);
-    }
-
     /// <summary>Dropdown values work with missing schemas and preserve constraints on existing schemas.</summary>
     /// <param name="hasSchema">Whether Swagger has already generated an inline schema.</param>
     [Theory]
@@ -98,10 +52,6 @@ public sealed class OpenApiCompatibilityTests
     /// <summary>Provides action metadata without exposing fixture methods as discoverable tests.</summary>
     private sealed class FilterActions
     {
-        /// <summary>Supplies export metadata without executing an export.</summary>
-        [ValidateExportTarget]
-        public void Export() { }
-
         /// <summary>Supplies dropdown metadata without executing an API action.</summary>
         /// <param name="layer">The canonical layer default advertised to Swagger clients.</param>
         public void Layer([SwaggerAllowedValues("ENC")] string layer = "ENC") { }

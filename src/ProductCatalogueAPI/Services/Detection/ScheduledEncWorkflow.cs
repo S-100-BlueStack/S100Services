@@ -170,27 +170,38 @@ public sealed class ScheduledEncWorkflow(ScheduledJobRepository jobs, IS128Catal
                 return true;
             }
 
-            if (previous is not null && (await EncPackageRepository.DiscardScheduledAsync(db, tx, previous.Id,
+            if (previous is not null && !work.Repair.HasValue && (await EncPackageRepository.DiscardScheduledAsync(db, tx, previous.Id,
                 "ENC Scheduler", clock.GetUtcNow().UtcDateTime, preserveScanBound: true, token)).Status != EncPackageDiscardStatus.Discarded)
                 return false;
 
-            if (!work.Manual && changes.Length == 0) {
+            if (!work.Manual && !work.Repair.HasValue && changes.Length == 0) {
                 // A verified cumulative revert retires the superseded candidates.
                 await RetireReplayAsync(db, tx, work, token);
                 return true;
             }
 
             var snapshot = new EncPackage {
-                Id = id, SourceDatasetName = work.Source, S57DatasetName = work.Mapped,
+                Id = work.Repair.HasValue ? previous!.Id : id, SourceDatasetName = work.Source, S57DatasetName = work.Mapped,
                 ScanFromUtc = work.AfterUtc, DetectedAtUtc = work.ThroughUtc,
                 BuiltAtUtc = clock.GetUtcNow().UtcDateTime, DatasetYaml = result.Yaml,
                 SummaryYaml = EncChangeSummary.SerializeManual(work.Source, work.AfterUtc, work.ThroughUtc, changes)
             };
-            if (!await EncPackageRepository.CreateScheduledAsync(db, tx, snapshot, true, token,
-                new(new(work.Published101, work.Update101, work.Edition101), new(work.Published57, work.Update57, work.Edition57), options.Value.MaxAttempts)))
+            var reservation = new EncQueueReservation(new(work.Published101, work.Update101, work.Edition101),
+                new(work.Published57, work.Update57, work.Edition57), options.Value.MaxAttempts);
+            if (work.Repair is { } repaired) {
+                await db.ExecuteAsync(new CommandDefinition("""
+                    UPDATE dbo.EncPackage SET dataset_yaml = @DatasetYaml, summary_yaml = @SummaryYaml,
+                        detected_at_utc = CONVERT(datetime2(7), @Cutoff, 127), built_at_utc = @BuiltAtUtc, error_message = NULL
+                    WHERE package_id = @Id;
+                    """, new { snapshot.Id, snapshot.DatasetYaml, snapshot.SummaryYaml, snapshot.BuiltAtUtc,
+                        Cutoff = snapshot.DetectedAtUtc.ToString("O", System.Globalization.CultureInfo.InvariantCulture) }, tx, cancellationToken: token));
+                if (!await EncPackageRepository.ReserveScheduledPairAsync(db, tx, snapshot, reservation, token, repaired))
+                    return false;
+            } else if (!await EncPackageRepository.CreateScheduledAsync(db, tx, snapshot, true, token, reservation))
                 return false;
 
-            await RetireReplayAsync(db, tx, work, token);
+            if (!work.Repair.HasValue)
+                await RetireReplayAsync(db, tx, work, token);
             return true;
         }, token, ScheduledJobRepository.HashWorkflowResult(result));
 
@@ -203,14 +214,21 @@ public sealed class ScheduledEncWorkflow(ScheduledJobRepository jobs, IS128Catal
             return null;
 
         var previous = await ReadPackageAsync(db, tx, source, token);
-        if (previous is not null && (manual || !string.Equals(previous.S57DatasetName, target, StringComparison.OrdinalIgnoreCase) || Utc(previous.DetectedAtUtc) >= through))
+        if (previous is not null && (!string.Equals(previous.S57DatasetName, target, StringComparison.OrdinalIgnoreCase) || Utc(previous.DetectedAtUtc) >= through))
             return null;
         var s101 = await ProductRepository.GetOrCreateTrackAsync(db, tx, source, ProductSpecification.S101, ExportEngineKind.IsoIec8211, p101, u101, token);
         var s57 = await ProductRepository.GetOrCreateTrackAsync(db, tx, target, ProductSpecification.S57, ExportEngineKind.IsoIec8211, p57, u57, token);
         if (s101.PublishedEdition != p101 || s101.PublishedUpdate != u101 || s57.PublishedEdition != p57 || s57.PublishedUpdate != u57 ||
             s101.IsManuallyFrozen || s57.IsManuallyFrozen || previous?.IsPaused == true)
             return null;
-        if (previous is not null && (await EncPackageRepository.DiscardScheduledAsync(db, tx, previous.Id, "ENC Scheduler",
+        ProductSpecification? repair = null;
+        if (previous is not null) {
+            if (s101.State == ProductState.ChangesDetected && s101.CandidateEdition is null && CanRetain(s57))
+                repair = ProductSpecification.S101;
+            else if (s57.State == ProductState.ChangesDetected && s57.CandidateEdition is null && CanRetain(s101))
+                repair = ProductSpecification.S57;
+        }
+        if (previous is not null && repair is null && (await EncPackageRepository.DiscardScheduledAsync(db, tx, previous.Id, "ENC Scheduler",
             through, preserveScanBound: true, token, inspectOnly: true)).Status != EncPackageDiscardStatus.Discarded)
             return null;
         if (previous is null && (s101.CandidateEdition.HasValue || s57.CandidateEdition.HasValue ||
@@ -218,24 +236,29 @@ public sealed class ScheduledEncWorkflow(ScheduledJobRepository jobs, IS128Catal
             return null;
 
         var acknowledged = await db.ExecuteScalarAsync<DateTime?>(new CommandDefinition("""
-            SELECT MAX(occurred_at_utc) FROM dbo.ProductStateHistory WHERE product_export_track_id = @Id AND error_code = 'ENC_PACKAGE_ACKNOWLEDGED';
-            """, new { s101.Id }, tx, cancellationToken: token));
+            SELECT MAX(occurred_at_utc) FROM dbo.ProductStateHistory WHERE product_export_track_id IN @Ids AND error_code = 'ENC_PACKAGE_ACKNOWLEDGED';
+            """, new { Ids = new[] { s101.Id, s57.Id } }, tx, cancellationToken: token));
         if (acknowledged is { } cutoff && cutoff > after) {
             after = Utc(cutoff);
             changes = changes.Where(c => c.EditedAtUtc > cutoff).ToArray();
+            sinceSnapshot = sinceSnapshot.Where(c => c.EditedAtUtc > cutoff).ToArray();
         }
         if (after > through || !manual && changes.Length == 0 && sinceSnapshot.Length == 0)
             return null;
         return new(source, target, previous?.Id, after, through, p101, u101, s101.NextNewEdition,
-            p57, u57, s57.NextNewEdition, manual, changes, sinceSnapshot);
+            p57, u57, s57.NextNewEdition, manual, changes, sinceSnapshot) { Repair = repair };
     }
+
+    private static bool CanRetain(ProductExportTrackRecord track) =>
+        track.CandidateEdition.HasValue && track.State is
+            ProductState.ReadyForDistribution or ProductState.InTransit or ProductState.AcceptedForDistribution;
 
     private async Task<bool> IsReservedAsync(SqlConnection db, SqlTransaction tx, SnapshotWork work, CancellationToken token) {
         var current = await PrepareAsync(db, tx, work.Source, work.AfterUtc, work.ThroughUtc, work.Changes, work.SinceSnapshot, work.Manual, token);
         return current is not null && current.PreviousPackage == work.PreviousPackage && current.AfterUtc == work.AfterUtc &&
             current.Mapped == work.Mapped && current.Published101 == work.Published101 && current.Update101 == work.Update101 &&
             current.Edition101 == work.Edition101 && current.Published57 == work.Published57 && current.Update57 == work.Update57 &&
-            current.Edition57 == work.Edition57;
+            current.Edition57 == work.Edition57 && current.Repair == work.Repair;
     }
 
     private static Task RetireReplayAsync(SqlConnection db, SqlTransaction tx, SnapshotWork work, CancellationToken token) =>
@@ -290,5 +313,7 @@ public sealed class ScheduledEncWorkflow(ScheduledJobRepository jobs, IS128Catal
         name is { Length: > 0 and <= 64 } && name.All(c => char.IsAsciiLetterOrDigit(c) || c is '_' or '-');
 
     internal sealed record SnapshotWork(string Source, string Mapped, Guid? PreviousPackage, DateTime AfterUtc, DateTime ThroughUtc,
-        int Published101, int Update101, int Edition101, int Published57, int Update57, int Edition57, bool Manual, EncFeatureChange[] Changes, EncFeatureChange[] SinceSnapshot);
+        int Published101, int Update101, int Edition101, int Published57, int Update57, int Edition57, bool Manual, EncFeatureChange[] Changes, EncFeatureChange[] SinceSnapshot) {
+        public ProductSpecification? Repair { get; init; }
+    }
 }

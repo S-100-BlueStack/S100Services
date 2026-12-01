@@ -22,7 +22,7 @@ public sealed class EncPackageAcknowledgeApiTests
         var actions = new Actions { Result = new(status, cutoff) };
         var controller = Controller(actions);
         var packageId = Guid.NewGuid();
-        var result = Assert.IsType<OkObjectResult>(await controller.Acknowledge("101DK0041335E", new(packageId), actions, default));
+        var result = Assert.IsType<OkObjectResult>(await controller.Acknowledge("101DK0041335E", new(packageId, [Guid.NewGuid()]), actions, default));
         Assert.Equal("DOMAIN\\tester", actions.Actor);
         Assert.Equal(packageId, actions.PackageId);
         Assert.Equal(cutoff, Property<DateTime?>(result.Value!, "acknowledgedAtUtc"));
@@ -33,7 +33,7 @@ public sealed class EncPackageAcknowledgeApiTests
     [Fact]
     public async Task IneligiblePackageReturnsConflict() {
         var actions = new Actions();
-        Assert.IsType<ConflictObjectResult>(await Controller(actions).Acknowledge("101DK0041335E", new(Guid.NewGuid()), actions, default));
+        Assert.IsType<ConflictObjectResult>(await Controller(actions).Acknowledge("101DK0041335E", new(Guid.NewGuid(), [Guid.NewGuid()]), actions, default));
     }
 
     /// <summary>Missing identities and disabled actions do not invoke the application mutation.</summary>
@@ -41,10 +41,10 @@ public sealed class EncPackageAcknowledgeApiTests
     public async Task InvalidAndDisabledRequestsNeverMutate() {
         var actions = new Actions();
         var controller = Controller(actions);
-        Assert.IsType<BadRequestObjectResult>(await controller.Acknowledge("101DK0041335E", new(Guid.Empty), actions, default));
+        Assert.IsType<BadRequestObjectResult>(await controller.Acknowledge("101DK0041335E", new(Guid.Empty, []), actions, default));
         Assert.Equal(0, actions.Calls);
         actions.Enabled = false;
-        Assert.Equal(503, Assert.IsType<ObjectResult>(await controller.Acknowledge("101DK0041335E", new(Guid.NewGuid()), actions, default)).StatusCode);
+        Assert.Equal(503, Assert.IsType<ObjectResult>(await controller.Acknowledge("101DK0041335E", new(Guid.NewGuid(), [Guid.NewGuid()]), actions, default)).StatusCode);
         Assert.Equal(0, actions.Calls);
     }
 
@@ -68,7 +68,7 @@ public sealed class EncPackageAcknowledgeApiTests
         public string? Actor { get; private set; }
         public Guid PackageId { get; private set; }
         public int Calls { get; private set; }
-        public Task<EncPackageFailureAcknowledgementResult> AcknowledgeFailureAsync(string sourceName, Guid packageId, string actor, CancellationToken cancellationToken = default) {
+        public Task<EncPackageFailureAcknowledgementResult> AcknowledgeFailureAsync(string sourceName, Guid packageId, Guid[] rejectedDeliveryIds, string actor, CancellationToken cancellationToken = default) {
             Calls++; PackageId = packageId; Actor = actor; return Task.FromResult(Result);
         }
         public Task<EncPackageActionSnapshot?> ReadAsync(string sourceName, CancellationToken cancellationToken = default) => throw new NotSupportedException();

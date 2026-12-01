@@ -43,12 +43,12 @@ namespace S100FC.ProductCatalogue
 
         /// <summary>Initializes S-128 product metadata on the process-owned ArcGIS execution lane.</summary>
         /// <param name="creator">Opens the geodatabase on the ArcGIS thread.</param>
-        /// <param name="executionLane">Diagnostic name of the API or worker lane.</param>
+        /// <param name="threadName">Name used to identify the dedicated ArcGIS thread in diagnostics.</param>
         /// <returns>The initialized manager and its catalogue interfaces.</returns>
         public static async Task<IProductManager> CreateInstanceAsync(
             Func<Geodatabase> creator,
-            string executionLane = "Unspecified"
-        ) => await new ProductManagerGDB(executionLane).InitializeAsync(creator);
+            string threadName = "Unspecified"
+        ) => await new ProductManagerGDB(threadName).InitializeAsync(creator);
 
         private bool _disposed = false;
 
@@ -56,7 +56,7 @@ namespace S100FC.ProductCatalogue
 
         private readonly TaskFactory _taskFactory;
 
-        private readonly string _executionLane;
+        private readonly string _threadName;
 
         private Geodatabase? _geodatabase = default;
 
@@ -89,13 +89,13 @@ namespace S100FC.ProductCatalogue
         private readonly Dictionary<string, DpcCoverageCache> _dpcCoverageCaches = new(StringComparer.OrdinalIgnoreCase);
         private static readonly Lazy<ArchiveClock> DpcArchiveClock = new(ArchiveClock.FromEnvironment);
 
-        private ProductManagerGDB(string executionLane) {
-            if (string.IsNullOrWhiteSpace(executionLane))
-                throw new ArgumentException("An ArcGIS execution lane name is required.", nameof(executionLane));
+        private ProductManagerGDB(string threadName) {
+            if (string.IsNullOrWhiteSpace(threadName))
+                throw new ArgumentException("An ArcGIS thread name is required.", nameof(threadName));
 
-            this._executionLane = executionLane.Trim();
+            this._threadName = threadName.Trim();
             this._singleThreadTaskScheduler = new SingleThreadTaskScheduler(
-                $"ArcGIS-{this._executionLane}"
+                $"ArcGIS-{this._threadName}"
             );
             this._taskFactory = new TaskFactory(this._singleThreadTaskScheduler);
             this.OutputFolder = string.Empty;
@@ -223,8 +223,8 @@ namespace S100FC.ProductCatalogue
                 finally {
                     var completedAt = Stopwatch.GetTimestamp();
                     Logger.Verbose(
-                        "ArcGIS operation completed. ExecutionLane: {ExecutionLane}. OperationType: {OperationType}. DatasetName: {DatasetName}. CorrelationId: {CorrelationId}. Success: {Success}. Cancelled: {Cancelled}. ArcGisQueueWaitMs: {ArcGisQueueWaitMs}. ArcGisExecutionMs: {ArcGisExecutionMs}",
-                        this._executionLane,
+                        "ArcGIS operation completed. ArcGisThread: {ArcGisThread}. OperationType: {OperationType}. DatasetName: {DatasetName}. CorrelationId: {CorrelationId}. Success: {Success}. Cancelled: {Cancelled}. ArcGisQueueWaitMs: {ArcGisQueueWaitMs}. ArcGisExecutionMs: {ArcGisExecutionMs}",
+                        this._threadName,
                         operationType,
                         datasetName ?? "unavailable",
                         correlationId,
@@ -452,155 +452,6 @@ namespace S100FC.ProductCatalogue
                 SuppressedMetadataSurfaces = suppressedSurfaces.ToArray()
             };
         }
-
-        async Task<bool> IElectronicProductManager.IsDirtyAsync(string name) {
-            if (string.IsNullOrEmpty(name))
-                throw new System.ArgumentNullException(nameof(name));
-            name = name.ToUpperInvariant();
-
-            if (!this._preferredElectronicProductsByName.TryGetValue(name, out var electronicProduct))
-                throw new ArgumentException(null, nameof(name));
-
-            var uri = this.Connection(electronicProduct.productSpecification!.name!)!;
-
-            using var connection = this.OpenGeodatabase(uri);
-
-            var dataset = await this.GetLatestDataset(name);
-
-            if (dataset == default)
-                return false;
-
-            var filter = await this.BuildSpatialQueryFilter(dataset);
-
-            var dirty = await this.Dispatch(() => {
-                string[] tableNames = ["point", "pointset", "curve", "surface"];
-                foreach (var baseTableName in tableNames) {
-                    using var fc = connection.OpenDataset<FeatureClass>(this.QualifyTableName($"{baseTableName}"));
-
-                    var isArchived = fc.IsArchiveEnabled();
-                    if (isArchived) {
-                        var archiveTable = fc.GetArchiveTable();
-
-                        using var archiveCursor = archiveTable.Search(filter, true);
-                        while (archiveCursor.MoveNext()) {
-                            var cur = archiveCursor.Current;
-                            var id = cur.UID();
-                            Logger.Information("Change detected for {id} in {table}. Stopping further detection", id, baseTableName);
-                            return true;
-                        }
-                    }
-                    else {
-                        Logger.Warning("Archive is not enabled on {tableName}. Should only happen while debugging! Checking for 'created_date' or 'last_edited_date' instead", baseTableName);
-                        filter.WhereClause = $"UPPER(ps) = 'S-101' AND (" +
-                                             $"created_date > DATE '{dataset.TimestampUTC:yyyy-MM-dd HH:mm:ss}' " +
-                                             $"OR last_edited_date > DATE '{dataset.TimestampUTC:yyyy-MM-dd HH:mm:ss}')";
-
-                        using var cursor = fc.Search(filter, true);
-                        while (cursor.MoveNext()) {
-                            return true;
-                        }
-                    }
-                }
-                return false;
-            });
-
-            return dirty;
-        }
-
-        async Task<Dictionary<string, ArchiveRow>> IElectronicProductManager.GetPendingEditsAsync(string name) {
-            if (string.IsNullOrWhiteSpace(name))
-                throw new ArgumentNullException(nameof(name));
-
-            name = name.ToUpperInvariant();
-
-            if (!this._preferredElectronicProductsByName.TryGetValue(name, out var electronicProduct))
-                throw new ArgumentException(null, nameof(name));
-
-            var dataset = await this.GetLatestDataset(name);
-
-            if (dataset == default)
-                throw new NullReferenceException(nameof(dataset));
-
-            var filter = await this.BuildSpatialQueryFilter(dataset);
-
-            var result = new Dictionary<string, ArchiveRow>();
-
-            await this.Dispatch(() => {
-                string[] tableNames = ["point", "pointset", "curve", "surface"];
-
-                var productName = electronicProduct.productSpecification?.name
-                    ?? throw new NullReferenceException(nameof(electronicProduct.productSpecification.name));
-
-                var displayScale = electronicProduct.optimumDisplayScale
-                    ?? throw new NullReferenceException(nameof(electronicProduct.optimumDisplayScale));
-
-
-                var uri = this.Connection(electronicProduct.productSpecification!.name!)!;
-
-                using var connection = this.OpenGeodatabase(uri);
-
-                foreach (var baseTableName in tableNames) {
-                    using var fc = connection.OpenDataset<FeatureClass>(
-                        this.QualifyTableName(baseTableName));
-
-                    if (!fc.IsArchiveEnabled()) {
-                        Logger.Warning(
-                            "Archiving is not enabled on {tableName} for product {name}.",
-                            baseTableName,
-                            name);
-
-                        continue;
-                    }
-
-                    var currentFeatureIds = ReadCurrentFeatureIds(fc);
-
-                    using var archiveTable = fc.GetArchiveTable();
-
-                    using var cursor = archiveTable.Search(filter, true);
-
-                    var tableCount = 0;
-
-                    while (cursor.MoveNext()) {
-                        var row = cursor.Current;
-
-                        var id = row.UID();
-
-                        if (string.IsNullOrWhiteSpace(id))
-                            continue;
-
-                        result[id] = new ArchiveRow {
-                            Code = row["Code"]?.ToString(),
-                            AttributeBindings = row["attributebindings"]?.ToString(),
-                            InformationBindings = row["informationbindings"]?.ToString(),
-                            FeatureBindings = row["featurebindings"]?.ToString(),
-                            Deleted = IsDeletedFeature(id, currentFeatureIds)
-                        };
-
-                        tableCount++;
-                    }
-
-                    Logger.Information(
-                        "Found {count} archive changes in {tableName} for product {name}.",
-                        tableCount,
-                        baseTableName,
-                        name);
-                }
-            });
-
-            Logger.Information(
-                "Found {count} unique pending edited features for product {name}.",
-                result.Count,
-                name);
-
-            return result;
-        }
-
-        /// <summary>Scans from an explicit UTC cursor through the instant this call begins.</summary>
-        public Task<Dictionary<string, Dictionary<string, ArchiveRow>>> GetPendingEditsAsync(DateTime sinceUtc) => GetPendingEditsAsync(sinceUtc, DateTime.UtcNow);
-
-        /// <summary>Compares archive states at two fixed UTC boundaries, including versions closed by edits in that window.</summary>
-        public Task<Dictionary<string, Dictionary<string, ArchiveRow>>> GetPendingEditsAsync(DateTime sinceUtc, DateTime throughUtc) =>
-            ReadPendingEditsCoreAsync(sinceUtc, throughUtc, null, CancellationToken.None);
 
         /// <summary>Reads one archive window on the ArcGIS lane, optionally retaining reusable versions instead of composing changes.</summary>
         private async Task<Dictionary<string, Dictionary<string, ArchiveRow>>> ReadPendingEditsCoreAsync(DateTime sinceUtc, DateTime throughUtc, List<ArchiveHistory>? histories, CancellationToken cancellationToken, IReadOnlyCollection<DateTime>? comparisonBoundsUtc = null) {
@@ -2206,7 +2057,8 @@ namespace S100FC.ProductCatalogue
                         if (!updated.Add(specification))
                             throw new ProductMappingIntegrityException("A duplicate S-128 ElectronicProduct appeared during publication.");
                         // The issued dataset was built from the package snapshot; acceptance can arrive days later.
-                        product.issueDate = DateOnly.FromDateTime(publication.DetectedAtUtc);
+                        product.issueDate = DateOnly.FromDateTime(specification == "S57"
+                            ? publication.S57DetectedAtUtc ?? publication.DetectedAtUtc : publication.DetectedAtUtc);
                         row["attributebindings"] = product.Flatten();
                         row.Store();
                         products[specification] = product;
@@ -2290,85 +2142,6 @@ namespace S100FC.ProductCatalogue
                 throw new System.ArgumentOutOfRangeException(nameof(connectionFile));
 
             return createGeodatabase();
-        }
-
-        private async Task<Dataset?> GetLatestDataset(string name) {
-            return await this.Dispatch(() => {
-                using var attachment = this._geodatabase!.OpenDataset<Table>(this.QualifyTableName("attachment"));
-
-                using var cursor = attachment.Search(new QueryFilter {
-                    //WhereClause = $"json LIKE '%\"DatasetName\":\"{name}\"%'",
-                    WhereClause = $"json LIKE '%\"{name}\"%'",
-                    PostfixClause = "ORDER BY created_date DESC",
-                }, true);
-
-                if (!cursor.MoveNext())
-                    return default;
-
-                return System.Text.Json.JsonSerializer.Deserialize<Dataset>(Convert.ToString(cursor.Current["json"])!);
-            });
-        }
-
-        private ArcGIS.Core.Geometry.Geometry GetProductAoiGeometry(string productName, string productSpecification) {
-            if (string.IsNullOrWhiteSpace(productName))
-                throw new ArgumentNullException(nameof(productName));
-
-            using var surface = this._geodatabase!.OpenDataset<FeatureClass>(
-                this.QualifyTableName("surface"));
-
-            using var cursor = surface.Search(new QueryFilter {
-                WhereClause = "upper(ps) = 'S-128' AND code = 'ElectronicProduct'",
-                SubFields = "attributebindings, shape"
-            }, true);
-
-            var matches = new List<ArcGIS.Core.Geometry.Geometry>();
-            while (cursor.MoveNext()) {
-                var row = cursor.Current;
-                if (row.IsNull("attributebindings") || row is not ArcGIS.Core.Data.Feature feature)
-                    continue;
-                var product = S100FC.AttributeFlattenExtensions.UnflattenFeatureType<ElectronicProduct>(Convert.ToString(row["attributebindings"])!);
-                if (NormalizeDatasetName(product.datasetName) != NormalizeDatasetName(productName) ||
-                    NormalizeProductSpecification(product.productSpecification?.name) != NormalizeProductSpecification(productSpecification))
-                    continue;
-                var shape = feature.GetShape();
-                if (shape != null && !shape.IsEmpty)
-                    matches.Add(shape.Clone());
-            }
-
-            return matches.Count switch {
-                1 => matches[0],
-                0 => throw new InvalidOperationException($"Could not find product coverage surface for {productSpecification} product '{productName}'."),
-                _ => throw new ProductDataIntegrityException(productName, matches.Count)
-            };
-        }
-
-        private async Task<SpatialQueryFilter> BuildSpatialQueryFilter(Dataset dataset) {
-            if (dataset == null)
-                throw new ArgumentNullException(nameof(dataset));
-
-            if (string.IsNullOrWhiteSpace(dataset.DatasetName))
-                throw new ArgumentNullException(nameof(dataset.DatasetName));
-
-            return await this.Dispatch(() => {
-                var sqlSyntax = this._geodatabase!.GetSQLSyntax();
-
-                // Attachment timestamps are persisted UTC metadata, unlike ArcGIS archive wall times.
-                var sinceUtc = dataset.TimestampUTC.Kind == DateTimeKind.Local ? dataset.TimestampUTC.ToUniversalTime()
-                    : DateTime.SpecifyKind(dataset.TimestampUTC, DateTimeKind.Utc);
-                var window = new ArchiveScanWindow(sinceUtc, DateTime.UtcNow);
-                var formattedDate = sqlSyntax.Format(DpcArchiveClock.Value.ToQueryLowerBound(window), SQLDateTimeType.Timestamp);
-                var openEnd = sqlSyntax.Format(new DateTime(9999, 12, 31), SQLDateTimeType.Timestamp);
-                var whereClause = $"UPPER(ps) = 'S-101' AND {ArchiveClock.CreateEventPredicate(formattedDate, openEnd)}";
-
-                var shapeCoverage = this.GetProductAoiGeometry(dataset.DatasetName, "S-101");
-
-                return new SpatialQueryFilter {
-                    FilterGeometry = shapeCoverage,
-                    SpatialRelationship = SpatialRelationship.Relation,
-                    SpatialRelationshipDescription = S100FC.Topology.Matrix.DE9IM,
-                    WhereClause = whereClause
-                };
-            });
         }
 
         private static QueryFilter CreateDatasetAoiQueryFilter() {
@@ -2529,8 +2302,8 @@ namespace S100FC.ProductCatalogue
                 ).TotalMilliseconds;
 
                 Logger.Verbose(
-                    "AOI ArcGIS profiling completed. ExecutionLane: {ExecutionLane}. OperationType: {OperationType}. CorrelationId: {CorrelationId}. Success: {Success}. ArcGisDispatchTotalMs: {ArcGisDispatchTotalMs}. ArcGisQueueWaitMs: {ArcGisQueueWaitMs}. ArcGisExecutionMs: {ArcGisExecutionMs}. ArcGisOpenAndSearchMs: {ArcGisOpenAndSearchMs}. ArcGisCursorMoveNextMs: {ArcGisCursorMoveNextMs}. ArcGisAttributeReadMs: {ArcGisAttributeReadMs}. ArcGisProductReadMs: {ArcGisProductReadMs}. ArcGisGeometryReadMs: {ArcGisGeometryReadMs}. ArcGisRectangleSerializationMs: {ArcGisRectangleSerializationMs}. RowsScanned: {RowsScanned}. RowsAccepted: {RowsAccepted}. RowsSkippedMissingAttributes: {RowsSkippedMissingAttributes}. RowsSkippedMissingDatasetName: {RowsSkippedMissingDatasetName}. RowsFailed: {RowsFailed}. GeometryCount: {GeometryCount}",
-                    this._executionLane,
+                    "AOI ArcGIS profiling completed. ArcGisThread: {ArcGisThread}. OperationType: {OperationType}. CorrelationId: {CorrelationId}. Success: {Success}. ArcGisDispatchTotalMs: {ArcGisDispatchTotalMs}. ArcGisQueueWaitMs: {ArcGisQueueWaitMs}. ArcGisExecutionMs: {ArcGisExecutionMs}. ArcGisOpenAndSearchMs: {ArcGisOpenAndSearchMs}. ArcGisCursorMoveNextMs: {ArcGisCursorMoveNextMs}. ArcGisAttributeReadMs: {ArcGisAttributeReadMs}. ArcGisProductReadMs: {ArcGisProductReadMs}. ArcGisGeometryReadMs: {ArcGisGeometryReadMs}. ArcGisRectangleSerializationMs: {ArcGisRectangleSerializationMs}. RowsScanned: {RowsScanned}. RowsAccepted: {RowsAccepted}. RowsSkippedMissingAttributes: {RowsSkippedMissingAttributes}. RowsSkippedMissingDatasetName: {RowsSkippedMissingDatasetName}. RowsFailed: {RowsFailed}. GeometryCount: {GeometryCount}",
+                    this._threadName,
                     operationType,
                     correlationId,
                     succeeded,

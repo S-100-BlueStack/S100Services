@@ -42,7 +42,9 @@ internal sealed class EncPublicationWriter(ProductCatalogueClient client, IConfi
                     return null;
                 await writer.PublishAcceptedEncPackageAsync(new(plan.PackageId, plan.S57DatasetName, plan.S57Edition, plan.S57Update,
                     plan.S101DatasetName, plan.S101Edition, plan.S101Update, plan.DetectedAtUtc, plan.DatasetYaml, plan.CompilerIndex, plan.CatalogueSignature,
-                    (plan.S57BaseEdition, plan.S57BaseUpdate, plan.S101BaseEdition, plan.S101BaseUpdate)), token);
+                    (plan.S57BaseEdition, plan.S57BaseUpdate, plan.S101BaseEdition, plan.S101BaseUpdate)) {
+                    S57DetectedAtUtc = plan.S57DetectedAtUtc
+                }, token);
                 if (await client.CompleteCataloguePublicationAsync(job, id, token) is null)
                     incomplete = true;
             }

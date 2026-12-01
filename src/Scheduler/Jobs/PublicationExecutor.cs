@@ -16,10 +16,20 @@ internal sealed class PublicationExecutor(ProductCatalogueClient client, IcEncFt
         if (dispatch.Simulation)
             return await client.SimulatePublicationAsync(job, token);
 
+        if (dispatch.PairTransfers is { Length: > 0 } pair) {
+            foreach (var member in pair)
+                if (await TransferAsync(job, member, token) is null)
+                    return null;
+            return await client.FinishPairPublicationAsync(job, token);
+        }
         var transfer = dispatch.Transfer ?? throw new InvalidDataException("A live handoff requires an immutable delivery.");
+        return await TransferAsync(job, transfer, token);
+    }
+
+    private async Task<JobReceipt?> TransferAsync(ClaimedJob job, PublicationInput transfer, CancellationToken token) {
         var delivered = false;
         try {
-            var path = Path.Combine(Path.GetTempPath(), $"catalogue-delivery-{job.Lease.LeaseId:N}.zip");
+            var path = Path.Combine(Path.GetTempPath(), $"catalogue-delivery-{transfer.DeliveryId:N}.zip");
             await using var archive = new FileStream(path, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, 64 * 1024,
                 FileOptions.Asynchronous | FileOptions.DeleteOnClose);
             await client.DownloadPublicationAsync(job, transfer.DeliveryId, archive, token);
