@@ -10,7 +10,7 @@ public sealed class OrphanedEncDeliverySqlTests
     [InlineData(true)]
     [InlineData(false)]
     public async Task ResolveExactOrphanedLiveDelivery(bool received) {
-        await using var db = await DpcSqlDatabase.CreateAsync(freshSchema: true);
+        await using var db = await DpcSqlDatabase.CreateAsync();
         const string name = "101DK005ESBJG";
         const string job = "prior-live-job";
         var now = DateTime.UtcNow;

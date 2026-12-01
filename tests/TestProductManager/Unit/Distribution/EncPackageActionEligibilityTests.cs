@@ -66,8 +66,8 @@ public sealed class EncPackageActionsReadContractTests
     [Fact]
     public async Task MissingActionSnapshotReturnsDisabledReadWithoutMutationPermission()
     {
-        var result = await new EncPackageActionsController(new NoPackageActions())
-            .GetActions("101DK001OSTSO", CancellationToken.None);
+        var result = await new ProductController(null!, null!, DpcProxy<S100FC.ProductCatalogue.IProductManager>.Create((_, _) => null), null!, null!)
+            .GetActions("101DK001OSTSO", new NoPackageActions(), CancellationToken.None);
         var ok = Assert.IsType<OkObjectResult>(result);
         Assert.False((bool)ok.Value!.GetType().GetProperty("actionsAvailable")!.GetValue(ok.Value)!);
     }

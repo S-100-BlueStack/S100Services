@@ -4,7 +4,6 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Options;
 using ProductCatalogue.Contracts;
 using ProductCatalogueAPI.Services.Distribution;
-using ProductCatalogueAPI.Services.History;
 using ProductCatalogueAPI.Services.Scheduling;
 
 namespace ProductCatalogueAPI.Controllers;
@@ -14,25 +13,27 @@ namespace ProductCatalogueAPI.Controllers;
 [Authorize("productmanager:execute")]
 [Route("jobs/{id:guid}/catalogue-maintenance")]
 public sealed class CatalogueMaintenanceController(ScheduledJobRepository jobs, IOptions<ScheduledJobOptions> options,
-    ProductHistoryReconciliation? history = null, IEncPackageFinalizationService? finalization = null) : ControllerBase
+    IEncPackageFinalizationService finalization, ScheduledPublication publication) : ControllerBase
 {
     /// <summary>Applies an idempotent reconciliation to evidence owned by the API.</summary>
     [HttpPost]
     public async Task<ActionResult<JobReceipt>> Execute(Guid id, JobLease lease, CancellationToken token) {
-        if (!options.Value.MaintenanceExecutionEnabled || lease.InstanceId == Guid.Empty || lease.OperationId == Guid.Empty ||
+        if (lease.InstanceId == Guid.Empty || lease.OperationId == Guid.Empty ||
             lease.LeaseId == Guid.Empty)
             return Conflict();
 
         var sid = User.FindFirstValue(ClaimTypes.PrimarySid)!;
+        var job = await jobs.GetAsync(id, token);
+        if (job?.JobType == ScheduledJobType.SchedulePublication)
+            return options.Value.AutomaticSimulationPublicationEnabled &&
+                await publication.ScheduleSimulationAsync(id, lease, sid, token) is { } admission ? Ok(admission) : Conflict();
+        if (!options.Value.MaintenanceExecutionEnabled)
+            return Conflict();
         if (await jobs.CheckLeaseAsync(id, lease, sid, false, token) is not null) {
-            var job = await jobs.GetAsync(id, token);
             // These are API workflows whose effects are authorized by existing durable
             // evidence and exact-domain locks. They never run provider work.
             switch (job?.JobType) {
-                case ScheduledJobType.ReconcileProductHistory when history is not null:
-                    await history.RunAsync(token);
-                    break;
-                case ScheduledJobType.ReconcileAcceptedPackages when finalization is not null:
+                case ScheduledJobType.ReconcileAcceptedPackages:
                     await finalization.FinalizePendingAsync(token);
                     break;
                 default:

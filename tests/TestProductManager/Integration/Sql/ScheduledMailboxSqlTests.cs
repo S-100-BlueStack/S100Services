@@ -14,11 +14,9 @@ public sealed class ScheduledMailboxSqlTests
     };
 
     /// <summary>A page is not committed until all declared identities are accounted for. Result and page replay are safe.</summary>
-    [DpcSqlTheory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task PageCommitRequiresEveryMessageAndReplays(bool freshSchema) {
-        await using var db = await DpcSqlDatabase.CreateAsync(freshSchema);
+    [DpcSqlFact]
+    public async Task PageCommitRequiresEveryMessageAndReplays() {
+        await using var db = await DpcSqlDatabase.CreateAsync();
         var queue = db.CreateScheduledJobs();
         var job = Assert.IsType<ClaimedJob>(await queue.ClaimAsync(Request(), Sid, default));
         Assert.Null(await queue.ClaimAsync(Request(), OtherSid, default));
@@ -52,7 +50,7 @@ public sealed class ScheduledMailboxSqlTests
     /// <summary>After an interrupted page a new lease resumes the same cursor and reuses immutable persisted evidence.</summary>
     [DpcSqlFact]
     public async Task ExpiredPageCanBeReplayedAndResetPreservesInitialBoundary() {
-        await using var db = await DpcSqlDatabase.CreateAsync(freshSchema: true);
+        await using var db = await DpcSqlDatabase.CreateAsync();
         var queue = db.CreateScheduledJobs();
         var job = Assert.IsType<ClaimedJob>(await queue.ClaimAsync(Request(), Sid, default));
         var initial = Assert.IsType<MailboxExecutionPlan>(await queue.PrepareMailboxAsync(job.JobId, job.Lease, Sid, Settings, default));
@@ -89,7 +87,7 @@ public sealed class ScheduledMailboxSqlTests
     /// <summary>Simulation retries do not create or poll a live provider cursor.</summary>
     [DpcSqlFact]
     public async Task SimulationReceivesRetryOnlyPlan() {
-        await using var db = await DpcSqlDatabase.CreateAsync(freshSchema: true);
+        await using var db = await DpcSqlDatabase.CreateAsync();
         var queue = db.CreateScheduledJobs();
         var job = Assert.IsType<ClaimedJob>(await queue.ClaimAsync(Request(), Sid, default));
         var simulation = new ValidationEmailOptions { Mode = ValidationEmailMode.Simulation };

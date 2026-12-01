@@ -1,5 +1,4 @@
 using ProductCatalogueAPI.Data.Models;
-using ProductCatalogueAPI.Jobs;
 
 namespace ProductCatalogueAPI.Services.Distribution;
 
@@ -45,13 +44,6 @@ public interface IIcEncDeliveryRepository
     Task<bool> ReconcileOrphanedEncAsync(Guid deliveryId, Guid revisionId, string jobId, bool received,
         string evidenceReference, string? owner, CancellationToken token) => Task.FromResult(false);
 
-}
-
-/// <summary>Transports an already reserved immutable exchange set; simulation never invokes this boundary.</summary>
-public interface IIcEncTransport
-{
-    /// <summary>Uploads the exact reserved bytes and returns the verified remote directory.</summary>
-    Task<string> UploadAsync(IcEncDelivery delivery, CancellationToken cancellationToken);
 }
 
 /// <summary>The ZIP belongs to the exact revision/version reserved by the live send job.</summary>

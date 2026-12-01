@@ -17,22 +17,6 @@ public sealed class ValidationEmailProviderBoundaryTests
         Assert.Equal(2, store.Writes);
     }
 
-    /// <summary>Legacy settings continue to work while explicit neutral settings take precedence.</summary>
-    [Theory]
-    [InlineData("Simulation", null, ValidationEmailMode.Simulation)]
-    [InlineData("Live", "Disabled", ValidationEmailMode.Disabled)]
-    [InlineData(null, "Simulation", ValidationEmailMode.Simulation)]
-    public void ConfigurationUsesNeutralSettingsWithLegacyFallback(string? legacy, string? current, ValidationEmailMode expected) {
-        var values = new Dictionary<string, string?>();
-        if (legacy is not null) values["IcEncEmail:Mode"] = legacy;
-        if (current is not null) values["ValidationEmail:Mode"] = current;
-        var configuration = new ConfigurationBuilder().AddInMemoryCollection(values).Build();
-        var options = new ValidationEmailOptions();
-        ValidationEmailOptions.BindSettings(configuration, options);
-        Assert.Equal(expected, options.Mode);
-        if (expected != ValidationEmailMode.Live) Assert.True(options.IsValid());
-    }
-
     private sealed class OtherProviderParser : IValidationEmailParser
     {
         public string ProviderName => "Other partner";

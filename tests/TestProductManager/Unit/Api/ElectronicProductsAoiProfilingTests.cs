@@ -44,11 +44,11 @@ namespace TestProductCatalogueAPI.Unit.Api
             var workflows = new InMemoryProductRepository();
             // Product detail uses a single lookup; the AOI-only recording repository
             // intentionally rejects that method to enforce batch reads.
-            var detailController = new ElectronicProductsController(new RecordingLogger<ElectronicProductsController>(), cache,
+            var detailController = new ProductController(new RecordingLogger<ProductController>(), cache,
                 productManager, workflows, workflows) {
                 ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() }
             };
-            var controller = new ElectronicProductsController(new RecordingLogger<ElectronicProductsController>(), cache,
+            var controller = new ProductController(new RecordingLogger<ProductController>(), cache,
                 productManager, new RecordingProductRepository(new Dictionary<string, ProductRecord?>()), workflows) {
                 ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() }
             };
@@ -97,7 +97,7 @@ namespace TestProductCatalogueAPI.Unit.Api
             await workflows.GetOrCreateTrackAsync(s57Name, ProductSpecification.S57, ExportEngineKind.IsoIec8211, 1, 0);
             await workflows.SetStateAsync(s101.Id, ProductState.Error, "system", DateTime.UtcNow, "VALIDATION", "S-101 failed.");
             using var cache = new MemoryCache(new MemoryCacheOptions());
-            var controller = new ElectronicProductsController(new RecordingLogger<ElectronicProductsController>(), cache,
+            var controller = new ProductController(new RecordingLogger<ProductController>(), cache,
                 new FakeProductManager(productManager), workflows, workflows) {
                 ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() }
             };
@@ -129,7 +129,7 @@ namespace TestProductCatalogueAPI.Unit.Api
             var workflows = new InMemoryProductRepository();
             var s57 = await workflows.GetOrCreateTrackAsync(s57Name, ProductSpecification.S57, ExportEngineKind.IsoIec8211, 4, 0);
             using var cache = new MemoryCache(new MemoryCacheOptions());
-            var controller = new ElectronicProductsController(new RecordingLogger<ElectronicProductsController>(), cache,
+            var controller = new ProductController(new RecordingLogger<ProductController>(), cache,
                 new FakeProductManager(products), workflows, workflows) {
                 ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() }
             };
@@ -162,7 +162,7 @@ namespace TestProductCatalogueAPI.Unit.Api
             var s101 = await workflows.GetOrCreateTrackAsync(sourceName, ProductSpecification.S101, ExportEngineKind.IsoIec8211, 4, 0);
             await workflows.BeginExportAsync(s101.Id, 5, 0, "operator", DateTime.UtcNow);
             using var cache = new MemoryCache(new MemoryCacheOptions());
-            var controller = new ElectronicProductsController(new RecordingLogger<ElectronicProductsController>(), cache,
+            var controller = new ProductController(new RecordingLogger<ProductController>(), cache,
                 new FakeProductManager(products), workflows, workflows) {
                 ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() }
             };
@@ -185,7 +185,7 @@ namespace TestProductCatalogueAPI.Unit.Api
             await tracks.SetStateAsync(s101.Id, ProductState.Error, "system", DateTime.UtcNow, "SEVENCS_VALIDATION_FAILED", "SevenCs found 2 critical findings.");
             await tracks.SetStateAsync(s57.Id, ProductState.ReadyForDistribution, "system", DateTime.UtcNow);
             using var cache = new MemoryCache(new MemoryCacheOptions());
-            var controller = new ElectronicProductsController(new RecordingLogger<ElectronicProductsController>(), cache,
+            var controller = new ProductController(new RecordingLogger<ProductController>(), cache,
                 new FakeProductManager(products), new RecordingProductRepository(new Dictionary<string, ProductRecord?>()), tracks) {
                 ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() }
             };
@@ -223,9 +223,9 @@ namespace TestProductCatalogueAPI.Unit.Api
                 },
                 [secondDatasetName] = null,
             });
-            var logger = new RecordingLogger<ElectronicProductsController>();
+            var logger = new RecordingLogger<ProductController>();
             using var cache = new MemoryCache(new MemoryCacheOptions());
-            var controller = new ElectronicProductsController(
+            var controller = new ProductController(
                 logger,
                 cache,
                 new FakeProductManager(electronicProductManager),
@@ -299,9 +299,9 @@ namespace TestProductCatalogueAPI.Unit.Api
                 new Dictionary<string, string> { [datasetName] = "{\"rings\":[]}" },
                 new Dictionary<string, ElectronicProduct> { [datasetName] = CreateElectronicProduct(datasetName, 90_000, 3) }
             );
-            var logger = new RecordingLogger<ElectronicProductsController>();
+            var logger = new RecordingLogger<ProductController>();
             using var cache = new MemoryCache(new MemoryCacheOptions());
-            var controller = new ElectronicProductsController(
+            var controller = new ProductController(
                 logger,
                 cache,
                 new FakeProductManager(electronicProductManager),
@@ -333,8 +333,8 @@ namespace TestProductCatalogueAPI.Unit.Api
                 [datasetName] = new ProductRecord { Name = datasetName, ProductSpecification = "S57", State = ProductState.Error, ErrorMessage = "IC-ENC rejected the dataset." }
             });
             using var cache = new MemoryCache(new MemoryCacheOptions());
-            var controller = new ElectronicProductsController(
-                new RecordingLogger<ElectronicProductsController>(),
+            var controller = new ProductController(
+                new RecordingLogger<ProductController>(),
                 cache,
                 new FakeProductManager(electronicProductManager),
                 repository,
@@ -367,8 +367,8 @@ namespace TestProductCatalogueAPI.Unit.Api
                 }
             });
             using var cache = new MemoryCache(new MemoryCacheOptions());
-            var controller = new ElectronicProductsController(
-                new RecordingLogger<ElectronicProductsController>(),
+            var controller = new ProductController(
+                new RecordingLogger<ProductController>(),
                 cache,
                 new FakeProductManager(electronicProductManager),
                 repository,
@@ -402,9 +402,9 @@ namespace TestProductCatalogueAPI.Unit.Api
                 new ProductMappingIntegrityException("Dataset identity is ambiguous.")
             );
             var repository = new RecordingProductRepository(new Dictionary<string, ProductRecord?>());
-            var logger = new RecordingLogger<ElectronicProductsController>();
+            var logger = new RecordingLogger<ProductController>();
             using var cache = new MemoryCache(new MemoryCacheOptions());
-            var controller = new ElectronicProductsController(
+            var controller = new ProductController(
                 logger,
                 cache,
                 new FakeProductManager(electronicProductManager),

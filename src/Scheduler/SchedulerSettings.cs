@@ -11,6 +11,10 @@ internal sealed class SchedulerSettings
     public bool AllowInsecureLoopback { get; set; }
     /// <summary>Whether this process can execute the bathymetric detector.</summary>
     public bool BathymetricDetectionEnabled { get; set; }
+    /// <summary>Enables native archive reads and source snapshot construction.</summary>
+    public bool EncSourceEnabled { get; set; }
+    /// <summary>Enables publication dispatch and provider transfer.</summary>
+    public bool PublicationEnabled { get; set; }
     /// <summary>Enables separate bounded ENC compiler and validator execution slots.</summary>
     public bool EncExecutionEnabled { get; set; }
     /// <summary>Enables the dedicated external validation mailbox slot.</summary>
@@ -32,6 +36,8 @@ internal sealed class SchedulerSettings
     /// <summary>Maximum connection failure backoff between claim cycles.</summary>
     public int ConnectionBackoffSeconds { get; set; } = 60;
 
+    internal bool HasCapabilities => BathymetricDetectionEnabled || EncSourceEnabled || PublicationEnabled || EncExecutionEnabled || MailboxExecutionEnabled || MaintenanceExecutionEnabled;
+
     internal static SchedulerSettings Read(IConfiguration configuration, bool isDevelopment) {
         var settings = configuration.GetSection(Section).Get<SchedulerSettings>() ?? new();
         if (settings.PollSeconds is < 1 or > 300 || settings.HeartbeatSeconds is < 1 or > 1800 ||
@@ -41,7 +47,7 @@ internal sealed class SchedulerSettings
             throw new InvalidOperationException("Scheduler timing settings are outside the supported ranges.");
         if (settings.AllowInsecureLoopback && !isDevelopment)
             throw new InvalidOperationException("Insecure loopback is only available in the Development environment.");
-        if (settings.BathymetricDetectionEnabled || settings.EncExecutionEnabled || settings.MailboxExecutionEnabled || settings.MaintenanceExecutionEnabled)
+        if (settings.HasCapabilities)
             _ = settings.GetApiBaseUri();
         return settings;
     }

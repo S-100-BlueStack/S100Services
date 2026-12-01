@@ -2,8 +2,7 @@ using System.IO.Compression;
 using System.Text;
 using ProductCatalogue.Contracts;
 using ProductCatalogueAPI.Data.Models;
-using ProductCatalogueAPI.Services.Export;
-using ProductCatalogueAPI.Services.SevenCs;
+using ProductCatalogue.Scheduler.Execution;
 
 namespace ProductCatalogue.Scheduler.Jobs;
 

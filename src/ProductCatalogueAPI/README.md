@@ -1,61 +1,53 @@
-# ProductCatalogue architecture
+# ProductCatalogue
 
-`Nexus.slnx` contains the API and Worker executable, the ArcGIS-backed product manager, and the Windows xUnit suite. Build for Windows x64 with .NET 10, ArcGIS Pro and the repository's matching NuGet packages.
+ProductCatalogueAPI owns products, lifecycle decisions, the System SQL database, job leases and authoritative S-128 writes. Scheduler is the only background execution host. It claims work from the HTTPS API, reads source archives, builds verified ENC snapshots, runs compilers and SevenCs, retrieves Graph evidence and transports explicitly approved publications. Scheduler has no System SQL connection. S-128 finalization and other authoritative writes remain API services invoked by the appropriate Scheduler operation.
 
-| Project | Responsibility |
-| --- | --- |
-| `src/ProductCatalogueAPI` | HTTP contracts, authentication, System SQL persistence, application workflows and Hangfire orchestration. |
-| `src/ProductManagerCore` | Product lookup, S-128 metadata and publication, ArcGIS dispatch, source archive scans and verified export snapshots. |
-| `tests/TestProductManager` | In-memory and local contract tests, ArcGIS geometry tests, opt-in SQL tests, and manually enabled developer utilities. |
+## Local setup
 
-## Finding and adding code
+1. Build `Nexus.slnx` on Windows with .NET 10, x64, the organizational S100Framework package source, and the matching ArcGIS Pro/CoreHost runtime.
+2. Select an empty, disposable **System** database and apply [Create-All-Tables.sql](Data/Migrations/Create-All-Tables.sql) as its owner. Point the API's `Connections:SystemConnection` at its connection file. The S-128 geodatabase is configured separately under `Connections:S128Connection`.
+3. Configure the API's Windows policy file. Assign `productmanager:execute` to the Scheduler account's primary SID. Assign a separate identity to external producer routes. Use the existing access, manage and distribute policies for user operations.
+4. Configure `Scheduler:ApiBaseUrl` as the HTTPS application root. The ENC source slot needs the Scheduler account's own **read-only** S-128 and configured source geodatabase access. Use `Scheduler:EncSourceEnabled=true` and `Scheduler:EncExecutionEnabled=true` for the whole ENC workflow. The compiler host needs `ArtifactsPath`, the feature catalogue and mapper assets, `S100Compiler:ExecutablePath`, `S100Mapper:ExecutablePath`, `S57Compiler:ExecutablePath`, and the existing SevenCs credential.
+5. Start ProductCatalogueAPI and Scheduler as separate processes. Scheduler can run with `dotnet run --project src/Scheduler -p:Platform=x64` or as the published Windows Service named `ProductCatalogue Scheduler`. The service identity needs the matching ArcGIS runtime and source access, execution privileges in the API policy, and any enabled provider credentials. Keep secrets in the established configuration provider.
 
-| Area | Start here |
-| --- | --- |
-| API routes and policies | `Controllers/` for routing, validation and HTTP mapping, `Contracts/` for public request and response shapes, and `Filters/` or `OpenApi/` for HTTP conventions. |
-| Process initialization | `Program.cs` and `Hosting/`. `ArcGisRegistrations` initializes CoreHost and the process-owned ArcGIS execution lane. `BackendRegistrations` registers common services and the Worker execution services. |
-| Background processing | `Jobs/` for Hangfire invocation methods and `BackgroundProcessing/` for the enqueue and status adapters, scheduling, filters and execution metadata. Place substantial workflows with their owning service. |
-| Change detection and exports | `Services/Detection`, [bathymetric surface workflow](docs/s102-change-detection.md), `Services/Operations` and `Services/Export`. Use `Services/Locking` to coordinate operations on the same candidate. |
-| Validation and distribution | `Services/SevenCs` for validation, `Services/Distribution` for sending and finalization, and `Services/ValidationEmail` for mailbox ingestion and response matching. |
-| SQL | `Data/Database` opens System database connections. `Data/Repositories` owns durable SQL operations and transactions. `Data/Records` and `Data/Models` contain persistence projections and shared workflow records. Add database-owner scripts under [Data/Migrations](Data/Migrations/README.md). |
-| ArcGIS | `ProductManagerCore/Archive` for archive intervals and bindings, `ExportSnapshots` for topology and snapshot verification, and `Geodatabase` for the STA scheduler, product mapping and partial ArcGIS implementations. Begin with `IProductManager.cs` for the supported catalogue operations. |
+Set `EncPackageActions:Enabled=true` on the API for manual paired controls. Use `Scheduler:MaintenanceExecutionEnabled=true` for discard dispatch and accepted-package reconciliation. Use `Scheduler:PublicationEnabled=true` to consume publication jobs. `ValidationEmail:Mode=Simulation` with `SendToIcEnc:Mode=Simulation` and `Scheduler:MailboxExecutionEnabled=true` exercises paired simulation and normal acknowledgement processing without external traffic. The optional API setting `ScheduledJobs:AutomaticSimulationPublicationEnabled=true` schedules ready ENC pairs once while both simulation modes are enabled. Manual publication is available independently. Generated messages and both simulated reservations commit together. Inbox application and S-128 finalization follow as separate recoverable operations.
 
-Keep executable Hangfire jobs in `Jobs/` and their request and execution support in `BackgroundProcessing/Execution/`. The standalone validation-email tests link selected contracts and jobs by path. The ENC source checks read the detection and recovery services under `Services/Detection/`. Update those links when moving files.
+In live email mode the API and Scheduler must agree on tenant, mailbox, folder, and sender trust settings. Only Scheduler needs the Graph application client ID and read-only mailbox certificate. Set the API's rollout and dry-run controls explicitly. For live ENC delivery, configure the API operator key and separate Scheduler FTPS credentials, intake roots and `SendToIcEnc:StagingRoot`. The staging directory must be disjoint from both intake directories. Confirm the provider supports promotion between these directories with the selected account. Bathymetric live delivery uses its independent `BathymetricSurfaceDelivery` configuration.
 
-## From source changes to accepted products
+## Work and ownership
 
-1. The API authenticates operators through Windows SSO and reads product metadata through `IProductManager`. Mutation endpoints validate the product and expected version before enqueueing work. The Worker uses its own STA ArcGIS lane and processes jobs with one Hangfire worker.
-2. When enabled, ENC detection reads S-101 archive changes through a UTC cutoff, maps verified edits to product coverage, and persists a shared snapshot and replay state in System SQL. It builds the S-101 and S-57 candidates from that snapshot. Hold, in-transit delivery, replay and interruption guards govern when the pair can be replaced.
-3. `ExportJobExecutor` checks the expected product version and acquires the product-track lock. `ExportOperationService` uses the engine registry for compilation and SevenCs for applicable validation. Revisions, artifacts, track state and history are saved in System SQL. The ENC package and replay records are specific to shared ENC snapshots.
-4. The distribution workflow reserves the exact revisions it sends. Email processing matches replies to durable delivery evidence. On accepted ENC pairs, finalization writes the publication to S-128 first and then completes System SQL. The S-128 attachment records the package identity so a retry after SQL failure can finish without publishing the attachment twice.
-
-System SQL and the ArcGIS geodatabase have separate transaction boundaries. Hangfire also owns its own schema and durable job state. Maintain the existing order, identities and recovery checks when adding a cross-store operation.
-
-For another specification, start with source detection, the product identity and supported export target, then wire a concrete engine into the existing export registry. Reuse track, revision, artifact, validation and delivery contracts where the specification supports them. The S-102 job and checkpoint are extension points. Its source detector is a scaffold, and it has no recurring registration in this snapshot.
-
-## Background jobs and deployment
-
-| Recurring ID | Registration | Schedule |
+| Step | Scheduler | API |
 | --- | --- | --- |
-| `detect-product-changes-job` | API startup reconciles `EnableDetectProductChanges`. A client/server filter coalesces overlapping ticks. | Every minute when enabled. |
-| `process-icenc-mailbox` | Worker hosted registration follows the validation-email mode. | Every minute when enabled. |
-| `product-history-reconciliation` | Worker hosted registration. | Every 15 minutes UTC, default queue. |
+| Source detection | Compares the exact UTC archive window and replay bounds using the existing ArcGIS reader | Stores scan evidence, updates replay and the checkpoint, checks both S-128 members and queues snapshot work |
+| Snapshot and compiler | Builds one verified source snapshot and compiles one exact member per job | Chooses target editions, rechecks SQL and S-128, atomically replaces an eligible prior pair and persists both immutable reservations |
+| Validation | Reads the exact ZIP and runs SevenCs in a separate execution slot | Stores compiler artifacts and enqueues required validation in the same SQL transaction, then applies findings and stores diagnostics |
+| Publication | Downloads hash-verified input, verifies the lease and published version again, stages remotely and promotes once | Authorizes an exact reservation, records transport outcome separately from acceptance, applies approved acknowledgements |
+| Recovery | Dispatches mailbox and accepted-package work from independent slots | Keeps provider evidence, resolves exact orphaned deliveries, resumes S-128 finalization from durable accepted state |
 
-Deploy the API and Worker together during the planned restoration. Stop both before the cutover and point both at the prepared Hangfire store without pre-refactor invocations. The export request type and mailbox entry point have changed CLR identities. Existing serialized invocations are incompatible with those changes. After startup, verify recurring registration and the Worker connection. Preserve the System schema, migration history and business data through the planned restore. This change ships the same SQL scripts and introduces no System or geodatabase migration.
+The first positive bathymetric detector remains application work. The existing scaffold is in `src/Scheduler/Jobs/BathymetricSurfaceChangeDetector.cs`. Use the leased result contract once the detector can account for a whole scan. A scaffold failure does not consume its checkpoint.
 
-## Build and test
+## HTTP surfaces
 
-Run these commands on Windows x64 with the ArcGIS Pro runtime and licence, the S-101 feature-catalogue asset, and access to the project's NuGet feeds.
+| Area | Route |
+| --- | --- |
+| Products, details, AOI, status, history, dashboard, freshness | `/products` and its product subroutes |
+| Package availability, pause, resume | `/products/packages/{sourceName}` subroutes |
+| Export, exact discard, hold, producer reservation and completion | `/export`, with external bathymetric producer endpoints under `/export/bathymetric` |
+| Technical validation | `POST /validation/{datasetName}` and `GET /validation/{jobId}` |
+| Artifact metadata and bytes, supporting file operations | `/artifact` |
+| Sends, acceptance, recovery and email audit | `/publication` |
+| Queue inspection, cancellation and recurrence resume | `GET /jobs`, `GET /jobs/{id}`, `POST /jobs/{id}/cancel`, `POST /jobs/{id}/resume` |
+| Product specification and capability lookup | `/lookup/productspecifications` and `/lookup/capabilities` |
 
-```powershell
-dotnet restore Nexus.slnx
-dotnet build Nexus.slnx -c Debug -p:Platform=x64 --no-restore
-dotnet test tests/TestProductManager/TestProductManager.csproj -c Debug -p:Platform=x64 --no-build --filter "Category!=Manual&Category!=ArcGis&Category!=Sql"
-```
+For operators, a manual export returns its snapshot job ID and planned package ID. After it succeeds, `GET /jobs?packageId={id}` follows both compiler jobs and validation. The queue response distinguishes a successful validation execution from a candidate that failed validation.
 
-- `Unit/` uses test support such as `Support/InMemoryProductRepository.cs`, local fixtures or temporary files. Clear the SQL opt-in variables below before routine runs because the linked SQL fixtures use their own skips.
-- `Integration/ArcGis/` uses in-memory geometry with CoreHost. Run these tests with `--filter "Category=ArcGis"` on a licensed test machine.
-- The owner SQL test and linked DPC SQL tests require deliberate opt-in. Use a disposable SQL Server target. The owner test uses `BE108A_DATABASE_OWNER_VERIFY` and `BE108A_SYSTEM_CONNECTION_FILE`. The DPC fixtures use `PRODUCTCATALOGUE_DPC_SQL_TEST_CONNECTION` and create and drop a unique test database.
-- `Manual/` is skipped by default. To run an import, enable one test locally and select only that test. Set `PRODUCTCATALOGUE_TEST_S128_CONNECTION` to a disposable S-128 copy and set the corresponding source variable, `PRODUCTCATALOGUE_TEST_LALALAND_SOURCE` or `PRODUCTCATALOGUE_TEST_S57_SOURCE`. The separate SevenCs check requires a test validation endpoint plus `PRODUCTCATALOGUE_TEST_ENC_DATASET` and `PRODUCTCATALOGUE_TEST_ENC_OUTPUT`. Leave manual tests skipped in the repository.
+The existing frontend still calls legacy routes and interprets old job status payloads. The branch requires corresponding client changes for those workflows. No frontend assets are included in this refactor.
 
-See [local startup](docs/product-catalogue-local-startup.md) for process configuration and [migration instructions](Data/Migrations/README.md) for SQL deployment.
+## Recovery
+
+Recurring ticks coalesce to one active job per capability. The scan starts from the last committed checkpoint and retained replay after API downtime. Concurrent Scheduler instances claim through the same SQL transaction and lease. The Unix process smoke in the delivery used native stand-ins. Windows Service operation requires its own rehearsal.
+
+- Stop new claims by stopping the relevant Scheduler instances or disabling a recurrence at the API. Stop a specific operation through its GUID. A failed implementation can be resumed with `POST /jobs/{id}/resume` after correcting the underlying issue.
+- A publication preparation reserves the delivery and is one-time. Connection loss or a worker stop after reservation can leave a `Sending` record. Keep it locked, stop the original worker and independently confirm intake of the exact delivery. Use the orphan reconciliation endpoint with that evidence, the job ID and the original revision or export identity. A confirmed absence allows a separately authorized new job. A transport receipt by itself does not change S-128.
+- After acceptance, S-128 writes are idempotent by package identity. A subsequent SQL commit may fail independently. Accepted rows remain discoverable for reconciliation and the API retries finalization using recorded evidence.
+- `Clear-All-Tables.sql` is for disposable development databases only. Stop both processes before using it. The fresh schema and development reset do not include legacy job storage. Neither script is a production upgrade procedure.

@@ -9,6 +9,8 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <PackageReference Include="FluentFTP" Version="55.1.0" />
+    <PackageReference Include="System.Security.Cryptography.Pkcs" Version="10.0.14" />
     <PackageReference Include="Microsoft.Extensions.Http" Version="10.0.14" />
     <PackageReference Include="Microsoft.Extensions.Hosting.WindowsServices" Version="10.0.14" />
     <ProjectReference Include="..\ProductCatalogue.Contracts\ProductCatalogue.Contracts.csproj" />
@@ -24,25 +26,5 @@
     </Reference>
   </ItemGroup>
 
-  <ItemGroup>
-    <Compile Include="../ProductCatalogueAPI/Data/Models/ExportOutputKinds.cs" Link="Execution/ExportOutputKinds.cs" />
-    <Compile Include="../ProductCatalogueAPI/Configuration.cs" Link="Execution/Configuration.cs" />
-    <Compile Include="../ProductCatalogueAPI/Services/Export/ExportEngineModels.cs" Link="Execution/ExportEngineModels.cs" />
-    <Compile Include="../ProductCatalogueAPI/Services/Export/IExportEngine.cs" Link="Execution/IExportEngine.cs" />
-    <Compile Include="../ProductCatalogueAPI/Services/Export/IsoIec8211ExportEngine.cs" Link="Execution/IsoIec8211ExportEngine.cs" />
-    <Compile Include="../ProductCatalogueAPI/Services/Export/ExportToolConfiguration.cs" Link="Execution/ExportToolConfiguration.cs" />
-    <Compile Include="../ProductCatalogueAPI/Services/Export/ExportToolDiagnostics.cs" Link="Execution/ExportToolDiagnostics.cs" />
-    <Compile Include="../ProductCatalogueAPI/Services/Export/S100CompilerConfiguration.cs" Link="Execution/S100CompilerConfiguration.cs" />
-    <Compile Include="../ProductCatalogueAPI/Services/SevenCs/ISevenCsService.cs" Link="Execution/ISevenCsService.cs" />
-    <Compile Include="../ProductCatalogueAPI/Services/SevenCs/SevenCsService.cs" Link="Execution/SevenCsService.cs" />
-    <Compile Include="../ProductCatalogueAPI/Services/ValidationEmail/ValidationOutgoingManifest.cs" Link="Execution/ValidationOutgoingManifest.cs" />
-    <Compile Include="../ProductCatalogueAPI/Services/ValidationEmail/IValidationEmailParser.cs" Link="Execution/IValidationEmailParser.cs" />
-    <Compile Include="../ProductCatalogueAPI/Services/ValidationEmail/ValidationEmailModels.cs" Link="Execution/ValidationEmailModels.cs" />
-    <Compile Include="../ProductCatalogueAPI/Services/ValidationEmail/Providers/IcEnc/IcEncReportParser.cs" Link="Execution/IcEncReportParser.cs" />
-    <Compile Include="../ProductCatalogueAPI/Services/ValidationEmail/ValidationMailboxSynchronizer.cs" Link="Execution/ValidationMailboxSynchronizer.cs" />
-    <Compile Include="../ProductCatalogueAPI/Services/ValidationEmail/GraphValidationMailbox.cs" Link="Execution/GraphValidationMailbox.cs" />
-    <Compile Include="../ProductCatalogueAPI/Services/ValidationEmail/ValidationEmailSenderTrust.cs" Link="Execution/ValidationEmailSenderTrust.cs" />
-    <Compile Include="../ProductCatalogueAPI/Services/ValidationEmail/ValidationEmailOptions.cs" Link="Execution/ValidationEmailOptions.cs" />
-  </ItemGroup>
 
 </Project>

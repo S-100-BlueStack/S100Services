@@ -35,7 +35,7 @@ public sealed class EncPackagePauseStatusTests
             : throw new NotSupportedException(method.Name));
         var environment = DpcProxy<IHostEnvironment>.Create((method, _) => method.Name == "get_EnvironmentName" ? "Production" : throw new NotSupportedException(method.Name));
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["EncPackageActions:Enabled"] = "true" }).Build();
-        var service = new EncPackageActionService(fixture.Packages, controls, fixture.Workflow, null!, configuration, environment, fixture.Clock);
+        var service = new EncPackageActionService(fixture.Packages, controls, fixture.Workflow, null!, null!, configuration, fixture.Clock);
 
         Assert.Equal(EncPackageStatus.Error, EncPackageStatusResolver.Resolve(package, s57, s101));
         var paused = await service.ReadAsync(DpcRunFixture.Source);

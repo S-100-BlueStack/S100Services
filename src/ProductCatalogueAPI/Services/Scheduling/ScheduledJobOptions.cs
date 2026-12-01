@@ -1,6 +1,6 @@
 namespace ProductCatalogueAPI.Services.Scheduling;
 
-/// <summary>Controls the API-owned recurrence and lease policy for the independent bathymetric detector.</summary>
+/// <summary>Controls API-owned recurrence admission, lease duration and attempt budgets.</summary>
 public sealed class ScheduledJobOptions
 {
     /// <summary>Configuration section owned by the ProductCatalogue API.</summary>
@@ -9,14 +9,17 @@ public sealed class ScheduledJobOptions
     /// <summary>Allows the API to create and lease bathymetric scan work when polled.</summary>
     public bool BathymetricDetectionEnabled { get; set; }
 
-    /// <summary>Routes newly detected, verified ENC snapshots to the versioned SQL queue.</summary>
-    public bool EncExecutionEnabled { get; set; }
+    /// <summary>Allows the API to issue recurring ENC source scans. Manual snapshot requests remain available.</summary>
+    public bool EncDetectionEnabled { get; set; } = true;
 
-    /// <summary>Moves mailbox retrieval and polling to the Scheduler host.</summary>
-    public bool MailboxExecutionEnabled { get; set; }
+    /// <summary>Allows due mailbox retrieval work to be claimed in Live or Simulation mode.</summary>
+    public bool MailboxExecutionEnabled { get; set; } = true;
 
-    /// <summary>Moves periodic API workflow reconciliation dispatch to Scheduler.</summary>
-    public bool MaintenanceExecutionEnabled { get; set; }
+    /// <summary>Allows the Scheduler to dispatch recurring accepted-package reconciliation.</summary>
+    public bool MaintenanceExecutionEnabled { get; set; } = true;
+
+    /// <summary>Enables automatic publication admission only in the configured paired simulation workflow.</summary>
+    public bool AutomaticSimulationPublicationEnabled { get; set; }
 
     /// <summary>Minimum time between materialized scan ticks.</summary>
     public int BathymetricIntervalSeconds { get; set; } = 60;

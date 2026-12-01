@@ -1,8 +1,8 @@
+using SendToIcEncMode = ProductCatalogue.Contracts.SendToIcEncMode;
 using System.IO.Compression;
 using System.Text;
 using Microsoft.Extensions.Options;
 using ProductCatalogueAPI.Data.Models;
-using ProductCatalogueAPI.Jobs;
 using ProductCatalogueAPI.Options;
 using ProductCatalogueAPI.Services.ValidationEmail;
 using ProductCatalogueAPI.Services.ValidationEmail.Providers.IcEnc;
@@ -65,23 +65,6 @@ public sealed class ValidationEmailWorkflowTests
         Assert.Equal(0, sink.Simulated + sink.Live);
     }
 
-    /// <summary>A capture committed before connection loss is reused on the next execution.</summary>
-    [Fact]
-    public async Task SendRecoversAfterDurableCapture() {
-        var delivery = new Delivery();
-        var store = new Capture { LoseConnectionAfterCapture = true };
-        var inbox = new Inbox();
-        var service = new ValidationEmailSimulatedSend(delivery, store, new IcEncResponseGenerator(), inbox, new Settings(), Options.Create(new ValidationEmailOptions { Mode = ValidationEmailMode.Simulation }), new Clock());
-        var request = new SendToIcEncJobRequest("DK5OTERP", SendToIcEncMode.Simulation, 3, 1, "trace", Now, ProductSpecification: "S57");
-        await Assert.ThrowsAsync<IOException>(() => service.SendAsync(request, "job-123", default));
-        await service.SendAsync(request, "job-123", default);
-        Assert.Equal(1, inbox.Polls);
-        Assert.Equal(2, delivery.Reservations);
-        Assert.Equal(delivery.Value.Id, store.Saved!.Message.SimulatedOutgoingFile!.DeliveryId);
-        Assert.True(store.Saved.Message.SimulationWorkflow);
-        Assert.True(store.Saved.Message.SimulatedOutgoingFile.IsSimulation);
-    }
-
     private static ValidationEmailMessage Message() {
         var delivery = new Delivery().Value;
         var candidate = new ValidationSimulationCandidate(delivery.RevisionId, delivery.TrackId, delivery.DatasetName, "S57", delivery.Edition, delivery.Update, delivery.ExchangeSet);
@@ -112,11 +95,6 @@ public sealed class ValidationEmailWorkflowTests
             if (LoseConnectionAfterCapture) { LoseConnectionAfterCapture = false; throw new IOException("Lost capture acknowledgement"); }
             return Task.FromResult(Saved);
         }
-    }
-    private sealed class Inbox : IValidationEmailInboxProcessor
-    {
-        public int Polls { get; private set; }
-        public Task PollAsync(CancellationToken cancellationToken) { Polls++; return Task.CompletedTask; }
     }
     private sealed class Settings : IOptionsMonitor<SendToIcEncOptions>
     {

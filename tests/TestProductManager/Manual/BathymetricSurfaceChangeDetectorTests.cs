@@ -1,6 +1,6 @@
 using ArcGIS.Core.Data;
 using ArcGisHost = ArcGIS.Core.Hosting.Host;
-using ProductCatalogueAPI.Services.BathymetricSurfaces;
+using ProductCatalogue.Scheduler.Jobs;
 using ProductCatalogueAPI.Startup;
 using S100FC.ProductCatalogue;
 

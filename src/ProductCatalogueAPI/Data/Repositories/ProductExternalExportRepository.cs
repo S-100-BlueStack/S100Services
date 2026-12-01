@@ -1,3 +1,4 @@
+using SendToIcEncMode = ProductCatalogue.Contracts.SendToIcEncMode;
 using System.Data;
 using System.Data.Common;
 using System.Security.Cryptography;
@@ -12,8 +13,7 @@ namespace ProductCatalogueAPI.Data.Repositories;
 
 /// <summary>Coordinates external export candidates on the shared product workflow tables.</summary>
 /// <param name="connectionFactory">Creates connections to the ProductCatalogue System database.</param>
-/// <param name="workflow">Creates missing product tracks from published catalogue metadata.</param>
-public sealed class ProductExternalExportRepository(DbConnectionFactory connectionFactory, IProductWorkflowRepository workflow)
+public sealed class ProductExternalExportRepository(DbConnectionFactory connectionFactory)
 {
     private const string ExportSelect = """
         SELECT t.product_export_track_id AS TrackId, p.dataset_name AS DatasetName,
@@ -65,12 +65,22 @@ public sealed class ProductExternalExportRepository(DbConnectionFactory connecti
     /// <param name="token">Cancels the batch and rolls back incomplete locks.</param>
     /// <returns>The current exports or null when the batch contains a conflicting dataset.</returns>
     internal async Task<ExternalProductExportResponse[]?> StartAsync((string DatasetName, int PublishedEdition, int PublishedUpdate)[] products, Guid exportId, ProductSpecification specification, ExportEngineKind engine, string? owner, CancellationToken token) {
-        foreach (var product in products)
-            await workflow.GetOrCreateTrackAsync(product.DatasetName, specification, engine, product.PublishedEdition, product.PublishedUpdate, token);
-
         await using var connection = (DbConnection)connectionFactory.Create();
         await connection.OpenAsync(token);
         await using var transaction = await connection.BeginTransactionAsync(IsolationLevel.Serializable, token);
+
+        var result = await StartAsync(connection, transaction, products, exportId, specification, engine, owner, token);
+        if (result is not null)
+            await transaction.CommitAsync(CancellationToken.None);
+        return result;
+    }
+
+    /// <summary>Reserves an entire batch in the caller's ownership transaction.</summary>
+    internal static async Task<ExternalProductExportResponse[]?> StartAsync(DbConnection connection, DbTransaction transaction,
+        (string DatasetName, int PublishedEdition, int PublishedUpdate)[] products, Guid exportId, ProductSpecification specification, ExportEngineKind engine, string? owner, CancellationToken token) {
+        foreach (var product in products)
+            await ProductRepository.GetOrCreateTrackAsync(connection, transaction, product.DatasetName, specification, engine,
+                product.PublishedEdition, product.PublishedUpdate, token);
 
         var results = new List<ExternalProductExportResponse>(products.Length);
         foreach (var product in products) {
@@ -118,7 +128,6 @@ public sealed class ProductExternalExportRepository(DbConnectionFactory connecti
                 DateTime.SpecifyKind(candidate.UpdatedAtUtc, DateTimeKind.Utc), null, null, null));
         }
 
-        await transaction.CommitAsync(token);
         return [.. results];
     }
 
@@ -205,7 +214,7 @@ public sealed class ProductExternalExportRepository(DbConnectionFactory connecti
     /// <param name="exportId">Exact export selected when the job was queued.</param>
     /// <param name="publishedEdition">Edition just read in S-128.</param>
     /// <param name="publishedUpdate">Update just read in S-128.</param>
-    /// <param name="jobId">Hangfire identity associated with the reservation.</param>
+    /// <param name="jobId">Publication job identity associated with the reservation.</param>
     /// <param name="isSimulation">Whether this handoff bypasses external transport.</param>
     /// <param name="token">Cancels the SQL reservation.</param>
     /// <returns>The immutable submission or null if the current export is ineligible.</returns>
@@ -215,6 +224,17 @@ public sealed class ProductExternalExportRepository(DbConnectionFactory connecti
         await connection.OpenAsync(token);
         await using var transaction = await connection.BeginTransactionAsync(IsolationLevel.Serializable, token);
 
+        var result = await ReserveDeliveryAsync(connection, transaction, name, specification, exportId, publishedEdition,
+            publishedUpdate, jobId, isSimulation, token);
+        if (result is not null)
+            await transaction.CommitAsync(CancellationToken.None);
+        return result;
+    }
+
+    /// <summary>Reserves the exact external result without committing the caller's lease transaction.</summary>
+    internal static async Task<IcEncDelivery?> ReserveDeliveryAsync(DbConnection connection, DbTransaction transaction,
+        string name, ProductSpecification specification, Guid exportId, int publishedEdition, int publishedUpdate, string jobId,
+        bool isSimulation, CancellationToken token, bool loadExchangeSet = true) {
         var current = await ReadLockedAsync(connection, transaction, name, specification, token);
         if (current is null || current.ExportId != exportId || current.RevisionId is not Guid revisionId || current.Edition is not int edition ||
             !current.MatchesPublishedVersion(publishedEdition, publishedUpdate) ||
@@ -227,10 +247,17 @@ public sealed class ProductExternalExportRepository(DbConnectionFactory connecti
             """, new { RevisionId = revisionId, JobId = jobId }, transaction, cancellationToken: token)) != 0)
             return null;
 
-        var exchangeSet = await connection.QuerySingleAsync<byte[]>(new CommandDefinition("""
+        if (!await connection.ExecuteScalarAsync<bool>(new CommandDefinition("""
+            SELECT CONVERT(bit, CASE WHEN EXISTS (SELECT 1 FROM dbo.ProductArtifact WITH (UPDLOCK, HOLDLOCK)
+                WHERE product_export_track_id = @TrackId AND product_revision_id = @RevisionId AND artifact_kind = 'ExchangeSet')
+                THEN 1 ELSE 0 END);
+            """, new { current.TrackId, RevisionId = revisionId }, transaction, cancellationToken: token)))
+            return null;
+
+        var exchangeSet = loadExchangeSet ? await connection.QuerySingleAsync<byte[]>(new CommandDefinition("""
             SELECT content FROM dbo.ProductArtifact WHERE product_export_track_id = @TrackId AND product_revision_id = @RevisionId
                 AND artifact_kind = 'ExchangeSet';
-            """, new { current.TrackId, RevisionId = revisionId }, transaction, cancellationToken: token));
+            """, new { current.TrackId, RevisionId = revisionId }, transaction, cancellationToken: token)) : [];
 
         var deliveryId = Guid.NewGuid();
         var now = DateTime.UtcNow;
@@ -241,7 +268,6 @@ public sealed class ProductExternalExportRepository(DbConnectionFactory connecti
             """, new { DeliveryId = deliveryId, current.TrackId, RevisionId = revisionId, JobId = jobId, Now = now, IsSimulation = isSimulation },
             transaction, cancellationToken: token));
         await ApplyStateAsync(connection, transaction, current.TrackId, ProductState.InTransit, edition, now, "IC-ENC delivery", token);
-        await transaction.CommitAsync(token);
         return new(deliveryId, current.DatasetName, specification, edition, 0, exchangeSet) { RevisionId = revisionId, TrackId = current.TrackId, ReservedAtUtc = now };
     }
 

@@ -1,7 +1,7 @@
 using System.Net;
 using Microsoft.Extensions.Logging.Abstractions;
 using ProductCatalogueAPI.Services.Export;
-using ProductCatalogueAPI.Services.SevenCs;
+using ProductCatalogue.Scheduler.Execution;
 
 namespace TestProductCatalogueAPI.Unit.Export;
 

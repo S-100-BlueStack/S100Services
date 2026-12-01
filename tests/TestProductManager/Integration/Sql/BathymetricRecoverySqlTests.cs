@@ -12,7 +12,7 @@ public sealed class BathymetricRecoverySqlTests
     [InlineData(false)]
     [InlineData(true)]
     public async Task ReconcileOrphanedExactAttempt(bool received) {
-        await using var db = await DpcSqlDatabase.CreateAsync(freshSchema: true);
+        await using var db = await DpcSqlDatabase.CreateAsync();
         var exports = db.CreateExternalExports();
         var exportId = Guid.NewGuid();
         var reserved = Assert.Single((await exports.StartAsync([(Cell, 3, 1)], exportId, ProductSpecification.S102,

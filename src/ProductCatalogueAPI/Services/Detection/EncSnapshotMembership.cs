@@ -7,6 +7,22 @@ namespace ProductCatalogueAPI.Services.Detection;
 /// <summary>Uses emitted topology identities as evidence for removals; an AOI intersection alone is insufficient.</summary>
 internal static class EncSnapshotMembership
 {
+    /// <summary>Verifies the returned YAML names the source dataset reserved for the compiler.</summary>
+    internal static bool MatchesCell(string yaml, string source) {
+        try {
+            var stream = new YamlStream();
+            using var reader = new StringReader(yaml);
+            stream.Load(reader);
+            return stream.Documents.Count == 1 && stream.Documents[0].RootNode is YamlMappingNode root &&
+                root.Children.TryGetValue(new YamlScalarNode("CellName"), out var name) &&
+                name is YamlScalarNode { Value: { } cell } &&
+                string.Equals(cell, $"{source}.000", StringComparison.OrdinalIgnoreCase);
+        }
+        catch (YamlDotNet.Core.YamlException) {
+            return false;
+        }
+    }
+
     /// <summary>Matches source GUIDs to emitted feature FOIDs or information IDs in a persisted candidate or published snapshot.</summary>
     internal static IReadOnlyCollection<string> FindSourceMembers(string yaml, IEnumerable<string> sourceIds) {
         var stream = new YamlStream();

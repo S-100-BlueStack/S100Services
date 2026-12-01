@@ -55,6 +55,14 @@ public sealed partial class EncPackageRepository(DbConnectionFactory connectionF
     }
 
     /// <inheritdoc/>
+    public async Task<EncPackage?> GetCurrentForDatasetAsync(string datasetName, CancellationToken token) {
+        using var connection = _connectionFactory.Create();
+        return await connection.QuerySingleOrDefaultAsync<EncPackage>(new CommandDefinition(
+            $"{SelectHeaderSql} WHERE source_dataset_name = @Name OR s57_dataset_name = @Name;",
+            new { Name = datasetName }, cancellationToken: token));
+    }
+
+    /// <inheritdoc/>
     public async Task<EncPackage?> GetByIdAsync(Guid packageId, CancellationToken cancellationToken = default) {
         if (packageId == Guid.Empty) return null;
         using var connection = _connectionFactory.Create();
@@ -78,13 +86,21 @@ public sealed partial class EncPackageRepository(DbConnectionFactory connectionF
 
     /// <summary>Checks both members and delivery evidence before changing either track; refresh persists replay in the same commit.</summary>
     private async Task<EncPackageDiscardResult> TryDiscardPackageCoreAsync(Guid expectedPackageId, string actor, DateTime nowUtc, bool preserveScanBound, CancellationToken cancellationToken, bool inspectOnly = false) {
-        if (expectedPackageId == Guid.Empty) throw new ArgumentException("A package identifier is required.", nameof(expectedPackageId));
-        if (nowUtc.Kind != DateTimeKind.Utc) throw new ArgumentException("Discard requires UTC time.", nameof(nowUtc));
-        if (string.IsNullOrWhiteSpace(actor)) throw new ArgumentException("A discard actor is required.", nameof(actor));
-
         using var connection = _connectionFactory.Create();
         connection.Open();
         using var transaction = connection.BeginTransaction(IsolationLevel.Serializable);
+        var result = await DiscardScheduledAsync(connection, transaction, expectedPackageId, actor, nowUtc, preserveScanBound, cancellationToken, inspectOnly);
+        if (result.Status == EncPackageDiscardStatus.Discarded)
+            transaction.Commit();
+        return result;
+    }
+
+    /// <summary>Applies an exact discard without committing the caller's lease transaction.</summary>
+    internal static async Task<EncPackageDiscardResult> DiscardScheduledAsync(IDbConnection connection, IDbTransaction transaction,
+        Guid expectedPackageId, string actor, DateTime nowUtc, bool preserveScanBound, CancellationToken cancellationToken, bool inspectOnly = false) {
+        if (expectedPackageId == Guid.Empty || nowUtc.Kind != DateTimeKind.Utc || string.IsNullOrWhiteSpace(actor))
+            throw new ArgumentException("Discard requires an exact package, UTC time and an actor.");
+
         var package = await connection.QuerySingleOrDefaultAsync<EncPackage>(new CommandDefinition(
             $"{SelectHeaderSql} WITH (UPDLOCK, HOLDLOCK) WHERE package_id = @PackageId;",
             new { PackageId = expectedPackageId }, transaction, cancellationToken: cancellationToken));
@@ -138,10 +154,8 @@ public sealed partial class EncPackageRepository(DbConnectionFactory connectionF
                 return new(EncPackageDiscardStatus.Conflict, []);
         }
 
-        if (inspectOnly) {
-            transaction.Commit();
+        if (inspectOnly)
             return new(EncPackageDiscardStatus.Discarded, []);
-        }
         var outputs = new List<EncPackageDiscardOutput>(2);
         foreach (var track in candidates.Where(value => !value.Discarded)) {
             var restored = ProductCandidateRecovery.RestoredState(track.PreviousState);
@@ -173,7 +187,6 @@ public sealed partial class EncPackageRepository(DbConnectionFactory connectionF
         if (preserveScanBound)
             await UpsertReplayAsync(connection, transaction, package.SourceDatasetName, package.ScanFromUtc, cancellationToken);
         // Operator discard consumes this source revision; automatic refresh retains its cumulative baseline.
-        transaction.Commit();
         return new(EncPackageDiscardStatus.Discarded, outputs);
     }
 
@@ -284,6 +297,15 @@ public sealed partial class EncPackageRepository(DbConnectionFactory connectionF
         using var connection = _connectionFactory.Create();
         connection.Open();
         using var transaction = connection.BeginTransaction(IsolationLevel.Serializable);
+        var created = await CreateScheduledAsync(connection, transaction, package, queueMembers, cancellationToken, reservation);
+        if (created)
+            transaction.Commit();
+        return created;
+    }
+
+    /// <summary>Commits the snapshot and paired reservations using the caller's transaction.</summary>
+    internal static async Task<bool> CreateScheduledAsync(IDbConnection connection, IDbTransaction transaction, EncPackage package,
+        bool queueMembers, CancellationToken cancellationToken, EncQueueReservation? reservation = null) {
         var affected = await connection.ExecuteAsync(new CommandDefinition("""
             INSERT INTO dbo.EncPackage (package_id, source_dataset_name, s57_dataset_name, scan_from_utc, detected_at_utc, built_at_utc, dataset_yaml, summary_yaml, error_message)
             SELECT @Id, @SourceDatasetName, @S57DatasetName, @ScanFromUtc, @DetectedAtUtc, COALESCE(@BuiltAtUtc, SYSUTCDATETIME()), @DatasetYaml, @SummaryYaml, @ErrorMessage
@@ -302,7 +324,6 @@ public sealed partial class EncPackageRepository(DbConnectionFactory connectionF
             return false;
         if (affected == 1 && !queueMembers)
             await connection.ExecuteAsync(new CommandDefinition("DELETE FROM dbo.EncPackageReplay WHERE source_dataset_name = @SourceDatasetName AND scan_from_utc >= @ScanFromUtc;", new { package.SourceDatasetName, package.ScanFromUtc }, transaction, cancellationToken: cancellationToken));
-        transaction.Commit();
         return affected == 1;
     }
 
@@ -396,17 +417,7 @@ public sealed partial class EncPackageRepository(DbConnectionFactory connectionF
     }
 
     /// <inheritdoc/>
-    /// <summary>Rejects legacy per-member discard calls; an ENC snapshot can only be discarded as a pair.</summary>
-    /// <param name="datasetName">The legacy member identity, retained for source compatibility.</param>
-    /// <param name="specification">The legacy product specification.</param>
-    /// <param name="cancellationToken">The legacy cancellation token; no database work is started.</param>
-    /// <param name="preserveScanBound">The legacy replay option; paired operations own replay handling.</param>
-    /// <returns>A faulted task without opening a database connection.</returns>
-    /// <exception cref="InvalidOperationException">Individual ENC export discard is unsupported.</exception>
-    public Task DiscardAsync(string datasetName, ProductSpecification specification, CancellationToken cancellationToken = default, bool preserveScanBound = false) =>
-        Task.FromException(new InvalidOperationException("An ENC export cannot be discarded individually. Discard the whole ENC package."));
-
-    private static Task UpsertReplayAsync(IDbConnection connection, IDbTransaction transaction, string sourceDatasetName, DateTime scanFromUtc, CancellationToken cancellationToken) => connection.ExecuteAsync(new CommandDefinition("""
+    internal static Task UpsertReplayAsync(IDbConnection connection, IDbTransaction transaction, string sourceDatasetName, DateTime scanFromUtc, CancellationToken cancellationToken) => connection.ExecuteAsync(new CommandDefinition("""
         DECLARE @AcknowledgedThroughUtc datetime2(7) = (
             SELECT MAX(h.occurred_at_utc) FROM dbo.ProductStateHistory h
             JOIN dbo.ProductExportTrack t ON t.product_export_track_id = h.product_export_track_id

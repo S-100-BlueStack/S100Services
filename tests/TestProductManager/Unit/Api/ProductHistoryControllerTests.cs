@@ -1,3 +1,4 @@
+using SendToIcEncMode = ProductCatalogue.Contracts.SendToIcEncMode;
 using TestProductCatalogueAPI.Unit.History;
 using System.Collections;
 using System.Data;
@@ -277,11 +278,11 @@ public class ProductHistoryControllerTests
     private static ProductHistoryEnvelope DeliveryEnvelope(IActionResult result) =>
         Assert.IsType<ProductHistoryEnvelope>(Assert.IsType<OkObjectResult>(result).Value);
 
-    private static ElectronicProductsController CreateDeliveryController(
+    private static ProductController CreateDeliveryController(
         IMemoryCache cache, IProductIcEncDeliveryHistoryRepository projection, InMemoryProductRepository? fixture = null)
     {
         var states = fixture ?? new InMemoryProductRepository();
-        return new(NullLogger<ElectronicProductsController>.Instance, cache,
+        return new(NullLogger<ProductController>.Instance, cache,
             new FakeProductManager(new FakeElectronicProductManager(new(), new(StringComparer.OrdinalIgnoreCase)
             {
                 ["101DK001"] = new ElectronicProduct
@@ -307,9 +308,9 @@ public class ProductHistoryControllerTests
         }
     }
 
-    internal static ElectronicProductsController CreateController(
+    internal static ProductController CreateController(
         IMemoryCache cache, InMemoryProductRepository states, IProductHistoryEventService events, string datasetName = "101DK001") => new(
-            NullLogger<ElectronicProductsController>.Instance, cache,
+            NullLogger<ProductController>.Instance, cache,
             new FakeProductManager(new FakeElectronicProductManager(new(), new(StringComparer.OrdinalIgnoreCase) {
                 [datasetName] = new ElectronicProduct { datasetName = datasetName }
             })), states, states, events);

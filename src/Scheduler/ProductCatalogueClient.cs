@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Net;
 using System.Net.Http.Json;
+using System.Security.Cryptography;
 using ProductCatalogue.Contracts;
 
 namespace ProductCatalogue.Scheduler;
@@ -24,13 +25,63 @@ internal sealed class ProductCatalogueClient(HttpClient http, HttpClient? transf
     }
 
     internal Task<JobReceipt?> CompleteAsync(ClaimedJob job, BathymetricScanPlan plan, CancellationToken token) =>
-        PostAsync<JobReceipt>($"jobs/{job.JobId:D}/complete", new CompleteJobRequest(job.Lease, plan), HttpStatusCode.Conflict, token);
+        PostAsync<JobReceipt>($"jobs/{job.JobId:D}/bathymetric/result", new BathymetricScanResult(job.Lease, plan, []), HttpStatusCode.Conflict, token);
 
     internal Task<JobReceipt?> FailAsync(ClaimedJob job, JobFailureCode code, CancellationToken token) =>
         PostAsync<JobReceipt>($"jobs/{job.JobId:D}/fail", new FailJobRequest(job.Lease, code), HttpStatusCode.Conflict, token);
 
     internal Task<JobReceipt?> ExecuteCatalogueMaintenanceAsync(ClaimedJob job, CancellationToken token) =>
         PostAsync<JobReceipt>($"jobs/{job.JobId:D}/catalogue-maintenance", job.Lease, HttpStatusCode.Conflict, token, transfer ?? http);
+
+    internal async Task<PublicationDispatch?> PreparePublicationAsync(ClaimedJob job, CancellationToken token) {
+        // Lost responses are intentionally ambiguous. Reconciliation owns recovery
+        // after preparation can have reserved a live transfer.
+        using var response = await (transfer ?? http).PostAsJsonAsync($"jobs/{job.JobId:D}/publication/prepare", job.Lease, token);
+        if (response.StatusCode == HttpStatusCode.Conflict)
+            return null;
+        response.EnsureSuccessStatusCode();
+        return await response.Content.ReadFromJsonAsync<PublicationDispatch>(token);
+    }
+
+    internal async Task DownloadPublicationAsync(ClaimedJob job, Guid deliveryId, Stream destination, CancellationToken token) {
+        using var request = new HttpRequestMessage(HttpMethod.Post, $"jobs/{job.JobId:D}/publication/input") {
+            Content = JsonContent.Create(new PublicationDownload(job.Lease, deliveryId))
+        };
+        using var response = await (transfer ?? http).SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token);
+        response.EnsureSuccessStatusCode();
+        if (response.Content.Headers.ContentLength is not (> 0 and <= 256 * 1024 * 1024) ||
+            !response.Headers.TryGetValues("X-Content-SHA256", out var hashes) || hashes.SingleOrDefault() is not { Length: 64 } expected)
+            throw new InvalidDataException("Publication input lacks a supported size or digest.");
+        await response.Content.CopyToAsync(destination, token);
+        if (destination.Length != response.Content.Headers.ContentLength)
+            throw new InvalidDataException("Publication input length changed during transfer.");
+        destination.Position = 0;
+        var hash = await SHA256.HashDataAsync(destination, token);
+        if (!string.Equals(Convert.ToHexString(hash), expected, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("Publication input hash changed during transfer.");
+        destination.Position = 0;
+    }
+
+    internal Task<JobReceipt?> SimulatePublicationAsync(ClaimedJob job, CancellationToken token) =>
+        PostAsync<JobReceipt>($"jobs/{job.JobId:D}/publication/simulate", job.Lease, HttpStatusCode.Conflict, token, transfer ?? http);
+
+    internal Task<JobReceipt?> CompletePublicationAsync(ClaimedJob job, PublicationResult result, CancellationToken token) =>
+        PostAsync<JobReceipt>($"jobs/{job.JobId:D}/publication/result", result, HttpStatusCode.Conflict, token);
+
+    internal Task<JobReceipt?> DiscardAsync(ClaimedJob job, CancellationToken token) =>
+        PostAsync<JobReceipt>($"jobs/{job.JobId:D}/discard", job.Lease, HttpStatusCode.Conflict, token, transfer ?? http);
+
+    internal Task<EncScanPlan?> PrepareEncScanAsync(ClaimedJob job, CancellationToken token) =>
+        PostAsync<EncScanPlan>($"jobs/{job.JobId:D}/enc-source/scan-plan", job.Lease, HttpStatusCode.Conflict, token, transfer ?? http);
+
+    internal Task<JobReceipt?> CompleteEncScanAsync(ClaimedJob job, EncScanResult result, CancellationToken token) =>
+        PostAsync<JobReceipt>($"jobs/{job.JobId:D}/enc-source/scan-result", result, HttpStatusCode.Conflict, token, transfer ?? http);
+
+    internal Task<EncSnapshotPlan?> PrepareSnapshotAsync(ClaimedJob job, CancellationToken token) =>
+        PostAsync<EncSnapshotPlan>($"jobs/{job.JobId:D}/enc-source/snapshot-plan", job.Lease, HttpStatusCode.Conflict, token);
+
+    internal Task<JobReceipt?> CompleteSnapshotAsync(ClaimedJob job, EncSnapshotResult result, CancellationToken token) =>
+        PostAsync<JobReceipt>($"jobs/{job.JobId:D}/enc-source/snapshot-result", result, HttpStatusCode.Conflict, token, transfer ?? http);
 
     internal Task<MailboxExecutionPlan?> PrepareMailboxAsync(ClaimedJob job, CancellationToken token) =>
         PostAsync<MailboxExecutionPlan>($"jobs/{job.JobId:D}/mailbox/plan", job.Lease, HttpStatusCode.Conflict, token);

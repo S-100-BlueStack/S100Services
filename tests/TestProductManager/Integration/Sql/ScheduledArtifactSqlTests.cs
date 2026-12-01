@@ -12,7 +12,7 @@ public sealed class ScheduledArtifactSqlTests
     /// <summary>Retrieves one immutable artifact by ID, matching its stored size, hash and revision ownership.</summary>
     [DpcSqlFact]
     public async Task ArtifactsCanBeListedWithoutBinaryContentAndDownloadedByIdentity() {
-        await using var db = await DpcSqlDatabase.CreateAsync(freshSchema: true);
+        await using var db = await DpcSqlDatabase.CreateAsync();
         var productId = Guid.NewGuid();
         var trackId = Guid.NewGuid();
         var revisionId = Guid.NewGuid();

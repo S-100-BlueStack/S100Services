@@ -14,10 +14,18 @@ public enum ScheduledJobType
     ValidateEncMember = 3,
     /// <summary>Retrieves a bounded page of validation mailbox evidence on the execution host.</summary>
     PollValidationMailbox = 4,
-    /// <summary>Triggers API-owned reconciliation of durable product history evidence.</summary>
-    ReconcileProductHistory = 5,
     /// <summary>Triggers authoritative API publication recovery for durably accepted packages.</summary>
-    ReconcileAcceptedPackages = 6
+    ReconcileAcceptedPackages = 6,
+    /// <summary>Compares archived ENC source data against the last committed checkpoint.</summary>
+    DetectEncChanges = 7,
+    /// <summary>Builds one verified source snapshot using an exact API-issued plan.</summary>
+    BuildEncSnapshot = 8,
+    /// <summary>Discards an exact candidate or package through the API.</summary>
+    DiscardCandidate = 9,
+    /// <summary>Executes one simulated or live publication request.</summary>
+    PublishProduct = 10,
+    /// <summary>Queues ready ENC packages for explicitly configured automatic simulation.</summary>
+    SchedulePublication = 11
 }
 
 /// <summary>Reports queue progress independently of any product workflow state.</summary>
@@ -95,11 +103,6 @@ public sealed record ClaimedJob(Guid JobId, ScheduledJobType JobType, JobLease L
 /// <param name="ExchangeSetId">Exact immutable input when this is a validation job.</param>
 public sealed record EncMemberPlan(Guid PackageId, string SourceDatasetName, string DatasetName, string Specification, Guid RevisionId,
     int PublishedEdition, int PublishedUpdate, int Edition, int Update, string WorkflowVersion, DateTimeOffset SourceThroughUtc, Guid? ExchangeSetId);
-
-/// <summary>Confirms a successful scan against the exact bounds issued by the API.</summary>
-/// <param name="Lease">The execution attempt that processed the full window.</param>
-/// <param name="BathymetricScan">The completed source window, checked against the durable plan.</param>
-public sealed record CompleteJobRequest(JobLease Lease, BathymetricScanPlan BathymetricScan);
 
 /// <summary>Signals that the worker could not finish an execution attempt.</summary>
 /// <param name="Lease">The execution attempt that failed.</param>

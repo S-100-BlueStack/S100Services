@@ -49,6 +49,7 @@ public static class ExportProductResolver
         {
             "S57" => ProductSpecification.S57,
             "S101" or "S128" => ProductSpecification.S101,
+            "S102" => ProductSpecification.S102,
             _ => throw new ProductMappingIntegrityException($"The S-128 ElectronicProduct '{datasetName}' has unsupported product specification '{value ?? "<missing>"}'.")
         };
     }

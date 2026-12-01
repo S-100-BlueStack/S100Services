@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Net.Http.Headers;
@@ -62,4 +63,30 @@ public sealed class ArtifactController(ProductArtifactQuery query) : ControllerB
         }, token);
         return found ? new EmptyResult() : NotFound();
     }
+    /// <summary>Adds one bounded supporting file to an unsent candidate, verifying its declared SHA-256 digest.</summary>
+    [HttpPost("{revisionId:guid}/supporting-file")]
+    [RequestSizeLimit(9 * 1024 * 1024)]
+    public async Task<IActionResult> AddSupportingFile(Guid revisionId, IFormFile file,
+        [FromHeader(Name = "X-Content-SHA256")] string digest, CancellationToken token) {
+        if (revisionId == Guid.Empty || file.Length is < 1 or > 8 * 1024 * 1024 ||
+            file.FileName.Length is < 1 or > 200 || file.FileName.Any(c => !char.IsAsciiLetterOrDigit(c) && c is not ('.' or '-' or '_')) ||
+            file.FileName is "." or ".." || digest.Length != 64 || digest.Any(c => !char.IsAsciiHexDigit(c)))
+            return BadRequest("Provide a safe filename, file bytes and a SHA-256 digest.");
+
+        byte[] hash;
+        await using (var stream = file.OpenReadStream())
+            hash = await SHA256.HashDataAsync(stream, token);
+        if (!CryptographicOperations.FixedTimeEquals(hash, Convert.FromHexString(digest)))
+            return BadRequest("The uploaded bytes do not match the digest.");
+
+        await using var content = file.OpenReadStream();
+        var id = await query.AddSupportingFileAsync(revisionId, file.FileName, content, hash, token);
+        return id is Guid artifact ? CreatedAtAction(nameof(Get), new { id = artifact }, await query.GetAsync(artifact, token))
+            : Conflict("The selected revision cannot accept a supporting file.");
+    }
+
+    /// <summary>Removes an operator supporting file while its exact revision is still current and unsent.</summary>
+    [HttpDelete("{id:guid}")]
+    public async Task<IActionResult> RemoveSupportingFile(Guid id, CancellationToken token) =>
+        await query.RemoveSupportingFileAsync(id, token) ? NoContent() : Conflict("The artifact is immutable or unavailable.");
 }

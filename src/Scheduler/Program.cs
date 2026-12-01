@@ -1,9 +1,9 @@
 using Microsoft.Extensions.Options;
+using ProductCatalogueAPI.Options;
 using ProductCatalogue.Scheduler.Jobs;
 using ProductCatalogueAPI.Services.ValidationEmail;
 using ProductCatalogueAPI.Services.ValidationEmail.Providers.IcEnc;
-using ProductCatalogueAPI.Services.Export;
-using ProductCatalogueAPI.Services.SevenCs;
+using ProductCatalogue.Scheduler.Execution;
 
 namespace ProductCatalogue.Scheduler;
 
@@ -21,7 +21,7 @@ internal static class Program
         var settings = SchedulerSettings.Read(builder.Configuration, builder.Environment.IsDevelopment());
         builder.Services.AddSingleton(settings);
 
-        if (settings.BathymetricDetectionEnabled || settings.EncExecutionEnabled || settings.MailboxExecutionEnabled || settings.MaintenanceExecutionEnabled) {
+        if (settings.HasCapabilities) {
             var baseAddress = settings.GetApiBaseUri();
             builder.Services.AddSingleton(_ => new ProductCatalogueClient(new HttpClient(CreateHandler()) {
                 BaseAddress = baseAddress,
@@ -31,6 +31,19 @@ internal static class Program
                 Timeout = Timeout.InfiniteTimeSpan
             }));
             builder.Services.AddHostedService<SchedulerWorker>();
+        }
+
+        if (settings.EncSourceEnabled)
+            builder.Services.AddSingleton<EncSourceExecutor>();
+
+        if (settings.EncSourceEnabled || settings.BathymetricDetectionEnabled)
+            builder.Services.AddSingleton<IBathyDataManager, BathyDataManager>();
+
+        if (settings.PublicationEnabled) {
+            builder.Services.AddOptions<SendToIcEncOptions>().Bind(builder.Configuration.GetSection(SendToIcEncOptions.SectionName));
+            builder.Services.AddOptions<BathymetricSurfaceDeliveryOptions>().Bind(builder.Configuration.GetSection(BathymetricSurfaceDeliveryOptions.SectionName));
+            builder.Services.AddSingleton<IcEncFtpsTransport>();
+            builder.Services.AddSingleton<PublicationExecutor>();
         }
 
         if (settings.EncExecutionEnabled) {
@@ -45,7 +58,7 @@ internal static class Program
 
         if (settings.MailboxExecutionEnabled) {
             var email = new ValidationEmailOptions();
-            ValidationEmailOptions.BindSettings(builder.Configuration, email);
+            builder.Configuration.GetSection(ValidationEmailOptions.SectionName).Bind(email);
             if (email.Mode == ValidationEmailMode.Disabled || !email.IsValid())
                 throw new InvalidOperationException("Configure the Scheduler's validation mailbox and its live provider credentials.");
             builder.Services.AddSingleton(email);
@@ -64,14 +77,13 @@ internal static class Program
                 BaseAddress = baseAddress,
                 Timeout = TimeSpan.FromMinutes(10)
             }, allowProducerWrites: false));
-            builder.Services.AddSingleton<IBathyDataManager, BathyDataManager>();
             builder.Services.AddSingleton<IBathymetricSurfaceChangeDetector, BathymetricSurfaceChangeDetector>();
             builder.Services.AddSingleton<DetectBathymetricSurfaceChangesJob>();
         }
 
         using var host = builder.Build();
         var logger = host.Services.GetRequiredService<ILoggerFactory>().CreateLogger("ProductCatalogue.Scheduler");
-        if (!settings.BathymetricDetectionEnabled && !settings.EncExecutionEnabled && !settings.MailboxExecutionEnabled && !settings.MaintenanceExecutionEnabled)
+        if (!settings.HasCapabilities)
             logger.LogInformation("Scheduler is configured without an execution capability.");
         await host.RunAsync();
     }

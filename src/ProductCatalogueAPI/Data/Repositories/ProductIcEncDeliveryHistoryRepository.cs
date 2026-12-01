@@ -1,3 +1,4 @@
+using SendToIcEncMode = ProductCatalogue.Contracts.SendToIcEncMode;
 using System.Security.Cryptography;
 using Dapper;
 using Microsoft.Extensions.Options;

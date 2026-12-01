@@ -11,7 +11,7 @@ public sealed class SwaggerAllowedValuesOperationFilterTests
     /// <summary>Preserves the AOI layer dropdown and default with the OpenAPI JSON-node model.</summary>
     [Fact]
     public void ElectronicProductAoiLayerUsesCanonicalDropdownValue() {
-        var method = typeof(ElectronicProductsController).GetMethod(nameof(ElectronicProductsController.GetAllElectronicProductsAOI))
+        var method = typeof(ProductController).GetMethod(nameof(ProductController.GetAllElectronicProductsAOI))
             ?? throw new InvalidOperationException("AOI action was not found.");
         var operation = new OpenApiOperation {
             Parameters = [new OpenApiParameter { Name = "layer", In = ParameterLocation.Query, Schema = new OpenApiSchema() }]

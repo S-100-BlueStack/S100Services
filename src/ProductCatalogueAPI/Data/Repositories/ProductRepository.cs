@@ -215,6 +215,13 @@ public sealed class ProductRepository(DbConnectionFactory connectionFactory) : I
         using var connection = _connectionFactory.Create();
         connection.Open();
         using var transaction = connection.BeginTransaction(IsolationLevel.Serializable);
+        var track = await GetOrCreateTrackAsync(connection, transaction, datasetName, productSpecification, engine, publishedEdition, publishedUpdate, cancellationToken);
+        transaction.Commit();
+        return track;
+    }
+
+    internal static async Task<ProductExportTrackRecord> GetOrCreateTrackAsync(IDbConnection connection, IDbTransaction transaction,
+        string datasetName, ProductSpecification productSpecification, ExportEngineKind engine, int publishedEdition, int publishedUpdate, CancellationToken cancellationToken) {
         var now = DateTime.UtcNow;
 
         var productId = await connection.QuerySingleOrDefaultAsync<Guid?>(new CommandDefinition("""
@@ -263,9 +270,7 @@ public sealed class ProductRepository(DbConnectionFactory connectionFactory) : I
                 }, transaction, cancellationToken: cancellationToken));
         }
 
-        var result = await connection.QuerySingleAsync<ProductExportTrackRecord>(new CommandDefinition(TrackSelectByIdSql, new { TrackId = trackId }, transaction, cancellationToken: cancellationToken));
-        transaction.Commit();
-        return result;
+        return await connection.QuerySingleAsync<ProductExportTrackRecord>(new CommandDefinition(TrackSelectByIdSql, new { TrackId = trackId }, transaction, cancellationToken: cancellationToken));
     }
 
     /// <inheritdoc/>
@@ -483,6 +488,13 @@ public sealed class ProductRepository(DbConnectionFactory connectionFactory) : I
         connection.Open();
         using var transaction = connection.BeginTransaction(IsolationLevel.Serializable);
 
+        await DiscardCandidateAsync(connection, transaction, trackId, owner, occurredAtUtc, cancellationToken);
+        transaction.Commit();
+    }
+
+    /// <summary>Retires an exact candidate in an existing transaction.</summary>
+    internal static async Task DiscardCandidateAsync(IDbConnection connection, IDbTransaction transaction, Guid trackId, string? owner,
+        DateTime occurredAtUtc, CancellationToken cancellationToken) {
         var candidate = await connection.QuerySingleOrDefaultAsync<CandidateCancellationState>(new CommandDefinition("""
             SELECT state AS State, candidate_previous_state AS PreviousState,
                    candidate_edition AS CandidateEdition,
@@ -539,7 +551,6 @@ public sealed class ProductRepository(DbConnectionFactory connectionFactory) : I
                 RestoredAtUtc = restoredAtUtc
             }, transaction, cancellationToken: cancellationToken));
 
-        transaction.Commit();
     }
 
     /// <inheritdoc/>

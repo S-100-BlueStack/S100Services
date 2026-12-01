@@ -15,11 +15,9 @@ public sealed class ScheduledEncExportSqlTests
     private const string Sid = "S-1-5-21-1-2-3-1001";
 
     /// <summary>A wrong member fence rolls back the pair; compiler result, artifacts and validation job commit together.</summary>
-    [DpcSqlTheory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task ReservesBothVersionsAndDurablyQueuesValidation(bool freshSchema) {
-        await using var db = await DpcSqlDatabase.CreateAsync(freshSchema);
+    [DpcSqlFact]
+    public async Task ReservesBothVersionsAndDurablyQueuesValidation() {
+        await using var db = await DpcSqlDatabase.CreateAsync();
         var packages = db.CreateEncPackageRepository();
         var queue = db.CreateScheduledJobs();
         await SeedTracksAsync(db);
@@ -80,12 +78,18 @@ public sealed class ScheduledEncExportSqlTests
         Assert.Equal(ScheduledJobState.Succeeded,
             (await queue.SubmitEncAsync(s57.JobId, s57.Lease, Sid, true, null, [Part("ExchangeSet")], resultHash, default))?.State);
         Assert.Equal(ProductState.ReadyForDistribution, (await db.Workflows.GetTrackAsync(Mapped, ProductSpecification.S57))!.State);
+        Assert.Null(await queue.QueueValidationAsync(s101.JobId, Source, s57.EncMember.RevisionId, default));
+        var revalidation = Assert.IsType<Guid>(await queue.QueueValidationAsync(s101.JobId, Source, s101.EncMember.RevisionId, default));
+        var secondLease = Assert.IsType<ClaimedJob>(await queue.ClaimAsync(Request(ScheduledJobType.ValidateEncMember), Sid, default));
+        Assert.Equal(revalidation, secondLease.JobId);
+        Assert.Equal(validation.EncMember.ExchangeSetId, secondLease.EncMember!.ExchangeSetId);
+        Assert.Equal(2, (await queue.ListAsync(false, default, package.Id)).Count(job => job.JobType == ScheduledJobType.ValidateEncMember));
     }
 
     /// <summary>Lease expiry, cancellation and a different workflow token each reject output for that attempt.</summary>
     [DpcSqlFact]
     public async Task StaleExecutionsCannotWriteArtifacts() {
-        await using var db = await DpcSqlDatabase.CreateAsync(freshSchema: true);
+        await using var db = await DpcSqlDatabase.CreateAsync();
         await SeedTracksAsync(db);
         var queue = db.CreateScheduledJobs();
         Assert.True(await db.CreateEncPackageRepository().TryCreateScheduledAsync(Package(), Expected(), default));

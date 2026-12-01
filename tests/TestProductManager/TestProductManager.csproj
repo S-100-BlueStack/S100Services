@@ -46,13 +46,12 @@
     <Compile Include="..\TestProductCatalogue\AttributeBindingCompatibilityTests.cs" Link="Unit\Catalogue\AttributeBindingCompatibilityTests.cs" />
     <Compile Include="..\TestProductCatalogue\SourceSnapshotFreshnessTests.cs" Link="Unit\Detection\SourceSnapshotFreshnessTests.cs" />
     <Compile Include="..\TestProductCatalogue\DpcArchiveHistoryTests.cs" Link="Unit\Detection\DpcArchiveHistoryTests.cs" />
-    <Compile Include="..\TestProductCatalogue\DpcRunAsyncTests.cs" Link="Unit\Detection\DpcRunAsyncTests.cs" />
+    <Compile Include="..\TestProductCatalogue\EncPackageTestFixtures.cs" Link="Support\EncPackageTestFixtures.cs" />
     <Compile Include="..\TestProductCatalogue\DetectS102ChangesJobTests.cs" Link="Unit\Detection\DetectS102ChangesJobTests.cs" />
     <Compile Include="..\TestProductCatalogue\BathymetricExchangeSetTests.cs" Link="Unit\Export\BathymetricExchangeSetTests.cs" />
     <Compile Include="..\TestProductCatalogue\BathymetricExportContractTests.cs" Link="Unit\Export\BathymetricExportContractTests.cs" />
     <Compile Include="..\TestProductCatalogue\EncPackageFailureSqlTests.cs" Link="Integration\Sql\EncPackageFailureSqlTests.cs" />
     <Compile Include="..\TestProductCatalogue\DpcSqlTransactionTests.cs" Link="Integration\Sql\DpcSqlTransactionTests.cs" />
-    <Compile Include="..\TestProductCatalogue\IcEncImmediateFinalizationTests.cs" Link="Unit\Detection\IcEncImmediateFinalizationTests.cs" />
     <Compile Include="..\TestProductCatalogue\EncPackageFailureRulesTests.cs" Link="Unit\Detection\EncPackageFailureRulesTests.cs" />
     <Compile Include="..\TestProductCatalogue\EncPackagePauseStatusTests.cs" Link="Unit\Detection\EncPackagePauseStatusTests.cs" />
     <None Include="..\..\src\ProductCatalogueAPI\Data\Migrations\*.sql" Link="DpcMigrations\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
@@ -67,6 +66,7 @@
     <Using Include="ProductCatalogueAPI.Services.Detection" />
     <Using Include="ProductCatalogueAPI.Services.Distribution" />
     <Using Include="ProductCatalogueAPI.Services.Export" />
+    <Using Include="ProductCatalogue.Scheduler.Execution" />
     <Using Include="ProductCatalogueAPI.Services.Operations" />
   </ItemGroup>
 

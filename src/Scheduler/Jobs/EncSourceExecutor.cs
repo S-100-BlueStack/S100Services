@@ -1,0 +1,85 @@
+using ArcGIS.Core.Data;
+using ProductCatalogue.Contracts;
+using S100FC.ProductCatalogue;
+using S100FC.YAML;
+
+namespace ProductCatalogue.Scheduler.Jobs;
+
+/// <summary>Reads the ENC archive and builds source snapshots on the process-owned ArcGIS lane.</summary>
+internal sealed class EncSourceExecutor(ProductCatalogueClient client, IConfiguration configuration) : IDisposable
+{
+    private IProductManager? _manager;
+
+    /// <summary>Initializes the read-only S-128 catalogue and the source connections registered there.</summary>
+    internal async Task InitializeAsync() {
+        EncDetectionPerformance.Configure(configuration[EncDetectionPerformance.ConfigurationKey]);
+        var path = configuration["Connections:S128Connection"];
+        if (string.IsNullOrWhiteSpace(path) || !Path.IsPathFullyQualified(path))
+            throw new InvalidOperationException("Configure the Scheduler's read-only S-128 connection.");
+        var uri = new Uri(path);
+        _manager = await ProductManagerGDB.CreateInstanceAsync(() =>
+            string.Equals(Path.GetExtension(path), ".gdb", StringComparison.OrdinalIgnoreCase)
+                ? new Geodatabase(new FileGeodatabaseConnectionPath(uri))
+                : new Geodatabase(new DatabaseConnectionFile(uri)), "Scheduler");
+    }
+
+    /// <summary>Executes only a source scan or a versioned snapshot issued by ProductCatalogue.</summary>
+    internal async Task<JobReceipt?> RunAsync(ClaimedJob job, CancellationToken token) {
+        var catalogue = _manager?.ElectronicProductManager ?? throw new InvalidOperationException("The ENC source reader is unavailable.");
+        if (job.JobType == ScheduledJobType.BuildEncSnapshot) {
+            var snapshotPlan = await client.PrepareSnapshotAsync(job, token);
+            if (snapshotPlan is null)
+                return null;
+            EncFeatureChange[] manualChanges = [];
+            if (snapshotPlan.ManualWindow is { } window && window.AfterUtc < snapshotPlan.ThroughUtc) {
+                if (catalogue is not IArchiveScanSource manualArchive)
+                    throw new InvalidOperationException("The catalogue does not implement exact UTC archive comparisons.");
+                await using var scanHistory = manualArchive.OpenArchiveScan(window.AfterUtc, snapshotPlan.ThroughUtc, [window.AfterUtc]);
+                manualChanges = ReadChanges(await scanHistory.ReadAsync(window.AfterUtc, window.DatasetName, token));
+            }
+            var required = snapshotPlan.RequiredFeatures.Concat(manualChanges.Where(c => c.CurrentInProduct && !c.Deleted).Select(c => c.FeatureId))
+                .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+            var snapshot = await catalogue.CreateVerifiedExportSnapshotAsync(snapshotPlan.DatasetName,
+                snapshotPlan.InitialDataset ? ExportTypes.NewDataset : ExportTypes.NewEdition, snapshotPlan.Edition, 0, required, token);
+            var yaml = snapshot.Dataset.Serialize();
+            if (snapshot.SuppressedMetadataSurfaces.Count > 0)
+                yaml = EncMetadataSurfaceYamlCleanup.RemoveSuppressedSurfaces(yaml, snapshot.SuppressedMetadataSurfaces);
+            return await client.CompleteSnapshotAsync(job, new(job.Lease, yaml, snapshot.IncludedChangedFeatureIds.ToArray(), manualChanges), token);
+        }
+
+        var scan = await client.PrepareEncScanAsync(job, token);
+        if (scan is null)
+            return null;
+        if (catalogue is not IArchiveScanSource archive)
+            throw new InvalidOperationException("The catalogue does not implement exact UTC archive comparisons.");
+
+        var initial = scan.AfterUtc < scan.ThroughUtc
+            ? await archive.ReadPendingEditsAsync(scan.AfterUtc, scan.ThroughUtc, token) : [];
+        var replay = scan.Replay.ToDictionary(w => w.DatasetName, StringComparer.OrdinalIgnoreCase);
+        var bounds = replay.Values.SelectMany(w => w.SnapshotUtc.HasValue ? new[] { w.AfterUtc, w.SnapshotUtc.Value } : [w.AfterUtc])
+            .Where(bound => bound < scan.ThroughUtc).Distinct().ToArray();
+        await using var history = bounds.Length == 0 ? null : archive.OpenArchiveScan(bounds.Min(), scan.ThroughUtc, bounds);
+
+        var changes = new List<EncSourceChange>();
+        foreach (var name in initial.Keys.Concat(replay.Keys).Distinct(StringComparer.OrdinalIgnoreCase)) {
+            token.ThrowIfCancellationRequested();
+            var replayWindow = replay.GetValueOrDefault(name);
+            var lower = replayWindow?.AfterUtc ?? scan.AfterUtc;
+            var rows = replayWindow is null ? initial[name] : await history!.ReadAsync(lower, name, token);
+            var observed = ReadChanges(rows);
+            var changesSinceSnapshot = replayWindow?.SnapshotUtc is { } previous && previous < scan.ThroughUtc
+                ? ReadChanges(await history!.ReadAsync(previous, name, token)) : [];
+            changes.Add(new(name, lower, changesSinceSnapshot, observed));
+        }
+        return await client.CompleteEncScanAsync(job, new(job.Lease, changes.ToArray()), token);
+    }
+
+    private static EncFeatureChange[] ReadChanges(Dictionary<string, ArchiveRow> rows) =>
+        rows.Select(row => new EncFeatureChange(row.Key, row.Value.Code,
+            row.Value.EditDate is { Kind: DateTimeKind.Utc } utc ? utc : throw new InvalidDataException("Archive edit lacks a UTC timestamp."),
+            row.Value.Deleted, row.Value.CurrentInProduct, EncArchiveChanges.GetObservedAttributePaths(row.Value).ToArray()))
+            .Where(row => row.Paths.Length != 0).ToArray();
+
+    /// <inheritdoc/>
+    public void Dispose() => (_manager as IDisposable)?.Dispose();
+}

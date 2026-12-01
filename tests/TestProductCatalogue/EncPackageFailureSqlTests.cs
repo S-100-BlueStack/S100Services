@@ -1,6 +1,6 @@
+using ProductCatalogueAPI.Services.Distribution;
 using Microsoft.Data.SqlClient;
 using ProductCatalogueAPI.Data.Models;
-using ProductCatalogueAPI.Jobs;
 using ProductCatalogueAPI.Services.Operations;
 using ProductCatalogueAPI.Services.ValidationEmail;
 
@@ -20,7 +20,7 @@ public sealed class EncPackageFailureSqlTests
         await db.Workflows.SetStateAsync(seed.S101Track, ProductState.AcceptedForDistribution, "provider", DpcRunFixture.Utc(11));
         await db.Workflows.SetStateAsync(seed.S57Track, ProductState.Rejected, "provider", DpcRunFixture.Utc(11), "IC_ENC_REJECTED", "Rejected");
         await db.Packages.MarkReplayAsync(DpcRunFixture.Source, DpcRunFixture.Utc(8));
-        await db.Workflows.SetSuccessfulRunUtcAsync(nameof(DetectProductChangesJob), DpcRunFixture.Utc(10));
+        await db.Workflows.SetSuccessfulRunUtcAsync(ScheduledEncWorkflow.Checkpoint, DpcRunFixture.Utc(10));
 
         var result = await db.Packages.TryAcknowledgeFailureAsync(DpcRunFixture.Source, seed.Package.Id, "test operator", cutoff);
 
@@ -30,7 +30,7 @@ public sealed class EncPackageFailureSqlTests
         Assert.NotNull(await db.Packages.GetAcknowledgedSourceYamlAsync(DpcRunFixture.Source));
         Assert.Empty(await db.Packages.GetReplayBoundsAsync());
         Assert.Equal(cutoff, await db.Packages.GetFailureAcknowledgedAtUtcAsync(DpcRunFixture.Source));
-        Assert.Equal(DpcRunFixture.Utc(10), await db.Workflows.GetLastSuccessfulRunUtcAsync(nameof(DetectProductChangesJob)));
+        Assert.Equal(DpcRunFixture.Utc(10), await db.Workflows.GetLastSuccessfulRunUtcAsync(ScheduledEncWorkflow.Checkpoint));
         foreach (var (name, spec, published, next) in new[] { (DpcRunFixture.Source, ProductSpecification.S101, 0, 2), (DpcRunFixture.S57, ProductSpecification.S57, 4, 6) }) {
             var track = (await db.Workflows.GetTrackAsync(name, spec))!;
             Assert.Equal(ProductState.Idle, track.State);

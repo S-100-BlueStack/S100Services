@@ -1,5 +1,5 @@
 using Microsoft.Extensions.Logging.Abstractions;
-using ProductCatalogueAPI.Services.SevenCs;
+using ProductCatalogue.Scheduler.Execution;
 
 namespace TestProductCatalogueAPI.Manual;
 

@@ -63,7 +63,7 @@ public sealed class ProductArtifactHistoryControllerTests
             Assert.Equal(stored.FileName, item.FileName);
             Assert.Equal(stored.MediaType, item.MediaType);
             Assert.Equal(stored.CreatedAtUtc, item.CreatedAtUtc);
-            Assert.Equal($"/electronicproducts/{owner.DatasetName}/artifacts/{stored.Id:D}", item.Url);
+            Assert.Equal($"/products/{owner.DatasetName}/artifacts/{stored.Id:D}", item.Url);
 
             var download = Assert.IsType<FileContentResult>(await controller.DownloadValidationArtifact(owner.DatasetName, item.Id, CancellationToken.None));
             Assert.Equal(stored.FileName, download.FileDownloadName);
@@ -163,7 +163,7 @@ public sealed class ProductArtifactHistoryControllerTests
     private static Task AddArtifactAsync(InMemoryProductRepository repository, Guid trackId, Guid? revisionId, ProductArtifactKind kind, string fileName, DateTime createdAt) =>
         repository.AddArtifactAsync(new ProductArtifactWrite(trackId, revisionId, kind, fileName, "application/octet-stream", "test-report"u8.ToArray(), createdAt));
 
-    private static async Task<ProductArtifactHistoryResponse[]> ReadHistoryAsync(ElectronicProductsController controller, string name)
+    private static async Task<ProductArtifactHistoryResponse[]> ReadHistoryAsync(ProductController controller, string name)
     {
         var response = Assert.IsType<ApiResponse<ProductArtifactHistoryResponse[]>>(Assert.IsType<OkObjectResult>(await controller.GetValidationArtifactHistory(name, CancellationToken.None)).Value);
         Assert.True(response.Success);
@@ -172,14 +172,14 @@ public sealed class ProductArtifactHistoryControllerTests
         return response.Data;
     }
 
-    private static async Task<ProductResponse> ReadDetailAsync(ElectronicProductsController controller, string name)
+    private static async Task<ProductResponse> ReadDetailAsync(ProductController controller, string name)
     {
         var response = Assert.IsType<ApiResponse<ProductResponse>>(Assert.IsType<OkObjectResult>(await controller.GetElectronicProduct(name)).Value);
         Assert.True(response.Success);
         return Assert.IsType<ProductResponse>(response.Data);
     }
 
-    private static ElectronicProductsController CreateController(IMemoryCache cache, InMemoryProductRepository repository)
+    private static ProductController CreateController(IMemoryCache cache, InMemoryProductRepository repository)
     {
         var s101 = CreateProduct(S101Name, "S-101");
         var s57 = CreateProduct(S57Name, "S-57");
@@ -189,7 +189,7 @@ public sealed class ProductArtifactHistoryControllerTests
             [(S101Name, "S57")] = [s57],
             [(S57Name, "S101")] = [s101]
         };
-        return new ElectronicProductsController(NullLogger<ElectronicProductsController>.Instance, cache,
+        return new ProductController(NullLogger<ProductController>.Instance, cache,
             new ProductHistoryControllerTests.FakeProductManager(new ProductHistoryControllerTests.FakeElectronicProductManager(new(), products, mappings)),
             repository, repository) { Url = new FallbackUrlHelper() };
     }

@@ -1,26 +1,7 @@
 /*
-Product Catalogue - fresh System schema for an existing SQL Server database.
-Updated 2026-11-09 from the supplied S100Services snapshot:
-  facc5c2da596af64fcd900eea68a2b71d06f7f1d (clean main), with migration 011.
-
-In SSMS, select the existing database that will be used by SystemConnection
-(the S-128 database if co-locating application tables with the geodatabase),
-then execute this entire file as the database owner. No database name is assumed.
-Configure the API SystemConnection to use this database.
-
-Includes the final schema from migrations 001, 002, 003, 004, 006, 007, 008, 009,
-010 through 017 and BE108A_001, with their keys, constraints, defaults and indexes.
-This replaces those migrations for a FRESH application schema only.
-No legacy JobTable conversion, seed products or checkpoint rows are needed.
-
-Creates 25 dbo application tables in one transaction. Stops if any expected
-application object already exists; use incremental migrations for upgrades.
-Unrelated existing dbo/S100/S128/sde geodatabase objects are left untouched.
-Does not create a database, Hangfire objects, spatial tables, users or grants.
-Does not drop, truncate or alter existing tables. Errors roll back creation.
-
-Validation: definitions/indexes compared with included migrations and runtime
-references; SQL Server execution was unavailable in the generation environment.
+ProductCatalogue System schema for a fresh SQL Server database.
+Select the empty System database in SSMS and run the complete file as its owner.
+This script creates only application tables and indexes. It never drops or migrates data.
 */
 SET NOCOUNT ON;
 SET XACT_ABORT ON;
@@ -33,7 +14,7 @@ SET ARITHABORT ON;
 SET NUMERIC_ROUNDABORT OFF;
 
 IF DB_ID() <= 4
-    THROW 51100, 'Select the intended application/S-128 database, not a SQL Server system database.', 1;
+    THROW 51100, 'Select the intended ProductCatalogue System database, not a SQL Server system database.', 1;
 IF @@TRANCOUNT <> 0
     THROW 51101, 'Run this fresh-schema script outside an existing transaction.', 1;
 
@@ -58,12 +39,14 @@ INSERT @ApplicationTables (TableName) VALUES
     (N'IcEncInboundEmail'),
     (N'ScheduledJob'),
     (N'ScheduledJobAttempt'),
-    (N'ScheduledJobEmptyScan'),
     (N'ScheduledEncMember'),
     (N'ScheduledEncReceipt'),
     (N'ScheduledMailboxAttempt'),
     (N'ScheduledMailboxPage'),
-    (N'ScheduledMailboxMessage');
+    (N'ScheduledMailboxMessage'),
+    (N'ScheduledWorkflow'),
+    (N'ScheduledWorkflowReceipt'),
+    (N'ScheduledEncValidation');
 
 BEGIN TRY
     BEGIN TRANSACTION;
@@ -243,6 +226,7 @@ CREATE TABLE dbo.EncPackageReplay (
     source_dataset_name nvarchar(64) NOT NULL CONSTRAINT PK_EncPackageReplay PRIMARY KEY,
     scan_from_utc datetime2(7) NOT NULL,
     last_snapshot_attempt_utc datetime2(7) NULL,
+    observed_through_utc datetime2(7) NULL,
     CONSTRAINT CK_EncPackageReplay_SnapshotAttempt CHECK (
         last_snapshot_attempt_utc IS NULL OR last_snapshot_attempt_utc >= scan_from_utc
     )
@@ -489,7 +473,7 @@ CREATE TABLE dbo.ScheduledJob (
     lease_expires_at_utc datetimeoffset(7) NULL,
     cancellation_requested bit NOT NULL CONSTRAINT DF_ScheduledJob_Cancellation DEFAULT (0),
     last_failure int NULL,
-    CONSTRAINT CK_ScheduledJob_Type CHECK (job_type IN (1)),
+    CONSTRAINT CK_ScheduledJob_Type CHECK (job_type IN (1, 2, 3, 4, 6, 7, 8, 9, 10, 11)),
     CONSTRAINT CK_ScheduledJob_State CHECK (state BETWEEN 0 AND 5),
     CONSTRAINT CK_ScheduledJob_Attempts CHECK (attempt BETWEEN 0 AND max_attempts AND max_attempts BETWEEN 1 AND 10),
     CONSTRAINT CK_ScheduledJob_Window CHECK (scan_after_utc IS NULL OR scan_after_utc < scan_through_utc),
@@ -500,7 +484,8 @@ CREATE TABLE dbo.ScheduledJob (
         (state IN (0, 1) AND finished_at_utc IS NULL) OR (state IN (2, 3, 4, 5) AND finished_at_utc IS NOT NULL))
 );
 
-CREATE UNIQUE INDEX UX_ScheduledJob_ActiveType ON dbo.ScheduledJob(job_type) WHERE finished_at_utc IS NULL;
+CREATE UNIQUE INDEX UX_ScheduledJob_ActiveType ON dbo.ScheduledJob(job_type)
+    WHERE finished_at_utc IS NULL AND job_type = 1;
 CREATE INDEX IX_ScheduledJob_TypeCreated ON dbo.ScheduledJob(job_type, created_at_utc DESC);
 
 CREATE TABLE dbo.ScheduledJobAttempt (
@@ -529,22 +514,9 @@ ALTER TABLE dbo.ProductRevision ADD CONSTRAINT CK_ProductRevision_ExternalPublis
        AND external_published_edition >= 0 AND external_published_update >= 0)
 );
 
-CREATE TABLE dbo.ScheduledJobEmptyScan (
-    lease_id uniqueidentifier NOT NULL CONSTRAINT PK_ScheduledJobEmptyScan PRIMARY KEY
-        CONSTRAINT FK_ScheduledJobEmptyScan_Attempt REFERENCES dbo.ScheduledJobAttempt(lease_id),
-    recorded_at_utc datetimeoffset(7) NOT NULL
-);
-
-ALTER TABLE dbo.ScheduledJob DROP CONSTRAINT CK_ScheduledJob_Type;
-ALTER TABLE dbo.ScheduledJob ADD CONSTRAINT CK_ScheduledJob_Type CHECK (job_type IN (1, 2, 3));
-DROP INDEX UX_ScheduledJob_ActiveType ON dbo.ScheduledJob;
-CREATE UNIQUE INDEX UX_ScheduledJob_ActiveType ON dbo.ScheduledJob(job_type)
-    WHERE finished_at_utc IS NULL AND job_type = 1;
-
 CREATE TABLE dbo.ScheduledEncMember (
     export_job_id uniqueidentifier NOT NULL CONSTRAINT PK_ScheduledEncMember PRIMARY KEY
         CONSTRAINT FK_ScheduledEncMember_Export REFERENCES dbo.ScheduledJob(job_id),
-    validation_job_id uniqueidentifier NULL CONSTRAINT FK_ScheduledEncMember_Validation REFERENCES dbo.ScheduledJob(job_id),
     package_id uniqueidentifier NOT NULL,
     track_id uniqueidentifier NOT NULL CONSTRAINT FK_ScheduledEncMember_Track REFERENCES dbo.ProductExportTrack(product_export_track_id),
     revision_id uniqueidentifier NOT NULL CONSTRAINT FK_ScheduledEncMember_Revision REFERENCES dbo.ProductRevision(product_revision_id),
@@ -553,13 +525,19 @@ CREATE TABLE dbo.ScheduledEncMember (
     edition int NOT NULL,
     update_number int NOT NULL,
     workflow_version binary(8) NOT NULL,
-    exchange_set_id uniqueidentifier NULL,
     CONSTRAINT UQ_ScheduledEncMember_PackageTrack UNIQUE(package_id, track_id),
     CONSTRAINT UQ_ScheduledEncMember_Revision UNIQUE(revision_id),
-    CONSTRAINT CK_ScheduledEncMember_Version CHECK(published_edition >= 0 AND published_update >= 0 AND edition > published_edition AND update_number = 0),
-    CONSTRAINT CK_ScheduledEncMember_Validation CHECK(validation_job_id IS NULL OR exchange_set_id IS NOT NULL)
+    CONSTRAINT CK_ScheduledEncMember_Version CHECK(published_edition >= 0 AND published_update >= 0 AND edition > published_edition AND update_number = 0)
 );
-CREATE UNIQUE INDEX UX_ScheduledEncMember_Validation ON dbo.ScheduledEncMember(validation_job_id) WHERE validation_job_id IS NOT NULL;
+CREATE TABLE dbo.ScheduledEncValidation (
+    validation_job_id uniqueidentifier NOT NULL CONSTRAINT PK_ScheduledEncValidation PRIMARY KEY
+        CONSTRAINT FK_ScheduledEncValidation_Job REFERENCES dbo.ScheduledJob(job_id),
+    export_job_id uniqueidentifier NOT NULL CONSTRAINT FK_ScheduledEncValidation_Export REFERENCES dbo.ScheduledEncMember(export_job_id),
+    workflow_version binary(8) NOT NULL,
+    exchange_set_id uniqueidentifier NOT NULL CONSTRAINT FK_ScheduledEncValidation_Artifact REFERENCES dbo.ProductArtifact(product_artifact_id)
+);
+CREATE INDEX IX_ScheduledEncValidation_Export ON dbo.ScheduledEncValidation(export_job_id);
+
 CREATE INDEX IX_ScheduledJob_Claim ON dbo.ScheduledJob(job_type, available_at_utc, created_at_utc) WHERE finished_at_utc IS NULL;
 
 CREATE TABLE dbo.ScheduledEncReceipt (
@@ -568,12 +546,8 @@ CREATE TABLE dbo.ScheduledEncReceipt (
     result_sha256 binary(32) NOT NULL
 );
 
-ALTER TABLE dbo.ScheduledJob DROP CONSTRAINT CK_ScheduledJob_Type;
-ALTER TABLE dbo.ScheduledJob ADD CONSTRAINT CK_ScheduledJob_Type CHECK (job_type IN (1, 2, 3, 4, 5, 6));
 CREATE UNIQUE INDEX UX_ScheduledJob_ActiveMailbox ON dbo.ScheduledJob(job_type)
     WHERE finished_at_utc IS NULL AND job_type = 4;
-CREATE UNIQUE INDEX UX_ScheduledJob_ActiveHistory ON dbo.ScheduledJob(job_type)
-    WHERE finished_at_utc IS NULL AND job_type = 5;
 CREATE UNIQUE INDEX UX_ScheduledJob_ActiveFinalization ON dbo.ScheduledJob(job_type)
     WHERE finished_at_utc IS NULL AND job_type = 6;
 
@@ -606,6 +580,28 @@ CREATE TABLE dbo.ScheduledMailboxMessage (
     CONSTRAINT PK_ScheduledMailboxMessage PRIMARY KEY (page_id, transport_id_hash)
 );
 
+CREATE UNIQUE INDEX UX_ScheduledJob_ActiveEncScan ON dbo.ScheduledJob(job_type)
+    WHERE job_type = 7 AND finished_at_utc IS NULL;
+
+CREATE UNIQUE INDEX UX_ScheduledJob_ActivePublicationSchedule ON dbo.ScheduledJob(job_type)
+    WHERE job_type = 11 AND finished_at_utc IS NULL;
+
+CREATE TABLE dbo.ScheduledWorkflow (
+    job_id uniqueidentifier NOT NULL CONSTRAINT PK_ScheduledWorkflow PRIMARY KEY
+        CONSTRAINT FK_ScheduledWorkflow_Job REFERENCES dbo.ScheduledJob(job_id),
+    job_type int NOT NULL,
+    work_key nvarchar(240) NOT NULL,
+    payload nvarchar(max) NOT NULL,
+    CONSTRAINT CK_ScheduledWorkflow_Payload CHECK (ISJSON(payload) = 1)
+);
+CREATE INDEX IX_ScheduledWorkflow_Work ON dbo.ScheduledWorkflow(job_type, work_key);
+
+CREATE TABLE dbo.ScheduledWorkflowReceipt (
+    lease_id uniqueidentifier NOT NULL CONSTRAINT PK_ScheduledWorkflowReceipt PRIMARY KEY
+        CONSTRAINT FK_ScheduledWorkflowReceipt_Attempt REFERENCES dbo.ScheduledJobAttempt(lease_id),
+    result_sha256 binary(32) NOT NULL
+);
+
     IF EXISTS (
         SELECT 1 FROM @ApplicationTables expected
         WHERE OBJECT_ID(N'dbo.' + QUOTENAME(expected.TableName), N'U') IS NULL
@@ -619,7 +615,7 @@ BEGIN CATCH
     THROW;
 END CATCH;
 
-PRINT N'Created all 25 Product Catalogue application tables in ' + QUOTENAME(DB_NAME()) + N'.';
+PRINT N'Created the ProductCatalogue application schema in ' + QUOTENAME(DB_NAME()) + N'.';
 SELECT N'dbo.' + expected.TableName AS created_table,
        (SELECT COUNT(*) FROM sys.columns c WHERE c.object_id = t.object_id) AS column_count,
        (SELECT COUNT(*) FROM sys.indexes i WHERE i.object_id = t.object_id AND i.index_id > 0) AS index_count

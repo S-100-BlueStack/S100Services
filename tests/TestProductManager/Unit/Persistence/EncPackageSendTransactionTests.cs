@@ -7,7 +7,6 @@ using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.Configuration;
 using ProductCatalogueAPI.Data.Database;
 using ProductCatalogueAPI.Data.Models;
-using ProductCatalogueAPI.Jobs;
 using ProductCatalogueAPI.Services.Distribution;
 
 namespace TestProductCatalogueAPI.Unit.Persistence;

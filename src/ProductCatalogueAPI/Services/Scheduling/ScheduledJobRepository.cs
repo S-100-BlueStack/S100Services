@@ -36,7 +36,8 @@ public sealed partial class ScheduledJobRepository(DbConnectionFactory connectio
             SELECT TOP (100) {Columns} FROM dbo.ScheduledJob j
             WHERE (@ActiveOnly = 0 OR j.finished_at_utc IS NULL)
               AND (@PackageId IS NULL OR EXISTS (SELECT 1 FROM dbo.ScheduledEncMember m
-                  WHERE m.package_id = @PackageId AND (m.export_job_id = j.job_id OR m.validation_job_id = j.job_id)))
+                  LEFT JOIN dbo.ScheduledEncValidation v ON v.export_job_id = m.export_job_id AND v.validation_job_id = j.job_id
+                  WHERE m.package_id = @PackageId AND (m.export_job_id = j.job_id OR v.validation_job_id = j.job_id)))
             ORDER BY j.created_at_utc DESC, j.job_id DESC;
             """, new { ActiveOnly = activeOnly, PackageId = packageId }, cancellationToken: token));
         return rows.Select(row => row.Status()).ToArray();
@@ -65,7 +66,8 @@ public sealed partial class ScheduledJobRepository(DbConnectionFactory connectio
         var scan = request.Capability == ScheduledJobType.DetectBathymetricChanges;
         var mailbox = request.Capability == ScheduledJobType.PollValidationMailbox;
         var maintenance = IsMaintenanceJob(request.Capability);
-        var recurring = scan || mailbox || maintenance;
+        var automaticPublication = request.Capability == ScheduledJobType.SchedulePublication;
+        var recurring = scan || mailbox || maintenance || automaticPublication || request.Capability == ScheduledJobType.DetectEncChanges;
 
         await using var db = (SqlConnection)connections.Create();
         await db.OpenAsync(token);
@@ -114,15 +116,17 @@ public sealed partial class ScheduledJobRepository(DbConnectionFactory connectio
         }
 
         if (scan && !options.Value.BathymetricDetectionEnabled || mailbox && !options.Value.MailboxExecutionEnabled ||
-            maintenance && !options.Value.MaintenanceExecutionEnabled)
+            maintenance && !options.Value.MaintenanceExecutionEnabled ||
+            automaticPublication && !options.Value.AutomaticSimulationPublicationEnabled ||
+            request.Capability == ScheduledJobType.DetectEncChanges && !options.Value.EncDetectionEnabled)
             return null;
         if (job is null && recurring)
             job = await MaterializeAsync(db, tx, request.Capability, now, token);
         if (job is null || job.State != ScheduledJobState.Pending || job.AvailableAtUtc > now)
             return null;
 
-        var encPlan = recurring ? null : await ReadEncRowAsync(db, tx, job.JobId, requireCurrent: true, token);
-        if (!recurring && encPlan is null) {
+        var encPlan = IsEncJob(job.JobType) ? await ReadEncRowAsync(db, tx, job.JobId, requireCurrent: true, token) : null;
+        if (IsEncJob(job.JobType) && encPlan is null) {
             await db.ExecuteAsync(new CommandDefinition("""
                 UPDATE dbo.ScheduledJob SET state = 5, finished_at_utc = @Now WHERE job_id = @JobId;
                 """, new { job.JobId, Now = now }, tx, cancellationToken: token));
@@ -179,91 +183,33 @@ public sealed partial class ScheduledJobRepository(DbConnectionFactory connectio
         return new JobLeaseStatus(expires - now);
     }
 
-    /// <summary>Records an explicit empty scan under the exact execution that observed it.</summary>
-    internal async Task<bool> RecordEmptyScanAsync(Guid jobId, JobLease lease, string workerSid, BathymetricScanPlan scan, CancellationToken token) {
-        await using var db = (SqlConnection)connections.Create();
-        await db.OpenAsync(token);
-        await using var tx = (SqlTransaction)await db.BeginTransactionAsync(token);
-        var job = await LockJobAsync(db, tx, jobId, token);
-        if (job is null || job.JobType != ScheduledJobType.DetectBathymetricChanges || job.ScanPlan() != scan ||
-            !await OwnsAttemptAsync(db, tx, job, lease, workerSid, token))
-            return false;
-        var now = await UtcNowAsync(db, tx, token);
-        if (!job.CanUse(lease, now))
-            return false;
-
-        await db.ExecuteAsync(new CommandDefinition("""
-            INSERT dbo.ScheduledJobEmptyScan(lease_id, recorded_at_utc)
-            SELECT @LeaseId, @Now WHERE NOT EXISTS (SELECT 1 FROM dbo.ScheduledJobEmptyScan WHERE lease_id = @LeaseId);
-            """, new { lease.LeaseId, Now = now }, tx, cancellationToken: token));
-        await tx.CommitAsync(CancellationToken.None);
-        return true;
-    }
-
-    /// <summary>Commits a valid execution receipt and any associated checkpoint in a single transaction.</summary>
-    /// <param name="jobId">Queue job being executed.</param>
-    /// <param name="lease">Identity issued to this attempt.</param>
-    /// <param name="workerSid">Authenticated Windows SID obtained by the API.</param>
-    /// <param name="completedScan">The complete scan window on success.</param>
-    /// <param name="failure">Execution failure on an unsuccessful run.</param>
-    /// <param name="token">Cancels the database operation before commit.</param>
-    /// <returns>Original receipt outcome, or null for a stale or conflicting submission.</returns>
-    public async Task<JobReceipt?> SubmitAsync(Guid jobId, JobLease lease, string workerSid, BathymetricScanPlan? completedScan, JobFailureCode? failure, CancellationToken token) {
-        if ((completedScan is null) == (failure is null))
-            throw new ArgumentException("Supply exactly one scan result or failure code.");
-
+    /// <summary>Records an exact failure or returns the original receipt for a matching replay.</summary>
+    internal async Task<JobReceipt?> FailAsync(Guid jobId, JobLease lease, string workerSid, JobFailureCode failure, CancellationToken token) {
         await using var db = (SqlConnection)connections.Create();
         await db.OpenAsync(token);
         await using var tx = (SqlTransaction)await db.BeginTransactionAsync(token);
 
         var job = await LockJobAsync(db, tx, jobId, token);
-        if (job is null || job.OperationId != lease.OperationId ||
-            completedScan is not null && job.JobType != ScheduledJobType.DetectBathymetricChanges)
+        if (job is null || job.OperationId != lease.OperationId)
             return null;
 
-        var receiptKind = failure.HasValue ? FailedReceipt : CompletedReceipt;
         var attempt = await db.QuerySingleOrDefaultAsync<AttemptRow>(new CommandDefinition("""
             SELECT receipt_kind AS Kind, receipt_state AS State, receipt_failure AS Failure
             FROM dbo.ScheduledJobAttempt
             WHERE lease_id = @LeaseId AND job_id = @JobId AND instance_id = @InstanceId AND worker_sid = @WorkerSid;
             """, new { JobId = jobId, lease.LeaseId, lease.InstanceId, WorkerSid = workerSid }, tx, cancellationToken: token));
-        if (attempt is null || completedScan is not null && completedScan != job.ScanPlan())
+        if (attempt is null)
             return null;
         if (attempt.Kind.HasValue)
-            return attempt.Kind == receiptKind && attempt.Failure == failure ? new JobReceipt(attempt.State!.Value) : null;
+            return attempt.Kind == FailedReceipt && attempt.Failure == failure ? new JobReceipt(attempt.State!.Value) : null;
 
         var now = await UtcNowAsync(db, tx, token);
         if (!job.CanUse(lease, now))
             return null;
 
-        ScheduledJobState next;
-        if (failure.HasValue) {
-            next = job.Attempt >= job.MaxAttempts || failure == JobFailureCode.ExecutionNotImplemented
-                ? ScheduledJobState.Failed : ScheduledJobState.Pending;
-        }
-        else {
-            // An acknowledged UTC range is not evidence that the worker accounted for the source.
-            var accounted = await db.ExecuteScalarAsync<int>(new CommandDefinition("""
-                SELECT COUNT(*) FROM dbo.ScheduledJobEmptyScan WHERE lease_id = @LeaseId;
-                """, new { lease.LeaseId }, tx, cancellationToken: token));
-            if (accounted != 1)
-                return null;
-
-            // Validate the persisted checkpoint under a range lock and commit its update with the receipt.
-            // If another writer advanced it, this scan cannot consume a different source window.
-            var stored = await ReadCheckpointAsync(db, tx, token);
-            next = stored == job.ScanAfterUtc ? ScheduledJobState.Succeeded : ScheduledJobState.Superseded;
-            if (next == ScheduledJobState.Succeeded) {
-                // Copy the stored cutoff in SQL to avoid datetime parameter rounding.
-                await db.ExecuteAsync(new CommandDefinition("""
-                    INSERT dbo.JobRunState(job_name, last_successful_run_utc)
-                    SELECT @CheckpointKey, CONVERT(datetime2(7), scan_through_utc)
-                    FROM dbo.ScheduledJob WHERE job_id = @JobId;
-                    """, new { CheckpointKey = BathymetricCheckpointKey, job.JobId },
-                    tx, cancellationToken: token));
-            }
-        }
-        await ResolveAttemptAsync(db, tx, job, now, next, receiptKind, failure, token);
+        var next = job.Attempt >= job.MaxAttempts || failure == JobFailureCode.ExecutionNotImplemented
+            ? ScheduledJobState.Failed : ScheduledJobState.Pending;
+        await ResolveAttemptAsync(db, tx, job, now, next, FailedReceipt, failure, token);
         await tx.CommitAsync(CancellationToken.None);
         return new JobReceipt(next);
     }
@@ -303,6 +249,19 @@ public sealed partial class ScheduledJobRepository(DbConnectionFactory connectio
         return true;
     }
 
+    /// <summary>Resumes a recurrence suspended after reporting a permanent implementation failure.</summary>
+    internal async Task<bool> ResumeRecurrenceAsync(Guid id, CancellationToken token) {
+        await using var db = (SqlConnection)connections.Create();
+        return await db.ExecuteAsync(new CommandDefinition("""
+            UPDATE j SET last_failure = NULL
+            FROM dbo.ScheduledJob j WITH (UPDLOCK)
+            WHERE j.job_id = @Id AND j.job_type IN (1, 4, 6, 7, 11) AND j.state = 3 AND j.last_failure = @Failure
+              AND NOT EXISTS (SELECT 1 FROM dbo.ScheduledJob newer WITH (HOLDLOCK)
+                  WHERE newer.job_type = j.job_type AND
+                    (newer.created_at_utc > j.created_at_utc OR newer.created_at_utc = j.created_at_utc AND newer.job_id > j.job_id));
+            """, new { Id = id, Failure = (int)JobFailureCode.ExecutionNotImplemented }, cancellationToken: token)) == 1;
+    }
+
     private static Task<JobRow?> LockJobAsync(SqlConnection db, SqlTransaction tx, Guid jobId, CancellationToken token) =>
         db.QuerySingleOrDefaultAsync<JobRow>(new CommandDefinition($"""
             SELECT {Columns} FROM dbo.ScheduledJob j WITH (UPDLOCK) WHERE j.job_id = @JobId;
@@ -335,9 +294,7 @@ public sealed partial class ScheduledJobRepository(DbConnectionFactory connectio
             """, new { JobType = (int)type }, tx, cancellationToken: token));
         var bathymetry = type == ScheduledJobType.DetectBathymetricChanges;
         var interval = bathymetry ? options.Value.BathymetricIntervalSeconds : 60;
-        var due = type == ScheduledJobType.ReconcileProductHistory
-            ? last is null || last.CreatedAtUtc.UtcTicks / TimeSpan.FromMinutes(15).Ticks < now.UtcTicks / TimeSpan.FromMinutes(15).Ticks
-            : last is null || last.CreatedAtUtc.AddSeconds(interval) <= now;
+        var due = last is null || last.CreatedAtUtc.AddSeconds(interval) <= now;
         // A permanent implementation failure stops this recurrence pending an operator review.
         if (last?.LastFailure == JobFailureCode.ExecutionNotImplemented || !due)
             return null;
@@ -367,6 +324,18 @@ public sealed partial class ScheduledJobRepository(DbConnectionFactory connectio
                 await SetEncStateAsync(db, tx, member, ProductState.Error, "ENC_SCHEDULED_ATTEMPT_ENDED", token);
         }
 
+        if (job.JobType == ScheduledJobType.BuildEncSnapshot && next == ScheduledJobState.Failed) {
+            // Keep the replay boundary and require a newer matching edit before starting another automatic snapshot.
+            await db.ExecuteAsync(new CommandDefinition("""
+                UPDATE r SET last_snapshot_attempt_utc = parsed.bound
+                FROM dbo.EncPackageReplay r
+                JOIN dbo.ScheduledWorkflow w ON w.work_key = r.source_dataset_name AND w.job_id = @JobId
+                CROSS APPLY (SELECT TRY_CONVERT(datetime2(7), JSON_VALUE(w.payload, '$.ThroughUtc'), 127) AS bound) parsed
+                WHERE JSON_VALUE(w.payload, '$.Manual') = 'false' AND parsed.bound >= r.scan_from_utc
+                  AND (r.last_snapshot_attempt_utc IS NULL OR r.last_snapshot_attempt_utc < parsed.bound);
+                """, new { job.JobId }, tx, cancellationToken: token));
+        }
+
         var retry = next == ScheduledJobState.Pending;
         var seconds = Math.Min(options.Value.RetryLimitSeconds, 5 * Math.Pow(2, job.Attempt - 1));
         var available = retry ? now.AddSeconds(seconds) : job.AvailableAtUtc;
@@ -385,7 +354,7 @@ public sealed partial class ScheduledJobRepository(DbConnectionFactory connectio
     private static bool IsEncJob(ScheduledJobType type) => type is ScheduledJobType.ExportEncMember or ScheduledJobType.ValidateEncMember;
 
     internal static bool IsMaintenanceJob(ScheduledJobType type) =>
-        type is ScheduledJobType.ReconcileProductHistory or ScheduledJobType.ReconcileAcceptedPackages;
+        type == ScheduledJobType.ReconcileAcceptedPackages;
 
     private sealed record LatestScan(DateTimeOffset CreatedAtUtc, JobFailureCode? LastFailure);
 

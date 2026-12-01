@@ -1,8 +1,7 @@
-using Hangfire;
+using SendToIcEncMode = ProductCatalogue.Contracts.SendToIcEncMode;
 using Microsoft.Extensions.Options;
 using ProductCatalogueAPI.Data.Models;
 using ProductCatalogueAPI.Data.Repositories;
-using ProductCatalogueAPI.Jobs;
 using ProductCatalogueAPI.Options;
 using ProductCatalogueAPI.Services.ValidationEmail;
 
@@ -36,9 +35,9 @@ public sealed record IcEncAcknowledgementResult(Guid DeliveryId, Guid? PackageId
     public string? PackageName { get; init; }
 }
 
-/// <summary>Finalizes accepted pairs immediately in the worker; API requests queue worker execution and DPC recovers failures.</summary>
-public sealed class IcEncAcknowledgementService(IEncPackageAcknowledgementRepository repository, IBackgroundJobClient jobs,
-    IOptionsMonitor<SendToIcEncOptions> options, TimeProvider clock, ILogger<IcEncAcknowledgementService> logger, IOptions<ValidationEmailOptions>? emailOptions = null, IEncPackageFinalizationService? finalization = null, IConfiguration? configuration = null)
+/// <summary>Applies exact notices and uses API-owned reconciliation for accepted pairs.</summary>
+public sealed class IcEncAcknowledgementService(IEncPackageAcknowledgementRepository repository,
+    IOptionsMonitor<SendToIcEncOptions> options, TimeProvider clock, ILogger<IcEncAcknowledgementService> logger, IOptions<ValidationEmailOptions>? emailOptions = null, IEncPackageFinalizationService? finalization = null)
 {
     /// <summary>Records an exact delivery decision and starts finalization once both ENC members are accepted.</summary>
     /// <param name="acknowledgement">Verified acceptance or rejection with its source and candidate identity.</param>
@@ -75,7 +74,7 @@ public sealed class IcEncAcknowledgementService(IEncPackageAcknowledgementReposi
             logger.LogInformation("IC-ENC email {Decision} recorded for {DatasetName} edition {Edition} update {Update}; delivery {DeliveryId}; already recorded: {AlreadyRecorded}.",
                 acknowledgement.Decision, acknowledgement.DatasetName, acknowledgement.Edition, acknowledgement.Update, result.DeliveryId, result.AlreadyRecorded);
         if (result.ReadyForFinalization && result.PackageId.HasValue) {
-            // The finalizer is registered only in the worker, which owns ArcGIS execution.
+            // Acknowledgements are durable before API reconciliation attempts an S-128 write.
             // Finish before returning from inbox processing so a successful simulated send is already Idle.
             if (finalization is not null) {
                 try {
@@ -85,15 +84,8 @@ public sealed class IcEncAcknowledgementService(IEncPackageAcknowledgementReposi
                 catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
                 catch (Exception ex) {
                     // Acceptance is durable; never erase it or retire the pair before S-128 and SQL agree.
-                    logger.LogError(ex, "Accepted package {PackageName} could not be finalized immediately; queuing worker recovery.", result.PackageName ?? acknowledgement.DatasetName);
+                    logger.LogError(ex, "Accepted package {PackageName} could not be finalized immediately; Scheduler reconciliation will retry.", result.PackageName ?? acknowledgement.DatasetName);
                 }
-            }
-            if (configuration?.GetValue<bool>("ScheduledJobs:MaintenanceExecutionEnabled") == true)
-                return result; // The durable acceptance evidence is resumed by the Scheduler maintenance recurrence.
-            try { jobs.Enqueue<FinalizeEncPackageJob>(job => job.RunAsync(result.PackageId.Value, CancellationToken.None)); }
-            catch (Exception ex) {
-                // The notice is committed first; the DPC scan re-queues pending publication without losing the acceptance.
-                logger.LogError(ex, "Accepted package {PackageName} could not be queued for immediate publication; DPC will retry.", result.PackageName ?? acknowledgement.DatasetName);
             }
         }
         return result;

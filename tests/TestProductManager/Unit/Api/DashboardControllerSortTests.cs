@@ -78,8 +78,8 @@ public class DashboardControllerSortTests
         Assert.Equal("The 'cursor' query parameter does not match the requested sort.", response.Message);
     }
 
-    private static ElectronicProductsController CreateController() => new(
-        NullLogger<ElectronicProductsController>.Instance,
+    private static ProductController CreateController() => new(
+        NullLogger<ProductController>.Instance,
         null!,
         new UnusedProductManager(),
         DispatchProxy.Create<IProductRepository, RejectRepositoryAccess>(),

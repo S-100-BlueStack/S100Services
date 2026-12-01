@@ -4,7 +4,7 @@ using System.Text;
 using Microsoft.Extensions.Logging.Abstractions;
 using ProductCatalogueAPI.Data.Models;
 using ProductCatalogueAPI.Services.Export;
-using ProductCatalogueAPI.Services.SevenCs;
+using ProductCatalogue.Scheduler.Execution;
 
 namespace TestProductCatalogueAPI.Unit.Export;
 

@@ -37,7 +37,7 @@ Held is renamed Hold; no candidate enum values are renamed or removed.
 Existing JSON enum formatting is unchanged.
 
 `attributes.package.status` is returned by AOI and targeted status reads.
-Product detail (`GET /electronicproducts/{name}`) now includes `data.package`,
+Product detail (`GET /products/{name}`) now includes `data.package`,
 using the same resolver whether the requested product is S-57 or S-101. The
 action snapshot also exposes `status` and `errorMessage`. Eligibility flags
 continue to be evaluated separately by the established workflow rules.

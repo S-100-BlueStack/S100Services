@@ -95,9 +95,6 @@ public sealed class ValidationEmailSimulationTests
     [Fact]
     public void SimulationConfigurationHasNoMailboxPrerequisites() {
         Assert.True(new ValidationEmailOptions { Mode = ValidationEmailMode.Simulation, DryRun = false }.IsValid());
-        Assert.Equal(ValidationEmailMode.Live, new ValidationEmailOptions { Enabled = true }.Mode);
-        Assert.Equal(ValidationEmailMode.Disabled, new ValidationEmailOptions { Mode = ValidationEmailMode.Disabled, Enabled = true }.Mode);
-        Assert.Equal(ValidationEmailMode.Disabled, new ValidationEmailOptions { Enabled = true, Mode = ValidationEmailMode.Disabled }.Mode);
         Assert.False(new ValidationEmailOptions { Mode = (ValidationEmailMode)999 }.IsValid());
     }
 

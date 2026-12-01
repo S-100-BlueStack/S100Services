@@ -2,38 +2,29 @@ using Dapper;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.Caching.Memory;
-using Microsoft.Extensions.Configuration;
 using ProductCatalogueAPI.Contracts;
-using ProductCatalogueAPI.Data.Database;
 using ProductCatalogueAPI.Data.Models;
 using ProductCatalogueAPI.Data.Repositories;
 using ProductCatalogueAPI.Services.History;
 using TestProductCatalogueAPI.Unit.Api;
-using TestProductCatalogueAPI.Unit.Persistence;
 using Xunit.Abstractions;
 
 namespace TestProductCatalogueAPI.Integration.Sql;
 
-/// <summary>Explicit opt-in only. Never run against an external database from Work.</summary>
+/// <summary>Exercises the audit schema in a newly created disposable database.</summary>
 [Trait("Category", "Sql")]
 public class ProductHistoryDatabaseOwnerTests(ITestOutputHelper output)
 {
-    [DatabaseOwnerFact]
-    public async Task SystemDatabaseVerifiesSchemaExplicitStateIdsCanonicalQueriesAndPublicVisibility()
+    [DpcSqlFact]
+    public async Task FreshSystemDatabasePreservesExplicitStateIdsCanonicalQueriesAndPublicVisibility()
     {
-        var connectionFile = Environment.GetEnvironmentVariable("BE108A_SYSTEM_CONNECTION_FILE")!;
-        var factory = new DbConnectionFactory(new ConfigurationBuilder().AddInMemoryCollection(
-            new Dictionary<string, string?> { ["Connections:SystemConnection"] = connectionFile }).Build());
+        await using var db = await DpcSqlDatabase.CreateAsync();
+        var factory = db.ConnectionFactory;
         var repository = new ProductHistoryEventRepository(factory);
         var service = new ProductHistoryEventService(repository, TimeProvider.System);
+        await db.Workflows.GetOrCreateTrackAsync("101DK001", ProductSpecification.S101, ExportEngineKind.IsoIec8211, 0, 0);
         using var connection = factory.Create();
         connection.Open();
-        var folder = ProductHistoryMigrationContractTests.MigrationFolder();
-
-        // Creation remains database-owner executed; this opt-in test repeats its exact scripts.
-        await connection.ExecuteAsync(File.ReadAllText(Path.Combine(folder, "BE108A_001_CreateProductHistoryEvent.sql")));
-        await connection.ExecuteAsync(File.ReadAllText(Path.Combine(folder, "BE108A_001_VerifyProductHistoryEvent.sql")));
-        await connection.ExecuteAsync(File.ReadAllText(Path.Combine(folder, "BE108A_001_CreateProductHistoryEvent.sql")));
 
         var insertedStateRecordId = Guid.NewGuid();
         output.WriteLine($"Verification ProductStateHistory Id: {insertedStateRecordId}");
@@ -108,15 +99,5 @@ public class ProductHistoryDatabaseOwnerTests(ITestOutputHelper output)
                 WHERE OperationId IN @OperationIds AND DatasetName = @DatasetName
                 """, new { OperationIds = new[] { operationId, pendingOperationId }, DatasetName = datasetName });
         }
-    }
-}
-
-public sealed class DatabaseOwnerFactAttribute : FactAttribute
-{
-    public DatabaseOwnerFactAttribute()
-    {
-        if (Environment.GetEnvironmentVariable("BE108A_DATABASE_OWNER_VERIFY") != "1" ||
-            string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("BE108A_SYSTEM_CONNECTION_FILE")))
-            Skip = "Database-owner opt-in and the actual System connection file are required. See migration README.";
     }
 }

@@ -1,6 +1,6 @@
 using Dapper;
 using ProductCatalogueAPI.Data.Models;
-using ProductCatalogueAPI.Jobs;
+using ProductCatalogueAPI.Services.Distribution;
 using ProductCatalogueAPI.Services.Operations;
 using System.Data;
 using System.Data.Common;

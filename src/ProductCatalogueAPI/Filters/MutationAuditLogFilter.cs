@@ -17,7 +17,7 @@ public sealed class MutationAuditLogFilter(ILogger<MutationAuditLogFilter> logge
         if (HttpMethods.IsPost(method) || HttpMethods.IsPut(method) || HttpMethods.IsDelete(method)) {
             var descriptor = context.ActionDescriptor as ControllerActionDescriptor;
             var function = descriptor?.ActionName;
-            if (descriptor?.ControllerName == "MailboxExecution" || descriptor?.ControllerName == "ScheduledJobs" &&
+            if (descriptor?.ControllerName is "MailboxExecution" or "EncSourceExecution" or "PublicationExecution" || descriptor?.ControllerName == "Jobs" &&
                 function is "Claim" or "ClaimAsync" or "Heartbeat" or "HeartbeatAsync" or "Verify" or "VerifyAsync") {
                 await next();
                 return;

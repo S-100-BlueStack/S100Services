@@ -10,7 +10,7 @@ using ProductCatalogueAPI.Services.Operations;
 
 namespace TestProductCatalogueAPI.Unit.Api;
 
-/// <summary>Checks the HTTP contract for acknowledging failures without any Hangfire, database or GUI dependency.</summary>
+/// <summary>Checks the HTTP contract for acknowledging failures without a database or GUI dependency.</summary>
 public sealed class EncPackageAcknowledgeApiTests
 {
     /// <summary>The operator identity is server-owned and retries return the original receipt.</summary>
@@ -22,7 +22,7 @@ public sealed class EncPackageAcknowledgeApiTests
         var actions = new Actions { Result = new(status, cutoff) };
         var controller = Controller(actions);
         var packageId = Guid.NewGuid();
-        var result = Assert.IsType<OkObjectResult>(await controller.Acknowledge("101DK0041335E", new(packageId), default));
+        var result = Assert.IsType<OkObjectResult>(await controller.Acknowledge("101DK0041335E", new(packageId), actions, default));
         Assert.Equal("DOMAIN\\tester", actions.Actor);
         Assert.Equal(packageId, actions.PackageId);
         Assert.Equal(cutoff, Property<DateTime?>(result.Value!, "acknowledgedAtUtc"));
@@ -33,7 +33,7 @@ public sealed class EncPackageAcknowledgeApiTests
     [Fact]
     public async Task IneligiblePackageReturnsConflict() {
         var actions = new Actions();
-        Assert.IsType<ConflictObjectResult>(await Controller(actions).Acknowledge("101DK0041335E", new(Guid.NewGuid()), default));
+        Assert.IsType<ConflictObjectResult>(await Controller(actions).Acknowledge("101DK0041335E", new(Guid.NewGuid()), actions, default));
     }
 
     /// <summary>Missing identities and disabled actions do not invoke the application mutation.</summary>
@@ -41,19 +41,19 @@ public sealed class EncPackageAcknowledgeApiTests
     public async Task InvalidAndDisabledRequestsNeverMutate() {
         var actions = new Actions();
         var controller = Controller(actions);
-        Assert.IsType<BadRequestObjectResult>(await controller.Acknowledge("101DK0041335E", new(Guid.Empty), default));
+        Assert.IsType<BadRequestObjectResult>(await controller.Acknowledge("101DK0041335E", new(Guid.Empty), actions, default));
         Assert.Equal(0, actions.Calls);
         actions.Enabled = false;
-        Assert.Equal(503, Assert.IsType<ObjectResult>(await controller.Acknowledge("101DK0041335E", new(Guid.NewGuid()), default)).StatusCode);
+        Assert.Equal(503, Assert.IsType<ObjectResult>(await controller.Acknowledge("101DK0041335E", new(Guid.NewGuid()), actions, default)).StatusCode);
         Assert.Equal(0, actions.Calls);
     }
 
     /// <summary>Failure retirement uses the existing manage permission rather than a provider acceptance credential.</summary>
     [Fact]
-    public void AcknowledgeRequiresTheManagePolicy() => Assert.Contains(typeof(EncPackageActionsController).GetMethod(nameof(EncPackageActionsController.Acknowledge))!.GetCustomAttributes<AuthorizeAttribute>(), attribute => attribute.Policy == "productmanager:manage");
+    public void AcknowledgeRequiresTheManagePolicy() => Assert.Contains(typeof(ExportController).GetMethod(nameof(ExportController.Acknowledge))!.GetCustomAttributes<AuthorizeAttribute>(), attribute => attribute.Policy == "productmanager:manage");
 
     /// <summary>Creates the controller with an authenticated server identity.</summary>
-    private static EncPackageActionsController Controller(Actions actions) => new(actions) {
+    private static ExportController Controller(Actions actions) => new(null!, null!, null!, null!, null!, null!, TimeProvider.System) {
         ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext { User = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Name, "DOMAIN\\tester")], "test")) } }
     };
 

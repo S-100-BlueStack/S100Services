@@ -17,8 +17,12 @@ internal sealed class SchedulerWorker(ProductCatalogueClient client, IServicePro
     /// <inheritdoc/>
     protected override async Task ExecuteAsync(CancellationToken stoppingToken) {
         var slots = new List<Task>();
-        if (settings.BathymetricDetectionEnabled)
-            slots.Add(InitializeAndPollBathymetryAsync(stoppingToken));
+        if (settings.BathymetricDetectionEnabled || settings.EncSourceEnabled)
+            slots.Add(InitializeAndPollArcGisAsync(stoppingToken));
+        if (settings.PublicationEnabled) {
+            slots.Add(PollAsync(ScheduledJobType.PublishProduct, stoppingToken));
+            slots.Add(PollAsync(ScheduledJobType.SchedulePublication, stoppingToken));
+        }
         if (settings.EncExecutionEnabled) {
             slots.Add(PollAsync(ScheduledJobType.ExportEncMember, stoppingToken));
             slots.Add(PollAsync(ScheduledJobType.ValidateEncMember, stoppingToken));
@@ -26,19 +30,28 @@ internal sealed class SchedulerWorker(ProductCatalogueClient client, IServicePro
         if (settings.MailboxExecutionEnabled)
             slots.Add(PollAsync(ScheduledJobType.PollValidationMailbox, stoppingToken));
         if (settings.MaintenanceExecutionEnabled) {
-            slots.Add(PollAsync(ScheduledJobType.ReconcileProductHistory, stoppingToken));
+            slots.Add(PollAsync(ScheduledJobType.DiscardCandidate, stoppingToken));
             slots.Add(PollAsync(ScheduledJobType.ReconcileAcceptedPackages, stoppingToken));
         }
         await Task.WhenAll(slots);
     }
 
-    private async Task InitializeAndPollBathymetryAsync(CancellationToken stoppingToken) {
+    private async Task InitializeAndPollArcGisAsync(CancellationToken stoppingToken) {
         using var startup = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
         startup.CancelAfter(TimeSpan.FromSeconds(settings.NativeStartupTimeoutSeconds));
         var manager = services.GetRequiredService<IBathyDataManager>();
         var initialization = manager.RunOnStaAsync(() => ArcGisHost.Initialize(ArcGisHost.LicenseProductCode.ArcGISPro), startup.Token);
         await AwaitOrTerminateAsync(initialization, null, startup.Token);
-        await PollAsync(ScheduledJobType.DetectBathymetricChanges, stoppingToken);
+        var slots = new List<Task>();
+        if (settings.EncSourceEnabled) {
+            var source = services.GetRequiredService<EncSourceExecutor>();
+            await AwaitOrTerminateAsync(source.InitializeAsync(), null, startup.Token);
+            slots.Add(PollAsync(ScheduledJobType.DetectEncChanges, stoppingToken));
+            slots.Add(PollAsync(ScheduledJobType.BuildEncSnapshot, stoppingToken));
+        }
+        if (settings.BathymetricDetectionEnabled)
+            slots.Add(PollAsync(ScheduledJobType.DetectBathymetricChanges, stoppingToken));
+        await Task.WhenAll(slots);
     }
 
     private async Task PollAsync(ScheduledJobType capability, CancellationToken stoppingToken) {
@@ -126,10 +139,16 @@ internal sealed class SchedulerWorker(ProductCatalogueClient client, IServicePro
 
     private async Task<JobReceipt?> ExecuteAndReportAsync(ClaimedJob job, CancellationToken token) {
         try {
-            if (job.JobType is ScheduledJobType.ReconcileProductHistory or ScheduledJobType.ReconcileAcceptedPackages)
+            if (job.JobType is ScheduledJobType.ReconcileAcceptedPackages or ScheduledJobType.SchedulePublication)
                 return await client.ExecuteCatalogueMaintenanceAsync(job, token);
             if (job.JobType == ScheduledJobType.PollValidationMailbox)
                 return await services.GetRequiredService<ValidationMailboxExecutor>().RunAsync(job, token);
+            if (job.JobType is ScheduledJobType.DetectEncChanges or ScheduledJobType.BuildEncSnapshot)
+                return await services.GetRequiredService<EncSourceExecutor>().RunAsync(job, token);
+            if (job.JobType == ScheduledJobType.PublishProduct)
+                return await services.GetRequiredService<PublicationExecutor>().RunAsync(job, token);
+            if (job.JobType == ScheduledJobType.DiscardCandidate)
+                return await client.DiscardAsync(job, token);
             if (job.JobType != ScheduledJobType.DetectBathymetricChanges)
                 return await services.GetRequiredService<EncMemberExecutor>().RunAsync(job, token);
 

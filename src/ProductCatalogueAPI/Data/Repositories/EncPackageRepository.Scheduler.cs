@@ -7,14 +7,6 @@ namespace ProductCatalogueAPI.Data.Repositories;
 
 public sealed partial class EncPackageRepository
 {
-    /// <summary>Distinguishes durable execution from abandoned legacy inline compilers during coexistence.</summary>
-    internal async Task<bool> IsScheduledPackageAsync(Guid packageId, CancellationToken token) {
-        using var connection = _connectionFactory.Create();
-        return await connection.ExecuteScalarAsync<int>(new CommandDefinition("""
-            SELECT COUNT(*) FROM dbo.ScheduledEncMember WHERE package_id = @PackageId;
-            """, new { PackageId = packageId }, cancellationToken: token)) != 0;
-    }
-
     private static async Task<bool> ReserveScheduledPairAsync(IDbConnection db, IDbTransaction tx, EncPackage package, EncQueueReservation reservation, CancellationToken token) {
         foreach (var (specification, name, plan) in new[] {
             (ProductSpecification.S101, package.SourceDatasetName, reservation.S101),

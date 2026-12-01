@@ -16,8 +16,8 @@ public sealed class BathymetricExportCompletion
     public IFormFile? ValidationArtifact { get; init; }
 }
 
-/// <summary>Identifies the accepted Hangfire submission request.</summary>
-/// <param name="JobId">Identifier assigned by Hangfire.</param>
+/// <summary>Identifies the accepted durable publication request.</summary>
+/// <param name="JobId">Identifier assigned by the API.</param>
 /// <param name="ExportId">Immutable export selected for this submission.</param>
 public sealed record BathymetricSendResponse(string JobId, Guid ExportId);
 
@@ -27,7 +27,7 @@ public sealed record BathymetricSendResponse(string JobId, Guid ExportId);
 public sealed record ReconcileBathymetricDeliveryRequest([Required] bool? ReceivedByIcEnc);
 
 /// <summary>Operator evidence resolving a handoff whose original worker stopped before recording a result.</summary>
-/// <param name="JobId">Exact terminal Hangfire job that reserved the handoff.</param>
+/// <param name="JobId">Exact terminal publication job that reserved the handoff.</param>
 /// <param name="ReceivedByIcEnc">Whether the provider confirmed possession of this exact delivery.</param>
 /// <param name="WorkerStopped">Operator confirmation that the original worker can no longer reach the provider.</param>
 /// <param name="EvidenceReference">Opaque incident or provider reference for the independently verified outcome.</param>

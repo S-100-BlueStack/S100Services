@@ -3,7 +3,6 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Logging;
 using ProductCatalogueAPI.Data.Models;
 using ProductCatalogueAPI.Data.Repositories;
-using ProductCatalogueAPI.Jobs;
 using ProductCatalogueAPI.Services.Distribution;
 using ProductCatalogueAPI.Services.Locking;
 using S100FC.ProductCatalogue;

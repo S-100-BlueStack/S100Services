@@ -1,5 +1,4 @@
 using ProductCatalogueAPI.Data.Models;
-using ProductCatalogueAPI.Jobs;
 using ProductCatalogueAPI.Services.Detection;
 using S100FC.ProductCatalogue;
 using S100FC.YAML;

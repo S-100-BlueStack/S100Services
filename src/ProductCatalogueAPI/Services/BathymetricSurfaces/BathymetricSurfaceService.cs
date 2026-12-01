@@ -33,6 +33,14 @@ public sealed class BathymetricSurfaceService(IProductManager productManager, Pr
         }).ToArray();
     }
 
+    /// <summary>Reads the independent workflow state for one current bathymetric dataset.</summary>
+    internal async Task<ExternalProductExportResponse?> GetCurrentAsync(string name, CancellationToken token) {
+        if (ResolveDataset(name)?.DatasetName is not string canonical)
+            return null;
+        return (await repository.GetCurrentAsync(canonical, Specification, token)).SingleOrDefault()
+            ?? new ExternalProductExportResponse(canonical, null, null, ExternalProductExportStatus.Idle, null, null, null, null);
+    }
+
     /// <summary>Resolves the canonical name of a dataset currently classified as a bathymetric surface.</summary>
     /// <param name="name">Caller-supplied dataset name.</param>
     /// <returns>The canonical name and published edition, or null when no usable bathymetric dataset matches.</returns>

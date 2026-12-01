@@ -4,7 +4,7 @@ Baseline: `48e8fa39664d8dcbfc36e3866c1c4b82e50c1343`.
 
 ## Scope and API
 
-`GET /electronicproducts/dashboard` retains the existing Windows authorization policy, Danish range parsing, filter parameters, activity mapping, cursor format, sorting, pagination, summary fields, and `ApiResponse<DashboardResponse>` envelope. The new fields are additive to `Data` and use the API's existing PascalCase JSON policy. No new endpoint, mutation, migration, worker job, or dependency is introduced.
+`GET /products/dashboard` retains the existing Windows authorization policy, Danish range parsing, filter parameters, activity mapping, cursor format, sorting, pagination, summary fields, and `ApiResponse<DashboardResponse>` envelope. The new fields are additive to `Data` and use the API's existing PascalCase JSON policy. No new endpoint, mutation, migration, worker job, or dependency is introduced.
 
 The new `IDashboardReportingRepository` performs one read-only SQL batch against the Product Catalogue System database. Three independent result sets read delivery metadata, all current product tracks, and artifact metadata. It does not read artifact binary content, mailbox message JSON, or sensitive transport configuration. The backend still fails on SQL or authorization errors; it does not return invented zero values after a failed read.
 
@@ -73,7 +73,7 @@ The existing `ProductStateHistory` schema does not carry the immutable `ProductR
 ## Manual verification on the real System database
 
 1. Run the existing `.NET` unit suite and relevant Dashboard tests. No database changes are necessary.
-2. Compare `GET /electronicproducts/dashboard?from=...&to=...` response with SQL `ProductIcEncDelivery` decisions using `acknowledged_at_utc` and `is_simulation`; verify S57/S101 counts separately.
+2. Compare `GET /products/dashboard?from=...&to=...` response with SQL `ProductIcEncDelivery` decisions using `acknowledged_at_utc` and `is_simulation`; verify S57/S101 counts separately.
 3. Verify accepted deliveries remain counted after their Package is finalized and the Product track has returned to `Idle`.
 4. Verify a delivered-but-unacknowledged revision appears in `Pending`, and an `Uncertain` delivery is not counted as sent.
 5. Check `OperationalHealth` with a real `Error`/`Rejected` track, an `Exporting`/`Validating` track and a manual freeze hold.

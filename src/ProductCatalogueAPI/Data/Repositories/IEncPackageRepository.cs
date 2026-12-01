@@ -53,10 +53,13 @@ public interface IEncPackageRepository
     /// <param name="members">Immutable members captured by the send job.</param>
     /// <param name="jobId">Job whose own reservations may have failed.</param>
     /// <param name="cancellationToken">Cancels the guarded failure write.</param>
-    Task RecordSendFailureAsync(string sourceName, Guid packageId, IReadOnlyList<ProductCatalogueAPI.Jobs.EncPackageSendMember> members, string jobId, CancellationToken cancellationToken = default) =>
+    Task RecordSendFailureAsync(string sourceName, Guid packageId, IReadOnlyList<ProductCatalogueAPI.Services.Distribution.EncPackageSendMember> members, string jobId, CancellationToken cancellationToken = default) =>
         throw new NotSupportedException("Guarded ENC send failure recording is unavailable.");
 
     /// <summary>Gets one exact current snapshot without loading its YAML.</summary>
+    /// <summary>Reads the active pair by either canonical member name.</summary>
+    Task<EncPackage?> GetCurrentForDatasetAsync(string datasetName, CancellationToken token) => Task.FromResult<EncPackage?>(null);
+
     Task<EncPackage?> GetByIdAsync(Guid packageId, CancellationToken cancellationToken = default);
     /// <summary>Atomically discards both unsent member candidates for the exact snapshot.</summary>
     Task<EncPackageDiscardResult> TryDiscardPackageAsync(Guid expectedPackageId, string actor, DateTime nowUtc, CancellationToken cancellationToken = default);
@@ -117,6 +120,5 @@ public interface IEncPackageRepository
         throw new NotSupportedException("ENC member queue recovery is unavailable.");
     /// <summary>Records a package failure without losing its source YAML or rollback boundary.</summary>
     Task SetErrorAsync(Guid packageId, string message, CancellationToken cancellationToken = default);
-    /// <summary>Rejects legacy per-member discard; callers must use the guarded paired package discard transaction.</summary>
-    Task DiscardAsync(string datasetName, ProductSpecification specification, CancellationToken cancellationToken = default, bool preserveScanBound = false);
+
 }

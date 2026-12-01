@@ -1,4 +1,3 @@
-using ProductCatalogueAPI.Jobs;
 using ProductCatalogueAPI.Services.Detection;
 using S100FC.ProductCatalogue.ExportSnapshots;
 using S100FC.ProductCatalogue;

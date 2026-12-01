@@ -1,102 +1,65 @@
-using Microsoft.Extensions.Logging.Abstractions;
-using ProductCatalogueAPI.BackgroundProcessing;
-using ProductCatalogueAPI.Data.Repositories;
-using ProductCatalogueAPI.Jobs;
-using ProductCatalogueAPI.Services.BathymetricSurfaces;
+using ProductCatalogue.Contracts;
+using ProductCatalogue.Scheduler.Jobs;
 
 namespace TestProductCatalogueAPI;
 
-/// <summary>Verifies bathymetric surface checkpoint handling using in-memory storage and a fixed clock.</summary>
+/// <summary>Verifies that Scheduler executes the API-owned scan window and confirms only a completed scan.</summary>
 public sealed class DetectBathymetricSurfaceChangesJobTests
 {
-    private const string CheckpointKey = nameof(DetectBathymetricSurfaceChangesJob);
-    private static readonly DateTime ScanThroughUtc = new(2026, 11, 24, 9, 0, 0, DateTimeKind.Utc);
-    private static readonly DateTime PreviousUtc = ScanThroughUtc.AddHours(-1);
+    private static readonly DateTimeOffset Through = new(2026, 11, 24, 9, 0, 0, TimeSpan.Zero);
 
-    /// <summary>Only a completed scan advances the bathymetric surface row, independent of ENC state.</summary>
+    /// <summary>A completed scan returns the exact fixed UTC bounds, including an empty initial checkpoint.</summary>
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task CompletedScanAdvancesBathymetricCheckpoint(bool hasPreviousCheckpoint) {
-        var repository = new InMemoryProductRepository();
-        var encUtc = PreviousUtc.AddMinutes(-5);
-        DateTime? previous = hasPreviousCheckpoint ? PreviousUtc : null;
-        await repository.SetSuccessfulRunUtcAsync(nameof(DetectProductChangesJob), encUtc);
-        if (hasPreviousCheckpoint)
-            await repository.SetSuccessfulRunUtcAsync(CheckpointKey, DateTime.SpecifyKind(PreviousUtc, DateTimeKind.Unspecified));
-
+    public async Task CompletedScanReturnsIssuedPlan(bool hasPreviousCheckpoint) {
+        var plan = new BathymetricScanPlan(hasPreviousCheckpoint ? Through.AddHours(-1) : null, Through);
         using var cancellation = new CancellationTokenSource();
-        var job = CreateJob(repository, new TestDetector(async (lastRunUtc, throughUtc, token) => {
-            Assert.Equal(previous, lastRunUtc);
+        var job = new DetectBathymetricSurfaceChangesJob(new TestDetector((lastRunUtc, throughUtc, token) => {
+            Assert.Equal(plan.AfterUtc?.UtcDateTime, lastRunUtc);
             Assert.Equal(hasPreviousCheckpoint ? DateTimeKind.Utc : (DateTimeKind?)null, lastRunUtc?.Kind);
-            Assert.Equal(previous, await repository.GetLastSuccessfulRunUtcAsync(CheckpointKey));
-            Assert.Equal(ScanThroughUtc, throughUtc);
+            Assert.Equal(Through.UtcDateTime, throughUtc);
             Assert.Equal(DateTimeKind.Utc, throughUtc.Kind);
             Assert.Equal(cancellation.Token, token);
+            return Task.CompletedTask;
         }));
 
-        await job.RunAsync(cancellation.Token);
-
-        Assert.Equal(ScanThroughUtc, await repository.GetLastSuccessfulRunUtcAsync(CheckpointKey));
-        Assert.Equal(encUtc, await repository.GetLastSuccessfulRunUtcAsync(nameof(DetectProductChangesJob)));
+        Assert.Equal(plan, await job.RunAsync(plan, cancellation.Token));
     }
 
-    /// <summary>The unfinished detector fails without saving a successful scan.</summary>
+    /// <summary>A detector exception prevents a completion result.</summary>
     [Fact]
-    public async Task UnimplementedDetectorPreservesCheckpoint() {
-        var repository = new InMemoryProductRepository();
-        await repository.SetSuccessfulRunUtcAsync(CheckpointKey, PreviousUtc);
-        var job = CreateJob(repository, new BathymetricSurfaceChangeDetector(null!, null!, null!));
+    public async Task UnimplementedDetectorProducesNoCompletion() {
+        var job = new DetectBathymetricSurfaceChangesJob(new TestDetector((_, _, _) => throw new NotImplementedException()));
 
-        await Assert.ThrowsAsync<NotImplementedException>(() => job.RunAsync(CancellationToken.None));
-
-        Assert.Equal(PreviousUtc, await repository.GetLastSuccessfulRunUtcAsync(CheckpointKey));
+        await Assert.ThrowsAsync<NotImplementedException>(() =>
+            job.RunAsync(new BathymetricScanPlan(null, Through), CancellationToken.None));
     }
 
-    /// <summary>Cancellation observed after detection still prevents the checkpoint write.</summary>
+    /// <summary>Cancellation after detection prevents a completion result.</summary>
     [Fact]
-    public async Task CancelledScanPreservesCheckpoint() {
-        var repository = new InMemoryProductRepository();
-        await repository.SetSuccessfulRunUtcAsync(CheckpointKey, PreviousUtc);
+    public async Task CancelledScanProducesNoCompletion() {
         using var cancellation = new CancellationTokenSource();
-        var job = CreateJob(repository, new TestDetector((_, _, _) => {
+        var job = new DetectBathymetricSurfaceChangesJob(new TestDetector((_, _, _) => {
             cancellation.Cancel();
             return Task.CompletedTask;
         }));
 
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => job.RunAsync(cancellation.Token));
-
-        Assert.Equal(PreviousUtc, await repository.GetLastSuccessfulRunUtcAsync(CheckpointKey));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            job.RunAsync(new BathymetricScanPlan(null, Through), cancellation.Token));
     }
 
-    /// <summary>A worker clock behind the saved boundary cannot move it backwards.</summary>
+    /// <summary>An invalid callback window must never reach the detector.</summary>
     [Fact]
-    public async Task ClockBehindCheckpointDefersScan() {
-        var repository = new InMemoryProductRepository();
-        var futureUtc = ScanThroughUtc.AddMinutes(1);
-        await repository.SetSuccessfulRunUtcAsync(CheckpointKey, futureUtc);
-        var job = CreateJob(repository, new BathymetricSurfaceChangeDetector(null!, null!, null!));
+    public async Task NonIncreasingScanWindowIsRejected() {
+        var job = new DetectBathymetricSurfaceChangesJob(new TestDetector((_, _, _) => throw new NotSupportedException()));
 
-        await job.RunAsync(CancellationToken.None);
-
-        Assert.Equal(futureUtc, await repository.GetLastSuccessfulRunUtcAsync(CheckpointKey));
+        await Assert.ThrowsAsync<InvalidDataException>(() =>
+            job.RunAsync(new BathymetricScanPlan(Through, Through), CancellationToken.None));
     }
 
-    /// <summary>Creates a job whose scan bound stays fixed while the detector runs.</summary>
-    private static IBackgroundJob CreateJob(IProductRepository repository, IBathymetricSurfaceChangeDetector detector) =>
-        new DetectBathymetricSurfaceChangesJob(repository, detector, new FixedClock(ScanThroughUtc), NullLogger<DetectBathymetricSurfaceChangesJob>.Instance);
-
-    /// <summary>Supplies a fixed UTC upper bound for checkpoint assertions.</summary>
-    private sealed class FixedClock(DateTimeOffset utcNow) : TimeProvider
-    {
-        /// <inheritdoc/>
-        public override DateTimeOffset GetUtcNow() => utcNow;
-    }
-
-    /// <summary>Runs a test callback at the source detection boundary.</summary>
     private sealed class TestDetector(Func<DateTime?, DateTime, CancellationToken, Task> detect) : IBathymetricSurfaceChangeDetector
     {
-        /// <inheritdoc/>
         public Task DetectAsync(DateTime? lastSuccessfulRunUtc, DateTime scanThroughUtc, CancellationToken cancellationToken) =>
             detect(lastSuccessfulRunUtc, scanThroughUtc, cancellationToken);
     }

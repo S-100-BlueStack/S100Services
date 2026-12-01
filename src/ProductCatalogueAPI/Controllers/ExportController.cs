@@ -1,112 +1,90 @@
-using System.Diagnostics;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using ProductCatalogueAPI.BackgroundProcessing.Execution;
-using ProductCatalogueAPI.BackgroundProcessing;
-using ProductCatalogueAPI.Contracts;
 using ProductCatalogueAPI.Data.Models;
-using ProductCatalogueAPI.Jobs;
+using ProductCatalogueAPI.Data.Repositories;
+using ProductCatalogueAPI.Services.Detection;
 using ProductCatalogueAPI.Services.Export;
 using ProductCatalogueAPI.Services.Operations;
+using ProductCatalogueAPI.Services.Locking;
+using ProductCatalogue.Contracts;
+using ProductCatalogueAPI.Services.Scheduling;
 using S100FC.ProductCatalogue;
 
 namespace ProductCatalogueAPI.Controllers;
 
-/// <summary>
-/// Starts SQL-authoritative candidate export workflows. These endpoints do not publish data to S-128.
-/// </summary>
+/// <summary>Starts exact API-owned export and candidate discard workflows.</summary>
 [Authorize("productmanager:manage")]
 [ApiController]
-[Route("[controller]")]
-public sealed class ExportController(ILogger<ExportController> logger, IProductManager productManager, IExportJobService exportJobService, TimeProvider timeProvider) : ControllerBase
+[Route("export")]
+public sealed partial class ExportController(IProductManager products, IEncPackageRepository packages, ScheduledEncWorkflow exports, ScheduledDiscard discard,
+    IProductWorkflowRepository workflows, IDatasetLockService locks, TimeProvider clock) : ControllerBase
 {
-    private readonly ILogger<ExportController> _logger = logger;
-    private readonly IElectronicProductManager _electronicProductManager = productManager.ElectronicProductManager;
-    private readonly IExportJobService _exportJobService = exportJobService;
-    private readonly TimeProvider _timeProvider = timeProvider;
-
-    /// <summary>Queues a package build with S-101 and S-57 candidates sharing one source snapshot.</summary>
-    /// <param name="packageName">The S-101 source dataset name identifying the package.</param>
-    /// <param name="cancellationToken">Cancels validation before queueing.</param>
-    /// <returns>The queued background job, or a catalogue validation error.</returns>
-    [HttpPost("{packageName}/newexport", Name = "NewExport")]
-    [ProducesResponseType(typeof(ExportJobStartResponse), StatusCodes.Status202Accepted, "application/json")]
-    public Task<IActionResult> NewExport(string packageName, CancellationToken cancellationToken) => QueueJobAsync(packageName, ExportOperationType.ExportEdition, cancellationToken, buildPackage: true);
-
-    /// <summary>Queues a candidate discard; discarding both products removes the package until new edits are detected.</summary>
-    [HttpPost("{name}/discard", Name = "Discard")]
-    [ProducesResponseType(typeof(ExportJobStartResponse), StatusCodes.Status202Accepted, "application/json")]
-    public Task<IActionResult> Discard(string name, CancellationToken cancellationToken) => QueueJobAsync(name, ExportOperationType.Discard, cancellationToken);
-
-    /// <summary>Accepts the former UI discard route while clients move to /discard.</summary>
-    [ApiExplorerSettings(IgnoreApi = true)]
-    [HttpPost("{name}/cancel-export")]
-    public Task<IActionResult> DiscardLegacy(string name, CancellationToken cancellationToken) => Discard(name, cancellationToken);
-
-    private async Task<IActionResult> QueueJobAsync(string name, ExportOperationType operationType, CancellationToken cancellationToken, bool buildPackage = false) {
-        var correlationId = Activity.Current?.TraceId.ToString();
-        if (string.IsNullOrWhiteSpace(correlationId))
-            correlationId = HttpContext.TraceIdentifier;
-
-        ElectronicProductVersion? version;
-        ExportProductIdentity? product;
-        try {
-            product = ResolveProduct(name);
-        }
-        catch (ProductMappingIntegrityException ex) {
-            _logger.LogError(ex, "Ambiguous S-128 ElectronicProduct during job creation. DatasetName: {DatasetName}. CorrelationId: {CorrelationId}.", name, correlationId);
-            return JobProblem(StatusCodes.Status409Conflict, ExportJobContract.ProductDataIntegrityErrorCode, ExportJobContract.ProductDataIntegrityStartMessage);
-        }
-
+    /// <summary>Reserves source snapshot construction for both currently mapped ENC members.</summary>
+    [HttpPost("{packageName}/newexport")]
+    public async Task<IActionResult> NewExport(string packageName, CancellationToken token) {
+        if (!ScheduledEncWorkflow.ValidName(packageName))
+            return BadRequest("Provide the S-101 package name.");
+        var product = ExportProductResolver.Resolve(products.ElectronicProductManager, packageName);
         if (product is null)
-            return JobProblem(StatusCodes.Status404NotFound, ExportJobContract.ProductNotFoundCode, ExportJobContract.ProductNotFoundStartMessage);
-
-        if (buildPackage && product.ProductSpecification != ProductSpecification.S101)
-            return JobProblem(StatusCodes.Status400BadRequest, "PACKAGE_NAME_INVALID", "Use the S-101 source dataset name as the package name.");
-
-        if (buildPackage) {
-            var mapped = _electronicProductManager.GetMappedElectronicProducts(product.DatasetName, ProductSpecification.S57.ToString());
-            if (mapped.Count != 1 || string.IsNullOrWhiteSpace(mapped[0].datasetName))
-                return JobProblem(StatusCodes.Status409Conflict, "PACKAGE_MAPPING_INVALID", "The package must map to exactly one S-57 product.");
-        }
-
-        try {
-            version = await _electronicProductManager.ReadElectronicProductVersionAsync(product.DatasetName, product.ProductSpecification.ToString(), cancellationToken);
-            if (version is not null)
-                version = version with { DatasetName = product.DatasetName };
-        }
-        catch (ProductDataIntegrityException ex) {
-            _logger.LogError(ex, "Ambiguous S-128 ElectronicProduct during job creation. DatasetName: {DatasetName}. CorrelationId: {CorrelationId}.", name, correlationId);
-            return JobProblem(StatusCodes.Status409Conflict, ExportJobContract.ProductDataIntegrityErrorCode, ExportJobContract.ProductDataIntegrityStartMessage);
-        }
-
-        if (version is null)
-            return JobProblem(StatusCodes.Status404NotFound, ExportJobContract.ProductNotFoundCode, ExportJobContract.ProductNotFoundStartMessage);
-        if (!version.Edition.HasValue || !version.Update.HasValue)
-            return JobProblem(StatusCodes.Status409Conflict, ExportJobContract.ProductVersionUnavailableCode, ExportJobContract.ProductVersionUnavailableMessage);
-
-        if (version.Edition.Value == 0 && (operationType is ExportOperationType.ExportEdition or ExportOperationType.ExportUpdate))
-            operationType = ExportOperationType.NewDataset;
-        else if (operationType == ExportOperationType.NewDataset && version.Edition.Value != 0)
-            return JobProblem(StatusCodes.Status409Conflict, ExportJobContract.NewDatasetInvalidVersionCode, ExportJobContract.NewDatasetInvalidVersionMessage);
-
-        var request = new ExportOperationJobRequest(version.DatasetName, operationType, product.ProductSpecification.ToString(), version.Edition, version.Update, correlationId, _timeProvider.GetUtcNow(), BuildPackage: buildPackage);
-        try {
-            var response = _exportJobService.Enqueue(request);
-            return Accepted(response.StatusUrl, response);
-        }
-        catch (JobEnqueueException ex) {
-            _logger.LogError(ex, "Export operation could not be queued. DatasetName: {DatasetName}. CorrelationId: {CorrelationId}.", name, correlationId);
-            return JobProblem(StatusCodes.Status503ServiceUnavailable, ExportJobContract.JobEnqueueFailedCode, ExportJobContract.JobEnqueueFailedMessage);
-        }
+            return NotFound();
+        if (product.ProductSpecification != ProductSpecification.S101)
+            return BadRequest("Provide the S-101 package name.");
+        var job = await exports.QueueManualAsync(product.DatasetName, token);
+        return job is Guid id ? Accepted($"jobs/{id:D}", new { jobId = id, packageId = id }) : Conflict("The package or its mapped member is unavailable.");
     }
 
-    private static ObjectResult JobProblem(int statusCode, string code, string message) {
-        var result = new ObjectResult(new ExportJobErrorResponse { Code = code, Message = message }) { StatusCode = statusCode };
-        result.ContentTypes.Add("application/json");
-        return result;
+    /// <summary>Queues a discard of the exact current candidate or its owning pair.</summary>
+    [HttpPost("{name}/discard")]
+    public async Task<IActionResult> Discard(string name, CancellationToken token) {
+        var product = ExportProductResolver.Resolve(products.ElectronicProductManager, name);
+        if (product is null)
+            return NotFound();
+        var actor = User.Identity?.Name ?? "Authenticated operator";
+        var package = await packages.GetCurrentForDatasetAsync(product.DatasetName, token);
+        var job = package is null ? await discard.QueueMemberAsync(product.DatasetName, product.ProductSpecification, actor, token)
+            : await discard.QueuePackageAsync(package.Id, actor, token);
+        return job is Guid id ? Accepted($"jobs/{id:D}", new { jobId = id }) : Conflict("There is no eligible candidate.");
     }
 
-    private ExportProductIdentity? ResolveProduct(string requestedDatasetName) =>
-        ExportProductResolver.Resolve(_electronicProductManager, requestedDatasetName);
+    /// <summary>Returns the durable status of the exact snapshot, compiler or discard operation.</summary>
+    [HttpGet("operations/{id:guid}")]
+    public async Task<ActionResult<ScheduledJobStatus>> Operation(Guid id, [FromServices] ScheduledJobRepository jobs, CancellationToken token) =>
+        await jobs.GetAsync(id, token) is { JobType: ScheduledJobType.BuildEncSnapshot or ScheduledJobType.ExportEncMember or ScheduledJobType.DiscardCandidate } job
+            ? Ok(job) : NotFound();
+
+    /// <summary>Blocks new export work and publication while preserving the current candidate.</summary>
+    [HttpPut("{name}/hold")]
+    public Task<IActionResult> Hold(string name, CancellationToken token) => SetHoldAsync(name, true, token);
+
+    /// <summary>Releases a manual hold so the persisted source replay can resume.</summary>
+    [HttpDelete("{name}/hold")]
+    public Task<IActionResult> Release(string name, CancellationToken token) => SetHoldAsync(name, false, token);
+
+    private async Task<IActionResult> SetHoldAsync(string name, bool enabled, CancellationToken token) {
+        var catalogue = products.ElectronicProductManager;
+        var product = ExportProductResolver.Resolve(catalogue, name);
+        if (product is null)
+            return NotFound();
+        await using var gate = await locks.TryAcquireAsync(ProductTrackLockKey.For(product.DatasetName, product.ProductSpecification), token);
+        if (gate is null)
+            return Conflict("The selected product is busy.");
+        var track = await workflows.GetTrackAsync(product.DatasetName, product.ProductSpecification, token);
+        if (!enabled) {
+            if (track is { IsManuallyFrozen: true })
+                await workflows.ClearManualFreezeAsync(track.Id, User.Identity?.Name, clock.GetUtcNow().UtcDateTime, token);
+            return NoContent();
+        }
+        if (track is null) {
+            var version = await catalogue.ReadElectronicProductVersionAsync(product.DatasetName, product.ProductSpecification.ToString(), token);
+            if (version?.Edition is not int edition || version.Update is not int update)
+                return Conflict("No current published version is available.");
+            var engine = product.ProductSpecification == ProductSpecification.S102 ? ExportEngineKind.Hdf5 : ExportEngineKind.IsoIec8211;
+            track = await workflows.GetOrCreateTrackAsync(product.DatasetName, product.ProductSpecification, engine, edition, update, token);
+        }
+        if (track.IsManuallyFrozen)
+            return NoContent();
+        if (track.State == ProductState.InTransit || !await workflows.SetManualFreezeAsync(track.Id, User.Identity?.Name, clock.GetUtcNow().UtcDateTime, token))
+            return Conflict("The product state prevents a hold.");
+        return NoContent();
+    }
 }

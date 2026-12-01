@@ -20,7 +20,8 @@ public sealed partial class ScheduledJobRepository
         var exportJobs = await db.QueryAsync<Guid>(new CommandDefinition("""
             SELECT pair.export_job_id FROM dbo.ScheduledEncMember m
             JOIN dbo.ScheduledEncMember pair ON pair.package_id = m.package_id
-            WHERE m.export_job_id = @JobId OR m.validation_job_id = @JobId;
+            LEFT JOIN dbo.ScheduledEncValidation v ON v.export_job_id = m.export_job_id AND v.validation_job_id = @JobId
+            WHERE m.export_job_id = @JobId OR v.validation_job_id = @JobId;
             """, new { JobId = jobId }, cancellationToken: token));
         var pair = new List<EncMemberPlan>(2);
         foreach (var exportJob in exportJobs) {
@@ -67,10 +68,11 @@ public sealed partial class ScheduledJobRepository
             JOIN dbo.EncPackage ep ON ep.package_id = m.package_id
             WHERE m.export_job_id = @JobId
             UNION ALL
-            SELECT a.content FROM dbo.ScheduledEncMember m
-            JOIN dbo.ProductArtifact a ON a.product_artifact_id = m.exchange_set_id
+            SELECT a.content FROM dbo.ScheduledEncValidation v
+            JOIN dbo.ScheduledEncMember m ON m.export_job_id = v.export_job_id
+            JOIN dbo.ProductArtifact a ON a.product_artifact_id = v.exchange_set_id
                 AND a.product_revision_id = m.revision_id AND a.product_export_track_id = m.track_id AND a.artifact_kind = 'ExchangeSet'
-            WHERE m.validation_job_id = @JobId;
+            WHERE v.validation_job_id = @JobId;
             """;
         command.Parameters.Add("@JobId", SqlDbType.UniqueIdentifier).Value = jobId;
         await using var reader = await command.ExecuteReaderAsync(CommandBehavior.SequentialAccess | CommandBehavior.SingleRow, token);
@@ -128,23 +130,17 @@ public sealed partial class ScheduledJobRepository
         var needsValidation = compile && member.Specification == "S101";
         var next = needsValidation ? ProductState.Validating
             : validationPassed == false ? ProductState.Error : ProductState.ReadyForDistribution;
-        await SetEncStateAsync(db, tx, member, next, validationPassed == false ? "SEVENCS_VALIDATION_FAILED" : null, token);
-        if (needsValidation) {
-            var validationJob = Guid.NewGuid();
-            await db.ExecuteAsync(new CommandDefinition("""
-                INSERT dbo.ScheduledJob(job_id, operation_id, job_type, state, created_at_utc, available_at_utc, scan_through_utc, attempt, max_attempts)
-                VALUES (@ValidationJob, @OperationId, @JobType, 0, @Now, @Now, @SourceThroughUtc, 0, @MaxAttempts);
-                UPDATE m SET validation_job_id = @ValidationJob, exchange_set_id = @ExchangeSet, workflow_version = t.row_version
-                FROM dbo.ScheduledEncMember m JOIN dbo.ProductExportTrack t ON t.product_export_track_id = m.track_id
-                WHERE m.export_job_id = @JobId;
-                """, new { ValidationJob = validationJob, OperationId = Guid.NewGuid(), JobType = (int)ScheduledJobType.ValidateEncMember,
-                    Now = now, member.SourceThroughUtc, job.MaxAttempts, ExchangeSet = exchangeSet, job.JobId },
-                tx, cancellationToken: token));
-        }
+        var stateHistory = await SetEncStateAsync(db, tx, member, next, validationPassed == false ? "SEVENCS_VALIDATION_FAILED" : null, token);
+        await WriteEncHistoryAsync(db, tx, job, member, stateHistory, validationPassed == false, token);
+        if (needsValidation && exchangeSet is Guid artifactId)
+            await CreateValidationAsync(db, tx, jobId, member, artifactId, now, job.MaxAttempts, token);
 
         await db.ExecuteAsync(new CommandDefinition("""
             INSERT dbo.ScheduledEncReceipt(lease_id, result_sha256) VALUES (@LeaseId, @ResultHash);
             """, new { lease.LeaseId, ResultHash = resultHash }, tx, cancellationToken: token));
+        now = await UtcNowAsync(db, tx, token);
+        if (!job.CanUse(lease, now))
+            return null;
         await ResolveAttemptAsync(db, tx, job, now, ScheduledJobState.Succeeded, CompletedReceipt, null, token);
         await tx.CommitAsync(CancellationToken.None);
         return new(ScheduledJobState.Succeeded);
@@ -163,20 +159,21 @@ public sealed partial class ScheduledJobRepository
             SELECT m.package_id AS PackageId, COALESCE(ep.source_dataset_name, p.dataset_name) AS SourceDatasetName, p.dataset_name AS DatasetName,
                 t.product_specification AS Specification, m.track_id AS TrackId, m.revision_id AS RevisionId,
                 m.published_edition AS PublishedEdition, m.published_update AS PublishedUpdate,
-                m.edition AS Edition, m.update_number AS [Update], m.workflow_version AS WorkflowVersion,
-                j.scan_through_utc AS SourceThroughUtc, m.exchange_set_id AS ExchangeSetId
+                m.edition AS Edition, m.update_number AS [Update], COALESCE(v.workflow_version, m.workflow_version) AS WorkflowVersion,
+                j.scan_through_utc AS SourceThroughUtc, v.exchange_set_id AS ExchangeSetId
             FROM dbo.ScheduledEncMember m
             JOIN dbo.ScheduledJob j ON j.job_id = @JobId
+            LEFT JOIN dbo.ScheduledEncValidation v ON v.export_job_id = m.export_job_id AND v.validation_job_id = j.job_id
             {(requireCurrent ? "JOIN" : "LEFT JOIN")} dbo.EncPackage ep {(requireCurrent ? "WITH (UPDLOCK, HOLDLOCK)" : "")} ON ep.package_id = m.package_id
             JOIN dbo.ProductExportTrack t {(requireCurrent ? "WITH (UPDLOCK, HOLDLOCK)" : "")} ON t.product_export_track_id = m.track_id
             JOIN dbo.Product p ON p.product_id = t.product_id
             JOIN dbo.ProductRevision r ON r.product_revision_id = m.revision_id AND r.product_export_track_id = m.track_id
-            WHERE (m.export_job_id = @JobId OR m.validation_job_id = @JobId)
+            WHERE (m.export_job_id = @JobId OR v.validation_job_id = @JobId)
               AND (@RequireCurrent = 0 OR (
                 (t.product_specification = 'S101' AND p.dataset_name = ep.source_dataset_name AND ep.s101_discarded = 0
                  OR t.product_specification = 'S57' AND p.dataset_name = ep.s57_dataset_name AND ep.s57_discarded = 0)
                 AND t.state = CASE WHEN m.export_job_id = @JobId THEN @Exporting ELSE @Validating END
-                AND t.row_version = m.workflow_version AND t.candidate_edition = m.edition AND t.candidate_update = m.update_number
+                AND t.row_version = COALESCE(v.workflow_version, m.workflow_version) AND t.candidate_edition = m.edition AND t.candidate_update = m.update_number
                 AND t.published_edition = m.published_edition AND t.published_update = m.published_update
                 AND NOT EXISTS (SELECT 1 FROM dbo.ProductExportTrackFreezeHold h WITH (UPDLOCK, HOLDLOCK)
                     WHERE h.product_export_track_id = m.track_id)
@@ -184,17 +181,33 @@ public sealed partial class ScheduledJobRepository
             """, new { JobId = jobId, RequireCurrent = requireCurrent, Exporting = ProductState.Exporting, Validating = ProductState.Validating },
             tx, cancellationToken: token));
 
-    private static Task SetEncStateAsync(SqlConnection db, SqlTransaction tx, EncRow member, ProductState state, string? errorCode, CancellationToken token) =>
-        db.ExecuteAsync(new CommandDefinition("""
-            DECLARE @Now datetime2(7) = SYSUTCDATETIME();
+    private static Task<Guid> SetEncStateAsync(SqlConnection db, SqlTransaction tx, EncRow member, ProductState state, string? errorCode, CancellationToken token) =>
+        db.ExecuteScalarAsync<Guid>(new CommandDefinition("""
+            DECLARE @Now datetime2(7) = SYSUTCDATETIME(), @History uniqueidentifier = NEWID();
             UPDATE dbo.ProductExportTrack SET state = @State, updated_at_utc = @Now
             WHERE product_export_track_id = @TrackId;
             INSERT dbo.ProductStateHistory(product_state_history_id, product_export_track_id, state, edition_number, update_number,
                 owner, occurred_at_utc, error_code, error_message)
-            VALUES (NEWID(), @TrackId, @State, @Edition, @Update, 'ENC Scheduler', @Now, @ErrorCode,
+            VALUES (@History, @TrackId, @State, @Edition, @Update, 'ENC Scheduler', @Now, @ErrorCode,
                 CASE WHEN @ErrorCode = 'SEVENCS_VALIDATION_FAILED' THEN 'The validator reported critical findings.'
                      WHEN @ErrorCode IS NOT NULL THEN 'The ENC execution could not be completed.' END);
+            SELECT @History;
             """, new { member.TrackId, State = state, member.Edition, member.Update, ErrorCode = errorCode }, tx, cancellationToken: token));
+
+    private static Task WriteEncHistoryAsync(SqlConnection db, SqlTransaction tx, JobRow job, EncRow member, Guid stateHistory,
+        bool findings, CancellationToken token) =>
+        db.ExecuteAsync(new CommandDefinition("""
+            DECLARE @At datetime2(7) = SYSUTCDATETIME();
+            INSERT dbo.ProductHistoryEvent
+                (Id, OperationId, StateRecordId, DatasetName, EventType, Outcome, Code, SafeMessage, JobId, ExportTarget,
+                 CreatedAtUtc, UpdatedAtUtc, FinalizedAtUtc, OccurredAtUtc)
+            VALUES (NEWID(), @OperationId, @StateHistory, @DatasetName, @EventType, @Outcome, @Code, @Message, @JobId,
+                @Specification, @At, @At, @At, @At);
+            """, new { job.OperationId, StateHistory = stateHistory, member.DatasetName,
+                EventType = job.JobType == ScheduledJobType.ExportEncMember ? "Export" : "Validation",
+                Outcome = findings ? "Failed" : "Succeeded", Code = findings ? "SEVENCS_VALIDATION_FAILED" : "OPERATION_SUCCEEDED",
+                Message = findings ? "The validator reported critical findings." : "The operation completed successfully.",
+                JobId = job.JobId.ToString("D"), member.Specification }, tx, cancellationToken: token));
 
     private static async Task InsertEncArtifactAsync(SqlConnection db, SqlTransaction tx, EncRow member, Guid id, EncOutput output, CancellationToken token) {
         await using var command = db.CreateCommand();

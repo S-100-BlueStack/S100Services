@@ -1,5 +1,4 @@
--- Stop API, legacy Worker and Scheduler before clearing development job data. Hangfire's Schema row is
--- installation metadata, not job data, and must survive a development reset.
+-- Stop the API and Scheduler before clearing a disposable development database.
 SET NOCOUNT ON;
 SET XACT_ABORT ON;
 
@@ -35,12 +34,14 @@ INSERT @ApplicationTables VALUES
     (N'IcEncInboundEmail'),
     (N'ScheduledJob'),
     (N'ScheduledJobAttempt'),
-    (N'ScheduledJobEmptyScan'),
     (N'ScheduledEncMember'),
+    (N'ScheduledEncValidation'),
     (N'ScheduledEncReceipt'),
     (N'ScheduledMailboxAttempt'),
     (N'ScheduledMailboxPage'),
-    (N'ScheduledMailboxMessage');
+    (N'ScheduledMailboxMessage'),
+    (N'ScheduledWorkflow'),
+    (N'ScheduledWorkflowReceipt');
 
 DECLARE @Targets TABLE (
     ObjectId int PRIMARY KEY,
@@ -62,10 +63,7 @@ WHERE t.is_ms_shipped = 0
                   = t.name COLLATE Latin1_General_100_BIN2
           )
       )
-      OR (
-          LOWER(s.name) COLLATE Latin1_General_100_BIN2 = N'hangfire'
-          AND LOWER(t.name) COLLATE Latin1_General_100_BIN2 <> N'schema'
-      )
+
   );
 
 DECLARE @Remaining TABLE (ObjectId int PRIMARY KEY);

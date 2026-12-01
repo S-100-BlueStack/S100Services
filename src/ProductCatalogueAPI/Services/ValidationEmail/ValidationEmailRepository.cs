@@ -10,9 +10,9 @@ using System.Text.Json;
 namespace ProductCatalogueAPI.Services.ValidationEmail;
 
 /// <summary>Durable mailbox cursor, inbound audit and original report storage in the System database.</summary>
-public sealed class ValidationEmailRepository(DbConnectionFactory connections, TimeProvider clock, IValidationEmailParser parser) : IValidationEmailStore, IValidationMailboxSyncStore, IValidationEmailSimulationStore
+public sealed class ValidationEmailRepository(DbConnectionFactory connections, TimeProvider clock, IValidationEmailParser parser) : IValidationEmailStore, IValidationEmailSimulationStore
 {
-    private static readonly string SimulationMailboxKey = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes("ProductCatalogue.ICENC.Simulation")));
+    internal static readonly string SimulationMailboxKey = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes("ProductCatalogue.ICENC.Simulation")));
     /// <summary>Operator-visible audit projection; raw mailbox bodies remain behind a separate detail action.</summary>
     public sealed class InboundRow
     {
@@ -30,27 +30,6 @@ public sealed class ValidationEmailRepository(DbConnectionFactory connections, T
         public string? ErrorCode { get; set; }
         /// <summary>True for permanently synthetic evidence; independent of the currently configured mode.</summary>
         public bool IsSimulation { get; set; }
-    }
-
-    /// <summary>Initializes the durable lookback only once for a mailbox/folder configuration.</summary>
-    public async Task<ValidationMailboxSyncState> GetSyncAsync(string key, int lookbackDays, CancellationToken cancellationToken) {
-        using var connection = await OpenAsync(cancellationToken);
-        return await connection.QuerySingleAsync<ValidationMailboxSyncState>(new CommandDefinition("""
-            IF NOT EXISTS (SELECT 1 FROM dbo.IcEncMailboxSync WITH (UPDLOCK, HOLDLOCK) WHERE mailbox_key = @Key)
-                INSERT dbo.IcEncMailboxSync (mailbox_key, initial_from_utc, next_poll_at_utc, updated_at_utc)
-                VALUES (@Key, @Initial, @Now, @Now);
-            SELECT initial_from_utc AS InitialFromUtc, cursor_url AS [Cursor], next_poll_at_utc AS NextPollAtUtc
-            FROM dbo.IcEncMailboxSync WHERE mailbox_key = @Key;
-            """, new { Key = key, Initial = clock.GetUtcNow().AddDays(-lookbackDays), Now = clock.GetUtcNow().UtcDateTime }, cancellationToken: cancellationToken));
-    }
-
-    /// <summary>Advances only after each page's relevant messages have been durably inserted.</summary>
-    public async Task SaveCursorAsync(string key, string? cursor, int delayMinutes, CancellationToken cancellationToken) {
-        using var connection = await OpenAsync(cancellationToken);
-        await connection.ExecuteAsync(new CommandDefinition("""
-            UPDATE dbo.IcEncMailboxSync SET cursor_url = @Cursor, next_poll_at_utc = @Next, updated_at_utc = @Now
-            WHERE mailbox_key = @Key;
-            """, new { Key = key, Cursor = cursor, Now = clock.GetUtcNow().UtcDateTime, Next = clock.GetUtcNow().AddMinutes(delayMinutes).UtcDateTime }, cancellationToken: cancellationToken));
     }
 
     /// <summary>Inserts immutable original evidence; repeated transport IDs never overwrite earlier evidence.</summary>

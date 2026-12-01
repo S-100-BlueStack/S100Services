@@ -3,52 +3,27 @@ using System.Reflection;
 using System.Security.Claims;
 using System.Text.Json;
 using Asp.Versioning;
-using Hangfire;
 using ProductCatalogueAPI.Services.Artifacts;
 using ProductCatalogueAPI.Services.Scheduling;
 using Microsoft.AspNetCore.Authentication.Negotiate;
-using Microsoft.Extensions.Hosting;
-using ProductCatalogueAPI.BackgroundProcessing.Scheduling;
 using ProductCatalogueAPI.Filters;
 using ProductCatalogueAPI.Hosting;
-using ProductCatalogueAPI.Jobs;
 using ProductCatalogueAPI.OpenApi;
-using ProductCatalogueAPI.Options;
 using S100FC.S128;
 using Serilog.Events;
 using Serilog;
 
 namespace ProductCatalogueAPI
 {
-    /// <summary>Hosts the HTTP API or its isolated background worker.</summary>
+    /// <summary>Hosts the ProductCatalogue HTTP API.</summary>
     public class Program
     {
         private const string outputTemplate = "{Timestamp:yyyy-MM-dd HH:mm:ss.fff}| [{Level:u3}] [{MachineName}] [{SourceContext}] {Message:lj} {NewLine}{Exception}";
 
-        /// <summary>Starts the configured process role with Windows authentication for API requests.</summary>
+        /// <summary>Starts the HTTP API with Windows authentication.</summary>
         /// <param name="args">Command-line configuration forwarded to the selected host.</param>
         [STAThread]
         public static async Task Main(string[] args) {
-            var processRole = ResolveProcessRole(args);
-            var processProfile = ProductCatalogueProcessProfile.For(processRole);
-
-            if (processRole == ProductCatalogueProcessRole.Worker) {
-                // The local launcher starts the worker in a separate console, so its BAT title is not inherited.
-                if (Environment.UserInteractive) {
-                    try { Console.Title = "Product Catalogue Worker"; }
-                    catch (IOException) { /* A service process may have no console to rename. */ }
-                }
-
-                await RunWorkerAsync(args, processProfile);
-                return;
-            }
-            else if (processRole == ProductCatalogueProcessRole.Api) {
-                if (Environment.UserInteractive) {
-                    try { Console.Title = "Product Catalogue API"; }
-                    catch (IOException) { /* A service process may have no console to rename. */ }
-                }
-            }
-
             var central_logpath = Environment.GetEnvironmentVariable("log_path");
             // Bootstrap logging
             Log.Logger = new LoggerConfiguration()
@@ -64,15 +39,11 @@ namespace ProductCatalogueAPI
             Log.Information("Bootstrap logger started");
 
             var builder = CreateApplicationBuilder(args);
-            var detectionState = DetectProductChangesState.FromConfiguration(builder.Configuration);
-            builder.Services.AddSingleton(detectionState);
             // logging
             builder.Host.UseSerilog((context, loggerConfiguration) => {
                 loggerConfiguration.MinimumLevel.Information()
                     .MinimumLevel.Override("Microsoft.AspNetCore", LogEventLevel.Warning)
                     .MinimumLevel.Override("Microsoft.Hosting.Lifetime", LogEventLevel.Warning)
-                    .MinimumLevel.Override("Hangfire.Server.BackgroundServerProcess", LogEventLevel.Warning)
-                    .MinimumLevel.Override("Hangfire.SqlServer.SqlServerObjectsInstaller", LogEventLevel.Error)
                     .Enrich.FromLogContext()
                     .Enrich.WithProperty("MachineName", Environment.MachineName)
                     .Enrich.WithProperty("SourceContext", "ProductCatalogue")
@@ -157,6 +128,12 @@ namespace ProductCatalogueAPI
                     if (email.Value.Mode == ProductCatalogueAPI.Services.ValidationEmail.ValidationEmailMode.Disabled)
                         settings.MailboxExecutionEnabled = false;
                 })
+                .PostConfigure<IOptions<ProductCatalogueAPI.Services.ValidationEmail.ValidationEmailOptions>,
+                    IOptionsMonitor<ProductCatalogueAPI.Options.SendToIcEncOptions>>((settings, email, delivery) => {
+                    if (email.Value.Mode != ProductCatalogueAPI.Services.ValidationEmail.ValidationEmailMode.Simulation ||
+                        delivery.CurrentValue.Mode != ProductCatalogue.Contracts.SendToIcEncMode.Simulation)
+                        settings.AutomaticSimulationPublicationEnabled = false;
+                })
                 .Validate(options => options.BathymetricIntervalSeconds is >= 30 and <= 86400
                     && options.LeaseSeconds is >= 30 and <= 1800 && options.MaxAttempts is >= 1 and <= 10
                     && options.RetryLimitSeconds is >= 5 and <= 3600, "Invalid ScheduledJobs configuration.")
@@ -171,16 +148,9 @@ namespace ProductCatalogueAPI
 
 
             // Configure ArcGIS and ProductCatalogue services
-            await builder.Services.AddProductCatalogueServicesAsync(builder.Configuration, processProfile);
+            await builder.Services.AddS100ProductCatalogue(builder.Configuration);
+            builder.Services.AddProductCatalogueBackend(builder.Configuration);
             var app = builder.Build();
-            CheckJavaToolOptions();
-            DetectProductChangesRecurringJob.Reconcile(
-                detectionState,
-                app.Services,
-                app.Services.GetRequiredService<ILogger<DetectProductChangesJob>>()
-            );
-
-            // The enabled DPC schedule builds ENC packages; legacy summary processing stays unscheduled.
 
             app.UseExceptionHandler();
             // Configure the HTTP request pipeline.
@@ -196,8 +166,6 @@ namespace ProductCatalogueAPI
             // Middleware endpoints must run after SSO; Swagger uses the access fallback.
             app.UseSwagger();
             app.UseSwaggerUI(e => e.RoutePrefix = "swagger");
-            // Retain Hangfire's existing local-request restriction as well as requiring manage.
-            app.MapHangfireDashboard("/dashboard").RequireAuthorization("productmanager:manage");
             app.MapControllers();
             app.Use(async (context, next) => {
                 if (context.Request.Path == "/") {
@@ -206,7 +174,7 @@ namespace ProductCatalogueAPI
                 }
                 await next();
             });
-            app.Run();
+            await app.RunAsync();
         }
 
         /// <summary>Restores Negotiate SSO and the configured SID-based API policies.</summary>
@@ -276,89 +244,6 @@ namespace ProductCatalogueAPI
                 options.FallbackPolicy = options.GetPolicy("productmanager:access");
             });
             Log.Information("Windows SSO authorization policies configured");
-        }
-
-        private static async Task RunWorkerAsync(
-            string[] args,
-            ProductCatalogueProcessProfile processProfile
-        ) {
-            var loggerConfiguration = new LoggerConfiguration()
-                .MinimumLevel.Information()
-                .Enrich.FromLogContext()
-                .Enrich.WithProperty("MachineName", Environment.MachineName)
-                .Enrich.WithProperty("SourceContext", "ProductCatalogue")
-                .WriteTo.Console(outputTemplate: outputTemplate)
-                .WriteTo.File(
-                    path: Path.Combine(AppContext.BaseDirectory, "Logs", "ProductManagerWorker.log"),
-                    rollingInterval: RollingInterval.Infinite,
-                    retainedFileCountLimit: 1,
-                    shared: true,
-                    outputTemplate: outputTemplate
-                );
-
-            var centralLogRoot = Environment.GetEnvironmentVariable("log_path");
-            if (!string.IsNullOrWhiteSpace(centralLogRoot) && Path.Exists(centralLogRoot)) {
-                loggerConfiguration.WriteTo.File(
-                    path: Path.Combine(
-                        centralLogRoot,
-                        "productmanager.dev",
-                        "Logging",
-                        Environment.MachineName,
-                        "ProductManagerWorker.log"
-                    ),
-                    rollingInterval: RollingInterval.Day,
-                    retainedFileCountLimit: 365,
-                    shared: true,
-                    outputTemplate: outputTemplate
-                );
-            }
-
-            Log.Logger = loggerConfiguration.CreateLogger();
-            CheckJavaToolOptions();
-
-            var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings {
-                Args = args,
-                ContentRootPath = AppContext.BaseDirectory
-            });
-            builder.Logging.ClearProviders();
-            builder.Logging.AddSerilog(Log.Logger, dispose: true);
-            builder.Services.AddProductCatalogueWorkerWindowsService();
-
-            var detectionState = DetectProductChangesState.FromConfiguration(builder.Configuration);
-            builder.Services.AddSingleton(detectionState);
-            await builder.Services.AddProductCatalogueServicesAsync(builder.Configuration, processProfile);
-
-            using var host = builder.Build();
-            Log.Information(
-                "Product Catalogue background worker starting. ProcessRole: {ProcessRole}. ProcessId: {ProcessId}. ArcGisExecutionLane: {ArcGisExecutionLane}. HangfireWorkerCount: {HangfireWorkerCount}",
-                processProfile.Role,
-                Environment.ProcessId,
-                processProfile.ArcGisExecutionLane,
-                processProfile.HangfireWorkerCount
-            );
-            await host.RunAsync();
-        }
-
-        /// <summary>Reports missing inherited Java options without modifying the environment or blocking startup.</summary>
-        private static void CheckJavaToolOptions() {
-            if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("JAVA_TOOL_OPTIONS")))
-                Log.ForContext<Program>().Warning("JAVA_TOOL_OPTIONS is not set in this process. Export tools will inherit no Java options from this variable.");
-        }
-
-        private static ProductCatalogueProcessRole ResolveProcessRole(string[] args) {
-            var environmentName = Environment.GetEnvironmentVariable("DOTNET_ENVIRONMENT")
-                ?? Environment.GetEnvironmentVariable("ASPNETCORE_ENVIRONMENT");
-            var configuration = new ConfigurationManager();
-            configuration.SetBasePath(AppContext.BaseDirectory);
-            configuration.AddJsonFile("appsettings.json", optional: true);
-            if (!string.IsNullOrWhiteSpace(environmentName))
-                configuration.AddJsonFile($"appsettings.{environmentName}.json", optional: true);
-            configuration.AddEnvironmentVariables();
-            configuration.AddCommandLine(args);
-
-            return ProductCatalogueProcessRoleResolver.Parse(
-                configuration[ProductCatalogueProcessRoleResolver.ConfigurationKey]
-            );
         }
 
         internal static WebApplicationBuilder CreateApplicationBuilder(

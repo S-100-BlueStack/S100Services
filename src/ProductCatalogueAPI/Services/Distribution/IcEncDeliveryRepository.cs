@@ -3,7 +3,6 @@ using System.Data;
 using Dapper;
 using ProductCatalogueAPI.Data.Database;
 using ProductCatalogueAPI.Data.Models;
-using ProductCatalogueAPI.Jobs;
 using ProductCatalogueAPI.Services.Operations;
 using ProductCatalogueAPI.Services.ValidationEmail;
 
@@ -38,6 +37,17 @@ public sealed class IcEncDeliveryRepository(DbConnectionFactory connectionFactor
         if (connection is DbConnection db) await db.OpenAsync(cancellationToken);
         else connection.Open();
         using var transaction = connection.BeginTransaction(IsolationLevel.Serializable);
+        var result = await ReserveSimulationPackageAsync(connection, transaction, sourceName, packageId,
+            members, jobId, nowUtc, cancellationToken);
+        if (result is not null)
+            transaction.Commit();
+        return result;
+    }
+
+    /// <summary>Reserves both simulated deliveries atomically with the caller's acceptance evidence.</summary>
+    internal static async Task<IReadOnlyList<IcEncDelivery>?> ReserveSimulationPackageAsync(IDbConnection connection,
+        IDbTransaction transaction, string sourceName, Guid packageId, IReadOnlyList<EncPackageSendMember> members,
+        string jobId, DateTime nowUtc, CancellationToken cancellationToken) {
         // This is the same package/control -> tracks lock order used by Pause and paired discard.
         var package = await connection.QuerySingleOrDefaultAsync<EncPackage>(new CommandDefinition("""
             SELECT ep.package_id AS Id, ep.source_dataset_name AS SourceDatasetName, ep.s57_dataset_name AS S57DatasetName,
@@ -76,7 +86,6 @@ public sealed class IcEncDeliveryRepository(DbConnectionFactory connectionFactor
             // Internal replay completes only this job's already committed pair; it never reserves another member.
             if (prior.Length != 2 || ordered.Any(m => prior.Count(p => p.RevisionId == m.RevisionId && p.DatasetName == m.DatasetName && p.Specification == m.Specification.ToString() &&
                 p.Edition == m.Edition && p.Update == m.Update && p.Status is ("Delivered" or "Accepted" or "Rejected")) != 1)) return null;
-            transaction.Commit();
             return prior.Select(p => new IcEncDelivery(p.Id, p.DatasetName, Enum.Parse<ProductSpecification>(p.Specification), p.Edition, p.Update, p.ExchangeSet) {
                 RevisionId = p.RevisionId, TrackId = p.TrackId, ReservedAtUtc = p.ReservedAtUtc
             }).ToArray();
@@ -129,7 +138,6 @@ public sealed class IcEncDeliveryRepository(DbConnectionFactory connectionFactor
                     new { delivery.Id, file.FileName, file.Sha256, file.Crc }, transaction, cancellationToken: cancellationToken));
         }
         cancellationToken.ThrowIfCancellationRequested();
-        transaction.Commit();
         return prepared.Select(p => p.Delivery).ToArray();
     }
 
@@ -139,6 +147,17 @@ public sealed class IcEncDeliveryRepository(DbConnectionFactory connectionFactor
         if (connection is DbConnection dbConnection) await dbConnection.OpenAsync(cancellationToken);
         else connection.Open();
         using var transaction = connection.BeginTransaction(IsolationLevel.Serializable);
+        var result = await ReserveScheduledAsync(connection, transaction, datasetName, specification, edition, update, jobId,
+            nowUtc, simulation, cancellationToken, packageId, revisionId);
+        if (result is not null)
+            transaction.Commit();
+        return result;
+    }
+
+    /// <summary>Reserves the selected revision under the current publication attempt transaction.</summary>
+    internal static async Task<IcEncDelivery?> ReserveScheduledAsync(IDbConnection connection, IDbTransaction transaction,
+        string datasetName, ProductSpecification specification, int edition, int update, string jobId, DateTime nowUtc,
+        bool simulation, CancellationToken cancellationToken, Guid? packageId = null, Guid? revisionId = null) {
         // Package Pause is an authoritative delivery gate. Lock it before the track row,
         // matching the package-action transaction order and closing the Send/Pause race.
         // A singular endpoint must never reserve only one member of an active ENC package.
@@ -181,7 +200,6 @@ public sealed class IcEncDeliveryRepository(DbConnectionFactory connectionFactor
                     AND t.product_specification = @Specification AND r.edition_number = @Edition AND r.update_number = @Update;
                 """, new { JobId = jobId, DatasetName = datasetName, Specification = specification.ToString(), Edition = edition, Update = update }, transaction, cancellationToken: cancellationToken));
             if (prior is not null && (!revisionId.HasValue || prior.RevisionId == revisionId)) {
-                transaction.Commit();
                 return new(prior.Id, prior.DatasetName, specification, prior.Edition, prior.Update, prior.ExchangeSet) {
                     RevisionId = prior.RevisionId, TrackId = prior.TrackId, ReservedAtUtc = prior.ReservedAtUtc
                 };
@@ -269,7 +287,6 @@ public sealed class IcEncDeliveryRepository(DbConnectionFactory connectionFactor
                 INSERT dbo.ProductIcEncDeliveryFile (delivery_id, file_name, sha256, crc)
                 VALUES (@DeliveryId, @FileName, @Sha256, @Crc);
                 """, new { DeliveryId = deliveryId, file.FileName, file.Sha256, file.Crc }, transaction, cancellationToken: cancellationToken));
-        transaction.Commit();
         return new IcEncDelivery(deliveryId, datasetName, specification, edition, update, artifact.Content) { RevisionId = artifact.RevisionId, TrackId = track.Id, ReservedAtUtc = nowUtc };
     }
 

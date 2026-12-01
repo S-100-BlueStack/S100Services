@@ -6,7 +6,6 @@ using Microsoft.Extensions.Logging.Abstractions;
 using ProductCatalogueAPI.Data.Database;
 using ProductCatalogueAPI.Data.Models;
 using ProductCatalogueAPI.Data.Repositories;
-using ProductCatalogueAPI.Jobs;
 using ProductCatalogueAPI.Options;
 using ProductCatalogueAPI.Services.ValidationEmail;
 using S100FC.ProductCatalogue;
@@ -58,20 +57,6 @@ public sealed class DpcSqlTransactionTests
         Assert.Equal(package.DetectedAtUtc, header.DetectedAtUtc);
     }
 
-    /// <summary>Migration does not invent historical build timestamps and is safe to apply again.</summary>
-    [DpcSqlFact]
-    public async Task BuildTimeMigrationPreservesUnknownHistoricalTimes() {
-        await using var db = await DpcSqlDatabase.CreateAsync();
-        var package = PendingPackage();
-        Assert.True(await db.Packages.TryCreateAsync(package));
-        await db.ExecuteAsync("ALTER TABLE dbo.EncPackage DROP CONSTRAINT DF_EncPackage_BuiltAtUtc; ALTER TABLE dbo.EncPackage DROP COLUMN built_at_utc;");
-        var migration = await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory, "DpcMigrations", "010_AddEncPackageBuiltAtUtc.sql"));
-        await db.ExecuteAsync(migration);
-        await db.ExecuteAsync(migration);
-        Assert.Null((await db.Packages.GetByIdAsync(package.Id))!.BuiltAtUtc);
-        Assert.Equal(package.DetectedAtUtc, (await db.Packages.GetActiveAsync([package.SourceDatasetName]))[package.SourceDatasetName].DetectedAtUtc);
-    }
-
     /// <summary>Rebasing invalidates a pre-import cumulative attempt while preserving later retry gates.</summary>
     [DpcSqlFact]
     public async Task ImportBaselineRebasesReplayAndPreservesPostBaselineAttempts() {
@@ -88,24 +73,6 @@ public sealed class DpcSqlTransactionTests
         Assert.Equal(DpcRunFixture.Utc(10), attempts["101DK002"]);
         await db.Packages.RetireReplayAsync(DpcRunFixture.Source, DpcRunFixture.Utc(9));
         Assert.False((await db.Packages.GetReplayBoundsAsync()).ContainsKey(DpcRunFixture.Source));
-    }
-
-    [DpcSqlFact]
-    public async Task SnapshotAttemptMigrationUpgradesExistingReplayAndCanBeRerun() {
-        await using var db = await DpcSqlDatabase.CreateAsync();
-        await db.Packages.MarkReplayAsync(DpcRunFixture.Source, DpcRunFixture.Utc(8));
-        // Recreate the previous two-column schema only in this disposable test database.
-        await db.ExecuteAsync("""
-            ALTER TABLE dbo.EncPackageReplay DROP CONSTRAINT CK_EncPackageReplay_SnapshotAttempt;
-            ALTER TABLE dbo.EncPackageReplay DROP COLUMN last_snapshot_attempt_utc;
-            """);
-        var migration = await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory, "DpcMigrations", "009_AddEncSnapshotAttempt.sql"));
-        await db.ExecuteAsync(migration);
-        await db.ExecuteAsync(migration);
-        Assert.Equal(DpcRunFixture.Utc(8), (await db.Packages.GetReplayBoundsAsync())[DpcRunFixture.Source]);
-        Assert.Empty(await db.Packages.GetSnapshotAttemptBoundsAsync());
-        await db.Packages.MarkSnapshotAttemptAsync(DpcRunFixture.Source, DpcRunFixture.Utc(8), DpcRunFixture.Utc(10));
-        Assert.Equal(DpcRunFixture.Utc(10), (await db.Packages.GetSnapshotAttemptBoundsAsync())[DpcRunFixture.Source]);
     }
 
     [DpcSqlFact]
@@ -176,39 +143,6 @@ public sealed class DpcSqlTransactionTests
         Assert.Equal(2, await db.QueryAsync<int>("SELECT COUNT(*) FROM dbo.ProductExportTrack WHERE state = 1 AND candidate_previous_state IS NULL;"));
         Assert.Equal(0, await db.QueryAsync<int>("SELECT COUNT(*) FROM dbo.ProductStateHistory WHERE state = 8;"));
         Assert.Empty(await db.Packages.GetReplayBoundsAsync());
-    }
-
-    [DpcSqlFact]
-    public async Task LegacyIdleMemberIsDiscoveredAndQueuedWithoutChangingTheReadyCounterpart() {
-        await using var db = await DpcSqlDatabase.CreateAsync();
-        var seed = await db.SeedAsync(deliver: false);
-        await db.ExecuteAsync("UPDATE dbo.ProductExportTrack SET state = 1, candidate_edition = NULL, candidate_update = NULL, candidate_previous_state = NULL WHERE product_export_track_id = @Id;",
-            new { Id = seed.S57Track });
-        Assert.Empty(await db.Packages.GetReplayBoundsAsync());
-        Assert.Contains(DpcRunFixture.Source, await db.Packages.GetIncompleteSourceNamesAsync());
-        Assert.True(await db.Packages.TryQueueMissingMembersAsync(seed.Package.Id, DpcRunFixture.Utc(12)));
-        var ready = await db.Workflows.GetTrackAsync(DpcRunFixture.Source, ProductSpecification.S101);
-        Assert.Equal(ProductState.ReadyForDistribution, ready!.State);
-        Assert.Equal(1, ready.CandidateEdition);
-        Assert.Equal(DpcRunFixture.Utc(10), ready.UpdatedAtUtc);
-        Assert.Equal(ProductState.ChangesDetected, (await db.Workflows.GetTrackAsync(DpcRunFixture.S57, ProductSpecification.S57))!.State);
-        Assert.Equal(2, await db.QueryAsync<int>("SELECT COUNT(*) FROM dbo.ProductRevision;"));
-        Assert.Equal(seed.Package.ScanFromUtc, (await db.Packages.GetReplayBoundsAsync())[DpcRunFixture.Source]);
-    }
-
-    [DpcSqlTheory]
-    [InlineData(ProductState.ReadyForDistribution, true)]
-    [InlineData(ProductState.InTransit, false)]
-    [InlineData(ProductState.AcceptedForDistribution, false)]
-    public async Task LegacyRepairNeverMutatesAHeldOrSubmittedPair(ProductState state, bool held) {
-        await using var db = await DpcSqlDatabase.CreateAsync();
-        var seed = await db.SeedAsync(deliver: false);
-        await db.ExecuteAsync("UPDATE dbo.ProductExportTrack SET state = 1, candidate_edition = NULL, candidate_update = NULL, candidate_previous_state = NULL WHERE product_export_track_id = @Id;", new { Id = seed.S57Track });
-        await db.Workflows.SetStateAsync(seed.S101Track, state, "fixture", DpcRunFixture.Utc(11));
-        if (held) await db.Workflows.SetManualFreezeAsync(seed.S57Track, "fixture", DpcRunFixture.Utc(11));
-        Assert.False(await db.Packages.TryQueueMissingMembersAsync(seed.Package.Id, DpcRunFixture.Utc(12)));
-        Assert.Equal(ProductState.Idle, (await db.Workflows.GetTrackAsync(DpcRunFixture.S57, ProductSpecification.S57))!.State);
-        Assert.Equal(state, (await db.Workflows.GetTrackAsync(DpcRunFixture.Source, ProductSpecification.S101))!.State);
     }
 
     private static EncPackage PendingPackage() => new() { Id = Guid.NewGuid(), SourceDatasetName = DpcRunFixture.Source,
@@ -340,32 +274,6 @@ public sealed class DpcSqlTransactionTests
         Assert.Single(f.PublishedPackageIds);
         Assert.Null(await db.Packages.GetByIdAsync(seed.Package.Id));
         Assert.Equal(2, await db.QueryAsync<int>("SELECT COUNT(*) FROM dbo.ProductStateHistory WHERE state = 13;"));
-    }
-
-    [DpcSqlFact]
-    public async Task CompleteCoordinatorRunFinalizesBothAcceptedDeliveriesAndRetiresItsEmptyReplayInSql() {
-        await using var db = await DpcSqlDatabase.CreateAsync();
-        var seed = await db.SeedAsync();
-        await db.AcknowledgeAsync(seed, ProductSpecification.S101, IcEncDecision.Accepted);
-        await db.AcknowledgeAsync(seed, ProductSpecification.S57, IcEncDecision.Accepted);
-        await db.Workflows.SetSuccessfulRunUtcAsync(nameof(DetectProductChangesJob), DpcRunFixture.Utc(12));
-        var f = await DpcRunFixture.CreateAsync();
-        f.Clock.Now = DpcRunFixture.Utc(14);
-        var finalization = new EncPackageFinalizationService(db.Acknowledgements, f.Manager, f.Locks, f.Clock,
-            NullLogger<EncPackageFinalizationService>.Instance);
-        var exports = DpcProxy<ProductCatalogueAPI.Services.Operations.IExportOperationService>.Create((method, _) =>
-            throw new InvalidOperationException("An empty finalization replay must not export or discard: " + method.Name));
-        var detector = new EncPackageDetectionService(db.Workflows, db.Workflows, db.Packages, f.Manager, exports,
-            f.Locks, f.Clock, NullLogger<EncPackageDetectionService>.Instance, new ConfigurationBuilder().Build(), finalization);
-
-        await detector.RunAsync(default);
-
-        Assert.Equal(1, f.PublicationCalls);
-        Assert.Null(await db.Packages.GetByIdAsync(seed.Package.Id));
-        Assert.Empty(await db.Packages.GetReplayBoundsAsync());
-        Assert.Equal(DpcRunFixture.Utc(14), await db.Workflows.GetLastSuccessfulRunUtcAsync(nameof(DetectProductChangesJob)));
-        Assert.Equal(2, await db.QueryAsync<int>("SELECT COUNT(*) FROM dbo.ProductIcEncDelivery WHERE status = 'Accepted';"));
-        Assert.Equal(2, await db.QueryAsync<int>("SELECT COUNT(*) FROM dbo.ProductExportTrack WHERE state = 1 AND candidate_edition IS NULL;"));
     }
 
     [DpcSqlFact]
@@ -560,15 +468,16 @@ internal sealed class DpcSqlDatabase : IAsyncDisposable
         Acknowledgements = new(factory);
         Mailbox = new(factory, TimeProvider.System, new ProductCatalogueAPI.Services.ValidationEmail.Providers.IcEnc.IcEncReportParser());
     }
-    internal ProductCatalogueAPI.Services.Scheduling.ScheduledJobRepository CreateScheduledJobs() =>
+    internal ProductCatalogueAPI.Services.Scheduling.ScheduledJobRepository CreateScheduledJobs(bool automaticSimulation = false) =>
         new(new Factory(_connection), Microsoft.Extensions.Options.Options.Create(
-            new ProductCatalogueAPI.Services.Scheduling.ScheduledJobOptions { BathymetricDetectionEnabled = true, MailboxExecutionEnabled = true, MaintenanceExecutionEnabled = true }));
+            new ProductCatalogueAPI.Services.Scheduling.ScheduledJobOptions { BathymetricDetectionEnabled = true, MailboxExecutionEnabled = true, MaintenanceExecutionEnabled = true, AutomaticSimulationPublicationEnabled = automaticSimulation }));
 
     internal ProductCatalogueAPI.Services.Artifacts.ProductArtifactQuery CreateArtifactQuery() => new(new Factory(_connection));
 
     internal EncPackageRepository CreateEncPackageRepository() => Packages;
 
-    internal ProductExternalExportRepository CreateExternalExports() => new(new Factory(_connection), Workflows);
+    internal DbConnectionFactory ConnectionFactory => new Factory(_connection);
+    internal ProductExternalExportRepository CreateExternalExports() => new(new Factory(_connection));
 
     internal ProductCatalogueAPI.Services.Distribution.IcEncDeliveryRepository CreateDeliveryRepository() => new(new Factory(_connection));
 
@@ -578,47 +487,18 @@ internal sealed class DpcSqlDatabase : IAsyncDisposable
         services.AddSingleton<Microsoft.Extensions.Logging.ILogger<ProductIcEncDeliveryHistoryRepository>>(
             NullLogger<ProductIcEncDeliveryHistoryRepository>.Instance);
         services.AddOptions<SendToIcEncOptions>().Bind(configuration.GetSection(SendToIcEncOptions.SectionName));
-        services.AddOptions<ValidationEmailOptions>().Configure(value => ValidationEmailOptions.BindSettings(configuration, value));
+        services.AddOptions<ValidationEmailOptions>().Configure(value => configuration.GetSection(ValidationEmailOptions.SectionName).Bind(value));
         services.AddTransient<ProductIcEncDeliveryHistoryRepository>();
         return services.BuildServiceProvider();
     }
 
-    internal static async Task<DpcSqlDatabase> CreateAsync(bool freshSchema = false) {
+    internal static async Task<DpcSqlDatabase> CreateAsync() {
         var db = new DpcSqlDatabase(Environment.GetEnvironmentVariable(ConnectionVariable)!);
         using (var connection = new SqlConnection(db._master))
             await connection.ExecuteAsync($"CREATE DATABASE [{db._databaseName}];");
         try {
             var directory = Path.Combine(AppContext.BaseDirectory, "DpcMigrations");
-            if (freshSchema) {
-                await db.ExecuteAsync(await File.ReadAllTextAsync(Path.Combine(directory, "Create-All-Tables.sql")));
-                await db.ExecuteAsync(await File.ReadAllTextAsync(Path.Combine(directory, "014_VerifyScheduledJobs.sql")));
-                await db.ExecuteAsync(await File.ReadAllTextAsync(Path.Combine(directory, "016_VerifyScheduledEncMembers.sql")));
-                await db.ExecuteAsync(await File.ReadAllTextAsync(Path.Combine(directory, "017_VerifyScheduledMailbox.sql")));
-                return db;
-            }
-
-            var files = Directory.GetFiles(directory, "*.sql")
-                .Where(path => Regex.IsMatch(Path.GetFileName(path), @"^\d{3}_.*\.sql$", RegexOptions.CultureInvariant))
-                .OrderBy(Path.GetFileName, StringComparer.Ordinal).ToArray();
-            Assert.Contains(files, path => Path.GetFileName(path) == "001_ReplaceJobTableWithProductWorkflow.sql");
-            Assert.Contains(files, path => Path.GetFileName(path) == "007_AddIcEncAcknowledgements.sql");
-            foreach (var file in files) {
-                var sql = await File.ReadAllTextAsync(file);
-                if (Path.GetFileName(file) == "014_AddScheduledJobs.sql") {
-                    var verify = await File.ReadAllTextAsync(Path.Combine(directory, "014_VerifyScheduledJobs.sql"));
-                    await db.ExecuteAsync(verify.Replace("@ExpectScheduler bit = 1", "@ExpectScheduler bit = 0", StringComparison.Ordinal));
-                }
-                if (Path.GetFileName(file) == "016_AddScheduledEncMembers.sql") {
-                    var verify = await File.ReadAllTextAsync(Path.Combine(directory, "016_VerifyScheduledEncMembers.sql"));
-                    await db.ExecuteAsync(verify.Replace("@ExpectEnc bit = 1", "@ExpectEnc bit = 0", StringComparison.Ordinal));
-                }
-                if (Path.GetFileName(file) == "017_AddScheduledMailbox.sql") {
-                    var verify = await File.ReadAllTextAsync(Path.Combine(directory, "017_VerifyScheduledMailbox.sql"));
-                    await db.ExecuteAsync(verify.Replace("@ExpectMailbox bit = 1", "@ExpectMailbox bit = 0", StringComparison.Ordinal));
-                }
-                foreach (var batch in Regex.Split(sql, @"^\s*GO\s*(?:--[^\r\n]*)?$", RegexOptions.Multiline | RegexOptions.IgnoreCase))
-                    if (!string.IsNullOrWhiteSpace(batch)) await db.ExecuteAsync(batch);
-            }
+            await db.ExecuteAsync(await File.ReadAllTextAsync(Path.Combine(directory, "Create-All-Tables.sql")));
             return db;
         }
         catch { await db.DisposeAsync(); throw; }

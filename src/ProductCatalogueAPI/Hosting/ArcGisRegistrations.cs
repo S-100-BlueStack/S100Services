@@ -19,7 +19,7 @@ namespace ProductCatalogueAPI.Hosting
         public static async Task AddS100ProductCatalogue(
             this IServiceCollection services,
             ConfigurationManager configuration,
-            string executionLane = ProductCatalogueProcessProfile.InteractiveArcGisExecutionLane
+            string executionLane = "API"
         ) {
             S128ConnectionPrerequisite connection;
             try {
@@ -29,7 +29,8 @@ namespace ProductCatalogueAPI.Hosting
             }
             catch (Exception ex) {
                 Log.Error(
-                    ex,
+                    "ArcGIS prerequisite failure type {FailureType}.", ex.GetType().Name);
+                Log.Error(
                     "Product Catalogue startup prerequisite validation failed. Prerequisite: {Prerequisite}",
                     "S128Configuration"
                 );
@@ -62,7 +63,8 @@ namespace ProductCatalogueAPI.Hosting
             }
             catch (Exception ex) {
                 Log.Error(
-                    ex,
+                    "ArcGIS prerequisite failure type {FailureType}.", ex.GetType().Name);
+                Log.Error(
                     "Required Product Catalogue initialization failed. Prerequisite: {Prerequisite}",
                     "ArcGISProductManager"
                 );

@@ -71,7 +71,7 @@ public sealed class WindowsSsoAuthorizationTests : IDisposable
     }
 
     [Fact]
-    public async Task EveryControllerRouteRejectsAnonymousAndRequiresItsOperationPolicyIncludingLegacyAliases() {
+    public async Task EveryControllerRouteRejectsAnonymousAndRequiresItsOperationPolicy() {
         using var services = CreateProvider();
         var policies = services.GetRequiredService<IAuthorizationPolicyProvider>();
         var authorization = services.GetRequiredService<IAuthorizationService>();
@@ -93,7 +93,10 @@ public sealed class WindowsSsoAuthorizationTests : IDisposable
                 Assert.NotNull(combined);
                 var claimType = expected is Distribute or Execute ? ClaimTypes.PrimarySid : ClaimTypes.GroupSid;
                 var sid = expected switch { Access => AccessSid, Manage or Producer => ManageSid, Execute => ExecuteSid, _ => DistributeSid };
-                Assert.True((await authorization.AuthorizeAsync(Principal(claimType, sid), null, combined!)).Succeeded);
+                var permitted = Principal(claimType, sid);
+                if (expected == Manage && (controller == typeof(ProductController) || controller == typeof(ValidationController)))
+                    ((ClaimsIdentity)permitted.Identity!).AddClaim(new(ClaimTypes.GroupSid, AccessSid));
+                Assert.True((await authorization.AuthorizeAsync(permitted, null, combined!)).Succeeded);
                 Assert.False((await authorization.AuthorizeAsync(Principal(claimType, sid, authenticated: false), null, combined!)).Succeeded);
                 if (expected != Access)
                     Assert.False((await authorization.AuthorizeAsync(Principal(ClaimTypes.GroupSid, AccessSid), null, combined!)).Succeeded);
@@ -151,33 +154,25 @@ public sealed class WindowsSsoAuthorizationTests : IDisposable
         new(new ClaimsIdentity([new Claim(claimType, sid)], authenticated ? "Negotiate" : null));
 
     private static string ExpectedPolicy(Type controller, MethodInfo action) {
-        if (controller == typeof(UploadController)) return Distribute;
-        if (controller == typeof(ExportController)) return Manage;
-        if (controller == typeof(EncPackageActionsController))
+        if (controller == typeof(PublicationController)) return Distribute;
+        if (controller == typeof(ExportController))
+            return action.Name is nameof(ExportController.ReportChanges) or nameof(ExportController.CompleteExport) ? Producer : Manage;
+        if (controller == typeof(JobsController))
             return action.Name switch {
-                nameof(EncPackageActionsController.GetActions) or nameof(EncPackageActionsController.GetDiscardJob)
-                    or nameof(EncPackageActionsController.GetSendJob) => Access,
-                nameof(EncPackageActionsController.Send) => Distribute,
-                _ => Manage
-            };
-        if (controller == typeof(BathymetricSurfacesController))
-            return action.Name switch {
-                nameof(BathymetricSurfacesController.ReportChanges) or nameof(BathymetricSurfacesController.CompleteExport) => Producer,
-                nameof(BathymetricSurfacesController.RetireStaleExport) => Manage,
-                _ => Distribute
-            };
-        if (controller == typeof(ValidationEmailsController)) return Distribute;
-        if (controller == typeof(ScheduledJobsController))
-            return action.Name switch {
-                nameof(ScheduledJobsController.ListAsync) or nameof(ScheduledJobsController.GetAsync) => Access,
-                nameof(ScheduledJobsController.CancelAsync) => Manage,
+                nameof(JobsController.ListAsync) or nameof(JobsController.GetAsync) => Access,
+                nameof(JobsController.CancelAsync) or nameof(JobsController.ResumeAsync) => Manage,
                 _ => Execute
             };
         if (controller == typeof(EncExecutionController) || controller == typeof(MailboxExecutionController) ||
-            controller == typeof(CatalogueMaintenanceController)) return Execute;
+            controller == typeof(CatalogueMaintenanceController) || controller == typeof(EncSourceExecutionController) ||
+            controller == typeof(PublicationExecutionController) || controller == typeof(DiscardExecutionController) ||
+            controller == typeof(BathymetricExecutionController)) return Execute;
         if (controller == typeof(ArtifactController)) return Manage;
-        if (controller == typeof(ElectronicProductsController) || controller == typeof(LookupController) || controller == typeof(JobsController))
-            return Access;
+        if (controller == typeof(ProductController))
+            return action.Name is nameof(ProductController.Pause) or nameof(ProductController.Resume) ? Manage : Access;
+        if (controller == typeof(ValidationController))
+            return action.Name == nameof(ValidationController.QueueAsync) ? Manage : Access;
+        if (controller == typeof(LookupController)) return Access;
         throw new InvalidOperationException("Unreviewed controller authorization: " + controller.FullName);
     }
 

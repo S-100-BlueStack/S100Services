@@ -1,8 +1,7 @@
-using Hangfire;
+using SendToIcEncMode = ProductCatalogue.Contracts.SendToIcEncMode;
 using ProductCatalogueAPI.Data.Models;
 using ProductCatalogueAPI.Data.Records;
 using ProductCatalogueAPI.Data.Repositories;
-using ProductCatalogueAPI.Jobs;
 using ProductCatalogueAPI.Models;
 using ProductCatalogueAPI.Options;
 using ProductCatalogueAPI.Services.Locking;
@@ -59,12 +58,12 @@ public sealed class EncPackageActionService(
     IEncPackageRepository packages,
     IEncPackageControlRepository controls,
     IProductWorkflowRepository workflows,
-    IBackgroundJobClient jobs,
+    ScheduledPublication publication,
+    ScheduledDiscard discard,
     IConfiguration configuration,
-    IHostEnvironment environment,
     TimeProvider clock, IDatasetLockService? locks = null) : IEncPackageActionService
 {
-    public bool Enabled => DiscardEncPackageJob.EncPackageActionsEnabled(configuration, environment);
+    public bool Enabled => configuration.GetValue<bool>("EncPackageActions:Enabled");
 
     /// <summary>Reads package actions and presents an active delivery Pause as Hold without changing candidate states.</summary>
     /// <param name="sourceName">The S-101 dataset identifying the active package.</param>
@@ -105,7 +104,7 @@ public sealed class EncPackageActionService(
     /// <summary>Both modes are server configuration; no frontend build flag grants send permission.</summary>
     private bool SimulationEnabled() {
         var email = new ValidationEmailOptions();
-        ValidationEmailOptions.BindSettings(configuration, email);
+        configuration.GetSection(ValidationEmailOptions.SectionName).Bind(email);
         return configuration.GetValue<SendToIcEncMode>("SendToIcEnc:Mode") == SendToIcEncMode.Simulation && email.Mode == ValidationEmailMode.Simulation;
     }
 
@@ -122,7 +121,7 @@ public sealed class EncPackageActionService(
             members.Add(new(member.DatasetName, specification, track.CandidateEdition.Value, track.CandidateUpdate.Value, revision.Value));
         }
         if (members.Count != 2) return null;
-        return jobs.Enqueue<SendEncPackageJob>(job => job.RunAsync(snapshot.SourceDatasetName, packageId, members.ToArray(), CancellationToken.None, null));
+        return (await publication.QueuePairAsync(snapshot.SourceDatasetName, packageId, members.ToArray(), cancellationToken)).ToString("D");
     }
 
     public async Task<EncPackagePauseWriteResult> SetPausedAsync(string sourceName, Guid packageId, byte[]? expectedVersion, bool paused, CancellationToken cancellationToken = default) {
@@ -155,7 +154,7 @@ public sealed class EncPackageActionService(
         if (!Enabled) return null;
         var snapshot = await ReadAsync(sourceName, cancellationToken);
         if (snapshot is null || snapshot.PackageId != packageId || !snapshot.CanDiscard) return null;
-        return jobs.Enqueue<DiscardEncPackageJob>(job => job.RunAsync(packageId, CancellationToken.None));
+        return (await discard.QueuePackageAsync(packageId, "ENC package operator", cancellationToken)).ToString("D");
     }
 }
 

@@ -17,7 +17,7 @@ internal sealed class BathymetricSurfaceClient(HttpClient http, bool allowProduc
         if (request.DatasetNames.Length == 0)
             throw new NotImplementedException("The detector has not supplied a bathymetric change batch.");
         EnsureProducerWritesAllowed();
-        using var response = await http.PostAsJsonAsync("BathymetricSurfaces/changes", request, token);
+        using var response = await http.PostAsJsonAsync("export/bathymetric/changes", request, token);
         var result = await ReadAsync<ExportResponse<ExternalProductExportResponse[]>>(response, $"reserve bathymetric export batch {request.ExportId}", token);
         var names = new HashSet<string>(request.DatasetNames.Select(DatasetStem), StringComparer.OrdinalIgnoreCase);
         if (!result.Success || result.Data is null || result.Data.Length != names.Count
@@ -38,7 +38,7 @@ internal sealed class BathymetricSurfaceClient(HttpClient http, bool allowProduc
     /// <returns>A task that completes once the API confirms the same export and outcome.</returns>
     internal async Task CompleteAsync(ExternalProductExportResponse reservation, bool validationPassed, byte[]? exchangeSet, byte[]? validationArtifact, CancellationToken token) {
         EnsureProducerWritesAllowed();
-        var route = $"BathymetricSurfaces/{Uri.EscapeDataString(reservation.DatasetName)}/exports/{reservation.ExportId:D}/complete";
+        var route = $"export/bathymetric/{Uri.EscapeDataString(reservation.DatasetName)}/exports/{reservation.ExportId:D}/complete";
         using var form = new MultipartFormDataContent();
         form.Add(new StringContent(validationPassed ? "true" : "false"), "validationPassed");
         if (exchangeSet is { } zip)

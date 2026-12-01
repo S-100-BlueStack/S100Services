@@ -29,8 +29,8 @@ public sealed class ProductWorkspaceFreshnessControllerTests
         var states = new InMemoryProductRepository();
         var freshness = new RecordingFreshnessRepository(CreateSnapshot(datasetName, eventCount: 1));
         using var cache = new MemoryCache(new MemoryCacheOptions());
-        var controller = new ElectronicProductsController(
-            NullLogger<ElectronicProductsController>.Instance,
+        var controller = new ProductController(
+            NullLogger<ProductController>.Instance,
             cache,
             new ProductHistoryControllerTests.FakeProductManager(
                 new ProductHistoryControllerTests.FakeElectronicProductManager(
@@ -79,8 +79,8 @@ public sealed class ProductWorkspaceFreshnessControllerTests
         var states = new InMemoryProductRepository();
         var freshness = new RecordingFreshnessRepository(CreateSnapshot("101DK001", eventCount: 0));
         using var cache = new MemoryCache(new MemoryCacheOptions());
-        var controller = new ElectronicProductsController(
-            NullLogger<ElectronicProductsController>.Instance,
+        var controller = new ProductController(
+            NullLogger<ProductController>.Instance,
             cache,
             new ProductHistoryControllerTests.FakeProductManager(
                 new ProductHistoryControllerTests.FakeElectronicProductManager(new(), new())),
