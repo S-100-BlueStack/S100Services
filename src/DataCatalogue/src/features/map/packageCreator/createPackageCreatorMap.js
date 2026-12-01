@@ -1,3 +1,6 @@
+import Graphic from "@arcgis/core/Graphic.js";
+import Polygon from "@arcgis/core/geometry/Polygon.js";
+import { geographicToWebMercator } from "@arcgis/core/geometry/support/webMercatorUtils.js";
 import GraphicsLayer from "@arcgis/core/layers/GraphicsLayer.js";
 import { createBaseMapView } from "../core/createBaseMapView.js";
 import { createPackageGeometrySource } from "../packages/createPackageGeometrySource.js";
@@ -26,6 +29,28 @@ const LINE_SYMBOL = {
   width: 3,
 };
 
+const CALCULATED_SYMBOL = {
+  type: "simple-fill",
+  color: [170, 114, 23, 0.06],
+  outline: { color: "#ad741b", width: 2, style: "dash" },
+};
+
+const INACTIVE_SYMBOLS = {
+  polygon: {
+    type: "simple-fill",
+    color: [103, 133, 154, 0.1],
+    outline: { color: "#67859a", width: 2, style: "short-dash" },
+  },
+  point: {
+    type: "simple-marker",
+    style: "diamond",
+    size: 8,
+    color: "#8da3b2",
+    outline: { color: "#344752", width: 1.5 },
+  },
+  polyline: { type: "simple-line", color: "#8b729e", width: 2.5, style: "short-dash" },
+};
+
 export function createPackageCreatorMap({
   container,
   sketchHost,
@@ -36,12 +61,20 @@ export function createPackageCreatorMap({
   onSketchState,
   onPreviewState,
 }) {
+  const calculatedLayer = new GraphicsLayer({
+    title: "Calculated AOI envelope preview",
+    popupEnabled: false,
+  });
+  const inactiveLayer = new GraphicsLayer({
+    title: "Inactive Package draft geometry",
+    popupEnabled: false,
+  });
   const sketchLayer = new GraphicsLayer({ title: "Package draft geometry", popupEnabled: false });
   const { map, view, detachBasemap } = createBaseMapView({
     container,
     runtimeConfig,
     basemapSettings,
-    layers: [sketchLayer],
+    layers: [calculatedLayer, inactiveLayer, sketchLayer],
     positionSlot: "packageCreator",
     viewOptions: { popup: null, popupEnabled: false },
   });
@@ -50,6 +83,8 @@ export function createPackageCreatorMap({
   let editing = false;
   let sketch;
   let sketchReady = false;
+  let calculatedAoi;
+  let calculatedPolygon;
 
   async function mountSketch() {
     await Promise.all([import("@arcgis/map-components/components/arcgis-sketch"), view.when()]);
@@ -71,6 +106,16 @@ export function createPackageCreatorMap({
       geometry: geometry.aoi,
       detailedGeometry: geometry.detailed,
       onState: onSketchState,
+      onInactiveGeometry(areas) {
+        // Sketch can select only its editable layer. Display graphics have
+        // their own geometry and are drawn underneath it.
+        inactiveLayer.removeAll();
+        inactiveLayer.addMany(
+          areas.map(
+            (area) => new Graphic({ geometry: area.clone(), symbol: INACTIVE_SYMBOLS[area.type] })
+          )
+        );
+      },
     });
     await sketch.ready;
     if (!alive) return;
@@ -94,11 +139,27 @@ export function createPackageCreatorMap({
       if (sketchReady) sketch.setEditing(value);
     },
     setMode: (mode) => sketchReady && sketch.setMode(mode),
+    setInactiveVisible: (visible) => sketch?.setInactiveVisible(visible),
+    setCalculatedPreview(aoi) {
+      if (!sketchReady || aoi === calculatedAoi) return;
+      calculatedAoi = aoi;
+      calculatedLayer.removeAll();
+      calculatedPolygon = null;
+      if (!aoi) return;
+      const polygon = Polygon.fromJSON(aoi);
+      calculatedPolygon = view.spatialReference.isWebMercator
+        ? geographicToWebMercator(polygon)
+        : polygon;
+      calculatedLayer.add(new Graphic({ geometry: calculatedPolygon, symbol: CALCULATED_SYMBOL }));
+    },
+    undo: () => sketch?.undo(),
+    redo: () => sketch?.redo(),
     clear: (options) => sketch?.clear(options),
     showPackage: (id, { reload = false } = {}) =>
       overlay.setPackage(id, { reload, autoFocus: Boolean(id) }),
     async focus() {
       const areas = sketch?.getAreas() ?? [];
+      if (calculatedPolygon) areas.push(calculatedPolygon);
       if (!areas.length) return overlay.focus();
       try {
         const first = areas[0];

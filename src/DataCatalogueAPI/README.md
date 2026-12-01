@@ -177,6 +177,43 @@ passes Esri JSON directly to `PolygonBuilderEx.FromJson`; it performs no format
 conversion. Detailed geometry request fields (`aoi`, `points`, `curves`,
 `surfaces`) also contain Esri JSON strings and retain their existing names.
 
+### Simplified AOI creation policy
+
+For non-archive `POST /v1/packages`, `calculateSimplifiedAoiIfMissing`
+(default `false`) permits calculation only when `esriJSON` is omitted or null.
+The flag is a nonnullable boolean. Explicit JSON null is invalid. A persisted
+simplified polygon is mandatory and detailed geometry is optional.
+
+| Top-level `esriJSON` | Detailed geometry | Flag | Result |
+| --- | --- | --- | --- |
+| Valid polygon | Absent or valid groups | Any | Store supplied polygon after native projection and dimension matching. |
+| Omitted/null | Valid groups and fallback | `true` | Calculate existing post-projection envelope. |
+| Omitted/null | Any | Omitted/`false` | 400 |
+| Omitted/null | Absent/invalid groups | `true` | 400 |
+| Blank/invalid polygon | Any | Any | 400; never fall back to calculation. |
+| Valid polygon | Supplied but empty/invalid groups | Any | 400 |
+
+An explicit polygon can contain multiple parts, holes and gaps. It is not
+replaced by the envelope of details, even when the flag is true. Every supplied
+detail group must be valid and nonempty. The existing nested `detailedGeometry.aoi`
+member remains required by the grouped request shape; it is parsed and validated
+as geometry only on the calculation path. Nonempty valid Esri JSON, known spatial
+reference, finite coordinates and positive polygon coverage are validated before
+successful publication. The existing native dispatcher, geometry transaction and
+event-after-geometry ordering are retained; they are not a cross-store transaction.
+
+Archive import remains its own authoritative mode: external requests need not
+supply the flag, and its value does not affect archive derivation. The normalized
+internal archive request and Notice/GeneralSubmission sample readers explicitly
+opt in without supplying top-level AOI. Geometry replacement keeps its existing
+calculation policy and request/event contracts. The calculated policy unions the
+projected detail extents and uses the projected fallback only on collapsed axes.
+
+The Creator always sends the drawn simplified polygon and submits optional
+detail groups in the same request. It omits the calculation flag. Verify
+Windows native round-trip, sample imports and Workspace membership before
+deployment.
+
 Niord notice samples are different: their source geometry is genuinely GeoJSON.
 `PackageTypes/NoticeToMariners.cs` converts those source geometries to Esri JSON
 before passing them to the package API. The original notice sample JSON is
@@ -810,8 +847,8 @@ Successful creation returns 201. The response retains the complete database URI
 and the original archive filename. Severity and display scale may still be
 supplied; geometry, metadata, descriptions and charts must be omitted because
 they are derived from the archive. Existing explicit-geometry JSON requests
-continue to work when `importFromArchive` is false or omitted; `esriJSON` remains
-required in that mode. Archive import supports MA and WorkZone. It does not
+use the simplified AOI creation policy above when `importFromArchive` is false
+or omitted. Archive import supports MA, WorkZone, ENC, Landdata and CoastAndRock. It does not
 read client-supplied local paths or arbitrary HTTP URLs.
 
 Missing uploaded archives return 404. Invalid manifests, geometry, file
@@ -854,7 +891,8 @@ idempotent import. The initializer verifies every sample geometry through the
 package read path.
 
 `PackageTypes/NoticeToMariners.cs` reads every geometry from every part and
-converts GeoJSON into Esri JSON in WGS84. The AOI is always a rectangle covering
+converts GeoJSON into Esri JSON in WGS84. Notice sample creation explicitly opts
+into calculation without a top-level AOI. The calculated AOI is a rectangle covering
 the combined detailed geometry envelope in the target coordinate system.
 Point-only/collapsed extents are expanded by 0.000005 degrees on each collapsed
 side before projection so the AOI has positive area. Complete point coordinates

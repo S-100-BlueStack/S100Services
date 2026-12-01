@@ -18,26 +18,27 @@ the semantics and limitations known at delivery.
 ## DC-CREATOR-EDITOR-02 - Manual Package creation
 
 - `GET /v1/dispatcher/categories` returns the complete catalogue page. The
-  Creator requires presence of exact ID `GeneralSubmission`, seeded as
-  General Submissions. This is a Creator policy. The API retains its category
-  rules and owns activity, identifier prefix eligibility and automatic binding.
-  The catalogue response has no eligibility flag.
-- `POST /v1/packages` uses `category`, absolute `absoluteUri`, and a polygon
-  JSON string in `esriJSON`. With `importFromArchive` omitted the API uses
-  explicit mode. Optional `metaData` includes `title`, `type`, `source`,
-  and `refId` when supplied. One optional `descriptions` entry carries
-  `description` and optional `language`. Creator requires text when a language
-  is selected and a code for Other. The backend description array is nullable.
-  Source URI handling remains governed by the existing absolute URI contract.
-  Blank Severity omits it for the
-  backend default `18446744073709551615`. Explicit Severity is a JSON integer.
-- For AOI-only manual creation, the repository stores the parsed polygon as one
-  `PackageCoverage` shape. Creator can send a nonrectangular or multipart
-  polygon with several rings in the same `esriJSON` string. No detailed geometry
-  is sent. The backend's existing `Intersects` query uses the saved coverage
-  shape and the active Workstream binding. Grouped geometry and import paths
-  keep their established rectangular envelope convention. Native deployment
-  acceptance must check multipart round-trip and an excluded gap Workspace.
+  Creator requires exact ID `GeneralSubmission`, seeded as General
+  Submissions. The API owns category activity, identifier prefix eligibility
+  and automatic binding. The catalogue response has no eligibility flag.
+- `POST /v1/packages` uses `category` and absolute `absoluteUri`. When the
+  draft has a manually drawn polygon, `esriJSON` carries its JSON string.
+  The Creator leaves `importFromArchive` absent. For a manually drawn polygon the Creator also
+  omits `calculateSimplifiedAoiIfMissing`. Without a valid drawn polygon,
+  Creator selects calculation, omits top-level `esriJSON`, sends the flag as true
+  and supplies valid detail groups with the CE-03 WGS 84 envelope as the nested
+  fallback. The backend calculates the final envelope after projection.
+  Optional `metaData` includes `title`, `type`, `source` and `refId`.
+  An optional `descriptions` entry carries `description` and optional
+  `language`. Creator requires text when a language is selected and a
+  language code for Other. The backend description array is nullable.
+  Source URI uses the existing absolute reference rules. Blank Severity
+  uses the server default `18446744073709551615`. Explicit Severity is a
+  JSON integer.
+- The repository stores projected explicit coverage as one
+  `PackageCoverage` polygon, with optional details. A polygon can have
+  multiple rings, disjoint parts and holes. The backend uses the active
+  binding and intersection with saved coverage for Workspace membership.
 - HTTP 201 returns a server-assigned canonical ID and `metaData.shortId`,
   exact Severity, category, assignment status and active `pipelineBindings`.
   The response exposes a database URI as an authority and other URIs as the
@@ -49,21 +50,29 @@ the semantics and limitations known at delivery.
 
 ## DC-CREATOR-EDITOR-03 - Detailed geometry input
 
-The existing explicit `POST /v1/packages` also accepts `detailedGeometry`.
-For the Creator, top-level `esriJSON` and `detailedGeometry.aoi` carry the
-same WGS 84 envelope polygon JSON string. Optional `points`, `curves`, and
-`surfaces` members carry Esri JSON strings containing a multipoint, a
-polyline and a polygon respectively. Supply at least one nonempty group.
-The Creator omits absent groups and `importFromArchive`. Detailed geometry is
-the Creator default. Sketch Rectangle and Circle contribute polygon surfaces
-along with Polygon. The API parses `detailedGeometry.aoi` in this branch.
-The request still supplies the required top-level `esriJSON`.
+The existing explicit `POST /v1/packages` accepts optional
+`detailedGeometry`. When either draft layer is active, the Creator sends
+any drawn Simplified AOI in top-level `esriJSON` and the required
+`detailedGeometry.aoi` compatibility field. Optional `points`, `curves`
+and `surfaces` carry Esri JSON strings containing a multipoint, a
+polyline and a polygon respectively. The Creator omits empty groups and
+omits the entire detailed member when the detailed draft is empty.
+Rectangle, Polygon and Circle contribute to the surface group.
 
-The backend projects the detail groups to the AOI feature class reference
-and derives a rectangle around the projected groups. It uses the projected
-input rectangle to expand only collapsed axes. The Creator pads zero-width or
-zero-height input axes by 0.000005° in each direction and clamps at WGS 84
-bounds, following the existing archive geometry convention.
+### Simplified AOI creation policy
+
+For non-archive requests, `calculateSimplifiedAoiIfMissing` defaults to `false`.
+A valid supplied top-level `esriJSON` polygon is persisted after projection and
+dimension matching, even with details and even when the flag is true. If it is
+omitted/null, calculation requires explicit `true`, valid nonempty detail groups
+and valid nested `aoi` fallback. Blank or invalid supplied AOI is rejected. An explicit null flag is invalid. Supplied detail groups must always be valid and nonempty;
+the existing nested `aoi` shape is retained, but is used as geometry only for
+calculation. A persisted simplified polygon is mandatory; details are optional.
+The calculated path keeps the previous projected extent union and collapsed-axis
+fallback. Archive import, sample initialization and geometry replacement retain
+that calculated policy explicitly. No change to source URI, identity, authorization,
+Workspace matching or geometry GET. See the API README for the validation matrix.
+Windows and native acceptance of the combined candidate remain pending.
 
 Source point members are submitted in creation order, including coincident
 positions. The backend stores ordered point references or one multipoint,

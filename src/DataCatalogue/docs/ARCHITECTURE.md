@@ -37,26 +37,34 @@ route defers Workspace startup until Main Map is opened. The first dirty return
 can start with the fresh Overview in one generation. A clean return uses
 normal startup. The Creator has no independent membership loader.
 
-## DC-CREATOR-EDITOR-03 - Creator geometry modes
+## DC-CREATOR-EDITOR-03 - Creator geometry and draft ownership
 
-The Creator page starts in Detailed geometry and presents the active counts
-and any unsent inactive draft. AOI only remains available for explicit
-simplified coverage.
-One Sketch controller owns the active graphics layer and an accepted snapshot
-per mode. Inactive graphics stay outside the layer and are unavailable to
-Sketch hit testing. Native operations settle before a mode switch. The map
-adapter prepares grouped WGS 84 geometry and an input rectangle for the
-existing request assembler. The same create session and stored geometry overlay
-handle both modes. Workspace membership uses the backend's stored AOI.
+DC-CREATOR-DUAL-GEOMETRY-01 extends the CE-03 Sketch controller. The
+Creator opens in Simplified AOI. An editing switch selects which draft
+uses the editable GraphicsLayer and which tool set Sketch exposes. The
+map draws separate, muted graphics for the other draft in a layer beneath
+Sketch. Visibility affects the map and Fit. One controller owns both
+accepted snapshots, operation settlement and draft validation. It restores
+fresh editable graphic identities on layer changes and completed Undo/Redo
+to isolate old events. The bounded histories belong to the controller and
+are independent of each other and the native operation-local stack.
 
-## DC-CREATOR-CONTRACT-ALIGNMENT-01 - Draft validation
+The map adapter prepares WGS 84 coverage and separate detail groups. The
+request assembler sends the drawn Simplified AOI and optional details
+regardless of the current editing layer. When manually drawn coverage is
+absent, Creator automatically selects calculation using valid details and the
+CE-03 nested fallback on the existing calculated request path. The map
+renders the fallback on a separate read-only preview layer. The same create session and stored
+geometry overlay handle the receipt and readback. The creation service
+and repository select the supplied polygon or the explicit calculated
+policy. The stored AOI drives Workspace membership.
 
-The Creator request assembler owns the fixed `GeneralSubmission` ID and
-validates its presence in the existing complete category read. The page
-owns the read lifecycle, conditional field indicators and focus. The manual
-creation service maps explicit validation paths from definite rejections.
-The page renders known errors beside native controls and retains general
-messages in the submission status.
+The request assembler owns the fixed `GeneralSubmission` ID and checks it
+against the existing complete category read. The page owns that read's
+lifecycle, conditional field indicators and focus. The manual creation
+service maps explicit validation paths from definite rejections. The page
+shows known errors beside fields and keeps general messages in the
+submission status.
 
 ## OWNER-01-DISPLAY - Read-only Workspace responsibility
 

@@ -2,7 +2,7 @@
 
 ## Live Package geometry clarification (2026-11-05)
 
-A Package's rectangular `aoi` is not a Workspace polygon; detailed Feature
+A Package's stored simplified `aoi` is not a Workspace polygon; detailed Feature
 points, curves and surfaces are also not Workspace membership. DC-API-06
 renders the **selected** Package from the verified read-only geometry route,
 while existing Workspace overlays continue to show the backend's effective
@@ -13,14 +13,15 @@ part of the current 2026-11-12 auto-match-only requirement.
 
 ## Manual Creator AOIs
 
-Detailed geometry is the default Creator mode. The backend derives a
-rectangular envelope for grouped geometry, including import. A Workspace can
-intersect the saved envelope in a gap between the detailed Features. The
-explicit AOI only mode stores the drawn coverage as one polygon, which may
-be nonrectangular or multipart. The same backend rule uses
-the active Workstream binding and intersection with the current stored AOI.
-For a disjoint manual AOI, a Workspace wholly within the gap between parts
-must not match. Verify this with the native target feature class and indexes
+Creator submits the drawn simplified polygon with optional details. Explicit
+creation stores the supplied simplified polygon.
+Only explicit opt-in with missing AOI calculates the previous rectangular
+extent envelope. Import, sample initialization and geometry replacement retain
+calculation. An envelope can intersect a Workspace in a gap between details.
+A supplied polygon may be nonrectangular or multipart and may have holes.
+The unchanged backend rule uses the active Workstream binding and intersection
+with the current stored AOI. A Workspace wholly in a gap or hole in the stored
+polygon must not match. Verify the native target feature class and indexes
 before local acceptance.
 
 ## Current terminology (2026-11-24)

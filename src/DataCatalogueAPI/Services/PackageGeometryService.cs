@@ -97,7 +97,7 @@ public sealed class PackageGeometryService(IEventStore eventStore, StreamNameMap
             var references = await dispatcher.ExecuteAsync(() => {
                 cancellationToken.ThrowIfCancellationRequested();
                 var geometry = Parse(request);
-                return repository.AddPackageGeometries(geometry.Aoi, geometry.Points, geometry.Curves, geometry.Surfaces, id, absoluteUri, cancellationToken);
+                return repository.AddPackageGeometries(geometry.Aoi, geometry.Points, geometry.Curves, geometry.Surfaces, SimplifiedAoiPolicy.CalculateFromDetails, id, absoluteUri, cancellationToken);
             });
 
             try {

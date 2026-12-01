@@ -29,7 +29,7 @@ public sealed class SamplePackageReader(ArcGisDispatcher dispatcher, ILogger<Sam
         return new CreatePackageRequest {
             Category = "NoticeToMariners",
             AbsoluteUri = new Uri(fullPath).AbsoluteUri,
-            EsriJSON = notice.Geometry.Aoi,
+            CalculateSimplifiedAoiIfMissing = true,
             DetailedGeometry = notice.Geometry,
             MetaData = notice.MetaData,
             Descriptions = notice.Descriptions,
@@ -77,7 +77,7 @@ public sealed class SamplePackageReader(ArcGisDispatcher dispatcher, ILogger<Sam
             return new CreatePackageRequest {
                 Category = "GeneralSubmission",
                 AbsoluteUri = new Uri(Path.GetFullPath(sourceFile)).AbsoluteUri,
-                EsriJSON = submission.Geometry.Aoi,
+                CalculateSimplifiedAoiIfMissing = true,
                 DetailedGeometry = submission.Geometry,
                 MetaData = submission.MetaData,
                 Descriptions = submission.Descriptions,

@@ -46,9 +46,13 @@ integration details.
   UX refinements, then visually reviewed v3 and authorized extended AOI drawing.
   CE-02 v4 was accepted and committed at
   `3699e2a8cc7ed4cdf2b86d302d537525d56ebfc5` as reported by the user.
-  The user reported local testing and committed CE-03 v2 at
-  `74966724e2c1923a39520578f7cd7af5ee282bed` on 2026-11-30.
-  DC-CREATOR-CONTRACT-ALIGNMENT-01 is a candidate for local acceptance.
+  DC-CREATOR-EDITOR-03 v2 was accepted and committed at
+  `74966724e2c1923a39520578f7cd7af5ee282bed` as reported in the handoff.
+  The Contract Alignment frontend candidate was rejected. BE-01 v1 failed
+  the Windows compile with two CS0104 errors. DC-CREATOR-DUAL-GEOMETRY-01
+  integrates both corrections. v2 was rejected during browser testing. The
+  user confirmed all v3 drawing tools in the browser. v4 adds completed
+  draft history and derives automatic calculation from manual coverage.
   CE-04 coordinate input follows acceptance.
   Functional Compilation/QC remains deferred.
   Prospective Workspace matches and global Package search require separate
@@ -56,30 +60,60 @@ integration details.
 - Dated candidate and demo entries retain the state at delivery. Read newer
   acceptance records above those entries for current status.
 
-## DC-CREATOR-CONTRACT-ALIGNMENT-01 - Manual Creator alignment
+## DC-CREATOR-DUAL-GEOMETRY-01 - Explicit coverage and Creator editing layers
 
 **Baseline:** `74966724e2c1923a39520578f7cd7af5ee282bed`.
-**Status:** Frontend candidate. Local browser and native round-trip acceptance
-are pending.
+**Status:** v6 toolbar correction awaits local browser acceptance. The user reported
+a successful API compile on v1 and a test compile failure. v2 added the direct
+test reference and was rejected after Rectangle/Square and Circle disappeared.
+The user confirmed all drawing tools in v3. v4 added draft Undo/Redo
+and derived calculation status. Local v4 browser feedback requested Calcite
+history icons and direct drawing tool visibility. The user confirmed
+direct tool visibility in v5 and reported excess width and moving history
+actions. v6 narrows the docked Sketch allocation by layer and keeps one
+Calcite Undo/Redo pair for both active and completed history.
 
-Manual Creator uses General submission. Detailed geometry is the default
-with five Sketch tools. AOI only retains explicit multipart coverage.
-Required and conditional fields are visible, and known structured rejections
-identify affected fields. Source URI policy remains with the backend owners.
-CE-04 coordinate input follows acceptance. Existing Package editing and
-import remain separate work.
+The candidate corrects both ambiguous JSON exception references from BE-01
+v1. Supplied coverage takes precedence. Manual calculation requires opt-in
+and missing AOI. Calculated imports, Notice and GeneralSubmission
+initialization, and geometry replacement keep the projected extent and
+fallback policy.
+
+v3 revises Rectangle/Circle completion handling and keeps rejected-drawing
+feedback visible. The combined Creator submits a drawn Simplified AOI and
+optional details in one request. v4 automatically selects calculation from
+valid details when manual coverage is absent and shows a read-only envelope
+preview. Independent bounded Undo/Redo histories track completed draft changes.
+Sketch still handles Undo/Redo within an active operation. A switch chooses which layer Sketch edits. The
+other layer is visible by default and can be hidden. General submission,
+conditional validation, field-specific rejections and the five detailed
+tools are carried forward from Contract Alignment. Source URI design
+remains with the backend owners. Existing Package editing and import UI
+remain separate.
+
+## DC-CREATOR-GEOMETRY-BE-01 - Explicit simplified AOI creation
+
+**Status at delivery:** BE-01 v1 implemented supplied-coverage priority and
+explicit opt-in calculation. The user reported a Windows compile failure
+at two ambiguous JSON references. The integrated candidate supersedes it.
+
+## DC-CREATOR-CONTRACT-ALIGNMENT-01 - Manual Creator alignment
+
+**Status at review:** Rejected. Its alternative submission modes sent only
+the active draft. The integrated candidate carries forward the fixed category
+and validation with simultaneous drafts.
 
 ## DC-CREATOR-EDITOR-03 - Detailed geometry
 
 **Baseline:** `3699e2a8cc7ed4cdf2b86d302d537525d56ebfc5`.
-**Status:** CE-03 v2 accepted locally and committed at
-`74966724e2c1923a39520578f7cd7af5ee282bed` on 2026-11-30 as reported by
-the user. Exact local browser and native test counts were not supplied.
+**Status:** v2 accepted and committed at
+`74966724e2c1923a39520578f7cd7af5ee282bed`, as reported in the handoff.
+The following describes the CE-03 delivery contract before the backend change.
 
 Creator supports independent AOI and Detailed geometry drafts. Native Sketch
 adds point, polyline and polygon drawing. The active mode, feature counts and
-create button identify the submitted geometry. The existing API stores the
-ordered point, line and surface groups and computes the saved AOI in the
+create button identify the submitted geometry. At CE-03 delivery the API stored the
+ordered point, line and surface groups and computed the saved AOI in the
 destination reference. Manual multipart AOI, authoritative readback and
 mutation-aware refresh retain the CE-02 behavior.
 

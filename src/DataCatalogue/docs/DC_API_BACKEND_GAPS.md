@@ -25,38 +25,30 @@ may leave a recorded Package or persisted AOI. Without sufficient canonical
 ID evidence, retain uncertainty and review the operation with the backend
 operator. Absence from a projected list cannot prove a create failed.
 
-Confirm deployed category routing and SSO. AOI-only persistence inserts into
-the target directly, without grouped geometry projection or dimension matching.
-Verify the target's native AOI storage with the Creator's WGS 84 XY rectangle.
-If the target rejects a valid rectangle, capture the API error and target
-spatial reference and dimension settings for backend review. Projection lag
-may require normal list or Main Map Refresh, including when an ambiguous write
-completes after the first return read. Public existing-Package metadata/
-Severity editing and version-guarded AOI editing remain follow-up work.
+Confirm deployed category routing and SSO. DC-CREATOR-DUAL-GEOMETRY-01 projects
+explicit coverage with or without details and matches target dimensions.
+Verify the native target with the Creator's WGS 84 XY polygon, including
+multipart coverage and holes. If the target rejects valid geometry, capture
+the API error and native class spatial reference and dimensions. Projection
+lag may require normal list or Main Map Refresh, including when an ambiguous
+write completes after the first return read. Public existing-Package
+metadata/Severity editing and version-guarded AOI editing remain follow-up work.
 
 ## DC-CREATOR-EDITOR-03 - Native round-trip acceptance
 
-The grouped create contract is available. Verify that the native classes
-round-trip repeated point members in order and accept nondegenerate fallback
-AOIs for points and axis-aligned lines. Verify projected extents and saved
-Workspace membership using the target's spatial reference, tolerance and
-routing. These checks do not require a new API. If a case fails, capture
-its submitted geometry, stored readback or error and native class settings.
-
-## DC-CREATOR-CONTRACT-ALIGNMENT-01 - Deployment follow-ups
+Verify Rectangle and Circle as detailed polygon surfaces, repeated point
+members in order and Workspace membership for an explicitly drawn polygon
+with a gap or hole. For opted-in creation, samples, imports and replacement,
+verify the projected envelope and collapsed-axis fallback against the native
+target's reference and tolerance. Record submitted geometry, stored readback
+or errors for any discrepancy.
 
 The existing absolute Source URI contract applies while the backend owners
 review source-file locations. Creator requires description text when a
-language is selected. The inspected backend accepts an omitted description
-array. The reported deployed rejection remains unverified. If it persists
-with language set to Not specified and no description, capture the HTTP
-status and sanitized response, including any structured errors.
-
-Verify Rectangle and Circle round-trip as detailed polygon surfaces on the
-native target. If independent simplified coverage alongside detail groups is
-needed, it requires an explicit backend contract. The current grouped branch
-derives stored coverage from the projected details. AOI only remains the
-explicit path for manually drawn simplified coverage.
+language is selected. The backend accepts an omitted description array.
+The reported deployed rejection remains unverified. If it persists with
+language set to Not specified and no description, capture the HTTP status
+and sanitized response, including structured errors.
 
 ## OWNER-01 - Workspace responsibility actions
 

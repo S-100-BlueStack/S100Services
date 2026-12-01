@@ -27,7 +27,7 @@ namespace DataCatalague.Api.Models.V1
     }
 
     public sealed class BindingResponse {
-        /// <summary>Workspaces intersecting the package rectangular AOI within this binding's pipeline.</summary>
+        /// <summary>Workspaces intersecting the package stored AOI within this binding's pipeline.</summary>
         public IReadOnlyList<WorkspaceResponse> Workspaces { get; init; } = [];
 
         public required string Id { get; init; }

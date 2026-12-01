@@ -138,9 +138,8 @@ export function createDetailedGeometry({ polygon, linearize, projectPoint, proje
     }
 
     const surfaces = polygon.combine(polygons);
-    const aoi = fallbackAoi(points, paths, surfaces?.rings ?? []);
     return {
-      aoi,
+      aoi: fallbackAoi(points, paths, surfaces?.rings ?? []),
       ...(points.length && { points: { points, spatialReference: { wkid: WGS84 } } }),
       ...(paths.length && { curves: { paths, spatialReference: { wkid: WGS84 } } }),
       ...(surfaces && { surfaces }),

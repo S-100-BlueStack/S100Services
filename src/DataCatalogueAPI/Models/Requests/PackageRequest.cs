@@ -9,7 +9,7 @@ namespace DataCatalague.Api.Models.V1
         /// <summary>Reads the uploaded ZIP referenced by AbsoluteUri. Supported for MarineAggregateExtraction, WorkZone, ENC, Landdata and CoastAndRock. Omit derived metadata and geometry.</summary>
         public bool ImportFromArchive { get; init; }
 
-        /// <summary>Complete Esri geometry groups; the AOI is recomputed after projection when supplied.</summary>
+        /// <summary>Optional detailed Esri geometry groups. The nested Aoi is a fallback for explicitly requested calculation, not an override of EsriJSON.</summary>
         public PackageGeometry? DetailedGeometry { get; init; }
 
         [Required]
@@ -30,8 +30,11 @@ namespace DataCatalague.Api.Models.V1
 
         public DisplayScale? DisplayScale { get; init; } = null;
 
-        /// <summary>An Esri JSON polygon string with rings and spatialReference. Required unless ImportFromArchive is true.</summary>
+        /// <summary>Authoritative simplified AOI as an Esri JSON polygon string. Required for non-archive creation unless CalculateSimplifiedAoiIfMissing is true and valid details are supplied.</summary>
         public string? EsriJSON { get; init; }
+
+        /// <summary>For non-archive creation, permits calculation from detailed geometry only when EsriJSON is omitted or null. A supplied AOI always takes precedence.</summary>
+        public bool CalculateSimplifiedAoiIfMissing { get; init; } = false;
 
         /// <summary>Requires one authoritative geometry/metadata source for each creation mode.</summary>
         /// <param name="validationContext">The request validation context.</param>
@@ -41,8 +44,34 @@ namespace DataCatalague.Api.Models.V1
                 if (ChartSubmissionArchive.Supports(this.Category)) {
                     yield return new ValidationResult("ENC, Landdata and CoastAndRock require archive import.", [nameof(this.ImportFromArchive)]);
                 }
-                else if (string.IsNullOrWhiteSpace(this.EsriJSON)) {
-                    yield return new ValidationResult("EsriJSON is required unless importFromArchive is true.", [nameof(this.EsriJSON)]);
+                if (this.EsriJSON is not null) {
+                    if (PackageCreationGeometryValidation.GetJsonError(this.EsriJSON, nameof(this.EsriJSON), "rings", "curveRings") is { } error) {
+                        yield return new ValidationResult(error, [nameof(this.EsriJSON)]);
+                    }
+                }
+                else if (!this.CalculateSimplifiedAoiIfMissing || this.DetailedGeometry is null) {
+                    yield return new ValidationResult("EsriJSON is required unless calculateSimplifiedAoiIfMissing is true and detailed geometry is supplied.", [nameof(this.EsriJSON)]);
+                }
+                if (this.DetailedGeometry is { } geometry) {
+                    if (geometry.Points is null && geometry.Curves is null && geometry.Surfaces is null) {
+                        yield return new ValidationResult("Detailed geometry must contain at least one group.", [nameof(this.DetailedGeometry)]);
+                    }
+                    if (geometry.Aoi is null) {
+                        yield return new ValidationResult("DetailedGeometry.Aoi is required by the detailed geometry contract.", ["DetailedGeometry.Aoi"]);
+                    }
+                    else if (this.EsriJSON is null && this.CalculateSimplifiedAoiIfMissing
+                        && PackageCreationGeometryValidation.GetJsonError(geometry.Aoi, "DetailedGeometry.Aoi", "rings", "curveRings") is { } fallbackError) {
+                        yield return new ValidationResult(fallbackError, ["DetailedGeometry.Aoi"]);
+                    }
+                    if (geometry.Points is not null && PackageCreationGeometryValidation.GetJsonError(geometry.Points, "DetailedGeometry.Points", "points") is { } pointsError) {
+                        yield return new ValidationResult(pointsError, ["DetailedGeometry.Points"]);
+                    }
+                    if (geometry.Curves is not null && PackageCreationGeometryValidation.GetJsonError(geometry.Curves, "DetailedGeometry.Curves", "paths", "curvePaths") is { } curvesError) {
+                        yield return new ValidationResult(curvesError, ["DetailedGeometry.Curves"]);
+                    }
+                    if (geometry.Surfaces is not null && PackageCreationGeometryValidation.GetJsonError(geometry.Surfaces, "DetailedGeometry.Surfaces", "rings", "curveRings") is { } surfacesError) {
+                        yield return new ValidationResult(surfacesError, ["DetailedGeometry.Surfaces"]);
+                    }
                 }
                 yield break;
             }

@@ -14,6 +14,20 @@ ArcGIS Sketch web component provides the Calcite-based rectangle tool. Clear
 AOI and Fit AOI use native text buttons alongside it. Native confirmation covers
 discarding draft inputs and explicit abandonment of an uncertain write.
 
+## DC-CREATOR-DUAL-GEOMETRY-01 - Editing switch and map visibility
+
+Two compact native toggle buttons use the existing form's keyboard and
+disabled behavior with one visible selected state and linked geometry
+feedback. The map visibility button uses public Calcite eye icons and a
+stable accessible name. A read-only geometry status describes manual or
+automatic AOI. Completed history uses small Calcite Actions with the
+public Undo and Redo icons and Calcite tooltips. The actions inherit theme,
+hover and disabled styling from Calcite. The same actions invoke public
+native Sketch Undo/Redo during drawing and editing and completed history
+while idle. Sketch's native history menu stays hidden. The docked host
+uses a compact width for each set of drawing tools and keeps the shared
+actions aligned during native contextual changes.
+
 ## DC-CREATOR-EDITOR-03 - Geometry mode and compact actions
 
 The existing native form now includes a labelled mode select and linked field

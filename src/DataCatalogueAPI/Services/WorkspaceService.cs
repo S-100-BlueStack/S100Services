@@ -101,7 +101,7 @@ public sealed class WorkspaceService(IEventStore eventStore, StreamNameMap strea
         finally { MutationGate.Release(); }
     }
 
-    /// <summary>Returns workspaces whose geometry intersects the package rectangular AOI in this pipeline.</summary>
+    /// <summary>Returns workspaces whose geometry intersects the package stored AOI in this pipeline.</summary>
     public async Task<IReadOnlyList<WorkspaceResponse>> GetIntersectionsAsync(string packageId, string pipelineId, CancellationToken cancellationToken) {
         cancellationToken.ThrowIfCancellationRequested();
         var total = Stopwatch.StartNew();
@@ -197,7 +197,7 @@ public sealed class WorkspaceService(IEventStore eventStore, StreamNameMap strea
         }
     }
 
-    /// <summary>Returns a page of bound packages whose current rectangular AOIs intersect this workspace.</summary>
+    /// <summary>Returns a page of bound packages whose current stored AOIs intersect this workspace.</summary>
     public async Task<PagedResponse<WorkspacePackageResponse>> GetPackagesAsync(string pipelineId, string workspaceId, int page, int pageSize, CancellationToken cancellationToken) {
         if (page < 1 || pageSize is < 1 or > PackageRepository.MaximumPageSize) { throw new InvalidDataException("Page must be positive and pageSize must be from 1 to 200."); }
         cancellationToken.ThrowIfCancellationRequested();

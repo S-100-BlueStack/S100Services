@@ -13,13 +13,18 @@ namespace DataCatalogue.Api.Tests.Integration;
 [Trait("Category", "Integration")]
 public sealed class MarineAggregateArchiveImportTests(CatalogueFixture runtime) : CatalogueTest(runtime)
 {
-    [Fact]
-    public async Task Uploaded_MA_archive_creates_full_geometry_and_preserves_its_original_bytes() {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Uploaded_MA_archive_creates_full_geometry_and_preserves_its_original_bytes(bool explicitFlag) {
         await this.CategoryAsync("MarineAggregateExtraction", "MA");
         var file = Directory.GetFiles(Path.Combine(AppContext.BaseDirectory, "Samples", "MarineAggregateExtraction"), "*.zip").Order(StringComparer.Ordinal).First();
         var bytes = await File.ReadAllBytesAsync(file);
         var stored = await this.UploadAsync(bytes, Path.GetFileName(file));
-        var created = await this.App.CreateAsync<PackageResponse>("/v1/packages", new { category = "MarineAggregateExtraction", absoluteUri = stored.AbsoluteUri, importFromArchive = true });
+        object request = explicitFlag
+            ? new { category = "MarineAggregateExtraction", absoluteUri = stored.AbsoluteUri, importFromArchive = true, calculateSimplifiedAoiIfMissing = true }
+            : new { category = "MarineAggregateExtraction", absoluteUri = stored.AbsoluteUri, importFromArchive = true };
+        var created = await this.App.CreateAsync<PackageResponse>("/v1/packages", request);
         Assert.StartsWith("MA-", created.MetaData!.ShortId);
         Assert.Equal(Path.GetFileName(file), created.FileName);
         Assert.Equal(stored.AbsoluteUri, created.AbsoluteUri);
@@ -32,6 +37,11 @@ public sealed class MarineAggregateArchiveImportTests(CatalogueFixture runtime) 
         var geometry = (await this.Client.GetFromJsonAsync<PackageGeometryResponse>($"/v1/packages/{created.Id}/geometry"))!;
         Assert.True(geometry.Aoi.HasValue);
         Assert.True(geometry.DetailedGeometry!.Surfaces.HasValue);
+        await this.Runtime.Dispatcher.ExecuteAsync(() => {
+            PackageGeometryAssertions.CalculatedCoverage(geometry, archive.Site.Geometry);
+            PackageGeometryAssertions.OrderedPoints(geometry, archive.Site.Geometry);
+            return true;
+        });
         var resources = this.App.Services.GetRequiredService<DispatcherResourceService>();
         var original = await resources.ReadArchiveAsync(Guid.Parse(new Uri(stored.AbsoluteUri!).Host), MarineAggregateArchive.MaximumArchiveBytes, default);
         Assert.NotNull(original);

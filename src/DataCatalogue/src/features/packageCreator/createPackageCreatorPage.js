@@ -42,7 +42,6 @@ export function createPackageCreatorPage({
                 </select>
               </label>
             </div>
-            <p class="dc-creator-help">Category can automatically bind the Package to Workstreams.</p>
             <p id="dc-creator-category-error" data-creator="categoryError" class="dc-creator-error" tabindex="-1"></p>
             <div id="dc-creator-category-status" data-creator="categoryStatus" role="status"></div>
             <button type="button" data-creator="reloadCategories" hidden>Retry category read</button>
@@ -57,21 +56,19 @@ export function createPackageCreatorPage({
           <fieldset class="dc-creator-group">
             <legend>Source</legend>
             <label><span>Source URI <span aria-hidden="true">*</span></span>
-              <input name="absoluteUri" required spellcheck="false" aria-describedby="dc-creator-source-help dc-creator-uri-error" />
+              <input name="absoluteUri" required spellcheck="false" aria-describedby="dc-creator-uri-error" />
             </label>
-            <p class="dc-creator-help" id="dc-creator-source-help">Use an absolute URI. Enter the case number separately.</p>
             <p id="dc-creator-uri-error" data-creator="absoluteUriError" class="dc-creator-error"></p>
             <div class="dc-creator-pair">
               <div>
-                <label>Source name <input name="source" aria-describedby="dc-creator-provenance dc-creator-source-error" /></label>
+                <label>Source name <input name="source" aria-describedby="dc-creator-source-error" /></label>
                 <p id="dc-creator-source-error" data-creator="sourceError" class="dc-creator-error"></p>
               </div>
               <div>
-                <label>Source type <input name="type" aria-describedby="dc-creator-provenance dc-creator-type-error" /></label>
+                <label>Source type <input name="type" aria-describedby="dc-creator-type-error" /></label>
                 <p id="dc-creator-type-error" data-creator="typeError" class="dc-creator-error"></p>
               </div>
             </div>
-            <p class="dc-creator-help" id="dc-creator-provenance">Describe the originating dataset or document and its type.</p>
             <label>Case / reference number <input name="refId" aria-describedby="dc-creator-refId-error" /></label>
             <p id="dc-creator-refId-error" data-creator="refIdError" class="dc-creator-error"></p>
           </fieldset>
@@ -99,15 +96,17 @@ export function createPackageCreatorPage({
           </fieldset>
         </fieldset>
         <fieldset class="dc-creator-group">
-          <legend data-creator="geometryLegend">Geometry (required)</legend>
-          <label data-creator="modeField">Creation mode
-            <select data-creator="mode" aria-describedby="dc-creator-geometry-help dc-creator-submission dc-creator-map-status dc-creator-geometry-error">
-              <option value="detailed">Detailed geometry</option>
-              <option value="aoi">AOI only</option>
-            </select>
-          </label>
-          <p id="dc-creator-geometry-help" class="dc-creator-help" data-creator="aoiHelp"></p>
-          <p id="dc-creator-submission" data-creator="submissionGeometry"></p>
+          <legend data-creator="geometryLegend">Geometry</legend>
+          <div data-creator="editLayers">
+            <div class="dc-creator-layer-switch" data-creator="layerSwitch" role="group" aria-label="Geometry editing layer" aria-describedby="dc-creator-geometry-status dc-creator-geometry-error">
+              <button type="button" data-creator="editAoi" aria-pressed="true">Simplified AOI</button>
+              <button type="button" data-creator="editDetails" aria-pressed="false">Detailed geometry</button>
+            </div>
+            <div id="dc-creator-geometry-status" class="dc-creator-layer-status" role="status">
+              <p data-creator="aoiStatus"></p>
+              <p data-creator="detailStatus"></p>
+            </div>
+          </div>
           <p id="dc-creator-geometry-error" data-creator="geometryError" class="dc-creator-error" tabindex="-1"></p>
           <p id="dc-creator-map-status" data-creator="mapStatus" role="status" tabindex="-1"></p>
           <button type="button" data-creator="retryPreview" hidden>Retry stored geometry</button>
@@ -131,16 +130,33 @@ export function createPackageCreatorPage({
     <section class="dc-creator-map" aria-label="Package geometry map">
       <div class="dc-creator-map-view" data-creator="map"></div>
       <div data-creator="basemap"></div>
-      <div class="dc-creator-map-tools" role="group" aria-label="Geometry tools">
+      <div class="dc-creator-map-tools" data-creator="mapTools" role="group" aria-label="Geometry tools">
         <div data-creator="sketch"></div>
         <div class="dc-creator-map-actions">
-          <button type="button" data-creator="clear">Clear</button>
-          <button type="button" data-creator="fit">Fit</button>
+          <div class="dc-creator-map-buttons">
+            <button type="button" data-creator="inactiveVisible" aria-label="Show inactive geometry" aria-pressed="true" title="Hide inactive geometry">
+              <calcite-icon data-creator="inactiveIcon" icon="view-visible" scale="s" aria-hidden="true"></calcite-icon>
+            </button>
+            <button type="button" data-creator="clear">Clear</button>
+            <button type="button" data-creator="fit">Fit</button>
+          </div>
+          <div class="dc-creator-history-actions" data-creator="draftHistory" role="group" aria-label="Geometry history">
+            <calcite-action icon="undo" text="Undo" scale="s" data-creator="undoDraft" disabled></calcite-action>
+            <calcite-action icon="redo" text="Redo" scale="s" data-creator="redoDraft" disabled></calcite-action>
+          </div>
         </div>
       </div>
+      <calcite-tooltip data-creator="undoDraftTooltip" placement="block-start" scale="s" close-on-click hidden></calcite-tooltip>
+      <calcite-tooltip data-creator="redoDraftTooltip" placement="block-start" scale="s" close-on-click hidden></calcite-tooltip>
     </section>
   `;
   const get = (name) => element.querySelector(`[data-creator="${name}"]`);
+  const history = get("draftHistory");
+  const historyActions = [
+    { key: "canUndo", action: get("undoDraft"), tooltip: get("undoDraftTooltip"), verb: "Undo" },
+    { key: "canRedo", action: get("redoDraft"), tooltip: get("redoDraftTooltip"), verb: "Redo" },
+  ];
+  for (const { action, tooltip } of historyActions) tooltip.referenceElement = action;
   const form = get("form");
   const sourceUri = form.elements.namedItem("absoluteUri");
   const priority = form.elements.namedItem("priority");
@@ -158,7 +174,15 @@ export function createPackageCreatorPage({
   let active = false;
   let categories = null;
   let categoryRead = null;
-  const emptySketch = { mode: "detailed", drawing: false, count: 0, hasDraft: false };
+  const emptySketch = {
+    mode: "aoi",
+    drawing: false,
+    aoiCount: 0,
+    activeCount: 0,
+    visibleCount: 0,
+    hasDraft: false,
+    showInactive: true,
+  };
   let sketch = emptySketch;
   let hasFields = false;
   const invalidFields = new Map();
@@ -207,7 +231,7 @@ export function createPackageCreatorPage({
   function showValidation(name, message) {
     const error = get(`${name}Error`);
     const fields = {
-      geometry: get("mode"),
+      geometry: get("layerSwitch"),
       severity: severity.disabled ? priority : severity,
     };
     const field = fields[name] ?? form.elements.namedItem(name) ?? error;
@@ -229,44 +253,61 @@ export function createPackageCreatorPage({
     get("fields").disabled = !editable;
     get("submit").disabled =
       !editable || !generalSubmissionCategory(categories) || !ready || sketch.drawing;
-    get("mode").disabled = !editable || !ready || sketch.drawing;
+    const switchDisabled = !editable || !ready || sketch.drawing;
+    get("editAoi").disabled = switchDisabled;
+    get("editDetails").disabled = switchDisabled;
     get("reset").disabled = !editable || !draftChanged();
     map?.setEditing(active && ready && editable);
     const detailed = sketch.mode === "detailed";
-    get("mode").value = sketch.mode;
-    const draftLabel = detailed ? "detailed geometry draft" : "AOI draft";
+    get("editAoi").setAttribute("aria-pressed", String(!detailed));
+    get("editDetails").setAttribute("aria-pressed", String(detailed));
+    const draftLabel = detailed ? "detailed geometry draft" : "simplified AOI draft";
+    history.hidden = !editable;
+    get("mapTools").setAttribute("data-geometry-mode", sketch.mode);
+    for (const { key, action, tooltip, verb } of historyActions) {
+      const description = sketch.nativeHistory
+        ? `${verb} within the active Sketch operation`
+        : `${verb} completed change to the ${draftLabel}`;
+      action.setAttribute("label", description);
+      action.disabled = !ready || !editable || !sketch[key];
+      tooltip.textContent = description;
+      tooltip.hidden = action.disabled;
+    }
     const clearLabel = `Clear ${draftLabel}`;
-    const fitLabel = phase === "confirmed" ? "Fit stored Package geometry" : `Fit ${draftLabel}`;
+    const confirmed = phase === "confirmed";
+    const fitLabel = confirmed ? "Fit stored Package geometry" : "Fit visible draft geometry";
     get("clear").setAttribute("aria-label", clearLabel);
     get("clear").title = clearLabel;
     get("fit").setAttribute("aria-label", fitLabel);
     get("fit").title = fitLabel;
-    get("clear").disabled = !editable || !sketch.count || sketch.drawing;
-    get("fit").disabled = sketch.drawing || !ready || (!sketch.count && !previewReady);
-    get("aoiHelp").textContent = detailed
-      ? "Draw points, lines or surfaces, including rectangles and circles. The saved AOI can cover gaps between details. Press Escape to cancel."
-      : "Draw simplified coverage using rectangles, polygons or circles. Select an area to edit or delete it. Press Escape to cancel.";
-    const summary = formatGeometrySummary(sketch, phase);
-    const inactiveLabel = detailed ? "AOI-only" : "Detailed geometry";
-    get("submissionGeometry").textContent =
-      summary && sketch.inactiveCount
-        ? `${summary} ${inactiveLabel} draft is kept and excluded from this submission.`
-        : summary;
-    get("submit").textContent = detailed ? "Create with detailed geometry" : "Create with AOI only";
+    get("clear").disabled =
+      !editable || sketch.drawing || !(sketch.activeCount || sketch.activeError);
+    const calculateMissing = !sketch.aoi;
+    const calculatedPreview =
+      !confirmed && calculateMissing && !sketch.detailError ? sketch.detailedGeometry?.aoi : null;
+    map?.setCalculatedPreview(calculatedPreview ?? null);
+    get("fit").disabled =
+      sketch.drawing ||
+      !ready ||
+      !(confirmed ? previewReady : sketch.visibleCount || calculatedPreview);
+    const visibility = get("inactiveVisible");
+    visibility.disabled = !ready;
+    visibility.hidden = confirmed;
+    visibility.setAttribute("aria-pressed", String(sketch.showInactive));
+    visibility.title = sketch.showInactive ? "Hide inactive geometry" : "Show inactive geometry";
+    get("inactiveIcon").setAttribute("icon", sketch.showInactive ? "view-visible" : "view-hide");
+    const { point = 0, polyline = 0, polygon = 0 } = sketch.counts ?? {};
+    const automaticStatus = calculatedPreview ? "Envelope preview" : "Awaiting valid details";
+    get("aoiStatus").textContent = calculateMissing
+      ? `Automatic AOI · ${automaticStatus}`
+      : `Manual AOI · ${geometryCount(sketch.aoiCount, "area")}`;
+    const detailRequirement = calculateMissing ? "Required" : "Optional";
+    get("detailStatus").textContent = sketch.detailError
+      ? `${detailRequirement} · Invalid draft`
+      : `${detailRequirement} · ${geometryCount(point, "point")}, ${geometryCount(polyline, "line")}, ${geometryCount(polygon, "surface")}`;
     get("reloadCategories").disabled = !editable || Boolean(categoryRead);
     get("reconcile").disabled = Boolean(checking);
     get("abandon").disabled = Boolean(checking);
-  }
-
-  function formatGeometrySummary(state, phase) {
-    if (phase === "confirmed") return "";
-    const prefix =
-      phase === "pending" || phase === "unknown" ? "Submitted geometry" : "Will submit";
-    if (state.mode === "aoi") {
-      return `${prefix}: AOI only (${geometryCount(state.count, "area")}).`;
-    }
-    const { point = 0, polyline = 0, polygon = 0 } = state.counts ?? {};
-    return `${prefix}: Detailed geometry (${geometryCount(point, "point")}, ${geometryCount(polyline, "line")}, ${geometryCount(polygon, "surface")}).`;
   }
 
   async function loadCategories() {
@@ -333,9 +374,8 @@ export function createPackageCreatorPage({
     const unknown = phase === "unknown";
     get("fields").hidden = confirmed;
     get("draftActions").hidden = confirmed;
-    get("aoiHelp").hidden = confirmed || unknown || phase === "pending";
-    get("modeField").hidden = confirmed;
-    get("geometryLegend").textContent = confirmed ? "Stored geometry" : "Geometry (required)";
+    get("editLayers").hidden = confirmed;
+    get("geometryLegend").textContent = confirmed ? "Stored geometry" : "Geometry";
     if (confirmed) map?.setEditing(false);
     get("result").hidden = !confirmed;
     get("reconcile").hidden = !unknown || !knownId;
@@ -385,15 +425,15 @@ export function createPackageCreatorPage({
         },
         onSketchState(state) {
           if (
-            state.mode !== sketch.mode ||
             state.aoi !== sketch.aoi ||
-            state.detailedGeometry !== sketch.detailedGeometry
+            state.detailedGeometry !== sketch.detailedGeometry ||
+            state.detailError !== sketch.detailError
           ) {
             clearValidation("geometry");
           }
           sketch = state;
           if (session.snapshot().status !== "confirmed") {
-            const label = sketch.mode === "detailed" ? "Detailed geometry" : "AOI";
+            const label = sketch.mode === "detailed" ? "Detailed geometry" : "Simplified AOI";
             get("mapStatus").textContent =
               state.message ?? (state.drawing ? `${label} edit in progress.` : "");
           }
@@ -433,7 +473,6 @@ export function createPackageCreatorPage({
   }
 
   listen(form, "input", (event) => {
-    if (event.target === get("mode")) return;
     const name = event.target.name;
     clearValidation(name);
     if (name === "descriptionLanguage") clearValidation("description", "language");
@@ -443,18 +482,27 @@ export function createPackageCreatorPage({
     hasFields = [...new FormData(form).values()].some(Boolean);
     syncControls();
   });
-  listen(get("mode"), "change", () => {
-    if (!get("mode").disabled) map.setMode(get("mode").value);
-    get("mode").value = sketch.mode;
+  listen(get("editAoi"), "click", () => {
+    if (!get("editAoi").disabled) map.setMode("aoi");
   });
+  listen(get("editDetails"), "click", () => {
+    if (!get("editDetails").disabled) map.setMode("detailed");
+  });
+  listen(get("inactiveVisible"), "click", () => map.setInactiveVisible(!sketch.showInactive));
   listen(form, "submit", (event) => {
     event.preventDefault();
     if (get("submit").disabled) return;
     try {
       clearValidation();
       const fields = Object.fromEntries(new FormData(form));
-      fields.geometryMode = sketch.mode;
-      const request = createPackageRequest(fields, categories, sketch.aoi, sketch.detailedGeometry);
+      fields.calculateSimplifiedAoiIfMissing = !sketch.aoi;
+      const request = createPackageRequest(
+        fields,
+        categories,
+        sketch.aoi,
+        sketch.detailedGeometry,
+        sketch.detailError
+      );
       void session.submit(request);
     } catch (error) {
       if (error instanceof PackageDraftError) {
@@ -466,11 +514,19 @@ export function createPackageCreatorPage({
     }
   });
   listen(get("reloadCategories"), "click", () => void loadCategories());
+  listen(get("undoDraft"), "click", () => {
+    if (!get("undoDraft").disabled) void map.undo();
+  });
+  listen(get("redoDraft"), "click", () => {
+    if (!get("redoDraft").disabled) void map.redo();
+  });
   listen(get("clear"), "click", () => {
     if (get("clear").disabled) return;
     map.clear();
     get("mapStatus").textContent =
-      sketch.mode === "detailed" ? "Detailed geometry draft cleared." : "AOI draft cleared.";
+      sketch.mode === "detailed"
+        ? "Detailed geometry draft cleared."
+        : "Simplified AOI draft cleared.";
     get("mapStatus").focus();
   });
   listen(get("fit"), "click", () => void map.focus());
@@ -478,7 +534,7 @@ export function createPackageCreatorPage({
     void map.showPackage(session.snapshot().item.id, { reload: true });
   });
   listen(get("reset"), "click", () => {
-    if (draftChanged() && confirm("Discard this Package draft, including both geometry modes?")) {
+    if (draftChanged() && confirm("Discard this Package draft, including both geometry layers?")) {
       reset();
     }
   });

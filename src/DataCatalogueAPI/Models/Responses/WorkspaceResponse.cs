@@ -9,10 +9,10 @@ public sealed record WorkspaceResponse(string Id, string DisplayName, DisplaySca
     internal static WorkspaceResponse FromState(Workspace workspace) => new(workspace.Id, workspace.DisplayName, workspace.DisplayScale, workspace.Owner, workspace.LockedAtUtc);
 }
 
-/// <summary>A bound package whose rectangular AOI intersects the workspace.</summary>
+/// <summary>A bound package whose stored AOI intersects the workspace.</summary>
 /// <param name="PackageId">The catalogue package identifier.</param>
 /// <param name="ShortId">The source-facing package identifier.</param>
-/// <param name="Aoi">The current simple package AOI as an Esri JSON object with its stored spatial reference.</param>
+/// <param name="Aoi">The current simplified package AOI as an Esri JSON object with its stored spatial reference.</param>
 public sealed record WorkspacePackageResponse(string PackageId, string? ShortId, JsonElement Aoi);
 
 /// <summary>A workspace and its complete coverage polygon.</summary>

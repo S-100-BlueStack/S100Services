@@ -37,8 +37,8 @@ namespace DataCatalague.Api.Controllers
         private readonly ILogger<PackageController> _logger = logger;
 
 
-        /// <summary>Creates a package from explicit Esri JSON, or imports an uploaded package ZIP when importFromArchive is true.</summary>
-        /// <param name="request">Existing package fields, or category, upload-issued absoluteUri and importFromArchive=true.</param>
+        /// <summary>Creates a package with supplied simplified coverage, or calculates missing coverage only when explicitly enabled. Archive imports derive their own geometry.</summary>
+        /// <param name="request">A supplied EsriJSON polygon always takes precedence over optional detailed geometry. To calculate missing coverage, supply details and calculateSimplifiedAoiIfMissing=true. For archive import supply category, upload-issued absoluteUri and importFromArchive=true.</param>
         /// <param name="cancellationToken">Cancels source reading and work before geometry commits.</param>
         /// <returns>The created package, including its stored source archive URI when imported.</returns>
         [HttpPost()]
