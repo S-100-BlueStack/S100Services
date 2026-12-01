@@ -163,10 +163,17 @@ This index records _status_, not a complete specification or new acceptance. Det
 PC-UX-R10 is accepted at `ff807a49`; see the post-R10 reconciliation above for its
 implementation and remaining verification boundaries.
 
-**PC-FE-045 — Dashboard Activity scroll retention:** Candidate on `35d435bb`;
-local acceptance pending. History and report panel-only renders retain the current
+**PC-FE-045 — Dashboard Activity scroll retention:** Developer-tested and committed at
+`111557e4bd8e56efd7f8b86207b6676b322ec2b6`. History and report panel-only renders retain the current
 Activity viewport, including asynchronous publication and panel switching. Normal
 Dashboard query renders are unchanged. See the [Dashboard contract](../src/features/dashboard/README.md).
+
+**PC-FE-046 — Analyze reading continuity:** Candidate on `111557e4`; local acceptance
+pending. Retains the reading state of surviving source-qualified Products, Package members,
+and exactly identified report sections across sidebar refreshes; unchanged accepted Product
+cards stay connected. Manual loading retains presentation state without retaining old content.
+Explicit workspace replacement starts a fresh reading owner. See the
+[Analyze contract](../src/features/analyze/README.md).
 
 ### FH hardening history
 

@@ -23,46 +23,186 @@ import {
   createProductHistoryStateMessage,
   createProductHistorySummary,
 } from "../../timeline/ui/productHistoryRenderers.js";
+import {
+  captureAnalyzeReading,
+  restoreAnalyzeFocus,
+  restoreAnalyzeReading,
+  uniqueAnalyzeReadingNodes,
+} from "./analyzeReadingContinuity.js";
+
 export function renderAnalyzeSidebar({
   datasetItems,
   datasetNames,
   products = [],
   loading = false,
   productCatalog = createEmptyProductCatalogState(),
+  readingState = {},
 }) {
   const panel = getOrCreateAnalyzePanel();
   const calcitePanel = panel.querySelector("calcite-panel");
   const content = panel.querySelector(".analyze-sidebar__content");
-  const transferFocus = captureWorkspaceTransferFocus(content, ".analyze-dataset-list__items");
-  const pickerHadFocus =
-    content.contains(document.activeElement) &&
-    Boolean(document.activeElement.closest?.(".pc-product-picker"));
-  const activePicker = pickerHadFocus ? document.activeElement.closest(".pc-product-picker") : null;
-  const pickerDraft = activePicker?.querySelector(".pc-product-picker__input")?.value ?? "";
-  const pickerInputFocused = document.activeElement?.matches?.(".pc-product-picker__input");
+  const continuing = readingState.root === content;
+  const previous = continuing ? captureAnalyzeReading(content) : null;
   const normalizedDatasetItems = normalizeAnalyzeDatasetItems(datasetItems ?? datasetNames);
   const enabledDatasetNames =
     datasetNames === undefined
       ? getEnabledAnalyzeDatasetNames(normalizedDatasetItems)
       : normalizeDatasetNames(datasetNames);
+  const previousLoading = continuing && readingState.loading;
+  const active = document.activeElement;
+  const oldLoadingNode = continuing ? content.querySelector(".analyze-sidebar__loading") : null;
+  const loadingHadFocus = previousLoading && active === oldLoadingNode;
+  const productHadFocus =
+    continuing && content.querySelector(".analyze-products")?.contains(active);
+  if (!continuing) {
+    // The page supplies a fresh owner on route/workspace replacement or disposal.
+    content.replaceChildren();
+    content.scrollTop = 0;
+    content.scrollLeft = 0;
+    readingState.root = content;
+  }
+  if (loading && !previousLoading) {
+    readingState.pending = previous;
+    readingState.pendingFocus = productHadFocus ? previous.focus : null;
+  }
+
   calcitePanel.heading = "";
   calcitePanel.removeAttribute("heading");
-  content.replaceChildren(
-    createDatasetManager(normalizedDatasetItems, { loading, productCatalog }),
-    loading
-      ? createLoadingState(enabledDatasetNames)
-      : createProductsContent(products, normalizedDatasetItems)
-  );
-  // The picker dispatches selection before its click/submit handler returns.
-  // Restore focus to its replacement, not to the detached input or option.
-  if (pickerHadFocus) {
-    const replacement = content.querySelector(".pc-product-picker__input");
-    if (replacement) {
-      replacement.value = pickerDraft;
-      if (pickerInputFocused) replacement.focus({ preventScroll: true });
+  const manager = content.querySelector(".analyze-dataset-manager");
+  const composition = JSON.stringify(normalizedDatasetItems);
+  const replaceManager =
+    !manager ||
+    readingState.composition !== composition ||
+    readingState.productCatalog !== productCatalog;
+  const picker = replaceManager && continuing ? capturePickerInteraction(content) : null;
+  const transferFocus =
+    replaceManager && continuing
+      ? captureWorkspaceTransferFocus(content, ".analyze-dataset-list__items")
+      : null;
+  if (replaceManager) {
+    const next = createDatasetManager(normalizedDatasetItems, { loading, productCatalog });
+    if (manager) manager.replaceWith(next);
+    else content.prepend(next);
+  } else {
+    manager.setAttribute("aria-busy", String(loading));
+  }
+  readingState.composition = composition;
+  readingState.productCatalog = productCatalog;
+
+  const existingProducts = content.querySelector(".analyze-products");
+  if (loading) {
+    const next = createLoadingState(enabledDatasetNames);
+    if (oldLoadingNode) {
+      oldLoadingNode.textContent = next.textContent;
+    } else if (existingProducts) {
+      existingProducts.replaceWith(next);
+    } else {
+      content.appendChild(next);
+    }
+  } else {
+    const next = createProductsContent(products, normalizedDatasetItems, existingProducts);
+    if (!existingProducts) {
+      if (oldLoadingNode) oldLoadingNode.replaceWith(next);
+      else content.appendChild(next);
     }
   }
+
+  // Only UI state crosses the full-loading boundary. Old cards and their report
+  // actions are detached; newly published snapshots always render fresh data.
+  const pending = !loading && previousLoading ? readingState.pending : null;
+  restoreAnalyzeReading(content, previous, pending, {
+    preferCurrentViewport: Boolean(previousLoading && manager?.contains(active)),
+  });
+  restorePickerInteraction(content, picker);
   restoreWorkspaceTransferFocus(content, ".analyze-dataset-list__items", transferFocus);
+  if (loading && productHadFocus && document.activeElement === document.body) {
+    content.querySelector(".analyze-sidebar__loading")?.focus({ preventScroll: true });
+  } else if (!loading && loadingHadFocus) {
+    restoreAnalyzeFocus(content, readingState.pendingFocus);
+  } else {
+    restoreAnalyzeFocus(content, previous?.focus, { fallback: !loading });
+  }
+  readingState.loading = loading;
+  if (!loading) {
+    readingState.pending = null;
+    readingState.pendingFocus = null;
+  }
+}
+
+function capturePickerInteraction(content) {
+  const form = content.querySelector(".pc-product-picker");
+  const input = form?.querySelector(".pc-product-picker__input");
+  if (!input) return null;
+  const committed = form.dataset.productPickerCommitted === "true";
+  return {
+    value: committed ? "" : input.value,
+    selectionStart: committed ? 0 : input.selectionStart,
+    selectionEnd: committed ? 0 : input.selectionEnd,
+    selectionDirection: committed ? "none" : input.selectionDirection,
+    focused: form.contains(document.activeElement),
+  };
+}
+
+function restorePickerInteraction(content, interaction) {
+  if (!interaction) return;
+  const input = content.querySelector(".pc-product-picker__input");
+  if (!input) return;
+  input.value = interaction.value;
+  input.setSelectionRange(
+    interaction.selectionStart,
+    interaction.selectionEnd,
+    interaction.selectionDirection
+  );
+  // Selection is dispatched synchronously by the picker. Its former option or
+  // input may have been detached before the handler returns.
+  if (interaction.focused && document.activeElement === document.body) {
+    input.focus({ preventScroll: true });
+  }
+}
+
+function readingKey(parent, role, ...parts) {
+  return parent ? JSON.stringify([parent, role, ...parts]) : null;
+}
+
+function markReadingKey(element, key, { scroll = false } = {}) {
+  if (!key) return;
+  element.setAttribute("data-analyze-reading-key", key);
+  if (scroll) element.setAttribute("data-analyze-reading-scroll", "");
+}
+
+function productReadingKey(product) {
+  const packageUnit = product.workUnit?.kind === "package";
+  const identity = packageUnit ? product.workUnit.identityKey : product.productContext?.identityKey;
+  // A display name, missing source context or member position cannot establish ownership.
+  return identity ? JSON.stringify([packageUnit ? "package" : "product", identity]) : null;
+}
+
+function reportReadingKey(parent, report) {
+  const artifact = report.raw;
+  // Compatibility inline reports can have index-generated IDs. Restore individual
+  // report state only for exact, typed stored artifacts, never by title or index.
+  if (
+    !artifact?.id ||
+    !artifact.trackId ||
+    !artifact.datasetName ||
+    !artifact.productSpecification ||
+    !artifact.kind ||
+    !report.url ||
+    artifact.url !== report.url
+  ) {
+    return null;
+  }
+  return readingKey(
+    parent,
+    "artifact",
+    artifact.id,
+    artifact.trackId,
+    artifact.revisionId,
+    artifact.datasetName,
+    artifact.productSpecification,
+    artifact.kind,
+    report.url
+  );
 }
 
 function getOrCreateAnalyzePanel() {
@@ -112,6 +252,7 @@ function createWorkspaceRefreshButton(datasetItems) {
   const button = document.createElement("button");
   button.type = "button";
   button.className = "analyze-products__action-button analyze-workspace-refresh";
+  markReadingKey(button, "workspace-refresh");
   button.title = "Refresh selected products' metadata";
   button.setAttribute(
     "aria-label",
@@ -149,6 +290,7 @@ function createDatasetAddForm(productCatalog, datasetItems) {
 function createDatasetList(datasetItems) {
   const details = document.createElement("details");
   details.className = "analyze-dataset-list";
+  markReadingKey(details, "dataset-list");
   details.open = true;
 
   const enabledCount = datasetItems.filter((item) => item.enabled).length;
@@ -184,6 +326,7 @@ function createDatasetList(datasetItems) {
     list.className = "analyze-dataset-list__items";
     list.classList.add("pc-scrollbar");
     list.setAttribute("role", "list");
+    markReadingKey(list, "dataset-list-scroll", { scroll: true });
 
     for (const datasetItem of datasetItems) {
       list.appendChild(createDatasetListItem(datasetItem));
@@ -211,6 +354,7 @@ function createDatasetListItem(datasetItem) {
   const checkbox = document.createElement("input");
   checkbox.type = "checkbox";
   checkbox.checked = datasetItem.enabled;
+  markReadingKey(checkbox, readingKey("dataset-list", "enable", datasetItem.id));
   checkbox.setAttribute("aria-label", `Enable ${datasetItem.name}`);
 
   const name = document.createElement("span");
@@ -220,6 +364,7 @@ function createDatasetListItem(datasetItem) {
   removeButton.type = "button";
   removeButton.className = "analyze-dataset-list__remove-button";
   removeButton.title = `Remove ${datasetItem.name}`;
+  markReadingKey(removeButton, readingKey("dataset-list", "remove", datasetItem.id));
   removeButton.setAttribute("aria-label", `Remove ${datasetItem.name}`);
 
   checkbox.addEventListener("change", () => {
@@ -246,6 +391,8 @@ function createDatasetListItem(datasetItem) {
 function createLoadingState(datasetNames) {
   const container = document.createElement("div");
   container.className = "analyze-sidebar__loading";
+  container.tabIndex = -1;
+  container.setAttribute("role", "status");
   if (datasetNames.length === 0) {
     container.textContent = "Enable or add a product to load analysis.";
     return container;
@@ -255,31 +402,69 @@ function createLoadingState(datasetNames) {
   return container;
 }
 
-function createProductsContent(products, datasetItems) {
-  const container = document.createElement("div");
+// The DOM is the owner of the last rendered snapshot. Weak references do not
+// retain removed cards or make a second Product data cache.
+const renderedProducts = new WeakMap();
+
+function createProductsContent(products, datasetItems, existing = null) {
+  const container = existing ?? document.createElement("div");
   container.className = "analyze-products";
-  container.appendChild(
-    createProductCollapseControls(container, datasetItems, {
-      showCollapseControls: products.length > 0,
-    })
+  const previousActions = container.querySelector(".analyze-products__actions");
+  const hasCollapseControls = Boolean(
+    previousActions?.querySelector("[data-analyze-reading-key=\"open-all\"]")
   );
+  if (!previousActions || hasCollapseControls !== (products.length > 0)) {
+    const actions = createProductCollapseControls(container, datasetItems, {
+      showCollapseControls: products.length > 0,
+    });
+    if (previousActions) previousActions.replaceWith(actions);
+    else container.prepend(actions);
+  } else {
+    previousActions.querySelector(".analyze-workspace-refresh").disabled =
+      !datasetItems.some((item) => item.enabled);
+  }
 
+  let list = container.querySelector(".analyze-products__list");
+  const empty = container.querySelector(".analyze-sidebar__empty");
   if (products.length === 0) {
-    const empty = document.createElement("p");
-    empty.className = "analyze-sidebar__empty";
-    empty.textContent = "No products were loaded.";
-    container.appendChild(empty);
-
+    list?.remove();
+    if (!empty) {
+      const message = document.createElement("p");
+      message.className = "analyze-sidebar__empty";
+      message.textContent = "No products were loaded.";
+      container.appendChild(message);
+    }
     return container;
   }
-
-  const list = document.createElement("div");
-  list.className = "analyze-products__list";
-
-  for (const product of products) {
-    list.appendChild(createProductCard(product));
+  empty?.remove();
+  if (!list) {
+    list = document.createElement("div");
+    list.className = "analyze-products__list";
+    container.appendChild(list);
   }
-  container.appendChild(list);
+
+  const previous = uniqueAnalyzeReadingNodes(list.children);
+  const keys = products.map(productReadingKey);
+  const counts = new Map();
+  for (const key of keys) counts.set(key, (counts.get(key) ?? 0) + 1);
+  const next = products.map((product, index) => {
+    const key = counts.get(keys[index]) === 1 ? keys[index] : null;
+    const old = key ? previous.get(key) : null;
+    // The page publishes immutable replacements. Reuse only the exact accepted
+    // object, not a name, edition, partial comparison or inferred report identity.
+    if (old && renderedProducts.get(old) === product) return old;
+    const card = createProductCard(product, key);
+    renderedProducts.set(card, product);
+    return card;
+  });
+  const retained = new Set(next);
+  for (const card of [...list.children]) {
+    if (!retained.has(card)) card.remove();
+  }
+  // Avoid detaching unchanged cards when an unrelated sibling is replaced.
+  for (const [index, card] of next.entries()) {
+    if (list.children[index] !== card) list.insertBefore(card, list.children[index] ?? null);
+  }
   return container;
 }
 
@@ -300,10 +485,12 @@ function createProductCollapseControls(
   openAllButton.type = "button";
   openAllButton.className = "analyze-products__action-button";
   openAllButton.textContent = "Open all";
+  markReadingKey(openAllButton, "open-all");
   const collapseAllButton = document.createElement("button");
   collapseAllButton.type = "button";
   collapseAllButton.className = "analyze-products__action-button";
   collapseAllButton.textContent = "Collapse all";
+  markReadingKey(collapseAllButton, "collapse-all");
 
   openAllButton.addEventListener("click", () => {
     setProductCardsOpen(container, true);
@@ -326,12 +513,13 @@ function setProductCardsOpen(container, open) {
   }
 }
 
-function createProductCard(product) {
+function createProductCard(product, key = null) {
   const statusObservation = product.memberKey ? product.memberStatusObservation : product;
   const { status: productStatus, errorMessage } = statusObservation ?? {};
 
   const card = document.createElement("details");
   card.className = "analyze-product-card";
+  markReadingKey(card, key);
   card.open = true;
 
   const summary = document.createElement("summary");
@@ -376,7 +564,12 @@ function createProductCard(product) {
 
   if (product.members) {
     for (const member of product.members) {
-      const section = createProductCard(member);
+      const memberIdentity = member.productContext?.identityKey;
+      const memberKey =
+        memberIdentity && member.memberKey
+          ? readingKey(key, "member", member.memberKey, memberIdentity)
+          : null;
+      const section = createProductCard(member, memberKey);
       section.classList.add("analyze-package-member");
       section.querySelector(".analyze-product-card__title").textContent =
         `${member.memberLabel} · ${member.datasetName}`;
@@ -405,17 +598,19 @@ function createProductCard(product) {
       product.contentAvailability?.icEncReports,
       product.icEncReports,
       product.icEncError,
-      product.datasetName
+      product.datasetName,
+      readingKey(key, "ic-enc")
     )
   );
   content.appendChild(
     createInternalValidationReportsBlock(
       product.internalValidationReports,
       product.contentAvailability?.internalValidation,
-      product.datasetName
+      product.datasetName,
+      readingKey(key, "validation")
     )
   );
-  content.appendChild(createHistoryBlock(product));
+  content.appendChild(createHistoryBlock(product, readingKey(key, "history")));
 
   card.appendChild(summary);
   card.appendChild(content);
@@ -439,9 +634,17 @@ function createInfoRow(label, value) {
 
   return row;
 }
-function createXmlBlock(xml, availability = null, reports = [], error = null, datasetName = null) {
+function createXmlBlock(
+  xml,
+  availability = null,
+  reports = [],
+  error = null,
+  datasetName = null,
+  key = null
+) {
   const details = document.createElement("details");
   details.className = "analyze-xml";
+  markReadingKey(details, key);
   const validReports = Array.isArray(reports) ? reports : [];
   const hasXml = hasText(xml);
   details.open = hasXml || validReports.length > 0;
@@ -452,6 +655,7 @@ function createXmlBlock(xml, availability = null, reports = [], error = null, da
   if (validReports.length > 0) {
     const content = document.createElement("div");
     content.className = "analyze-internal-validation__content";
+    markReadingKey(content, readingKey(key, "scroll"), { scroll: true });
     if (validReports.length > 1) {
       content.classList.add("analyze-internal-validation__content--scrollable", "pc-scrollbar");
       content.setAttribute("role", "region");
@@ -468,7 +672,8 @@ function createXmlBlock(xml, availability = null, reports = [], error = null, da
           true,
           availability?.implemented && availability.loaderId === "electronic-artifacts"
             ? datasetName
-            : null
+            : null,
+          reportReadingKey(key, report)
         )
       );
     }
@@ -487,6 +692,7 @@ function createXmlBlock(xml, availability = null, reports = [], error = null, da
   }
   // Compatibility sources may still supply report XML instead of artifact links.
   const pre = document.createElement("pre");
+  markReadingKey(pre, readingKey(key, "xml-scroll"), { scroll: true });
   const code = document.createElement("code");
   code.textContent = formatXml(xml);
   pre.appendChild(code);
@@ -499,10 +705,12 @@ let nextValidationScrollLabelId = 0;
 function createInternalValidationReportsBlock(
   reports = [],
   availability = null,
-  datasetName = null
+  datasetName = null,
+  key = null
 ) {
   const details = document.createElement("details");
   details.className = "analyze-internal-validation";
+  markReadingKey(details, key);
 
   const validReports = Array.isArray(reports) ? reports : [];
   const hasReports = validReports.length > 0;
@@ -514,6 +722,7 @@ function createInternalValidationReportsBlock(
 
   const content = document.createElement("div");
   content.className = "analyze-internal-validation__content";
+  markReadingKey(content, readingKey(key, "scroll"), { scroll: true });
   if (validReports.length > 1) {
     content.classList.add("analyze-internal-validation__content--scrollable", "pc-scrollbar");
     content.setAttribute("role", "region");
@@ -541,7 +750,14 @@ function createInternalValidationReportsBlock(
 
   for (const [index, report] of validReports.entries()) {
     content.appendChild(
-      createInternalValidationReport(report, index, undefined, false, datasetName)
+      createInternalValidationReport(
+        report,
+        index,
+        undefined,
+        false,
+        datasetName,
+        reportReadingKey(key, report)
+      )
     );
   }
   details.append(summary, content);
@@ -553,10 +769,12 @@ function createInternalValidationReport(
   index,
   downloadLabel = "Download validation file",
   isIcEnc = false,
-  datasetName = null
+  datasetName = null,
+  key = null
 ) {
   const details = document.createElement("details");
   details.className = "analyze-internal-validation__report";
+  markReadingKey(details, key);
   details.open = true;
 
   const summary = document.createElement("summary");
@@ -590,6 +808,7 @@ function createInternalValidationReport(
   if (report.url) {
     const link = document.createElement("calcite-link");
     link.href = report.url;
+    markReadingKey(link, readingKey(key, "download"));
     link.textContent = downloadLabel;
     link.download = report.title || "";
     if (isIcEnc && datasetName && report.raw?.kind === "IcEncReport") {
@@ -597,12 +816,18 @@ function createInternalValidationReport(
       actions.className = "pc-validation-report-actions";
       actions.appendChild(link);
       appendIcEncReportViewerAction(actions, report.raw, datasetName, report.url);
+      if (key && actions.lastElementChild?.tagName === "BUTTON") {
+        markReadingKey(actions.lastElementChild, readingKey(key, "preview"));
+      }
       content.appendChild(actions);
     } else if (!isIcEnc && datasetName && /\.vld$/i.test(report.raw?.fileName ?? "")) {
       const actions = document.createElement("div");
       actions.className = "pc-validation-report-actions";
       actions.appendChild(link);
       appendValidationViewerAction(actions, report.raw, datasetName);
+      if (key && actions.lastElementChild?.tagName === "BUTTON") {
+        markReadingKey(actions.lastElementChild, readingKey(key, "preview"));
+      }
       content.appendChild(actions);
     } else {
       content.appendChild(link);
@@ -610,6 +835,7 @@ function createInternalValidationReport(
   }
   if (hasReportContent(report.content)) {
     const pre = document.createElement("pre");
+    markReadingKey(pre, readingKey(key, "content-scroll"), { scroll: true });
     const code = document.createElement("code");
     code.textContent = formatInternalValidationReportContent(report);
     pre.appendChild(code);
@@ -686,9 +912,10 @@ function createInternalValidationStateMessage({ title, message, asValidation = t
 
   return container;
 }
-function createHistoryBlock(product) {
+function createHistoryBlock(product, key = null) {
   const details = document.createElement("details");
   details.className = "analyze-history";
+  markReadingKey(details, key);
 
   const summary = document.createElement("summary");
   summary.textContent = "History";

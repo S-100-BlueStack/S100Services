@@ -84,7 +84,9 @@ async function createHarness(
   let routeNames = initial;
   const packageData = packageRoute ? packageFixture() : null;
   const monitor = {
-    prime: async () => {},
+    prime: async (names) => {
+      if (names.length === 0 && state.emptyPrimeGate) await state.emptyPrimeGate.promise;
+    },
     primeAdditional: async () => {},
     retain() {},
     start() {
@@ -157,8 +159,9 @@ async function createHarness(
             "cleanup",
           ].map((key) => [key, () => {}])
         ),
-      resolveAnalyzeWorkUnits: async (names) =>
-        names.map((name) =>
+      resolveAnalyzeWorkUnits: async (names) => {
+        if (state.resolutionGate) await state.resolutionGate.promise;
+        return names.map((name) =>
           packageData && ["Primary", "Secondary"].includes(name)
             ? { ...packageData.resolution, requestedDatasetName: name }
             : {
@@ -167,7 +170,8 @@ async function createHarness(
                 product: product(name).productContext,
                 workUnit: null,
               }
-        ),
+        );
+      },
       fetchAnalyzeProducts: async (names) => {
         state.loads.push([...names]);
         if (loadGate) await loadGate.promise;
@@ -245,6 +249,9 @@ async function createHarness(
     },
     async goBack() {
       return windowEvents.get("popstate")();
+    },
+    refreshAnalyze() {
+      return events.get("pc-analyze-refresh")();
     },
     send(name, detail) {
       const prefix = route === "Analyze" ? "pc-analyze-dataset-" : "pc-review-product-";
@@ -428,26 +435,71 @@ for (const route of ["Analyze", "Review"]) {
   });
 }
 
-test("Analyze: late catalogue update restores a focused Product-list toggle", async () => {
+// Focus restoration now belongs to the real sidebar renderer (covered by
+// analyzeSidebar.readingContinuity.test.js). The coordinator owns its lifetime.
+test("Analyze: late catalogue completion retains the reading owner during full refresh", async () => {
   const h = await startWithoutCatalog("Analyze");
-  const control = { getAttribute: () => "Enable A" };
-  let restored = false;
-  const replacement = {
-    getAttribute: () => "Enable A",
-    focus({ preventScroll }) {
-      restored = preventScroll;
-    },
-  };
-  h.document.activeElement = control;
-  h.document.getElementById = () => ({
-    querySelector: () => ({ contains: (element) => element === control }),
-    querySelectorAll: () => [replacement],
-  });
+  const owner = h.state.renders.at(-1).readingState;
+  h.state.resolutionGate = deferred();
+  let refresh;
   try {
+    refresh = h.refreshAnalyze();
+    assert.equal(h.state.renders.at(-1).loading, true);
     h.catalog.resolve(["A"]);
     await new Promise((resolve) => setImmediate(resolve));
-    assert.equal(restored, true);
+    assert.equal(h.state.renders.at(-1).loading, true);
+    assert.equal(h.state.renders.at(-1).readingState, owner);
+    h.state.resolutionGate.resolve();
+    await refresh;
+    assert.equal(h.state.renders.at(-1).loading, false);
+    assert.equal(h.state.renders.at(-1).readingState, owner);
   } finally {
+    h.state.resolutionGate.resolve();
+    await refresh;
+    h.page.destroy();
+  }
+});
+
+test("Analyze: explicit route replacement starts a new reading owner", async () => {
+  const h = await startWithoutCatalog("Analyze");
+  try {
+    const owner = h.state.renders.at(-1).readingState;
+    h.catalog.resolve(["A", "B"]);
+    await new Promise((resolve) => setImmediate(resolve));
+    await h.page.loadAnalyzeDatasetNames(["B"]);
+    assert.notEqual(h.state.renders.at(-1).readingState, owner);
+    const newOwner = h.state.renders.at(-1).readingState;
+    await h.page.loadAnalyzeDatasetNames(["B"], { updateUrl: false });
+    assert.equal(h.state.renders.at(-1).readingState, newOwner);
+    await h.refreshAnalyze();
+    assert.equal(h.state.renders.at(-1).readingState, newOwner);
+  } finally {
+    h.page.destroy();
+  }
+});
+
+test("Analyze: superseded empty composition cannot publish into a newer reading owner", async () => {
+  const h = await startWithoutCatalog("Analyze");
+  h.state.emptyPrimeGate = deferred();
+  let empty;
+  try {
+    h.catalog.resolve(["A", "B"]);
+    await new Promise((resolve) => setImmediate(resolve));
+    empty = h.page.loadAnalyzeDatasetNames([], { updateUrl: false });
+    await new Promise((resolve) => setImmediate(resolve));
+    await h.page.loadAnalyzeDatasetNames(["B"], { updateUrl: false });
+    const count = h.state.renders.length;
+    const routeCount = h.state.routes.length;
+    const owner = h.state.renders.at(-1).readingState;
+    h.state.emptyPrimeGate.resolve();
+    await empty;
+    assert.equal(h.state.renders.length, count);
+    assert.equal(h.state.routes.length, routeCount);
+    assert.equal(h.state.renders.at(-1).readingState, owner);
+    assert.deepEqual(h.page.products.map((product) => product.datasetName), ["B"]);
+  } finally {
+    h.state.emptyPrimeGate.resolve();
+    await empty;
     h.page.destroy();
   }
 });
