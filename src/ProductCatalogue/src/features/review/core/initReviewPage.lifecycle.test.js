@@ -116,9 +116,10 @@ async function harness({
     getCurrentReviewRoute: () => ({ datasetNames: ["D"] }),
     setReviewRouteUrl: (names, options) => routes.push({ names: [...names], options }),
     renderReviewPage: (state) => renders.push(state),
-    captureReviewProductListInteraction: () => ({
+    captureReviewProductListInteraction: ({ removedProductId = null } = {}) => ({
       type: "product-local",
       capture: ++interactionCapture,
+      removedProductId,
     }),
     captureReviewWorkspaceContentInteraction: () => ({
       type: "workspace-local",
@@ -169,6 +170,31 @@ test("page events route adds, remove and visibility through one incremental owne
     ["A", "C"]
   );
   assert.deepEqual(h.routes.at(-1).names, ["A", "C"]);
+  h.page.destroy();
+});
+
+test("page supplies removal focus intent only to its immediate composition render", async () => {
+  const h = await harness({ initial: ["A", "B", "C"] });
+  const before = h.renders.length;
+  const remove = h.send("product-remove", { id: "B" });
+  const immediate = h.renders[before];
+  assert.equal(immediate.productListInteraction.removedProductId, "B");
+  assert.deepEqual(
+    immediate.productItems.map((item) => item.id),
+    ["A", "C"]
+  );
+  await remove;
+
+  const publications = h.renders.slice(before + 1);
+  assert.ok(publications.length > 0);
+  assert.ok(
+    publications.every(
+      (state) =>
+        state.productListInteraction.removedProductId === null &&
+        state.productListInteraction.capture > immediate.productListInteraction.capture
+    )
+  );
+  assert.deepEqual(h.calls, ["A", "B", "C"]);
   h.page.destroy();
 });
 

@@ -129,9 +129,22 @@ rerender the board and sidebar. Before that specific synchronous render, Review 
 list's `scrollTop` plus the focused Product/content-type identity. The accepted replacement DOM restores
 the scroll offset and focuses the corresponding toggle with `preventScroll` immediately after render.
 
-The snapshot is passed only through the current content-toggle render call. It is not global, delayed,
-or reused by add/remove, route replacement, manual Refresh, automatic freshness, or teardown, so an old
-interaction cannot restore state into a newer Review composition or session.
+### PC-FE-048 Show and Remove focus retention (candidate)
+
+Show and Remove participate in the same Product-list snapshot using the existing canonical
+Review item ID and distinct control identities. A surviving Show, Remove, or content toggle
+retains focus without scrolling the page. Only the synchronous render for an explicit removal
+of the focused Remove control may transfer focus to a different row: the next surviving
+Product's Remove button, then the preceding surviving Product's Remove button. When the list
+becomes empty, focus returns to Add product with its suggestions closed; typing, clicking or
+ArrowDown reopens the existing picker. Incidental row disappearance, route replacement or
+non-list focus does not trigger a removal fallback.
+
+Snapshots are call-local. The coordinator captures the current list scroll and focus before
+composition renders and immediately before asynchronous publications. It never retains a
+removal intent across an await. Picker, workspace-content and transfer-link focus retain their
+existing owners, and newly acquired focus is not overridden. Review composition, source
+resolution, board behavior, request lifecycles and API contracts remain unchanged.
 
 ## Content model
 
@@ -253,7 +266,8 @@ additional metadata comparison or speculative reload contract is invented.
 
 FI-038 state still comes exclusively from `reviewProductList.js` and the page's workspace intent.
 Payload reconciliation never reconstructs selections or updates workspace intent. FI-041 interaction
-snapshots remain local to their original synchronous toggle render. Loaded columns stay present while
+snapshots remain local to each synchronous render, including those triggered by fresh async
+publications. Loaded columns stay present while
 new columns show loading; the existing icon-only Refresh remains disabled during visible loading.
 Independent Product/History/artifact failures and FI-037 content-state distinctions remain intact.
 

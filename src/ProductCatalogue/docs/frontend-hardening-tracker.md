@@ -175,11 +175,18 @@ cards stay connected. Manual loading retains presentation state without retainin
 Explicit workspace replacement starts a fresh reading owner. See the
 [Analyze contract](../src/features/analyze/README.md).
 
-**PC-FE-047 — Collection map navigation:** Candidate v2 on `21120fa2` awaiting local acceptance.
+**PC-FE-047 — Collection map navigation:** Developer-tested and committed at
+`cbf4a1c32594b6a4f692994f6c92d74a9f954d80`.
 Collection Product names locate the exact active, committed Product and open its ordinary popup.
 Collection, Product search and map selection share one Main-map selection lifecycle. Retiring an
 overlap selection also dismisses its exact picker. See the
 [Collection contract](../src/features/productCollection/README.md).
+
+**PC-FE-048 — Review focus retention:** Candidate on `cbf4a1c3` awaiting local acceptance.
+Show and Remove participate in the existing Review Product-list focus/scroll snapshot. Explicit
+removal of the focused control transfers focus to a surviving neighbor or the Add product input
+when the list is empty. Asynchronous publications capture current focus; removal intent is never
+replayed. See the [Review contract](../src/features/review/README.md).
 
 ### FH hardening history
 

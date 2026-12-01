@@ -173,6 +173,8 @@ function createProductListItem(productItem) {
   const checkbox = document.createElement("input");
   checkbox.type = "checkbox";
   checkbox.checked = productItem.enabled;
+  checkbox.dataset.reviewProductId = productItem.id;
+  checkbox.dataset.reviewProductAction = "show";
   checkbox.setAttribute("aria-label", `Show ${productItem.datasetName} in Product Review`);
 
   const content = document.createElement("span");
@@ -188,6 +190,8 @@ function createProductListItem(productItem) {
   removeButton.type = "button";
   removeButton.className = "pc-review-product-list__remove-button";
   removeButton.title = `Remove ${productItem.datasetName}`;
+  removeButton.dataset.reviewProductId = productItem.id;
+  removeButton.dataset.reviewProductAction = "remove";
   removeButton.setAttribute("aria-label", `Remove ${productItem.datasetName}`);
 
   checkbox.addEventListener("change", () => {

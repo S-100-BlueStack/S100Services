@@ -183,7 +183,13 @@ export async function initReviewPage({ datasetNames } = {}) {
 
   const loadReviewProductItems = async (
     nextProductItems,
-    { updateUrl = true, full = false, inheritIntent = false, resetIntent = false } = {}
+    {
+      updateUrl = true,
+      full = false,
+      inheritIntent = false,
+      resetIntent = false,
+      removedProductId = null,
+    } = {}
   ) => {
     if (disposed) return;
     const validatedProductItems = validateReviewProductItems(nextProductItems, {
@@ -192,7 +198,7 @@ export async function initReviewPage({ datasetNames } = {}) {
     notifyRejectedCatalogProducts(validatedProductItems);
     // Show the requested composition before source-aware resolution or API reads.
     // The session still owns canonical IDs, failures, and stale completion guards.
-    const productListInteraction = captureReviewProductListInteraction();
+    const productListInteraction = captureReviewProductListInteraction({ removedProductId });
     const workspaceContentInteraction = captureReviewWorkspaceContentInteraction();
     pendingProductItems = validatedProductItems.items.map((item) => ({
       ...item,
@@ -291,6 +297,7 @@ export async function initReviewPage({ datasetNames } = {}) {
 
     await loadReviewProductItems(removeReviewProductItem(productSession.getItems(), itemId), {
       updateUrl: true,
+      removedProductId: itemId,
     });
   };
 
