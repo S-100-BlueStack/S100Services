@@ -14,17 +14,13 @@
     <PackageReference Include="Microsoft.Extensions.Http" Version="10.0.14" />
     <PackageReference Include="Microsoft.Extensions.Hosting.WindowsServices" Version="10.0.14" />
     <ProjectReference Include="..\ProductCatalogue.Contracts\ProductCatalogue.Contracts.csproj" />
-    <ProjectReference Include="..\ProductManagerCore\ProductManagerCore.csproj" />
+    <ProjectReference Include="..\ProductManagerCore\ProductCatalogue.Core.csproj" />
   </ItemGroup>
 
-  <ItemGroup>
-    <Reference Include="ArcGIS.Core">
-      <HintPath>..\..\..\..\..\..\..\..\Program Files\ArcGIS\Pro\bin\ArcGIS.Core.dll</HintPath>
-    </Reference>
-    <Reference Include="ArcGIS.CoreHost">
-      <HintPath>..\..\..\..\..\..\..\..\Program Files\ArcGIS\Pro\bin\ArcGIS.CoreHost.dll</HintPath>
-    </Reference>
-  </ItemGroup>
+  <PropertyGroup>
+    <UseArcGisCoreHost>true</UseArcGisCoreHost>
+  </PropertyGroup>
+  <Import Project="../../build/ArcGisPro.props" />
 
 
 </Project>

@@ -283,8 +283,8 @@ Push-Location .\src\ProductCatalogue
 npm run check
 Pop-Location
 
-dotnet test .\tests\TestProductManager\TestProductManager.csproj -c Release --filter "FullyQualifiedName~DashboardQueryProcessorTests|FullyQualifiedName~DashboardControllerSortTests"
-dotnet build .\src\ProductCatalogueAPI\ProductCatalogueAPI.csproj -c Release
+dotnet test .\tests\TestProductManager\ProductCatalogue.Tests.csproj -c Release --filter "FullyQualifiedName~DashboardQueryProcessorTests|FullyQualifiedName~DashboardControllerSortTests"
+dotnet build .\src\ProductCatalogueAPI\ProductCatalogue.API.csproj -c Release
 ```
 
 The backend projects require their existing Windows/.NET/ArcGIS development prerequisites. No prerequisites should be installed solely to validate this candidate in Work.

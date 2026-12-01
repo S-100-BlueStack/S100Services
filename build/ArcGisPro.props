@@ -1,0 +1,15 @@
+<Project>
+  <PropertyGroup Condition="'$(ArcGisProBin)' == '' and '$(OS)' == 'Windows_NT'">
+    <!-- A 32-bit MSBuild process must still use the 64-bit ArcGIS Pro installation. -->
+    <ArcGisProBin Condition="'$(ProgramW6432)' != ''">$(ProgramW6432)/ArcGIS/Pro/bin</ArcGisProBin>
+    <ArcGisProBin Condition="'$(ArcGisProBin)' == ''">$(ProgramFiles)/ArcGIS/Pro/bin</ArcGisProBin>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="ArcGIS.Core">
+      <HintPath Condition="'$(ArcGisProBin)' != ''">$(ArcGisProBin)/ArcGIS.Core.dll</HintPath>
+    </Reference>
+    <Reference Include="ArcGIS.CoreHost" Condition="'$(UseArcGisCoreHost)' == 'true'">
+      <HintPath Condition="'$(ArcGisProBin)' != ''">$(ArcGisProBin)/ArcGIS.CoreHost.dll</HintPath>
+    </Reference>
+  </ItemGroup>
+</Project>

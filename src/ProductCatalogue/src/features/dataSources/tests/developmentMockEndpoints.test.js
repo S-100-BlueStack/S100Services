@@ -11,7 +11,7 @@ test("ProductCatalogueAPI does not expose synthetic data sources", async () => {
 });
 
 test("ProductCatalogueAPI does not ship the retired source fixtures", async () => {
-  const projectFile = await readFile(new URL("ProductCatalogueAPI.csproj", apiRoot), "utf8");
+  const projectFile = await readFile(new URL("ProductCatalogue.API.csproj", apiRoot), "utf8");
 
   assert.doesNotMatch(projectFile, /ProductCatalogueAPI\.mock\./);
   for (const file of ["mock/paper-charts.geojson", "mock/s102.geojson"]) {

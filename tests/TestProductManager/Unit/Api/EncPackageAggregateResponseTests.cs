@@ -54,16 +54,6 @@ public sealed class EncPackageAggregateResponseTests
         Assert.Equal(EncPackageStatus.Error, EncPackageStatusResolver.Resolve(new(), null, new() { State = ProductState.Frozen }));
     }
 
-    /// <summary>The repository cannot create a partially discarded package through its historical per-member entry point.</summary>
-    [Theory]
-    [InlineData(ProductSpecification.S101)]
-    [InlineData(ProductSpecification.S57)]
-    public async Task PerExportDiscardIsRejectedBeforeOpeningTheDatabase(ProductSpecification specification) {
-        var repository = new EncPackageRepository(null!);
-        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => repository.DiscardAsync("member", specification));
-        Assert.Contains("whole ENC package", error.Message);
-    }
-
     /// <summary>Every possible failure combination wins over a successful, held, or processing counterpart.</summary>
     [Fact]
     public void FailureWinsAgainstEveryOtherMemberState() {

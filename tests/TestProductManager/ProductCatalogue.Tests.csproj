@@ -1,6 +1,7 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
+    <RootNamespace>TestProductManager</RootNamespace>
     <TargetFramework>net10.0-windows10.0.20348</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
@@ -27,19 +28,16 @@
   </ItemGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\..\src\ProductManagerCore\ProductManagerCore.csproj" />
+    <ProjectReference Include="..\..\src\ProductManagerCore\ProductCatalogue.Core.csproj" />
     <ProjectReference Include="..\..\src\Scheduler\Scheduler.csproj" />
-    <ProjectReference Include="..\..\src\ProductCatalogueAPI\ProductCatalogueAPI.csproj" />
+    <ProjectReference Include="..\..\src\ProductCatalogueAPI\ProductCatalogue.API.csproj" />
+    <ProjectReference Include="..\..\src\ProductCatalogue.Contracts\ProductCatalogue.Contracts.csproj" />
   </ItemGroup>
 
-  <ItemGroup>
-    <Reference Include="ArcGIS.Core">
-      <HintPath>..\..\..\..\..\..\..\..\Program Files\ArcGIS\Pro\bin\ArcGIS.Core.dll</HintPath>
-    </Reference>
-    <Reference Include="ArcGIS.CoreHost">
-      <HintPath>..\..\..\..\..\..\..\..\Program Files\ArcGIS\Pro\bin\ArcGIS.CoreHost.dll</HintPath>
-    </Reference>
-  </ItemGroup>
+  <PropertyGroup>
+    <UseArcGisCoreHost>true</UseArcGisCoreHost>
+  </PropertyGroup>
+  <Import Project="../../build/ArcGisPro.props" />
 
   <ItemGroup>
     <Compile Include="..\TestProductCatalogue\ArchiveBindingOwnerResolverTests.cs" Link="Unit\Detection\ArchiveBindingOwnerResolverTests.cs" />

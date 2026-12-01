@@ -8,7 +8,7 @@ const read = (name) => readFileSync(resolve(repo, name), 'utf8');
 const normalizer = read('src/ProductManagerCore/EncMetadataCoverageNormalizer.cs');
 const manager = read('src/ProductManagerCore/ProductManagerGDB.cs');
 const interfaceFile = read('src/ProductManagerCore/IProductManager.cs');
-const service = read('src/ProductCatalogueAPI/Services/Detection/EncPackageDetectionService.cs');
+const executor = read('src/Scheduler/Jobs/EncSourceExecutor.cs');
 const cleanup = read('src/ProductManagerCore/EncMetadataSurfaceYamlCleanup.cs');
 
 test('suppression plan carries exact geometry references from removed metadata features', () => {
@@ -17,14 +17,14 @@ test('suppression plan carries exact geometry references from removed metadata f
   assert.match(normalizer, /string\.IsNullOrWhiteSpace\(feature\.Geometry\)/);
 });
 
-test('verified DPC snapshot transfers suppression plan before YAML persistence', () => {
+test('verified Scheduler snapshot applies the suppression plan before submission', () => {
   assert.match(manager, /suppressedMetadataSurfaces:\s*suppressedSurfaces/);
   assert.match(manager, /SuppressedMetadataSurfaces\s*=\s*suppressedSurfaces\.ToArray\(\)/);
   assert.match(interfaceFile, /public IReadOnlyList<string> SuppressedMetadataSurfaces/);
-  const serialize = service.indexOf('yaml = snapshot.Dataset.Serialize();', service.indexOf('public async Task RunAsync('));
-  const prune = service.indexOf('EncMetadataSurfaceYamlCleanup.RemoveSuppressedSurfaces(', serialize);
-  const persist = service.indexOf('packages.TryCreatePendingAsync(package, cancellationToken)', prune);
-  assert.ok(serialize !== -1 && prune > serialize && persist > prune);
+  const serialize = executor.indexOf('var yaml = snapshot.Dataset.Serialize();');
+  const prune = executor.indexOf('yaml = EncMetadataSurfaceYamlCleanup.RemoveSuppressedSurfaces(yaml, snapshot.SuppressedMetadataSurfaces)', serialize);
+  const submit = executor.indexOf('client.CompleteSnapshotAsync(job, new(job.Lease, yaml,', prune);
+  assert.ok(serialize !== -1 && prune > serialize && submit > prune);
 });
 
 test('serialization cleanup fails closed on shared or missing identities', () => {
@@ -39,9 +39,4 @@ test('cleanup leaves curve, composite curve, point and depth collections untouch
   assert.match(cleanup, /var sectionEnd = featureHeaders\[0\]\.Index/);
   assert.match(cleanup, /output\.Append\(yaml, offset, yaml\.Length - offset\)/);
   assert.doesNotMatch(cleanup, /\.RemoveCurve\(|\.RemoveCompositeCurve\(|\.RemovePoint\(/);
-});
-
-test('replay recovery from controlled candidate is retained', () => {
-  assert.match(service, /EncPackageInterruptedExportRecovery\.TryRecoverAsync/);
-  assert.match(service, /ENC replay archive scan started/);
 });

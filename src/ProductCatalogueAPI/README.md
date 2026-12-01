@@ -4,7 +4,7 @@ ProductCatalogueAPI owns products, lifecycle decisions, the System SQL database,
 
 ## Local setup
 
-1. Build `Nexus.slnx` on Windows with .NET 10, x64, the organizational S100Framework package source, and the matching ArcGIS Pro/CoreHost runtime.
+1. Build `ProductCatalogue.slnx` on Windows with .NET 10, x64, the organizational S100Framework package source, and the matching ArcGIS Pro/CoreHost runtime. For a custom ArcGIS Pro installation, pass `-p:ArcGisProBin="<ArcGIS Pro installation>\bin"` or set the `ArcGisProBin` environment variable.
 2. Select an empty, disposable **System** database and apply [Create-All-Tables.sql](Data/Migrations/Create-All-Tables.sql) as its owner. Point the API's `Connections:SystemConnection` at its connection file. The S-128 geodatabase is configured separately under `Connections:S128Connection`.
 3. Configure the API's Windows policy file. Assign `productmanager:execute` to the Scheduler account's primary SID. Assign a separate identity to external producer routes. Use the existing access, manage and distribute policies for user operations.
 4. Configure `Scheduler:ApiBaseUrl` as the HTTPS application root. The ENC source slot needs the Scheduler account's own **read-only** S-128 and configured source geodatabase access. Use `Scheduler:EncSourceEnabled=true` and `Scheduler:EncExecutionEnabled=true` for the whole ENC workflow. The compiler host needs `ArtifactsPath`, the feature catalogue and mapper assets, `S100Compiler:ExecutablePath`, `S100Mapper:ExecutablePath`, `S57Compiler:ExecutablePath`, and the existing SevenCs credential.
@@ -13,6 +13,19 @@ ProductCatalogueAPI owns products, lifecycle decisions, the System SQL database,
 Set `EncPackageActions:Enabled=true` on the API for manual paired controls. Use `Scheduler:MaintenanceExecutionEnabled=true` for discard dispatch and accepted-package reconciliation. Use `Scheduler:PublicationEnabled=true` to consume publication jobs. `ValidationEmail:Mode=Simulation` with `SendToIcEnc:Mode=Simulation` and `Scheduler:MailboxExecutionEnabled=true` exercises paired simulation and normal acknowledgement processing without external traffic. The optional API setting `ScheduledJobs:AutomaticSimulationPublicationEnabled=true` schedules ready ENC pairs once while both simulation modes are enabled. Manual publication is available independently. Generated messages and both simulated reservations commit together. Inbox application and S-128 finalization follow as separate recoverable operations.
 
 In live email mode the API and Scheduler must agree on tenant, mailbox, folder, and sender trust settings. Only Scheduler needs the Graph application client ID and read-only mailbox certificate. Set the API's rollout and dry-run controls explicitly. For live ENC delivery, configure the API operator key and separate Scheduler FTPS credentials, intake roots and `SendToIcEnc:StagingRoot`. The staging directory must be disjoint from both intake directories. Confirm the provider supports promotion between these directories with the selected account. Bathymetric live delivery uses its independent `BathymetricSurfaceDelivery` configuration.
+
+## Tests and publishing
+
+```powershell
+dotnet restore ProductCatalogue.slnx
+dotnet build ProductCatalogue.slnx -c Debug -p:Platform=x64 --no-restore
+dotnet test tests/TestProductManager/ProductCatalogue.Tests.csproj -c Debug -p:Platform=x64 --no-build
+dotnet test tests/TestProductCatalogue/ProductCatalogue.ValidationEmail.Tests.csproj -c Debug
+```
+
+The Windows test project references the API, Core, Scheduler and Contracts. ArcGIS and SQL integration checks require their test environments. The validation email project can run independently without ArcGIS or SQL Server.
+
+Publish the renamed API project with its generated IIS configuration. Any externally maintained IIS configuration or launch script must target `ProductCatalogue.API.dll` for framework-dependent DLL launch or `ProductCatalogue.API.exe` for executable launch.
 
 ## Work and ownership
 

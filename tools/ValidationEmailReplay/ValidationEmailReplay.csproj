@@ -6,9 +6,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="../../src/ProductCatalogueAPI/Services/ValidationEmail/ValidationEmailModels.cs" Link="Production/ValidationEmailModels.cs" />
-    <Compile Include="../../src/ProductCatalogueAPI/Services/ValidationEmail/Providers/IcEnc/IcEncReportParser.cs" Link="Production/IcEncReportParser.cs" />
+    <ProjectReference Include="../../src/ProductCatalogue.Contracts/ProductCatalogue.Contracts.csproj" />
     <Compile Include="../../src/ProductCatalogueAPI/Services/ValidationEmail/ValidationEmailMatcher.cs" Link="Production/ValidationEmailMatcher.cs" />
-  <Compile Include="../../src/ProductCatalogueAPI/Services/ValidationEmail/IValidationEmailParser.cs" Link="Production/IValidationEmailParser.cs" />
-</ItemGroup>
+  </ItemGroup>
 </Project>

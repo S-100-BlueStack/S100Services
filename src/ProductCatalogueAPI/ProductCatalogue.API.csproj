@@ -1,6 +1,7 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk.Web">
 
 	<PropertyGroup>
+		<RootNamespace>ProductCatalogueAPI</RootNamespace>
 		<TargetFramework>net10.0-windows10.0.20348</TargetFramework>
 		<Nullable>enable</Nullable>
 		<ImplicitUsings>enable</ImplicitUsings>
@@ -44,17 +45,13 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\ProductCatalogue.Contracts\ProductCatalogue.Contracts.csproj" />
-    <ProjectReference Include="..\ProductManagerCore\ProductManagerCore.csproj" />
+    <ProjectReference Include="..\ProductManagerCore\ProductCatalogue.Core.csproj" />
   </ItemGroup>
 
-	<ItemGroup>
-	  <Reference Include="ArcGIS.Core">
-	    <HintPath>..\..\..\..\..\..\..\..\Program Files\ArcGIS\Pro\bin\ArcGIS.Core.dll</HintPath>
-	  </Reference>
-	  <Reference Include="ArcGIS.CoreHost">
-	    <HintPath>..\..\..\..\..\..\..\..\Program Files\ArcGIS\Pro\bin\ArcGIS.CoreHost.dll</HintPath>
-	  </Reference>
-	</ItemGroup>
+	<PropertyGroup>
+	  <UseArcGisCoreHost>true</UseArcGisCoreHost>
+	</PropertyGroup>
+	<Import Project="../../build/ArcGisPro.props" />
 	<ItemGroup>
 		<None Update="s100ed9.gdb.zip">
 			<CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>

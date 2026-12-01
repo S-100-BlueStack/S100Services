@@ -13,7 +13,15 @@ namespace TestProductCatalogue;
 public sealed class EncPackageSendSafetyTests
 {
     /// <summary>Every non-Ready state on either member blocks the complete package, including both InTransit/Ready permutations.</summary>
-    public static IEnumerable<object[]> States() => Enum.GetValues<ProductState>().SelectMany(state => new[] { new object[] { state, ProductState.ReadyForDistribution }, new object[] { ProductState.ReadyForDistribution, state } });
+    public static IEnumerable<object[]> States() {
+        yield return [ProductState.ReadyForDistribution, ProductState.ReadyForDistribution];
+        foreach (var state in Enum.GetValues<ProductState>()) {
+            if (state == ProductState.ReadyForDistribution)
+                continue;
+            yield return [state, ProductState.ReadyForDistribution];
+            yield return [ProductState.ReadyForDistribution, state];
+        }
+    }
 
     /// <summary>Neither a valid sibling nor simulation permits sending an error, in-flight or incomplete candidate.</summary>
     [Theory]
