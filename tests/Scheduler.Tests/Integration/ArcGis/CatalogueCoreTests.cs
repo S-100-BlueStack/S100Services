@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Reflection;
 using ArcGIS.Core.Data;
+using S100FC;
 using S100FC.ProductCatalogue;
 using S100FC.S128.FeatureTypes;
 
@@ -32,7 +33,14 @@ public sealed class CatalogueCoreTests
     [InlineData("S-57", "S101", false)]
     [InlineData("S-128", "S101", false)]
     public void DatasetAoiUsesTheSpecificationOfTheUnflattenedProduct(string actualProductSpecification, string requestedProductSpecification, bool expectedMatch) {
-        var attrBindings = CreateElectronicProduct("TEST", 90_000, 3, actualProductSpecification).Flatten();
+        var attrBindings = new ElectronicProduct {
+            datasetName = "TEST",
+            optimumDisplayScale = 90_000,
+            specificUsage = 3,
+            productSpecification = new S100FC.S128.ComplexAttributes.productSpecification {
+                name = actualProductSpecification
+            }
+        }.Flatten();
         var method = typeof(ProductManagerGDB).GetMethod("MatchesProductSpecification", BindingFlags.NonPublic | BindingFlags.Static);
         Assert.NotNull(method);
 

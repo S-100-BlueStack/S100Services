@@ -6,7 +6,6 @@ using System.Text;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Caching.Memory;
-using Microsoft.IdentityModel.Tokens;
 using NetTopologySuite.Geometries;
 using NetTopologySuite.IO;
 using ProductCatalogueAPI.Contracts;
