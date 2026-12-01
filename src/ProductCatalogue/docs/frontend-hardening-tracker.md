@@ -168,12 +168,18 @@ implementation and remaining verification boundaries.
 Activity viewport, including asynchronous publication and panel switching. Normal
 Dashboard query renders are unchanged. See the [Dashboard contract](../src/features/dashboard/README.md).
 
-**PC-FE-046 — Analyze reading continuity:** Candidate on `111557e4`; local acceptance
-pending. Retains the reading state of surviving source-qualified Products, Package members,
+**PC-FE-046 — Analyze reading continuity:** Developer-tested and committed at
+`21120fa2992e9d49620cbf39dd62dc74f313b0b3`. Retains the reading state of surviving source-qualified Products, Package members,
 and exactly identified report sections across sidebar refreshes; unchanged accepted Product
 cards stay connected. Manual loading retains presentation state without retaining old content.
 Explicit workspace replacement starts a fresh reading owner. See the
 [Analyze contract](../src/features/analyze/README.md).
+
+**PC-FE-047 — Collection map navigation:** Candidate v2 on `21120fa2` awaiting local acceptance.
+Collection Product names locate the exact active, committed Product and open its ordinary popup.
+Collection, Product search and map selection share one Main-map selection lifecycle. Retiring an
+overlap selection also dismisses its exact picker. See the
+[Collection contract](../src/features/productCollection/README.md).
 
 ### FH hardening history
 
@@ -182,7 +188,7 @@ FH-001–FH-049 are the earlier frontend-hardening implementation register. In t
 ## Preservation and release boundaries
 
 1. **Source and identity:** Keep the registry/capability model and `{ sourceId, productKey }` stable. Missing/ambiguous identity fails closed. Development mock sources are not production APIs. One source may not borrow another source's transport or mutation contract.
-2. **Product workflows:** Product search owns Product lookup/selection/popup. Locator owns place search and map navigation. Analyze, Review, Product Collection, Timeline/History, filters, notices and popup actions retain their separate state owners.
+2. **Product workflows:** Product search owns Product lookup. The Main map owns Product selection and popup publication. Locator owns place search and geographic navigation. Analyze, Review, Product Collection, Timeline/History, filters, notices and popup actions retain their separate state owners.
 3. **Async ownership:** One logical request has one generation/session owner. On source deactivation, popup close, route teardown or refresh, superseded work cannot publish stale Product, focus or status state. A failed refresh of an already active source should preserve the last successful representation where the accepted contract requires it.
 4. **Presentation versus authority:** The map AOI source owns geometry and status. Product-detail enrichment must not silently rewrite AOI truth. Backend job/status/mutation/report contracts remain authoritative. Do not expose dispatch or artifacts without verification.
 5. **Interaction:** Preserve UI behavior in light/dark mode, keyboard/Enter/Escape/focus, tooltip identity, accessible names, and reduced-motion behavior. Native input must not lose focus from incidental rerenders. Prefer public ArcGIS/Calcite APIs.

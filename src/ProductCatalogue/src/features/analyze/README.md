@@ -422,7 +422,6 @@ The IC-ENC section shows **View report** for an exactly owned, typed artifact in
 electronic report loader. The existing download and artifact metadata remain available. See the
 [viewer contract](../icEncReportViewer/README.md).
 
-
 ## PC-FE-046 — Analyze reading continuity
 
 The Analyze page owns one transient sidebar reading state. The sidebar retains unchanged

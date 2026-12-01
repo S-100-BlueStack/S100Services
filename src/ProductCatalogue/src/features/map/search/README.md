@@ -115,13 +115,26 @@ footprint and makes no per-Product backend request.
 Search never activates a disabled source. If a suggestion becomes stale before selection, the UI
 clears the stale result and reports that it is no longer available without throwing.
 
-Search navigation uses a per-selection generation. After navigation, animation-frame waiting,
-and any committed Graphic replacement navigation, the controller revalidates the latest selection
-and currently resolved source-aware Graphic before opening the popup. Newer Product choices,
-query edits, explicit selection clearing, index removal, map click/direct keyboard selection,
-Locator opening and search teardown retire pending navigation. Merely closing suggestions keeps
-the existing query and does not cancel a previously accepted Product choice. Aborted or failed
-navigation never opens a late popup; a valid same-identity Graphic replacement can still open.
+The Main map owns one selection lifecycle for search, [Product Collection](../../productCollection/README.md),
+map clicks, overlap choices and direct keyboard selection. Each new intent retires pending work before
+resolving its target, including an empty, ambiguous or unsuccessful submission. Search owns its query,
+suggestions and success dismissal. Input edits, explicit search dismissal and index removal retire
+pending search work. Closing suggestions alone preserves the query and any pending selection. A trailing
+outside-click close cannot retire a Collection selection that started from that click.
+
+Search and Collection navigate to the committed Graphic, then revalidate identity, membership and
+attribute-filter eligibility before opening the ordinary popup. If the selection is still current, an
+index replacement can navigate to one replacement Graphic. A subsequent replacement suppresses popup
+publication. Filter notifications (including provider replacement), source selection changes, Locator
+opening, Product Escape dismissal and teardown retire affected pending work. A Product intent closes
+any older Locator session through the existing surface lifecycle. The popup retains its existing read
+and capability boundaries.
+
+A visible overlap picker belongs to its map intent. When that intent is retired, the Main map
+dismisses the picker only if it still displays that exact content. A committed provider refresh,
+filter change or newer intent can dismiss a picker even when its previous choices still match.
+A fresh map click can reopen the picker for the current Products. A newer picker or Product popup
+keeps its own presentation and focus.
 
 ## Future extension
 

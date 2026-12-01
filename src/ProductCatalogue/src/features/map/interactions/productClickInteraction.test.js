@@ -1,8 +1,8 @@
+import { createMainMapProductNavigation } from "./mainMapProductNavigation.js";
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
   bindProductKeyboardActivation,
-  createProductClickSession,
   getValidUniqueClickCandidates,
   handleProductClick,
   handleProductKeyboardActivation,
@@ -231,18 +231,18 @@ test("a current retained-layer Graphic still opens normally", async () => {
 });
 
 test("an older click cannot publish after a newer click", async () => {
-  const session = createProductClickSession();
+  const session = createMainMapProductNavigation();
   const firstHit = createDeferred();
   const first = createInteraction({
     graphics: [createGraphic("s57", "old")],
     hitTestPromise: firstHit.promise,
-    isCurrent: session.begin(),
+    isCurrent: session.begin("map").isCurrent,
   });
   const firstDecision = handleProductClick(first.options);
 
   const second = createInteraction({
     graphics: [createGraphic("s101", "new")],
-    isCurrent: session.begin(),
+    isCurrent: session.begin("map").isCurrent,
   });
   const secondDecision = await handleProductClick(second.options);
   firstHit.resolve({ results: first.results });
@@ -254,12 +254,12 @@ test("an older click cannot publish after a newer click", async () => {
 });
 
 test("an in-flight click cannot publish after interaction teardown", async () => {
-  const session = createProductClickSession();
+  const session = createMainMapProductNavigation();
   const hitTest = createDeferred();
   const interaction = createInteraction({
     graphics: [createGraphic("s57", "A")],
     hitTestPromise: hitTest.promise,
-    isCurrent: session.begin(),
+    isCurrent: session.begin("map").isCurrent,
   });
 
   const pendingDecision = handleProductClick(interaction.options);
@@ -440,13 +440,13 @@ test("pointer and keyboard direct activation resolve the same stable current ide
 
 test("superseded or destroyed interaction generations cannot publish keyboard activation", () => {
   for (const retire of ["supersede", "destroy"]) {
-    const session = createProductClickSession();
+    const session = createMainMapProductNavigation();
     const graphic = createGraphic("s57", retire);
-    const isCurrent = session.begin();
+    const isCurrent = session.begin("map").isCurrent;
     const opened = [];
 
     if (retire === "supersede") {
-      session.begin();
+      session.begin("map");
     } else {
       session.destroy();
     }
@@ -465,12 +465,12 @@ test("superseded or destroyed interaction generations cannot publish keyboard ac
 });
 
 test("keyboard activation supersedes an older in-flight pointer click through the shared session", async () => {
-  const session = createProductClickSession();
+  const session = createMainMapProductNavigation();
   const pointerHit = createDeferred();
   const pointerInteraction = createInteraction({
     graphics: [createGraphic("s57", "pointer-old")],
     hitTestPromise: pointerHit.promise,
-    isCurrent: session.begin(),
+    isCurrent: session.begin("map").isCurrent,
   });
   const pendingPointer = handleProductClick(pointerInteraction.options);
   const keyboardGraphic = createGraphic("s101", "keyboard-new");
@@ -481,7 +481,7 @@ test("keyboard activation supersedes an older in-flight pointer click through th
     getInteractiveLayers: () => [keyboardGraphic.layer],
     getHighlightedIdentity: () => getIdentity(keyboardGraphic),
     openGraphic: (options) => keyboardOpened.push(options),
-    isCurrent: session.begin(),
+    isCurrent: session.begin("map").isCurrent,
   });
   pointerHit.resolve({ results: pointerInteraction.results });
 
@@ -494,14 +494,14 @@ test("keyboard activation supersedes an older in-flight pointer click through th
 test("keyboard binding is map-scoped, ignores repeat, and stops only handled activation", () => {
   const graphic = createGraphic("s57", "keyboard-binding");
   const view = createKeyboardView();
-  const session = createProductClickSession();
+  const session = createMainMapProductNavigation();
   const opened = [];
   let beginCount = 0;
   const cleanup = bindProductKeyboardActivation({
     view,
     beginInteraction: () => {
       beginCount += 1;
-      return session.begin();
+      return session.begin("map");
     },
     getInteractiveLayers: () => [graphic.layer],
     getHighlightedIdentity: () => getIdentity(graphic),

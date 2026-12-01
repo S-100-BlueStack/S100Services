@@ -350,17 +350,22 @@ describe("FI-011B/FI-011D data source integration contracts", () => {
       assert.doesNotMatch(content, /Result IDs include provider, layer, and Product identity/);
     }
   });
-  it("routes search selection through the existing popup and selected-graphic flow", async () => {
-    const searchSource = await readFile(
-      new URL("src/features/map/search/mainMapProductSearch.js", projectRoot),
-      "utf8"
+  it("wires Product search to the same committed navigation owner as Collection and map selection", async () => {
+    const [mainMap, search, navigation] = await Promise.all(
+      [
+        "src/app/initMap.js",
+        "src/features/map/search/mainMapProductSearch.js",
+        "src/features/map/interactions/mainMapProductNavigation.js",
+      ].map((path) => readFile(new URL(path, projectRoot), "utf8"))
     );
-    assert.match(searchSource, /productSearchIndex\.resolve\(resultId\)/);
-    assert.match(searchSource, /let graphic = result\.graphic/);
-    assert.match(searchSource, /const currentResult = productSearchIndex\.resolve\(result\.id\)/);
-    assert.match(searchSource, /openProductPopup\(view, graphic, location\)/);
-    assert.match(searchSource, /features: \[graphic\]/);
-    assert.doesNotMatch(searchSource, /setSourceEnabled|activateSource/);
+    assert.match(mainMap, /onLocate: productNavigation\.locate/);
+    assert.match(mainMap, /resolveResult: productNavigation\.resolveSearch/);
+    assert.match(mainMap, /bindOverlapPicker\(view, \{[\s\S]*?navigation: productNavigation/);
+    assert.match(search, /selection\.select\(\(\) => resolveResult\(resultId\)/);
+    assert.match(navigation, /const result = productSearchIndex\.resolve\(resultId\)/);
+    assert.match(navigation, /features: \[graphic\]/);
+    assert.match(navigation, /view\.openPopup\(options\)/);
+    assert.doesNotMatch(search + navigation, /setSourceEnabled|activateSource/);
   });
 });
 function createFilterService() {

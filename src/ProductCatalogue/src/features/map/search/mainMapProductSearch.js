@@ -1,8 +1,5 @@
 import { noticeError, noticeWarning } from "../../notices/services/noticeService.js";
-import {
-  createProductGraphicViewTarget,
-  createProductPopupLocation,
-} from "./productGraphicSearch.js";
+import { createMainMapProductNavigation } from "../interactions/mainMapProductNavigation.js";
 
 const PRODUCT_SEARCH_RESULT_LIMIT = 10;
 
@@ -12,6 +9,11 @@ export function initMainMapProductSearch({
   host,
   isGraphicAllowed,
   subscribeFilterChanges,
+  navigation = createMainMapProductNavigation({
+    view,
+    isGraphicAllowed: isGraphicAllowed ?? undefined,
+  }),
+  resolveResult = (id) => productSearchIndex.resolve(id),
   onDismiss,
   onProductOpened,
 } = {}) {
@@ -49,12 +51,7 @@ export function initMainMapProductSearch({
   let selectedResultId = null;
   let selectedResultLabel = null;
   let destroyed = false;
-  let selectionGeneration = 0;
-  const cancelPendingSelection = () => {
-    selectionGeneration += 1;
-  };
-  const isCurrentSelection = (generation, resultId) =>
-    !destroyed && generation === selectionGeneration && selectedResultId === resultId;
+  const cancelPendingSelection = () => navigation.cancel("search");
   const isResultVisible = (result) =>
     Boolean(result?.graphic) &&
     (typeof isGraphicAllowed !== "function" ||
@@ -90,7 +87,7 @@ export function initMainMapProductSearch({
         createProductOption(
           match,
           () => {
-            void focusProduct(match.id);
+            focusProduct(match.id);
           },
           { showSource: duplicateLabels.has(normalizeResultLabel(match.label)) }
         )
@@ -111,83 +108,28 @@ export function initMainMapProductSearch({
     input.setAttribute("aria-expanded", "false");
     return true;
   }
-  async function focusProduct(resultId) {
+  function focusProduct(resultId, intent) {
     if (destroyed) return;
-    const generation = ++selectionGeneration;
-    const result = productSearchIndex.resolve(resultId);
-    if (!result) {
-      selectedResultId = null;
-      noticeWarning(
-        "Product no longer available",
-        "The selected product is no longer loaded from an active data source."
-      );
-      input.focus();
-      openResults();
-      return;
-    }
-
-    if (!isResultVisible(result)) {
-      noticeWarning(
-        "Product hidden by filters",
-        "Adjust the map filters to make this product visible before opening its popup."
-      );
-      input.focus();
-      openResults();
-      return;
-    }
-
-    selectedResultId = result.id;
-    selectedResultLabel = result.label;
-    input.value = result.label;
-    closeResults();
-    input.blur();
-    let graphic = result.graphic;
-    if (!graphic) {
-      selectedResultId = null;
-      noticeWarning(
-        "Product not visible on map",
-        `${result.label} is no longer available in the loaded map representation.`
-      );
-      input.focus();
-      return;
-    }
-
-    if (!(await navigateToGraphic(view, graphic, { duration: 450 }))) return;
-    if (!isCurrentSelection(generation, result.id) || !isResultVisible(result)) return;
-    await waitForAnimationFrame();
-    if (!isCurrentSelection(generation, result.id)) return;
-
-    const currentResult = productSearchIndex.resolve(result.id);
-    if (!currentResult?.graphic) {
-      selectedResultId = null;
-      noticeWarning(
-        "Product no longer available",
-        "The selected product was removed before its popup could be opened."
-      );
-      return;
-    }
-    if (!isResultVisible(currentResult)) return;
-    if (currentResult.graphic !== graphic) {
-      // A committed refresh can replace the Graphic without changing Product identity.
-      // Navigate once to that replacement, but never publish a superseded selection.
-      graphic = currentResult.graphic;
-      if (!(await navigateToGraphic(view, graphic, { duration: 0 }))) return;
-      if (!isCurrentSelection(generation, result.id)) return;
-    }
-
-    const finalResult = productSearchIndex.resolve(result.id);
-    if (
-      !isCurrentSelection(generation, result.id) ||
-      finalResult?.graphic !== graphic ||
-      !isResultVisible(finalResult)
-    )
-      return;
-    const location = createProductPopupLocation(graphic);
-    openProductPopup(view, graphic, location);
-    onProductOpened?.();
+    const selection = intent ?? navigation.begin("search");
+    void selection.select(() => resolveResult(resultId), {
+      onUnavailable({ missing }) {
+        if (missing) selectedResultId = null;
+        input.focus();
+        openResults();
+      },
+      onResolved(result) {
+        selectedResultId = result.id;
+        selectedResultLabel = result.label;
+        input.value = result.label;
+        closeResults();
+        input.blur();
+      },
+      onOpened: onProductOpened,
+    });
   }
   function handleInputKeydown(event) {
     if (event.key === "Escape") {
+      cancelPendingSelection();
       if (onDismiss) {
         onDismiss();
         event.preventDefault();
@@ -210,6 +152,7 @@ export function initMainMapProductSearch({
   }
   function handleResultsKeydown(event) {
     if (event.key === "Escape") {
+      cancelPendingSelection();
       if (onDismiss) {
         onDismiss();
         event.preventDefault();
@@ -236,10 +179,11 @@ export function initMainMapProductSearch({
   }
   function handleSubmit(event) {
     event.preventDefault();
-    cancelPendingSelection();
+    const intent = navigation.begin("search");
     selectedResultId = null;
     const query = input.value.trim();
     if (!query) {
+      intent.finish();
       input.focus();
       openResults();
       return;
@@ -255,12 +199,14 @@ export function initMainMapProductSearch({
         "Product hidden by filters",
         "Adjust the map filters to make this product visible before opening its popup."
       );
+      intent.finish();
       input.focus();
       openResults();
       return;
     }
     if (exactMatches.length === 0) {
       noticeError("Product not found", `${query} was not found in the active loaded data sources.`);
+      intent.finish();
       input.focus();
       openResults();
       return;
@@ -270,11 +216,12 @@ export function initMainMapProductSearch({
         "Choose a product",
         "More than one active result has that name. Choose the intended source-aware result."
       );
+      intent.finish();
       input.focus();
       openResults();
       return;
     }
-    void focusProduct(visibleMatches[0].id);
+    focusProduct(visibleMatches[0].id, intent);
   }
 
   function handleInput() {
@@ -298,7 +245,7 @@ export function initMainMapProductSearch({
 
   function handleFocusOut() {
     window.setTimeout(() => {
-      if (!form.contains(document.activeElement)) closeResults();
+      if (!destroyed && !form.contains(document.activeElement)) closeResults();
     }, 0);
   }
   const unsubscribeFilterChanges = subscribeFilterChanges?.(() => {
@@ -344,29 +291,6 @@ export function initMainMapProductSearch({
       host.replaceChildren();
     },
   };
-}
-async function navigateToGraphic(view, graphic, { duration } = {}) {
-  const target = createProductGraphicViewTarget(graphic);
-  if (!target) return true;
-
-  try {
-    await view.goTo(target, { duration });
-    return true;
-  } catch (error) {
-    if (error?.name !== "AbortError") {
-      console.warn("[Product search] Failed to navigate to product", error);
-    }
-    return false;
-  }
-}
-function openProductPopup(view, graphic, location) {
-  const options = { features: [graphic], location };
-  if (typeof view?.openPopup === "function") view.openPopup(options);
-  else view?.popup?.open?.(options);
-}
-
-function waitForAnimationFrame() {
-  return new Promise((resolve) => window.requestAnimationFrame(() => resolve()));
 }
 function createProductOption(result, onClick, { showSource = false } = {}) {
   const option = document.createElement("button");

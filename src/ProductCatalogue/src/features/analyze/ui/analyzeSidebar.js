@@ -411,17 +411,18 @@ function createProductsContent(products, datasetItems, existing = null) {
   container.className = "analyze-products";
   const previousActions = container.querySelector(".analyze-products__actions");
   const hasCollapseControls = Boolean(
-    previousActions?.querySelector("[data-analyze-reading-key=\"open-all\"]")
+    previousActions?.querySelector('[data-analyze-reading-key="open-all"]')
   );
-  if (!previousActions || hasCollapseControls !== (products.length > 0)) {
+  if (!previousActions || hasCollapseControls !== products.length > 0) {
     const actions = createProductCollapseControls(container, datasetItems, {
       showCollapseControls: products.length > 0,
     });
     if (previousActions) previousActions.replaceWith(actions);
     else container.prepend(actions);
   } else {
-    previousActions.querySelector(".analyze-workspace-refresh").disabled =
-      !datasetItems.some((item) => item.enabled);
+    previousActions.querySelector(".analyze-workspace-refresh").disabled = !datasetItems.some(
+      (item) => item.enabled
+    );
   }
 
   let list = container.querySelector(".analyze-products__list");

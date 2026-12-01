@@ -109,6 +109,9 @@ export function initMainMapSearchControls({ navbarPopoverCoordinator } = {}) {
     toggleLocator() {
       return navbarPopoverCoordinator?.toggle(LOCATOR_POPOVER_ID) ?? false;
     },
+    closeLocatorForProductSelection() {
+      if (!navbarPopoverCoordinator?.close(LOCATOR_POPOVER_ID)) closeLocator();
+    },
     closeProductFromEscape() {
       return navbarPopoverCoordinator?.close(PRODUCT_POPOVER_ID, { restoreFocus: true }) ?? false;
     },
@@ -167,6 +170,7 @@ function createNoopSearchControls() {
     locatorHost: null,
     setLocatorOpen() {},
     toggleLocator: () => false,
+    closeLocatorForProductSelection() {},
     closeProductFromEscape: () => false,
     closeProductAfterSelection: () => false,
     bind: () => false,

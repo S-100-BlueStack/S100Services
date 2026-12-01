@@ -116,6 +116,17 @@ export function createSourceAwareProductSearchIndex() {
     return search("", { limit: Number.MAX_SAFE_INTEGER });
   }
 
+  function findEntries(sourceId, matches) {
+    const results = [];
+    for (const provider of providers.values()) {
+      if (provider.sourceId !== sourceId) continue;
+      for (const entry of provider.entries.values()) {
+        if (matches(entry.graphic)) results.push(clonePublicEntry(entry));
+      }
+    }
+    return results;
+  }
+
   function getProviderGeneration(providerId) {
     const normalizedProviderId = normalizeOptionalValue(providerId);
     return normalizedProviderId
@@ -156,6 +167,7 @@ export function createSourceAwareProductSearchIndex() {
     search,
     resolve,
     getEntries,
+    findEntries,
     getProviderGeneration,
     subscribe,
     clear,

@@ -286,7 +286,10 @@ test("updated Product restores only matching report identity and renders new own
   const next = h.cards()[0];
   assert.notEqual(next, old);
   assert.equal(section(next, "history").open, true);
-  assert.deepEqual(reports(next).map((node) => node.open), [false, true]);
+  assert.deepEqual(
+    reports(next).map((node) => node.open),
+    [false, true]
+  );
   assert.equal(section(next, "product-card__status").textContent, "9");
   assert.equal(h.document.activeElement, section(next, "internal-validation").firstElementChild);
   const oldLink = first.querySelector("calcite-link");

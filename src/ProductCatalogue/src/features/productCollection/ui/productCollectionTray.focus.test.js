@@ -147,7 +147,9 @@ function installDocument(t) {
   });
   const mapSurface = document.body.appendChild(document.createElement("div"));
   const externalInput = document.body.appendChild(document.createElement("input"));
+  const located = [];
   const tray = initProductCollectionTray({
+    onLocate: (id) => located.push(id),
     root: document.body,
     getFallbackFocusTargets: () => [popupButton, mapSurface],
   });
@@ -173,6 +175,9 @@ function installDocument(t) {
     mapSurface,
     externalInput,
     removeButtons,
+    located,
+    locateButtons: () =>
+      tray.element.querySelectorAll(".pc-product-collection-tray__locate-button"),
     action,
   };
 }
@@ -301,4 +306,31 @@ test("synchronous focus movement to another control is never overridden by a tra
   ui.document.redirectFocusOnReplace = ui.externalInput;
   addProductCollectionProduct(product("s101", "B"));
   assert.equal(ui.document.activeElement, ui.externalInput);
+});
+
+test("source-qualified native name buttons locate exact items and retain semantic focus", (t) => {
+  const ui = installDocument(t);
+  const enc = addProductCollectionProduct(product("s101", "Same")).item;
+  const s102 = addProductCollectionProduct(product("s102", "Same")).item;
+  const [first, second] = ui.locateButtons();
+  assert.equal(first.tagName, "BUTTON");
+  assert.equal(first.type, "button");
+  assert.equal(first.getAttribute("aria-label"), "Locate Same (s101) on map");
+  assert.equal(second.children[1].textContent, "s102");
+  assert.equal(ui.removeButtons()[1].getAttribute("aria-label"), "Remove Same (s102)");
+  first.click();
+  second.click();
+  assert.deepEqual(ui.located, [enc.id, s102.id]);
+
+  second.focus();
+  reconcileProductCollectionSourceProducts("s102", [
+    { ...product("s102", "Renamed"), productKey: "Same" },
+  ]);
+  assert.equal(ui.document.activeElement.dataset.collectionLocateId, s102.id);
+  assert.match(ui.document.activeElement.title, /Renamed/);
+  removeProductCollectionProduct(s102.id);
+  assert.equal(ui.document.activeElement.dataset.collectionLocateId, enc.id);
+  clearProductCollection();
+  assert.equal(ui.document.activeElement, ui.popupButton);
+  assert.equal(ui.searchDropdownOpens, 0);
 });

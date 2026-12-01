@@ -23,16 +23,17 @@ export function getProductCollectionHeaderButton(view) {
   return entry?.feature === popup.selectedFeature && entry.button.isConnected ? entry.button : null;
 }
 
-export function applyHeaderColor(view) {
+export function applyHeaderColor(view, isCurrent = () => true) {
+  if (!isCurrent()) return;
   if (isOverlapPickerPopup(view)) {
-    resetHeaderColor(view);
+    resetHeaderColor(view, isCurrent);
     return;
   }
 
   const feature = view.popup.selectedFeature;
 
   if (!feature) {
-    resetHeaderColor(view);
+    resetHeaderColor(view, isCurrent);
     return;
   }
 
@@ -41,21 +42,25 @@ export function applyHeaderColor(view) {
   const featureId = feature.attributes.id ?? feature.uid;
   currentFeatureId = featureId;
 
-  waitForFeatureHeader(view, featureId);
+  waitForFeatureHeader(view, featureId, isCurrent);
 }
-export function resetHeaderColor(view) {
+export function resetHeaderColor(view, isCurrent = () => true) {
+  if (!isCurrent()) return;
   if (view?.popup) collectionButtons.delete(view.popup);
   headerMode = "default";
   currentFeatureId = null;
-  waitForDefaultHeader(view);
+  waitForDefaultHeader(view, isCurrent);
 }
 
-function waitForFeatureHeader(view, featureId, remainingFrames = 20) {
+function waitForFeatureHeader(view, featureId, isCurrent, remainingFrames = 20) {
+  if (!isCurrent()) return;
   const header = getPopupHeader(view);
 
   if (!header) {
     if (remainingFrames > 0) {
-      requestAnimationFrame(() => waitForFeatureHeader(view, featureId, remainingFrames - 1));
+      requestAnimationFrame(() =>
+        waitForFeatureHeader(view, featureId, isCurrent, remainingFrames - 1)
+      );
     }
 
     return;
@@ -67,7 +72,7 @@ function waitForFeatureHeader(view, featureId, remainingFrames = 20) {
   const feature = view.popup.selectedFeature;
 
   if (!feature) {
-    resetHeaderColor(view);
+    resetHeaderColor(view, isCurrent);
     return;
   }
 
@@ -87,12 +92,13 @@ function waitForFeatureHeader(view, featureId, remainingFrames = 20) {
   ensureCopyButton(header, attr.datasetName);
 }
 
-function waitForDefaultHeader(view, remainingFrames = 20) {
+function waitForDefaultHeader(view, isCurrent, remainingFrames = 20) {
+  if (!isCurrent()) return;
   const header = getPopupHeader(view);
 
   if (!header) {
     if (remainingFrames > 0) {
-      requestAnimationFrame(() => waitForDefaultHeader(view, remainingFrames - 1));
+      requestAnimationFrame(() => waitForDefaultHeader(view, isCurrent, remainingFrames - 1));
     }
 
     return;

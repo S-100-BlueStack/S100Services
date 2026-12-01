@@ -496,7 +496,10 @@ test("Analyze: superseded empty composition cannot publish into a newer reading 
     assert.equal(h.state.renders.length, count);
     assert.equal(h.state.routes.length, routeCount);
     assert.equal(h.state.renders.at(-1).readingState, owner);
-    assert.deepEqual(h.page.products.map((product) => product.datasetName), ["B"]);
+    assert.deepEqual(
+      h.page.products.map((product) => product.datasetName),
+      ["B"]
+    );
   } finally {
     h.state.emptyPrimeGate.resolve();
     await empty;

@@ -12,6 +12,7 @@ import { createView } from "../features/map/core/createView.js";
 import { createLayer } from "../features/map/core/layerFactory.js";
 import { createHoverManager } from "../features/map/interactions/hoverManager.js";
 import { registerPopupHoverSync } from "../features/map/interactions/registerPopupHoverSync.js";
+import { bindMainMapProductNavigation } from "../features/map/interactions/bindMainMapProductNavigation.js";
 import { bindOverlapPicker } from "../features/map/interactions/overlapPicker.js";
 import { getAllLayers } from "../features/map/core/layerRegistry.js";
 import {
@@ -119,16 +120,28 @@ export function initMap() {
     registry: dataSourceRuntime.registry,
     dataSourceController: dataSourceRuntime.controller,
   });
+  const mainMapSearchControls = initMainMapSearchControls({ navbarPopoverCoordinator });
+  const productNavigation = bindMainMapProductNavigation({
+    view,
+    filterService,
+    productSearchIndex,
+    registry: dataSourceRuntime.registry,
+    controller: dataSourceRuntime.controller,
+    mapAdapter: dataSourceRuntime.mapAdapter,
+    onBegin: mainMapSearchControls.closeLocatorForProductSelection,
+  });
   const productCollectionTray = initProductCollectionTray({
     getFallbackFocusTargets: () => [getProductCollectionHeaderButton(view), view.container],
+    onLocate: productNavigation.locate,
   });
-  const mainMapSearchControls = initMainMapSearchControls({ navbarPopoverCoordinator });
   const productSearch = initMainMapProductSearch({
     view,
     productSearchIndex,
     host: mainMapSearchControls.productSearchHost,
     isGraphicAllowed,
     subscribeFilterChanges: filterService.subscribe,
+    navigation: productNavigation,
+    resolveResult: productNavigation.resolveSearch,
     onDismiss: mainMapSearchControls.closeProductFromEscape,
     onProductOpened: mainMapSearchControls.closeProductAfterSelection,
   });
@@ -142,6 +155,7 @@ export function initMap() {
     resetSourceState: locatorConfiguration.resetTransientState,
     unavailableReason: locatorConfiguration.unavailableReason,
     onToggle: mainMapSearchControls.toggleLocator,
+    onOpen: productNavigation.cancel,
     onOpenStateChange: mainMapSearchControls.setLocatorOpen,
   });
   mainMapSearchControls.bind({ productSearch, locator });
@@ -150,12 +164,13 @@ export function initMap() {
     preferencesPanel,
     productHistoryPanel,
     productSearch,
+    productNavigation,
     locator,
     basemapExperience,
   });
   const cleanupOverlapPicker = bindOverlapPicker(view, {
     hoverManager,
-    onInteractionStart: productSearch.cancelPendingSelection,
+    navigation: productNavigation,
   });
   const compatibilityRefreshService = createRefreshService({
     map,
@@ -254,6 +269,7 @@ export function initMap() {
     locator,
     navbarPopoverCoordinator,
     destroy() {
+      productNavigation.destroy();
       window.removeEventListener("pc-package-action-refresh", refreshAfterPackageAction);
       unregisterPopupSourceStatusRefresh();
       sourceStatusRefresh.destroy();
@@ -281,6 +297,7 @@ function bindMainMapKeyboardClose({
   preferencesPanel,
   productHistoryPanel,
   productSearch,
+  productNavigation,
   locator,
   basemapExperience,
 }) {
@@ -291,6 +308,7 @@ function bindMainMapKeyboardClose({
       return;
     }
     if (productSearch?.close?.()) {
+      productSearch.cancelPendingSelection();
       event.preventDefault();
       return;
     }
@@ -316,8 +334,20 @@ function bindMainMapKeyboardClose({
       event.preventDefault();
       return;
     }
-    if (view?.popup?.visible) {
-      view.popup.close();
+    const popup = view?.popup;
+    if (popup?.visible) {
+      const { content, selectedFeature } = popup;
+      productNavigation.cancel();
+      if (
+        view.popup === popup &&
+        popup.visible &&
+        popup.content === content &&
+        popup.selectedFeature === selectedFeature
+      ) {
+        popup.close();
+      }
+      event.preventDefault();
+    } else if (productNavigation.cancel()) {
       event.preventDefault();
     }
   };
