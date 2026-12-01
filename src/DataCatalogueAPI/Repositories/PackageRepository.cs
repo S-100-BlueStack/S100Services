@@ -90,10 +90,11 @@ namespace DataCatalague.Api.Repositories
         /// <param name="hasPipeline">True for packages bound to at least one pipeline; false for unbound packages; null for both.</param>
         /// <param name="pipelineId">Optional exact pipeline assignment.</param>
         /// <param name="assignmentStatus">Optional exact effective status applied before pagination.</param>
+        /// <param name="query">Optional validated, trimmed literal search term. Null or empty includes all metadata.</param>
         /// <returns>A page in ordinal catalogue identifier order and its total matching count.</returns>
         /// <exception cref="ArgumentOutOfRangeException">A paging argument is outside the supported range.</exception>
         /// <exception cref="InvalidDataException">The supplied query geometry is invalid or cannot be projected.</exception>
-        public async Task<(IReadOnlyList<PackageState> Items, int TotalCount)> GetPackagesAsync(string? category, CancellationToken cancellationToken, string? geometry = null, int page = 1, int pageSize = 20, bool? hasPipeline = null, string? pipelineId = null, string? assignmentStatus = null) {
+        public async Task<(IReadOnlyList<PackageState> Items, int TotalCount)> GetPackagesAsync(string? category, CancellationToken cancellationToken, string? geometry = null, int page = 1, int pageSize = 20, bool? hasPipeline = null, string? pipelineId = null, string? assignmentStatus = null, string? query = null) {
             ArgumentOutOfRangeException.ThrowIfLessThan(page, 1);
             ArgumentOutOfRangeException.ThrowIfLessThan(pageSize, 1);
             ArgumentOutOfRangeException.ThrowIfGreaterThan(pageSize, MaximumPageSize);
@@ -117,22 +118,42 @@ namespace DataCatalague.Api.Repositories
                 candidates = resolved.ToArray();
             }
 
+            return SelectPage(candidates, this._assignments, category, page, pageSize, hasPipeline, pipelineId, assignmentStatus, query, cancellationToken);
+        }
+
+        internal static (IReadOnlyList<PackageState> Items, int TotalCount) SelectPage(
+            IEnumerable<KeyValuePair<string, PackageState>> candidates, PipelineAssignmentIndex assignments,
+            string? category, int page, int pageSize, bool? hasPipeline, string? pipelineId, string? assignmentStatus,
+            string? query, CancellationToken cancellationToken) {
             cancellationToken.ThrowIfCancellationRequested();
-            // Count and page use the same captured states; no event-store reads or geometry hydration.
-            var matching = candidates
-                .Where(item => category is null || string.Equals(item.Value.Category?.Value, category, StringComparison.Ordinal))
-                .Select(item => (item.Key, State: item.Value, Assignment: this._assignments.GetSnapshot(item.Key)))
-                .Where(item => (hasPipeline is null || (item.Assignment.PipelineIds.Length > 0) == hasPipeline.Value)
-                    && (pipelineId is null || item.Assignment.PipelineIds.Contains(pipelineId, StringComparer.Ordinal))
-                    && (assignmentStatus is null || item.Assignment.Status == assignmentStatus))
-                .OrderBy(item => item.Key, StringComparer.Ordinal)
-                .ToArray();
+            // Count and page use the same captured states and assignments, without event-store or geometry reads.
+            var matching = new List<(string Id, PackageState State, PackageAssignmentSnapshot Assignment)>();
+            foreach (var candidate in candidates) {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (category is not null && !string.Equals(candidate.Value.Category?.Value, category, StringComparison.Ordinal)) {
+                    continue;
+                }
+                if (!string.IsNullOrEmpty(query) && !PackageSearchQuery.Matches(candidate.Key, candidate.Value.MetaData, query)) {
+                    continue;
+                }
+
+                var assignment = assignments.GetSnapshot(candidate.Key);
+                if ((hasPipeline is null || (assignment.PipelineIds.Length > 0) == hasPipeline.Value)
+                    && (pipelineId is null || assignment.PipelineIds.Contains(pipelineId, StringComparer.Ordinal))
+                    && (assignmentStatus is null || assignment.Status == assignmentStatus)) {
+                    matching.Add((candidate.Key, candidate.Value, assignment));
+                }
+            }
+
+            cancellationToken.ThrowIfCancellationRequested();
+            matching.Sort(static (left, right) => StringComparer.Ordinal.Compare(left.Id, right.Id));
+            cancellationToken.ThrowIfCancellationRequested();
             var offset = ((long)page - 1) * pageSize;
-            IReadOnlyList<PackageState> items = offset >= matching.Length
+            IReadOnlyList<PackageState> items = offset >= matching.Count
                 ? []
                 : matching.Skip((int)offset).Take(pageSize).Select(item => item.State with { AssignmentSnapshot = item.Assignment }).ToArray();
             cancellationToken.ThrowIfCancellationRequested();
-            return (items, matching.Length);
+            return (items, matching.Count);
         }
 
         private Dictionary<string, HashSet<string>> FindIntersectingAois(string json, CancellationToken cancellationToken) {

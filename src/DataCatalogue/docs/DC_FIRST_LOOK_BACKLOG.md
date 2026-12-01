@@ -1,5 +1,11 @@
 # DataCatalogue first-look feedback and outstanding work
 
+> **Planning update (2026-12-01):** PAGE-01 incorporates DC-PACKAGE-HISTORY-01.
+> One global search covers retained Packages and reuses individual Package
+> History. This supersedes the earlier proposal for a separate historical
+> entry. Durable completion, archival and retention remain open. See the
+> [current priorities](PROJECT_TRACKER.md#current-functional-priorities-2026-12-01).
+
 > **Latest update (2026-11-25):** The user accepted the Package Details overlay
 > in commit `6342966632af3774d336b6f7e7d4e85ac0a51cf9`. The individual Package
 > history design preview was accepted in commit

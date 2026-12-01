@@ -84,7 +84,7 @@ namespace DataCatalague.Api.Controllers
             }
         }
 
-        /// <summary>Lists a bounded page of packages, optionally filtered by category, AOI and pipeline assignment.</summary>
+        /// <summary>Lists a bounded page of retained packages, optionally filtered by text, category, AOI and pipeline assignment.</summary>
         /// <param name="category">An exact category identifier; omitted values include all categories.</param>
         /// <param name="geometry">Optional Esri JSON envelope or polygon with an explicit spatialReference (wkid or wkt).</param>
         /// <param name="page">One-based page number, default 1.</param>
@@ -92,21 +92,38 @@ namespace DataCatalague.Api.Controllers
         /// <param name="pipelineId">Optional exact pipeline ID; combined with the other filters.</param>
         /// <param name="hasPipeline">Optional: true for packages with active bindings, false for packages without active bindings.</param>
         /// <param name="assignmentStatus">Optional exact effective assignment status, intersected with the other filters.</param>
+        /// <param name="q">Optional single literal value of at most 200 decoded UTF-16 code units. After trimming, matches the exact catalogue ID or a case-insensitive substring in ShortId, Title, RefId or Source. Empty values browse.</param>
         /// <param name="cancellationToken">Cancels the spatial query and metadata listing.</param>
-        /// <returns>Matching packages in ordinal catalogue identifier order and the total count before pagination.</returns>
+        /// <returns>Matching packages in ordinal catalogue identifier order, the total count before pagination and the normalized appliedQuery when q was supplied.</returns>
         [HttpGet]
-        [ProducesResponseType<PagedResponse<PackageResponse>>(StatusCodes.Status200OK)]
+        [ProducesResponseType<PackageListResponse>(StatusCodes.Status200OK)]
         [ProducesResponseType<ValidationProblemDetails>(StatusCodes.Status400BadRequest)]
-        public async Task<ActionResult<PagedResponse<PackageResponse>>> GetPackages(CancellationToken cancellationToken, [FromQuery] string? category = null, [FromQuery, StringLength(16384)] string? geometry = null, [FromQuery, Range(1, int.MaxValue)] int page = 1, [FromQuery, Range(1, PackageRepository.MaximumPageSize)] int pageSize = DefaultPageSize, [FromQuery] bool? hasPipeline = null, [FromQuery] string? pipelineId = null, [FromQuery] string? assignmentStatus = null) {
+        public async Task<ActionResult<PagedResponse<PackageResponse>>> GetPackages(CancellationToken cancellationToken, [FromQuery] string? category = null, [FromQuery, StringLength(16384)] string? geometry = null, [FromQuery, Range(1, int.MaxValue)] int page = 1, [FromQuery, Range(1, PackageRepository.MaximumPageSize)] int pageSize = DefaultPageSize, [FromQuery] bool? hasPipeline = null, [FromQuery] string? pipelineId = null, [FromQuery] string? assignmentStatus = null, [FromQuery] string? q = null) {
             if (this.Request.Query.TryGetValue(nameof(assignmentStatus), out var statusFilter) &&
                 (statusFilter.Count != 1 || assignmentStatus is not ("assigned" or "notAssigned" or "discarded"))) {
                 this.ModelState.AddModelError(nameof(assignmentStatus), "Supply assigned, notAssigned or discarded.");
                 return this.ValidationProblem(this.ModelState);
             }
+            // MVC can coerce a present empty value to null and bind only one of several values.
+            q = null;
+            if (this.Request.Query.TryGetValue(nameof(q), out var values) &&
+                (values.Count != 1 || !PackageSearchQuery.TryNormalize(values[0] ?? string.Empty, out q))) {
+                this.ModelState.AddModelError(nameof(q), "Supply one value of at most 200 UTF-16 code units without control characters or invalid Unicode.");
+                return this.ValidationProblem(this.ModelState);
+            }
+
             try {
-                var result = await this._packageRepository.GetPackagesAsync(category, cancellationToken, geometry, page, pageSize, hasPipeline, pipelineId, assignmentStatus);
-                return this.Ok(new PagedResponse<PackageResponse> {
-                    Items = [.. result.Items.Select(Map)],
+                var result = await this._packageRepository.GetPackagesAsync(category, cancellationToken, geometry, page, pageSize, hasPipeline, pipelineId, assignmentStatus, q);
+                cancellationToken.ThrowIfCancellationRequested();
+                var items = result.Items.Select(this.Map).ToArray();
+                cancellationToken.ThrowIfCancellationRequested();
+                if (q is not null) {
+                    this.Response.Headers.CacheControl = "no-store";
+                }
+
+                return this.Ok(new PackageListResponse {
+                    Items = items,
+                    AppliedQuery = q,
                     Page = page,
                     PageSize = pageSize,
                     TotalCount = result.TotalCount,

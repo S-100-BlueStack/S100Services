@@ -15,6 +15,40 @@ discovery and prospective Workspace intersection remain separate
 [backend gaps](DC_API_BACKEND_GAPS.md). Dated integration and demo notes retain
 the semantics and limitations known at delivery.
 
+## PAGE-01-BE-01 - Retained Package search candidate (2026-12-01)
+
+`GET /v1/packages` at the configured API base accepts optional `q`. One raw
+decoded value is allowed (including a bare or empty value). The API rejects
+duplicate keys, including case variants, control characters, invalid UTF-16
+and terms longer than 200 UTF-16 code units before trimming. These errors use
+400 validation problems with an error at `q`. Outer whitespace is trimmed
+using .NET `Trim`; internal whitespace and punctuation remain literal.
+
+A nonempty term matches exact ordinal canonical ID or a literal ordinal
+case-insensitive substring in stored `metaData.shortId`, `title`, `refId` or
+`source`. Missing fields do not match. Comparison has no accent folding,
+transliteration or Unicode normalization. Filename, URI, description and other
+fields are outside the search. Empty terms browse retained Packages, including
+discarded, unbound and reopened records, under existing catalogue authorization.
+The API combines search and all supplied category, current AOI and assignment
+filters before counting and paging in ordinal canonical ID order. Existing
+full items, assignment status and all active bindings are returned. The
+current projection has eventual visibility and no cross-page snapshot.
+
+Successful responses with explicit `q` contain `appliedQuery` as the exact
+trimmed string, including `""` and empty result pages, and set
+`Cache-Control: no-store`. The no-`q` response omits the property. Geometry,
+Workspace and MCP reads retain their existing contract.
+
+PAGE-01-FE-01 must require a valid envelope and an exact string
+`appliedQuery` for every submitted `q`, including an explicit empty probe.
+Handle a missing, wrong-type or mismatched value as unsupported search or a
+contract error. Neither an unfiltered page, a browser page scan nor mock data
+can satisfy the request. Individual details and History keep their canonical
+ID paths. Deployment and Windows/native acceptance are pending for this
+candidate. The dated DC-UX-01 no-text statements below describe older API
+baselines. The current Assignment UI still offers page-local search.
+
 ## DC-CREATOR-EDITOR-02 - Manual Package creation
 
 - `GET /v1/dispatcher/categories` returns the complete catalogue page. The

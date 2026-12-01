@@ -15,6 +15,22 @@ proposals.
 > this gap register. Workspace remains a distinct entity. No backend gap is
 > resolved by the display terminology change.
 
+## PAGE-01 - Retained search and historical lifecycle (2026-12-01)
+
+PAGE-01-BE-01 supplies bounded literal text search for retained records through
+`GET /v1/packages` in the candidate. Local Windows acceptance and deployment
+remain pending. Global frontend search and selected-Package map preview remain
+follow-ups. Earlier PAGE-01 notes describing a missing text query and PAGE-02
+notes describing legacy Main Map fan-out are dated evidence. PAGE-02 is
+measurement-driven after the accepted Overview refresh and synchronization.
+
+DC-PACKAGE-HISTORY-01 is part of PAGE-01. Retained searches include discarded
+Packages and use canonical detail and individual History reads. Current
+assignment status and temporary contextual Job status do not establish an
+authoritative completed or archived Package. Durable Package identity,
+retention and history across restarts remain tied to STORE-01 and an agreed
+lifecycle and retention policy.
+
 ## DC-CREATOR-EDITOR-02 - Create verification and reconciliation
 
 An absolute source reference remains required. A case-number-only workflow

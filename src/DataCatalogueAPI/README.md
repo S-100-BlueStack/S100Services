@@ -427,25 +427,55 @@ for the original checks and local measurement instructions.
 
 ## Package search and pagination
 
-`GET /api/v1/packages` keeps the existing response envelope and accepts:
+`GET /v1/packages` uses the configured API base path and returns a bounded page
+of retained Packages. It accepts the following parameters.
 
-| Query parameter | Meaning |
-| --- | --- |
-| `category` | Optional exact, case-sensitive category identifier. |
-| `hasPipeline` | `true` for Packages with any active Pipeline binding, `false` for unbound Packages, or omit for both. |
-| `pipelineId` | Optional exact Pipeline assignment filter. |
-| `geometry` | Optional URL-encoded Esri JSON envelope or polygon with `spatialReference.wkid` or `spatialReference.wkt`. Maximum 16,384 characters; hosting URL limits may be lower. |
-| `page` | One-based page number, default 1. |
-| `pageSize` | Page size from 1 to 200, default 20. |
+| Query parameter    | Meaning                                                                                                                                                                |
+| ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `q`                | Optional literal text match. A single decoded value, up to 200 UTF-16 code units before trimming.                                                                      |
+| `assignmentStatus` | Optional exact effective status: `assigned`, `notAssigned` or `discarded`.                                                                                             |
+| `category`         | Optional exact, case-sensitive category identifier.                                                                                                                    |
+| `hasPipeline`      | `true` for Packages with any active Pipeline binding, `false` for unbound Packages, or omit for both.                                                                  |
+| `pipelineId`       | Optional exact Pipeline assignment filter.                                                                                                                             |
+| `geometry`         | Optional URL-encoded Esri JSON envelope or polygon with `spatialReference.wkid` or `spatialReference.wkt`. Maximum 16,384 characters; hosting URL limits may be lower. |
+| `page`             | One-based page number, default 1.                                                                                                                                      |
+| `pageSize`         | Page size from 1 to 200, default 20.                                                                                                                                   |
 
-All filters are combined before pagination. The list supports structured
-filters; global text search is a separate
-[backend gap](../DataCatalogue/docs/DC_API_BACKEND_GAPS.md).
-Results are ordered by catalogue ID
-using ordinal string comparison. `totalCount` is the number of matching packages
-before pagination, not the number of coverage rows. A page beyond the last page
-returns `items: []` and the same total. Invalid geometry or paging values return
-400 validation problem details. No geometry filter means no geodatabase query.
+With a nonempty `q`, an ordinal exact match on the canonical Package ID or
+an ordinal case-insensitive substring in the actual `ShortId`, `Title`,
+`RefId` or `Source` matches. Missing metadata fields are skipped. The API
+preserves punctuation, internal spaces and stored text. The comparison does
+not fold accents, transliterate or normalize decomposed Unicode. Empty,
+bare or whitespace-only values browse. Repeated keys (including case
+variants), values longer than 200 decoded UTF-16 code units, control
+characters and invalid UTF-16 are rejected before trimming with a 400
+validation problem keyed to `q`.
+
+Authorized catalogue users can search all retained records, including unbound
+and discarded Packages. Assignment status reflects the active bindings and
+current discard decision; a reopened record appears once in its current state.
+Any explicit category, geometry, Pipeline and assignment filters intersect
+with the text match before count and pagination. Spatial filters use current AOIs.
+The page returns complete `PackageResponse` items with all current active
+bindings and exact unsigned Severity values in ordinal canonical ID order.
+A beyond-end page has empty items and the matching total. Zero matches give
+zero total pages. Invalid geometry or paging values return 400 validation
+problem details.
+
+Successful requests with explicit `q` return `appliedQuery` with the exact
+trimmed string, including `""` for browse and on empty result pages. Those
+responses set `Cache-Control: no-store`. Omit `q` to receive the legacy
+JSON shape and cache behavior. Geometry pages, Workspace pages and MCP do
+not acknowledge `q`. Clients requesting search must validate the page envelope
+and require the exact expected string acknowledgment. Treat a missing, invalid
+or mismatched acknowledgment as an unsupported or invalid response.
+
+Non-spatial search scans the existing in-memory projection and sorts the
+matching rows. It performs no per-result geometry, stream or external reads.
+The output is bounded and may reflect projection lag. Results can move between
+pages on concurrent changes. Retained records reflect the current store's
+lifetime. Durable retention and completed or archived Package semantics
+remain separate gaps.
 
 **Client change:** the formerly unbounded list now returns at most `pageSize`
 items, including requests without filters. Use `totalCount`/`totalPages` to page

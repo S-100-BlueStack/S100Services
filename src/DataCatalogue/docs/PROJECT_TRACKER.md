@@ -56,12 +56,42 @@ integration details.
   The user accepted and committed v6 with the local 8/12 rem Sketch width
   adjustment at `34d430457d2f442497a9720eed5892423cba2544` on 2026-12-01.
   Deployment was in progress; completion and exact final Windows test counts
-  were not supplied. CE-04 coordinate entry is a candidate pending local acceptance.
-  Functional Compilation/QC remains deferred.
-  Prospective Workspace matches and global Package search require separate
-  backend contracts. The Assignment selector still offers `Search this page`.
+  were not supplied. CE-04 was accepted in the local browser and committed
+  at `9a6d7adcef4091ebe0a0bc93737c1e5ff3100df3` on 2026-12-01, as reported
+  by the user. The baseline includes the local `{ cause: error }` fix. Local
+  format/check acceptance follows the project convention for a user-reported
+  frontend commit. Exact output and deployment completion are unconfirmed.
+  Creator sidebar and coordinate editor UI/UX review is deferred until the
+  functional priorities are addressed.
+- PAGE-01 discovery is complete. PAGE-01-BE-01 extends the existing
+  `GET /v1/packages` with `q` and `appliedQuery` in a backend candidate
+  pending local acceptance and deployment. PAGE-01-FE-01 follows with
+  integrated search, details and individual History once the backend contract
+  is accepted and deployed. The Assignment selector still offers
+  `Search this page`. PAGE-01-FE-02 covers on-demand read-only map preview.
 - Dated candidate and demo entries retain the state at delivery. Read newer
   acceptance records above those entries for current status.
+
+### Current functional priorities (2026-12-01)
+
+| Priority | Task                                     | Current planning status                                                                                                                             |
+| -------- | ---------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1        | PAGE-01 Global Package Search            | Includes DC-PACKAGE-HISTORY-01. Backend candidate pending acceptance. Durable historical lifecycle and retention remain open.                       |
+| 2        | Package Editor                           | Discover the supported metadata and Severity mutations and safe geometry replacement contract.                                                      |
+| 3        | DC-ASSIGN-MATCH-PREVIEW-01               | Prospective, read-only Workspace matching before Assignment Save requires a backend contract.                                                       |
+| 4        | JOB-01                                   | Define authoritative, durable contextual Job status, terminal outcomes and history.                                                                 |
+| 5        | DC-PACKAGE-QC-01                         | Functional Compilation/QC follows authoritative scope and status semantics. The design preview is accepted.                                         |
+| 6        | OWNER-01                                 | Define eligibility, authorization and concurrency for Workspace ownership changes. OWNER-01-DISPLAY is read-only and Take workspace stays disabled. |
+| 7        | Archive import and external integrations | Verify contracts for WorkZone, Notices to Mariners and other integrations.                                                                          |
+
+Parallel backend work covers STORE-01, Source URI, BIND-02 and the authoritative
+Job/QC model. PAGE-02 remains measurement-driven after acceptance of Main Map
+PERF-01 and SYNC-01. Creator UI/UX review remains deferred.
+
+The 2026-11-23 first-look proposal for a separate historical entry is superseded.
+PAGE-01 searches retained Packages and reuses individual History. Durable
+retention and authoritative completed/archived semantics remain dependent on
+STORE-01 and agreed lifecycle rules.
 
 ## DC-CREATOR-DUAL-GEOMETRY-01 - Explicit coverage and Creator editing layers
 
@@ -101,7 +131,11 @@ remain separate.
 ## DC-CREATOR-EDITOR-04 - Coordinate entry
 
 **Baseline:** `34d430457d2f442497a9720eed5892423cba2544`.
-**Status:** Frontend candidate; native SDK and local browser acceptance pending.
+**Status:** Accepted in the local browser and committed at
+`9a6d7adcef4091ebe0a0bc93737c1e5ff3100df3` on 2026-12-01, as reported by
+the user. The committed implementation preserves the caught error as
+`{ cause: error }`. Exact local gate output and deployment completion are
+unconfirmed. The Creator UI/UX review remains deferred.
 In Detailed geometry, users can enter bounded WGS 84 DD/DDM Points, one Polyline
 or one Polygon with explicit order and row errors. Preview uses a separate
 read-only layer and labels source order; Add validates the whole prospective
