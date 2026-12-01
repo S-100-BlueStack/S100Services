@@ -23,6 +23,12 @@ internal sealed class SchedulerWorker(ProductCatalogueClient client, IServicePro
             slots.Add(PollAsync(ScheduledJobType.ExportEncMember, stoppingToken));
             slots.Add(PollAsync(ScheduledJobType.ValidateEncMember, stoppingToken));
         }
+        if (settings.MailboxExecutionEnabled)
+            slots.Add(PollAsync(ScheduledJobType.PollValidationMailbox, stoppingToken));
+        if (settings.MaintenanceExecutionEnabled) {
+            slots.Add(PollAsync(ScheduledJobType.ReconcileProductHistory, stoppingToken));
+            slots.Add(PollAsync(ScheduledJobType.ReconcileAcceptedPackages, stoppingToken));
+        }
         await Task.WhenAll(slots);
     }
 
@@ -120,6 +126,10 @@ internal sealed class SchedulerWorker(ProductCatalogueClient client, IServicePro
 
     private async Task<JobReceipt?> ExecuteAndReportAsync(ClaimedJob job, CancellationToken token) {
         try {
+            if (job.JobType is ScheduledJobType.ReconcileProductHistory or ScheduledJobType.ReconcileAcceptedPackages)
+                return await client.ExecuteCatalogueMaintenanceAsync(job, token);
+            if (job.JobType == ScheduledJobType.PollValidationMailbox)
+                return await services.GetRequiredService<ValidationMailboxExecutor>().RunAsync(job, token);
             if (job.JobType != ScheduledJobType.DetectBathymetricChanges)
                 return await services.GetRequiredService<EncMemberExecutor>().RunAsync(job, token);
 

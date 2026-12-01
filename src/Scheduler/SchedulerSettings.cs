@@ -13,6 +13,10 @@ internal sealed class SchedulerSettings
     public bool BathymetricDetectionEnabled { get; set; }
     /// <summary>Enables separate bounded ENC compiler and validator execution slots.</summary>
     public bool EncExecutionEnabled { get; set; }
+    /// <summary>Enables the dedicated external validation mailbox slot.</summary>
+    public bool MailboxExecutionEnabled { get; set; }
+    /// <summary>Enables separate Scheduler slots for API-owned reconciliation.</summary>
+    public bool MaintenanceExecutionEnabled { get; set; }
     /// <summary>Maximum runtime including artifact transfer. Providers receive cooperative cancellation.</summary>
     public int ExecutionTimeoutSeconds { get; set; } = 3600;
     /// <summary>Time for an execution to stop after cancellation before the process is restarted.</summary>
@@ -37,7 +41,7 @@ internal sealed class SchedulerSettings
             throw new InvalidOperationException("Scheduler timing settings are outside the supported ranges.");
         if (settings.AllowInsecureLoopback && !isDevelopment)
             throw new InvalidOperationException("Insecure loopback is only available in the Development environment.");
-        if (settings.BathymetricDetectionEnabled || settings.EncExecutionEnabled)
+        if (settings.BathymetricDetectionEnabled || settings.EncExecutionEnabled || settings.MailboxExecutionEnabled || settings.MaintenanceExecutionEnabled)
             _ = settings.GetApiBaseUri();
         return settings;
     }

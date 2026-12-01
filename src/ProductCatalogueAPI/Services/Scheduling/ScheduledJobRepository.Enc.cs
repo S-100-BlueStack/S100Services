@@ -37,7 +37,7 @@ public sealed partial class ScheduledJobRepository
         await db.OpenAsync(token);
         await using var tx = (SqlTransaction)await db.BeginTransactionAsync(token);
         var job = await LockJobAsync(db, tx, jobId, token);
-        if (job is null || job.JobType == ScheduledJobType.DetectBathymetricChanges ||
+        if (job is null || !IsEncJob(job.JobType) ||
             !await OwnsAttemptAsync(db, tx, job, lease, workerSid, token))
             return;
 
@@ -152,7 +152,7 @@ public sealed partial class ScheduledJobRepository
 
     private static async Task<ClaimedJob?> ClaimContractAsync(SqlConnection db, SqlTransaction tx, JobRow job, Guid instanceId, DateTimeOffset now, CancellationToken token) {
         var response = job.Claim(instanceId, now);
-        if (job.JobType == ScheduledJobType.DetectBathymetricChanges)
+        if (!IsEncJob(job.JobType))
             return response;
         var member = await ReadEncRowAsync(db, tx, job.JobId, requireCurrent: true, token);
         return member is null ? null : response with { EncMember = member.Plan() };

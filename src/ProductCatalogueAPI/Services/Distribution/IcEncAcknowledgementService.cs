@@ -38,7 +38,7 @@ public sealed record IcEncAcknowledgementResult(Guid DeliveryId, Guid? PackageId
 
 /// <summary>Finalizes accepted pairs immediately in the worker; API requests queue worker execution and DPC recovers failures.</summary>
 public sealed class IcEncAcknowledgementService(IEncPackageAcknowledgementRepository repository, IBackgroundJobClient jobs,
-    IOptionsMonitor<SendToIcEncOptions> options, TimeProvider clock, ILogger<IcEncAcknowledgementService> logger, IOptions<ValidationEmailOptions>? emailOptions = null, IEncPackageFinalizationService? finalization = null)
+    IOptionsMonitor<SendToIcEncOptions> options, TimeProvider clock, ILogger<IcEncAcknowledgementService> logger, IOptions<ValidationEmailOptions>? emailOptions = null, IEncPackageFinalizationService? finalization = null, IConfiguration? configuration = null)
 {
     /// <summary>Records an exact delivery decision and starts finalization once both ENC members are accepted.</summary>
     /// <param name="acknowledgement">Verified acceptance or rejection with its source and candidate identity.</param>
@@ -88,6 +88,8 @@ public sealed class IcEncAcknowledgementService(IEncPackageAcknowledgementReposi
                     logger.LogError(ex, "Accepted package {PackageName} could not be finalized immediately; queuing worker recovery.", result.PackageName ?? acknowledgement.DatasetName);
                 }
             }
+            if (configuration?.GetValue<bool>("ScheduledJobs:MaintenanceExecutionEnabled") == true)
+                return result; // The durable acceptance evidence is resumed by the Scheduler maintenance recurrence.
             try { jobs.Enqueue<FinalizeEncPackageJob>(job => job.RunAsync(result.PackageId.Value, CancellationToken.None)); }
             catch (Exception ex) {
                 // The notice is committed first; the DPC scan re-queues pending publication without losing the acceptance.

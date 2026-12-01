@@ -79,6 +79,13 @@ public static class BackendRegistrations
         services.AddSingleton<IJobStatusService, HangfireJobStatusService>();
         services.AddMemoryCache();
 
+        if (configuration.GetValue<bool>("ScheduledJobs:MaintenanceExecutionEnabled") && !processProfile.RunsHangfireServer) {
+            services.AddScoped<IProductHistoryRecoveryRepository, ProductHistoryRecoveryRepository>();
+            services.AddSingleton<IProductHistoryJobReader>(_ => new ProductHistoryJobReader(JobStorage.Current));
+            services.AddScoped<ProductHistoryReconciliation>();
+            services.AddScoped<IEncPackageFinalizationService, EncPackageFinalizationService>();
+        }
+
         services.AddProductCatalogueExportExecution(configuration, processProfile);
         services.AddProductCatalogueHangfireServer(processProfile);
 
@@ -127,15 +134,6 @@ public static class BackendRegistrations
         services.AddTransient<ExportOperationJob>();
         services.AddTransient<UploadSingularProductJob>();
         services.AddTransient<DetectProductChangesJob>();
-        services.AddSingleton<IBathyDataManager, BathyDataManager>();
-        services.AddHttpClient<BathymetricSurfaceClient>(client => BathymetricSurfaceClient.Configure(client, configuration))
-            .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler {
-                UseDefaultCredentials = true,
-                AllowAutoRedirect = false,
-                UseCookies = false
-            }).RemoveAllLoggers();
-        services.AddScoped<IBathymetricSurfaceChangeDetector, BathymetricSurfaceChangeDetector>();
-        services.AddTransient<DetectBathymetricSurfaceChangesJob>();
         services.AddTransient<SendBathymetricSurfaceJob>();
 
         return services;

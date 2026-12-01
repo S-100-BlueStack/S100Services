@@ -11,7 +11,13 @@ public enum ScheduledJobType
     /// <summary>Compiles one exact member of a verified ENC snapshot.</summary>
     ExportEncMember = 2,
     /// <summary>Runs provider validation against the exact compiled exchange set.</summary>
-    ValidateEncMember = 3
+    ValidateEncMember = 3,
+    /// <summary>Retrieves a bounded page of validation mailbox evidence on the execution host.</summary>
+    PollValidationMailbox = 4,
+    /// <summary>Triggers API-owned reconciliation of durable product history evidence.</summary>
+    ReconcileProductHistory = 5,
+    /// <summary>Triggers authoritative API publication recovery for durably accepted packages.</summary>
+    ReconcileAcceptedPackages = 6
 }
 
 /// <summary>Reports queue progress independently of any product workflow state.</summary>

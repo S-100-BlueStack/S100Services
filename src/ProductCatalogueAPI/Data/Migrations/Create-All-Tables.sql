@@ -9,11 +9,11 @@ then execute this entire file as the database owner. No database name is assumed
 Configure the API SystemConnection to use this database.
 
 Includes the final schema from migrations 001, 002, 003, 004, 006, 007, 008, 009,
-010 through 016 and BE108A_001, with their keys, constraints, defaults and indexes.
+010 through 017 and BE108A_001, with their keys, constraints, defaults and indexes.
 This replaces those migrations for a FRESH application schema only.
 No legacy JobTable conversion, seed products or checkpoint rows are needed.
 
-Creates 22 dbo application tables in one transaction. Stops if any expected
+Creates 25 dbo application tables in one transaction. Stops if any expected
 application object already exists; use incremental migrations for upgrades.
 Unrelated existing dbo/S100/S128/sde geodatabase objects are left untouched.
 Does not create a database, Hangfire objects, spatial tables, users or grants.
@@ -60,7 +60,10 @@ INSERT @ApplicationTables (TableName) VALUES
     (N'ScheduledJobAttempt'),
     (N'ScheduledJobEmptyScan'),
     (N'ScheduledEncMember'),
-    (N'ScheduledEncReceipt');
+    (N'ScheduledEncReceipt'),
+    (N'ScheduledMailboxAttempt'),
+    (N'ScheduledMailboxPage'),
+    (N'ScheduledMailboxMessage');
 
 BEGIN TRY
     BEGIN TRANSACTION;
@@ -565,6 +568,44 @@ CREATE TABLE dbo.ScheduledEncReceipt (
     result_sha256 binary(32) NOT NULL
 );
 
+ALTER TABLE dbo.ScheduledJob DROP CONSTRAINT CK_ScheduledJob_Type;
+ALTER TABLE dbo.ScheduledJob ADD CONSTRAINT CK_ScheduledJob_Type CHECK (job_type IN (1, 2, 3, 4, 5, 6));
+CREATE UNIQUE INDEX UX_ScheduledJob_ActiveMailbox ON dbo.ScheduledJob(job_type)
+    WHERE finished_at_utc IS NULL AND job_type = 4;
+CREATE UNIQUE INDEX UX_ScheduledJob_ActiveHistory ON dbo.ScheduledJob(job_type)
+    WHERE finished_at_utc IS NULL AND job_type = 5;
+CREATE UNIQUE INDEX UX_ScheduledJob_ActiveFinalization ON dbo.ScheduledJob(job_type)
+    WHERE finished_at_utc IS NULL AND job_type = 6;
+
+CREATE TABLE dbo.ScheduledMailboxAttempt (
+    lease_id uniqueidentifier NOT NULL CONSTRAINT PK_ScheduledMailboxAttempt PRIMARY KEY
+        CONSTRAINT FK_ScheduledMailboxAttempt_Attempt REFERENCES dbo.ScheduledJobAttempt(lease_id),
+    mailbox_key char(64) NULL,
+    configuration_stamp char(64) NOT NULL,
+    read_graph bit NOT NULL
+);
+
+CREATE TABLE dbo.ScheduledMailboxPage (
+    page_id uniqueidentifier NOT NULL CONSTRAINT PK_ScheduledMailboxPage PRIMARY KEY,
+    lease_id uniqueidentifier NOT NULL CONSTRAINT FK_ScheduledMailboxPage_Attempt REFERENCES dbo.ScheduledMailboxAttempt(lease_id),
+    expected_cursor nvarchar(max) NULL,
+    next_cursor nvarchar(max) NULL,
+    complete bit NOT NULL,
+    reset bit NOT NULL,
+    declaration_sha256 binary(32) NOT NULL,
+    committed_at_utc datetimeoffset(7) NULL,
+    CONSTRAINT CK_ScheduledMailboxPage_Cursors CHECK ((reset = 1 AND expected_cursor IS NOT NULL AND next_cursor IS NULL)
+        OR (reset = 0 AND next_cursor IS NOT NULL))
+);
+CREATE UNIQUE INDEX UX_ScheduledMailboxPage_Open ON dbo.ScheduledMailboxPage(lease_id) WHERE committed_at_utc IS NULL;
+
+CREATE TABLE dbo.ScheduledMailboxMessage (
+    page_id uniqueidentifier NOT NULL CONSTRAINT FK_ScheduledMailboxMessage_Page REFERENCES dbo.ScheduledMailboxPage(page_id),
+    transport_id_hash binary(32) NOT NULL,
+    accounted bit NOT NULL CONSTRAINT DF_ScheduledMailboxMessage_Accounted DEFAULT (0),
+    CONSTRAINT PK_ScheduledMailboxMessage PRIMARY KEY (page_id, transport_id_hash)
+);
+
     IF EXISTS (
         SELECT 1 FROM @ApplicationTables expected
         WHERE OBJECT_ID(N'dbo.' + QUOTENAME(expected.TableName), N'U') IS NULL
@@ -578,7 +619,7 @@ BEGIN CATCH
     THROW;
 END CATCH;
 
-PRINT N'Created all 22 Product Catalogue application tables in ' + QUOTENAME(DB_NAME()) + N'.';
+PRINT N'Created all 25 Product Catalogue application tables in ' + QUOTENAME(DB_NAME()) + N'.';
 SELECT N'dbo.' + expected.TableName AS created_table,
        (SELECT COUNT(*) FROM sys.columns c WHERE c.object_id = t.object_id) AS column_count,
        (SELECT COUNT(*) FROM sys.indexes i WHERE i.object_id = t.object_id AND i.index_id > 0) AS index_count

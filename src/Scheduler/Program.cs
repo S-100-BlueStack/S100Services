@@ -1,4 +1,7 @@
+using Microsoft.Extensions.Options;
 using ProductCatalogue.Scheduler.Jobs;
+using ProductCatalogueAPI.Services.ValidationEmail;
+using ProductCatalogueAPI.Services.ValidationEmail.Providers.IcEnc;
 using ProductCatalogueAPI.Services.Export;
 using ProductCatalogueAPI.Services.SevenCs;
 
@@ -18,7 +21,7 @@ internal static class Program
         var settings = SchedulerSettings.Read(builder.Configuration, builder.Environment.IsDevelopment());
         builder.Services.AddSingleton(settings);
 
-        if (settings.BathymetricDetectionEnabled || settings.EncExecutionEnabled) {
+        if (settings.BathymetricDetectionEnabled || settings.EncExecutionEnabled || settings.MailboxExecutionEnabled || settings.MaintenanceExecutionEnabled) {
             var baseAddress = settings.GetApiBaseUri();
             builder.Services.AddSingleton(_ => new ProductCatalogueClient(new HttpClient(CreateHandler()) {
                 BaseAddress = baseAddress,
@@ -40,6 +43,21 @@ internal static class Program
             builder.Services.AddSingleton<EncMemberExecutor>();
         }
 
+        if (settings.MailboxExecutionEnabled) {
+            var email = new ValidationEmailOptions();
+            ValidationEmailOptions.BindSettings(builder.Configuration, email);
+            if (email.Mode == ValidationEmailMode.Disabled || !email.IsValid())
+                throw new InvalidOperationException("Configure the Scheduler's validation mailbox and its live provider credentials.");
+            builder.Services.AddSingleton(email);
+            builder.Services.AddSingleton(Options.Create(email));
+            builder.Services.AddSingleton(TimeProvider.System);
+            builder.Services.AddSingleton<IValidationEmailParser, IcEncReportParser>();
+            builder.Services.AddHttpClient("ValidationGraph", client => client.Timeout = TimeSpan.FromSeconds(60))
+                .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false }).RemoveAllLoggers();
+            builder.Services.AddSingleton<IValidationMailbox, GraphValidationMailbox>();
+            builder.Services.AddSingleton<ValidationMailboxExecutor>();
+        }
+
         if (settings.BathymetricDetectionEnabled) {
             var baseAddress = settings.GetApiBaseUri();
             builder.Services.AddSingleton(_ => new BathymetricSurfaceClient(new HttpClient(CreateHandler()) {
@@ -53,7 +71,7 @@ internal static class Program
 
         using var host = builder.Build();
         var logger = host.Services.GetRequiredService<ILoggerFactory>().CreateLogger("ProductCatalogue.Scheduler");
-        if (!settings.BathymetricDetectionEnabled && !settings.EncExecutionEnabled)
+        if (!settings.BathymetricDetectionEnabled && !settings.EncExecutionEnabled && !settings.MailboxExecutionEnabled && !settings.MaintenanceExecutionEnabled)
             logger.LogInformation("Scheduler is configured without an execution capability.");
         await host.RunAsync();
     }

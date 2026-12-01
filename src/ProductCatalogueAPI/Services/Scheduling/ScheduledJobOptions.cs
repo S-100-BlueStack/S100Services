@@ -12,6 +12,12 @@ public sealed class ScheduledJobOptions
     /// <summary>Routes newly detected, verified ENC snapshots to the versioned SQL queue.</summary>
     public bool EncExecutionEnabled { get; set; }
 
+    /// <summary>Moves mailbox retrieval and polling to the Scheduler host.</summary>
+    public bool MailboxExecutionEnabled { get; set; }
+
+    /// <summary>Moves periodic API workflow reconciliation dispatch to Scheduler.</summary>
+    public bool MaintenanceExecutionEnabled { get; set; }
+
     /// <summary>Minimum time between materialized scan ticks.</summary>
     public int BathymetricIntervalSeconds { get; set; } = 60;
 

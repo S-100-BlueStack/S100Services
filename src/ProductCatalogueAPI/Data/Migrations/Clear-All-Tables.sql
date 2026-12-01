@@ -37,7 +37,10 @@ INSERT @ApplicationTables VALUES
     (N'ScheduledJobAttempt'),
     (N'ScheduledJobEmptyScan'),
     (N'ScheduledEncMember'),
-    (N'ScheduledEncReceipt');
+    (N'ScheduledEncReceipt'),
+    (N'ScheduledMailboxAttempt'),
+    (N'ScheduledMailboxPage'),
+    (N'ScheduledMailboxMessage');
 
 DECLARE @Targets TABLE (
     ObjectId int PRIMARY KEY,

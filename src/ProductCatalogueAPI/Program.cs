@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Options;
 using System.Reflection;
 using System.Security.Claims;
 using System.Text.Json;
@@ -152,6 +153,10 @@ namespace ProductCatalogueAPI
 
             builder.Services.AddOptions<ScheduledJobOptions>()
                 .Bind(builder.Configuration.GetSection(ScheduledJobOptions.SectionName))
+                .PostConfigure<IOptions<ProductCatalogueAPI.Services.ValidationEmail.ValidationEmailOptions>>((settings, email) => {
+                    if (email.Value.Mode == ProductCatalogueAPI.Services.ValidationEmail.ValidationEmailMode.Disabled)
+                        settings.MailboxExecutionEnabled = false;
+                })
                 .Validate(options => options.BathymetricIntervalSeconds is >= 30 and <= 86400
                     && options.LeaseSeconds is >= 30 and <= 1800 && options.MaxAttempts is >= 1 and <= 10
                     && options.RetryLimitSeconds is >= 5 and <= 3600, "Invalid ScheduledJobs configuration.")

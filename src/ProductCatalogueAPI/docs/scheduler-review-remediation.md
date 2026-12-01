@@ -1,5 +1,7 @@
 # ProductCatalogue Scheduler review remediation
 
+For later mailbox and reconciliation handoffs, see [Scheduler job ownership](scheduler-job-ownership.md). This page records the preceding independent-review delivery.
+
 ## Baseline and release status
 
 This incremental delivery applies to the reviewed candidate reconstructed from ProductCatalogue-Context-20261201-092136940-5f594c15.zip at cbf4a1c32594b6a4f692994f6c92d74a9f954d80 plus S100Services-20261201-093644-cccf9395.zip. The reconstruction verified all 48 prior changes against the manifest. Apply this delivery after the previous package.

@@ -9,7 +9,7 @@ using ProductCatalogueAPI.Services.ValidationEmail.Providers.IcEnc;
 namespace ProductCatalogueAPI.Services.ValidationEmail;
 
 /// <summary>Runs polling and authenticated reviews under the same distributed lock across API and Worker hosts.</summary>
-public sealed class ValidationEmailService(ValidationEmailRepository repository, ValidationEmailProcessor processor, ValidationMailboxSynchronizer synchronizer, JobStorage storage, IOptions<ValidationEmailOptions> options, ILogger<ValidationEmailService> logger, IValidationEmailParser parser, IOptionsMonitor<SendToIcEncOptions>? sendOptions = null) : IValidationEmailInboxProcessor
+public sealed class ValidationEmailService(ValidationEmailRepository repository, ValidationEmailProcessor processor, JobStorage storage, IOptions<ValidationEmailOptions> options, ILogger<ValidationEmailService> logger, IValidationEmailParser parser, IOptionsMonitor<SendToIcEncOptions>? sendOptions = null, ValidationMailboxSynchronizer? synchronizer = null) : IValidationEmailInboxProcessor
 {
     private bool ApplySimulation => options.Value.Mode == ValidationEmailMode.Simulation && sendOptions?.CurrentValue.Mode == SendToIcEncMode.Simulation;
     private const string LockName = "ProductCatalogue:ICENC-Email";
@@ -20,6 +20,23 @@ public sealed class ValidationEmailService(ValidationEmailRepository repository,
         if (settings.Mode == ValidationEmailMode.Disabled) return;
         using var connection = storage.GetConnection();
         using var gate = connection.AcquireDistributedLock(LockName, TimeSpan.FromSeconds(5));
+        await ProcessPendingCoreAsync(settings, cancellationToken);
+        if (settings.Mode == ValidationEmailMode.Live && synchronizer is not null &&
+            !await synchronizer.SynchronizeAsync(settings, cancellationToken))
+            logger.LogWarning("Validation mailbox delta expired; the durable initial boundary will be replayed.");
+    }
+
+    /// <summary>Applies durable policy and acknowledgement decisions following Scheduler mailbox capture.</summary>
+    public async Task ProcessPendingAsync(CancellationToken cancellationToken) {
+        var settings = options.Value;
+        if (settings.Mode == ValidationEmailMode.Disabled)
+            return;
+        using var connection = storage.GetConnection();
+        using var gate = connection.AcquireDistributedLock(LockName, TimeSpan.FromSeconds(5));
+        await ProcessPendingCoreAsync(settings, cancellationToken);
+    }
+
+    private async Task ProcessPendingCoreAsync(ValidationEmailOptions settings, CancellationToken cancellationToken) {
         foreach (var id in await repository.PendingAsync(settings.Mode == ValidationEmailMode.Simulation, cancellationToken)) {
             ValidationEmailMessage? message = null;
             try {
@@ -40,8 +57,6 @@ public sealed class ValidationEmailService(ValidationEmailRepository repository,
                 logger.LogWarning("External validation inbound processing requires retry. MessageId: {MessageId}. FailureType: {FailureType}", id, exception.GetType().Name);
             }
         }
-        if (settings.Mode == ValidationEmailMode.Live && !await synchronizer.SynchronizeAsync(settings, cancellationToken))
-            logger.LogWarning("Validation mailbox delta expired; the durable initial boundary will be replayed.");
     }
 
     /// <summary>Records an authenticated association and rechecks all filename, checksum and current revision constraints.</summary>
@@ -76,18 +91,22 @@ public static class ValidationEmailRegistrations
 {
     /// <summary>Shares audit/review services with the API and starts scheduling only on Worker hosts.</summary>
     public static IServiceCollection AddValidationEmailProcessing(this IServiceCollection services, IConfiguration configuration, bool worker) {
+        var schedulerMailbox = configuration.GetValue<bool>("ScheduledJobs:MailboxExecutionEnabled");
         services.AddOptions<ValidationEmailOptions>().Configure(o => ValidationEmailOptions.BindSettings(configuration, o))
-            .Validate(o => o.IsValid(), "Invalid ValidationEmail configuration or missing live rollout barrier.")
+            .Validate(o => o.IsValid(requireProviderCredentials: !schedulerMailbox), "Invalid ValidationEmail configuration or missing live rollout barrier.")
             .Validate<IOptionsMonitor<SendToIcEncOptions>>((o, send) => o.Mode != ValidationEmailMode.Live || o.DryRun || send.CurrentValue.Mode == SendToIcEncMode.Live, "ValidationEmail live processing requires SendToIcEnc:Mode=Live.")
             .ValidateOnStart();
-        services.AddHttpClient("ValidationGraph", client => client.Timeout = TimeSpan.FromSeconds(60)).ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false }).RemoveAllLoggers();
+        if (!schedulerMailbox) {
+            services.AddHttpClient("ValidationGraph", client => client.Timeout = TimeSpan.FromSeconds(60))
+                .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false }).RemoveAllLoggers();
+            services.AddSingleton<IValidationMailbox, GraphValidationMailbox>();
+            services.AddScoped<ValidationMailboxSynchronizer>();
+        }
         services.AddSingleton<IValidationEmailParser, IcEncReportParser>();
-        services.AddSingleton<IValidationMailbox, GraphValidationMailbox>();
         services.AddScoped<ValidationEmailRepository>();
         services.AddScoped<IValidationEmailStore>(provider => provider.GetRequiredService<ValidationEmailRepository>());
         services.AddScoped<IValidationEmailDecisionSink, IcEncAcknowledgementAdapter>();
         services.AddScoped<IValidationMailboxSyncStore>(provider => provider.GetRequiredService<ValidationEmailRepository>());
-        services.AddScoped<ValidationMailboxSynchronizer>();
         services.AddScoped<ValidationEmailProcessor>();
         services.AddScoped<ValidationEmailService>();
         services.AddScoped<IValidationEmailInboxProcessor>(provider => provider.GetRequiredService<ValidationEmailService>());

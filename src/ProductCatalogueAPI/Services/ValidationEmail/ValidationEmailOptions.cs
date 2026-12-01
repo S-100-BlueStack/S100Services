@@ -1,3 +1,6 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
 using Microsoft.Extensions.Configuration;
 
 namespace ProductCatalogueAPI.Services.ValidationEmail;
@@ -46,11 +49,26 @@ public sealed class ValidationEmailOptions
     public string TrustedHeaderValue { get; set; } = "";
 
     /// <summary>Fails closed for invalid polling, identities or rollout configuration.</summary>
-    public bool IsValid() => Enum.IsDefined(Mode) && PollIntervalMinutes is >= 1 and <= 1440 && InitialLookbackDays is >= 1 and <= 365 &&
-        (Mode != ValidationEmailMode.Live || Guid.TryParse(TenantId, out _) && Guid.TryParse(ClientId, out _) && Mailbox.Length is > 0 and <= 320 && Folder.Length is > 0 and <= 512 &&
-        CertificateThumbprint.Length is >= 40 and <= 128 && AllowedSenders.Length > 0 && AllowedSenders.All(IsSmtpAddress)) &&
+    public bool IsValid(bool requireProviderCredentials = true) => Enum.IsDefined(Mode) && PollIntervalMinutes is >= 1 and <= 1440 && InitialLookbackDays is >= 1 and <= 365 &&
+        (Mode != ValidationEmailMode.Live || Guid.TryParse(TenantId, out _) && Mailbox.Length is > 0 and <= 320 && Folder.Length is > 0 and <= 512 &&
+        (!requireProviderCredentials || Guid.TryParse(ClientId, out _) && CertificateThumbprint.Length is >= 40 and <= 128) && AllowedSenders.Length > 0 && AllowedSenders.All(IsSmtpAddress)) &&
         (Mode != ValidationEmailMode.Live || DryRun || ApplyReceivedAfterUtc.HasValue && AllowedSenders.Length > 0 && !string.IsNullOrWhiteSpace(TrustedHeaderValue) &&
         TrustedHeaderName.StartsWith("X-", StringComparison.OrdinalIgnoreCase) && TrustedHeaderName.All(c => char.IsAsciiLetterOrDigit(c) || c == '-'));
+
+    /// <summary>Matches the existing durable mailbox and folder namespace across providers and deployments.</summary>
+    internal string MailboxKey() => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
+        TenantId.ToUpperInvariant() + "\n" + Mailbox.ToUpperInvariant() + "\n" + Folder)));
+
+    /// <summary>Binds evidence to the same trust configuration without transporting credentials.</summary>
+    internal string ExecutionStamp() => Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new {
+        Key = MailboxKey(), Mode, Header = TrustedHeaderName.ToUpperInvariant(), TrustedHeaderValue,
+        Senders = AllowedSenders.Select(sender => sender.ToUpperInvariant()).Order(StringComparer.Ordinal).ToArray()
+    })));
+
+    /// <summary>Checks an opaque delta URL against the configured Graph folder before storage or use.</summary>
+    internal bool IsDeltaCursor(string cursor) => cursor.Length <= 16384 && cursor.StartsWith(
+        $"https://graph.microsoft.com/v1.0/users/{Uri.EscapeDataString(Mailbox)}/mailFolders/{Uri.EscapeDataString(Folder)}/messages/delta?",
+        StringComparison.OrdinalIgnoreCase);
 
     /// <summary>Requires an unadorned SMTP address rather than a display-name or partial-domain match.</summary>
     public static bool IsSmtpAddress(string address) => System.Net.Mail.MailAddress.TryCreate(address, out var parsed) && parsed.Address.Equals(address, StringComparison.OrdinalIgnoreCase) && address.Length <= 320;

@@ -39,7 +39,7 @@ public sealed class ValidationEmailRepository(DbConnectionFactory connections, T
             IF NOT EXISTS (SELECT 1 FROM dbo.IcEncMailboxSync WITH (UPDLOCK, HOLDLOCK) WHERE mailbox_key = @Key)
                 INSERT dbo.IcEncMailboxSync (mailbox_key, initial_from_utc, next_poll_at_utc, updated_at_utc)
                 VALUES (@Key, @Initial, @Now, @Now);
-            SELECT initial_from_utc AS InitialFromUtc, cursor_url AS Cursor, next_poll_at_utc AS NextPollAtUtc
+            SELECT initial_from_utc AS InitialFromUtc, cursor_url AS [Cursor], next_poll_at_utc AS NextPollAtUtc
             FROM dbo.IcEncMailboxSync WHERE mailbox_key = @Key;
             """, new { Key = key, Initial = clock.GetUtcNow().AddDays(-lookbackDays), Now = clock.GetUtcNow().UtcDateTime }, cancellationToken: cancellationToken));
     }
@@ -56,12 +56,18 @@ public sealed class ValidationEmailRepository(DbConnectionFactory connections, T
     /// <summary>Inserts immutable original evidence; repeated transport IDs never overwrite earlier evidence.</summary>
     public async Task InsertAsync(string mailboxKey, ValidationEmailMessage message, CancellationToken cancellationToken) {
         using var connection = await OpenAsync(cancellationToken);
-        await connection.ExecuteAsync(new CommandDefinition("""
+        await InsertEvidenceAsync(connection, null, mailboxKey, message, clock.GetUtcNow().UtcDateTime, cancellationToken);
+    }
+
+    /// <summary>Inserts provider evidence within the caller's ownership transaction when supplied.</summary>
+    internal static Task InsertEvidenceAsync(System.Data.IDbConnection connection, System.Data.IDbTransaction? transaction,
+        string mailboxKey, ValidationEmailMessage message, DateTime now, CancellationToken token) =>
+        connection.ExecuteAsync(new CommandDefinition("""
             INSERT dbo.IcEncInboundEmail (inbound_id, mailbox_key, transport_id_hash, received_at_utc, message_json, next_attempt_at_utc, created_at_utc, updated_at_utc)
             SELECT @Id, @Key, @Hash, @ReceivedAt, @Json, @Now, @Now, @Now
             WHERE NOT EXISTS (SELECT 1 FROM dbo.IcEncInboundEmail WITH (UPDLOCK, HOLDLOCK) WHERE mailbox_key = @Key AND transport_id_hash = @Hash);
-            """, new { Id = Guid.NewGuid(), Key = mailboxKey, Hash = SHA256.HashData(Encoding.UTF8.GetBytes(message.Id)), message.ReceivedAt, Json = JsonSerializer.Serialize(message), Now = clock.GetUtcNow().UtcDateTime }, cancellationToken: cancellationToken));
-    }
+            """, new { Id = Guid.NewGuid(), Key = mailboxKey, Hash = SHA256.HashData(Encoding.UTF8.GetBytes(message.Id)),
+                message.ReceivedAt, Json = JsonSerializer.Serialize(message), Now = now }, transaction, cancellationToken: token));
 
     /// <summary>Returns a bounded retry batch; no read/unread mailbox state is consulted.</summary>
     public async Task<Guid[]> PendingAsync(bool isSimulation, CancellationToken cancellationToken) {

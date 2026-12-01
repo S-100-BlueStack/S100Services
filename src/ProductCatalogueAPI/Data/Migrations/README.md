@@ -75,6 +75,10 @@ Use [Scheduler deployment and verification](../../docs/scheduler-foundation.md) 
 
 Apply `015_HardenScheduledAndExternalOperations.sql` after 014, then `016_AddScheduledEncMembers.sql`. Follow the preflight and verification modes in [Scheduler review remediation](../../docs/scheduler-review-remediation.md). These additions retain scheduled attempts, producer revisions and delivery evidence. They do not import or delete Hangfire invocations.
 
+## Scheduler mailbox and reconciliation (017)
+
+Apply 017 after 016. It adds leased mailbox page accounting and the independent reconciliation recurrences, retaining the existing mailbox cursor and evidence. See [job ownership and handoff](../../docs/scheduler-job-ownership.md) for activation, preflight and rollback.
+
 ## Development clearing and Hangfire metadata
 
 `Clear-All-Tables.sql` clears the existing dbo application allowlist and Hangfire job data. It preserves Hangfire's `Schema` table, including the installed version row, so the next startup does not try to reinstall existing tables as a fresh store. This metadata is configuration, not queue content. Other schemas and non-allowlisted dbo tables remain excluded. Stop the API, legacy Worker and Scheduler before running this destructive development script.

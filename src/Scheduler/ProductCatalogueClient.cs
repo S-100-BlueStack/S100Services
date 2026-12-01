@@ -29,6 +29,40 @@ internal sealed class ProductCatalogueClient(HttpClient http, HttpClient? transf
     internal Task<JobReceipt?> FailAsync(ClaimedJob job, JobFailureCode code, CancellationToken token) =>
         PostAsync<JobReceipt>($"jobs/{job.JobId:D}/fail", new FailJobRequest(job.Lease, code), HttpStatusCode.Conflict, token);
 
+    internal Task<JobReceipt?> ExecuteCatalogueMaintenanceAsync(ClaimedJob job, CancellationToken token) =>
+        PostAsync<JobReceipt>($"jobs/{job.JobId:D}/catalogue-maintenance", job.Lease, HttpStatusCode.Conflict, token, transfer ?? http);
+
+    internal Task<MailboxExecutionPlan?> PrepareMailboxAsync(ClaimedJob job, CancellationToken token) =>
+        PostAsync<MailboxExecutionPlan>($"jobs/{job.JobId:D}/mailbox/plan", job.Lease, HttpStatusCode.Conflict, token);
+
+    internal Task<bool> BeginMailboxPageAsync(ClaimedJob job, BeginMailboxPage request, CancellationToken token) =>
+        WriteMailboxAsync(job, "pages", request, token);
+
+    internal Task<bool> RecordMailboxEvidenceAsync(ClaimedJob job, RecordMailboxEvidence request, CancellationToken token) =>
+        WriteMailboxAsync(job, "messages", request, token);
+
+    internal Task<bool> CommitMailboxPageAsync(ClaimedJob job, CommitMailboxPage request, CancellationToken token) =>
+        WriteMailboxAsync(job, "commit-page", request, token);
+
+    internal Task<JobReceipt?> FinishMailboxAsync(ClaimedJob job, CancellationToken token) =>
+        PostAsync<JobReceipt>($"jobs/{job.JobId:D}/mailbox/finish", job.Lease, HttpStatusCode.Conflict, token, transfer ?? http);
+
+    private async Task<bool> WriteMailboxAsync(ClaimedJob job, string action, object request, CancellationToken token) {
+        for (var attempt = 1; ; attempt++) {
+            try {
+                using var response = await (transfer ?? http).PostAsJsonAsync($"jobs/{job.JobId:D}/mailbox/{action}", request, token);
+                if (response.StatusCode == HttpStatusCode.Conflict)
+                    return false;
+                if (response.StatusCode == HttpStatusCode.NoContent)
+                    return true;
+                throw new HttpRequestException($"ProductCatalogue mailbox write returned HTTP {(int)response.StatusCode}.", null, response.StatusCode);
+            }
+            catch (Exception exception) when (attempt < 3 && !token.IsCancellationRequested && CanRetry(exception)) {
+                await Task.Delay(TimeSpan.FromMilliseconds(250 * attempt + Random.Shared.Next(250)), token);
+            }
+        }
+    }
+
     internal async Task DownloadEncInputAsync(ClaimedJob job, string destination, CancellationToken token) {
         using var request = new HttpRequestMessage(HttpMethod.Post, $"jobs/{job.JobId:D}/enc/input") { Content = JsonContent.Create(job.Lease) };
         using var response = await (transfer ?? http).SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token);
@@ -65,10 +99,10 @@ internal sealed class ProductCatalogueClient(HttpClient http, HttpClient? transf
 
     internal sealed record EncPart(string Kind, string Name, byte[] Content);
 
-    private async Task<T?> PostAsync<T>(string route, object request, HttpStatusCode emptyStatus, CancellationToken token) where T : class {
+    private async Task<T?> PostAsync<T>(string route, object request, HttpStatusCode emptyStatus, CancellationToken token, HttpClient? requestClient = null) where T : class {
         for (var attempt = 1; ; attempt++) {
             try {
-                using var response = await http.PostAsJsonAsync(route, request, token);
+                using var response = await (requestClient ?? http).PostAsJsonAsync(route, request, token);
                 if (response.StatusCode == emptyStatus)
                     return null;
                 if (!response.IsSuccessStatusCode)

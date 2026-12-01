@@ -1,6 +1,4 @@
 using System.Net;
-using System.Security.Cryptography;
-using System.Text;
 
 namespace ProductCatalogueAPI.Services.ValidationEmail;
 
@@ -52,7 +50,7 @@ public sealed class ValidationMailboxSynchronizer(IValidationMailboxSyncStore st
     /// <param name="cancellationToken">Cancellation leaves the current page eligible for replay.</param>
     /// <returns>False when an expired cursor was reset for resynchronization.</returns>
     public async Task<bool> SynchronizeAsync(ValidationEmailOptions settings, CancellationToken cancellationToken) {
-        var key = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(settings.TenantId.ToUpperInvariant() + "\n" + settings.Mailbox.ToUpperInvariant() + "\n" + settings.Folder)));
+        var key = settings.MailboxKey();
         var state = await store.GetSyncAsync(key, settings.InitialLookbackDays, cancellationToken);
         if (state.NextPollAtUtc > clock.GetUtcNow().UtcDateTime) return true;
         for (var pageIndex = 0; pageIndex < 20; pageIndex++) {

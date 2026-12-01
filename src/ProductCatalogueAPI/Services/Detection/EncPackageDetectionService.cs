@@ -134,7 +134,7 @@ public sealed class EncPackageDetectionService(IProductRepository productReposit
         EncDetectionPerformance.Configure(configuration[EncDetectionPerformance.ConfigurationKey]);
 
         var baselineUtc = await ApplyImportBaselineAsync(clock.GetUtcNow().UtcDateTime, cancellationToken);
-        if (finalization is not null)
+        if (finalization is not null && !configuration.GetValue<bool>("ScheduledJobs:MaintenanceExecutionEnabled"))
             await finalization.FinalizePendingAsync(cancellationToken);
         var scanStartedUtc = clock.GetUtcNow().UtcDateTime;
         var storedWatermark = await productRepository.GetLastSuccessfulRunUtcAsync(nameof(DetectProductChangesJob));

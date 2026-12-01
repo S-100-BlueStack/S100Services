@@ -102,8 +102,8 @@ public sealed class WindowsSsoAuthorizationTests : IDisposable
         }
 
         // A new route/controller must be deliberately included in the security review.
-        Assert.Equal(11, controllers.Length);
-        Assert.Equal(65, routeCount);
+        Assert.Equal(13, controllers.Length);
+        Assert.Equal(71, routeCount);
     }
 
     [Fact]
@@ -173,7 +173,8 @@ public sealed class WindowsSsoAuthorizationTests : IDisposable
                 nameof(ScheduledJobsController.CancelAsync) => Manage,
                 _ => Execute
             };
-        if (controller == typeof(EncExecutionController)) return Execute;
+        if (controller == typeof(EncExecutionController) || controller == typeof(MailboxExecutionController) ||
+            controller == typeof(CatalogueMaintenanceController)) return Execute;
         if (controller == typeof(ArtifactController)) return Manage;
         if (controller == typeof(ElectronicProductsController) || controller == typeof(LookupController) || controller == typeof(JobsController))
             return Access;

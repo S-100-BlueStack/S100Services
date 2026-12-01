@@ -22,12 +22,12 @@ public sealed class GraphValidationMailbox(IHttpClientFactory clients, IOptions<
     /// <inheritdoc/>
     public async Task<ValidationMailboxPage> ReadPageAsync(string? cursor, DateTimeOffset initialFrom, CancellationToken cancellationToken) {
         var url = cursor ?? FolderPath + "?$select=id&$filter=" + Uri.EscapeDataString("receivedDateTime ge " + initialFrom.UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture));
-        if (!url.StartsWith(FolderPath + "?", StringComparison.OrdinalIgnoreCase) || url.Length > 16384) throw new InvalidDataException("INVALID_DELTA_CURSOR");
+        if (!Settings.IsDeltaCursor(url)) throw new InvalidDataException("INVALID_DELTA_CURSOR");
         using var page = await GetAsync(url, 2 * 1024 * 1024, cancellationToken);
         var ids = page.RootElement.GetProperty("value").EnumerateArray().Where(m => !m.TryGetProperty("@removed", out _)).Select(m => m.GetProperty("id").GetString()!).ToArray();
         var complete = !page.RootElement.TryGetProperty("@odata.nextLink", out var next);
         var link = complete ? page.RootElement.GetProperty("@odata.deltaLink").GetString() : next.GetString();
-        if (link is null || !link.StartsWith(FolderPath + "?", StringComparison.OrdinalIgnoreCase) || link.Length > 16384) throw new InvalidDataException("INVALID_DELTA_LINK");
+        if (link is null || !Settings.IsDeltaCursor(link)) throw new InvalidDataException("INVALID_DELTA_LINK");
         return new(ids, link, complete);
     }
 

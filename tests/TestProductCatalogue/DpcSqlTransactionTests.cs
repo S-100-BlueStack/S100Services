@@ -562,7 +562,7 @@ internal sealed class DpcSqlDatabase : IAsyncDisposable
     }
     internal ProductCatalogueAPI.Services.Scheduling.ScheduledJobRepository CreateScheduledJobs() =>
         new(new Factory(_connection), Microsoft.Extensions.Options.Options.Create(
-            new ProductCatalogueAPI.Services.Scheduling.ScheduledJobOptions { BathymetricDetectionEnabled = true }));
+            new ProductCatalogueAPI.Services.Scheduling.ScheduledJobOptions { BathymetricDetectionEnabled = true, MailboxExecutionEnabled = true, MaintenanceExecutionEnabled = true }));
 
     internal ProductCatalogueAPI.Services.Artifacts.ProductArtifactQuery CreateArtifactQuery() => new(new Factory(_connection));
 
@@ -593,6 +593,7 @@ internal sealed class DpcSqlDatabase : IAsyncDisposable
                 await db.ExecuteAsync(await File.ReadAllTextAsync(Path.Combine(directory, "Create-All-Tables.sql")));
                 await db.ExecuteAsync(await File.ReadAllTextAsync(Path.Combine(directory, "014_VerifyScheduledJobs.sql")));
                 await db.ExecuteAsync(await File.ReadAllTextAsync(Path.Combine(directory, "016_VerifyScheduledEncMembers.sql")));
+                await db.ExecuteAsync(await File.ReadAllTextAsync(Path.Combine(directory, "017_VerifyScheduledMailbox.sql")));
                 return db;
             }
 
@@ -610,6 +611,10 @@ internal sealed class DpcSqlDatabase : IAsyncDisposable
                 if (Path.GetFileName(file) == "016_AddScheduledEncMembers.sql") {
                     var verify = await File.ReadAllTextAsync(Path.Combine(directory, "016_VerifyScheduledEncMembers.sql"));
                     await db.ExecuteAsync(verify.Replace("@ExpectEnc bit = 1", "@ExpectEnc bit = 0", StringComparison.Ordinal));
+                }
+                if (Path.GetFileName(file) == "017_AddScheduledMailbox.sql") {
+                    var verify = await File.ReadAllTextAsync(Path.Combine(directory, "017_VerifyScheduledMailbox.sql"));
+                    await db.ExecuteAsync(verify.Replace("@ExpectMailbox bit = 1", "@ExpectMailbox bit = 0", StringComparison.Ordinal));
                 }
                 foreach (var batch in Regex.Split(sql, @"^\s*GO\s*(?:--[^\r\n]*)?$", RegexOptions.Multiline | RegexOptions.IgnoreCase))
                     if (!string.IsNullOrWhiteSpace(batch)) await db.ExecuteAsync(batch);

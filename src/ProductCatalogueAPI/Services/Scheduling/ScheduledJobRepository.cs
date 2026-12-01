@@ -63,6 +63,9 @@ public sealed partial class ScheduledJobRepository(DbConnectionFactory connectio
         if (!Enum.IsDefined(request.Capability))
             throw new ArgumentOutOfRangeException(nameof(request));
         var scan = request.Capability == ScheduledJobType.DetectBathymetricChanges;
+        var mailbox = request.Capability == ScheduledJobType.PollValidationMailbox;
+        var maintenance = IsMaintenanceJob(request.Capability);
+        var recurring = scan || mailbox || maintenance;
 
         await using var db = (SqlConnection)connections.Create();
         await db.OpenAsync(token);
@@ -79,7 +82,7 @@ public sealed partial class ScheduledJobRepository(DbConnectionFactory connectio
         if (claimedLock < 0)
             throw new TimeoutException("The scheduler could not acquire the recurrence transaction lock.");
 
-        var parameters = new { JobType = (int)request.Capability, WorkerSid = workerSid, request.InstanceId, request.RequestId, Scan = scan };
+        var parameters = new { JobType = (int)request.Capability, WorkerSid = workerSid, request.InstanceId, request.RequestId, Recurring = recurring };
         var priorClaim = await db.QuerySingleOrDefaultAsync<Guid?>(new CommandDefinition("""
             SELECT lease_id FROM dbo.ScheduledJobAttempt
             WHERE worker_sid = @WorkerSid AND instance_id = @InstanceId AND request_id = @RequestId;
@@ -97,7 +100,7 @@ public sealed partial class ScheduledJobRepository(DbConnectionFactory connectio
         var job = await db.QuerySingleOrDefaultAsync<JobRow>(new CommandDefinition($"""
             SELECT TOP (1) {Columns} FROM dbo.ScheduledJob j WITH (UPDLOCK)
             WHERE j.job_type = @JobType AND j.finished_at_utc IS NULL
-              AND (@Scan = 1 OR j.state = 0 OR j.lease_expires_at_utc <= TODATETIMEOFFSET(SYSUTCDATETIME(), '+00:00'))
+              AND (@Recurring = 1 OR j.state = 0 OR j.lease_expires_at_utc <= TODATETIMEOFFSET(SYSUTCDATETIME(), '+00:00'))
             ORDER BY CASE WHEN j.state = 1 THEN 0 ELSE 1 END, j.available_at_utc, j.created_at_utc, j.job_id;
             """, parameters, tx, cancellationToken: token));
         var now = await UtcNowAsync(db, tx, token);
@@ -110,15 +113,16 @@ public sealed partial class ScheduledJobRepository(DbConnectionFactory connectio
             return null;
         }
 
-        if (scan && !options.Value.BathymetricDetectionEnabled)
+        if (scan && !options.Value.BathymetricDetectionEnabled || mailbox && !options.Value.MailboxExecutionEnabled ||
+            maintenance && !options.Value.MaintenanceExecutionEnabled)
             return null;
-        if (job is null && scan)
+        if (job is null && recurring)
             job = await MaterializeAsync(db, tx, request.Capability, now, token);
         if (job is null || job.State != ScheduledJobState.Pending || job.AvailableAtUtc > now)
             return null;
 
-        var encPlan = scan ? null : await ReadEncRowAsync(db, tx, job.JobId, requireCurrent: true, token);
-        if (!scan && encPlan is null) {
+        var encPlan = recurring ? null : await ReadEncRowAsync(db, tx, job.JobId, requireCurrent: true, token);
+        if (!recurring && encPlan is null) {
             await db.ExecuteAsync(new CommandDefinition("""
                 UPDATE dbo.ScheduledJob SET state = 5, finished_at_utc = @Now WHERE job_id = @JobId;
                 """, new { job.JobId, Now = now }, tx, cancellationToken: token));
@@ -157,7 +161,7 @@ public sealed partial class ScheduledJobRepository(DbConnectionFactory connectio
         if (job is null || !await OwnsAttemptAsync(db, tx, job, lease, workerSid, token))
             return null;
         var now = await UtcNowAsync(db, tx, token);
-        if (!job.CanUse(lease, now) || job.JobType != ScheduledJobType.DetectBathymetricChanges &&
+        if (!job.CanUse(lease, now) || IsEncJob(job.JobType) &&
             await ReadEncRowAsync(db, tx, jobId, requireCurrent: true, token) is null)
             return null;
 
@@ -283,7 +287,7 @@ public sealed partial class ScheduledJobRepository(DbConnectionFactory connectio
             return true;
         }
 
-        if (job.State == ScheduledJobState.Pending && job.JobType != ScheduledJobType.DetectBathymetricChanges) {
+        if (job.State == ScheduledJobState.Pending && IsEncJob(job.JobType)) {
             var member = await ReadEncRowAsync(db, tx, jobId, requireCurrent: true, token);
             if (member is not null)
                 await SetEncStateAsync(db, tx, member, ProductState.Error, "ENC_SCHEDULED_ATTEMPT_ENDED", token);
@@ -329,12 +333,16 @@ public sealed partial class ScheduledJobRepository(DbConnectionFactory connectio
             SELECT TOP (1) created_at_utc AS CreatedAtUtc, last_failure AS LastFailure
             FROM dbo.ScheduledJob WHERE job_type = @JobType ORDER BY created_at_utc DESC, job_id DESC;
             """, new { JobType = (int)type }, tx, cancellationToken: token));
-        // A scaffold or unavailable implementation needs an operator reset, not another periodic retry.
-        if (last?.LastFailure == JobFailureCode.ExecutionNotImplemented ||
-            last?.CreatedAtUtc.AddSeconds(options.Value.BathymetricIntervalSeconds) > now)
+        var bathymetry = type == ScheduledJobType.DetectBathymetricChanges;
+        var interval = bathymetry ? options.Value.BathymetricIntervalSeconds : 60;
+        var due = type == ScheduledJobType.ReconcileProductHistory
+            ? last is null || last.CreatedAtUtc.UtcTicks / TimeSpan.FromMinutes(15).Ticks < now.UtcTicks / TimeSpan.FromMinutes(15).Ticks
+            : last is null || last.CreatedAtUtc.AddSeconds(interval) <= now;
+        // A permanent implementation failure stops this recurrence pending an operator review.
+        if (last?.LastFailure == JobFailureCode.ExecutionNotImplemented || !due)
             return null;
 
-        var after = await ReadCheckpointAsync(db, tx, token);
+        var after = bathymetry ? await ReadCheckpointAsync(db, tx, token) : null;
         if (after >= now)
             return null;
         var job = new JobRow {
@@ -352,7 +360,7 @@ public sealed partial class ScheduledJobRepository(DbConnectionFactory connectio
 
     private async Task ResolveAttemptAsync(SqlConnection db, SqlTransaction tx, JobRow job, DateTimeOffset now, ScheduledJobState next,
         int receiptKind, JobFailureCode? failure, CancellationToken token) {
-        if (job.JobType != ScheduledJobType.DetectBathymetricChanges &&
+        if (IsEncJob(job.JobType) &&
             (next is ScheduledJobState.Failed or ScheduledJobState.Cancelled)) {
             var member = await ReadEncRowAsync(db, tx, job.JobId, requireCurrent: true, token);
             if (member is not null)
@@ -373,6 +381,11 @@ public sealed partial class ScheduledJobRepository(DbConnectionFactory connectio
             """, new { job.JobId, job.LeaseId, ReceiptKind = receiptKind, State = (int)next, Failure = (int?)failure, Now = now,
                 Available = available, Finished = retry ? (DateTimeOffset?)null : now }, tx, cancellationToken: token));
     }
+
+    private static bool IsEncJob(ScheduledJobType type) => type is ScheduledJobType.ExportEncMember or ScheduledJobType.ValidateEncMember;
+
+    internal static bool IsMaintenanceJob(ScheduledJobType type) =>
+        type is ScheduledJobType.ReconcileProductHistory or ScheduledJobType.ReconcileAcceptedPackages;
 
     private sealed record LatestScan(DateTimeOffset CreatedAtUtc, JobFailureCode? LastFailure);
 
