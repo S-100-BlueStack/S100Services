@@ -1,6 +1,7 @@
 using System.Collections;
 using ArcGIS.Core.Data;
 using ArcGIS.Core.Geometry;
+using ArcGIS.Core.Internal.Geometry;
 using S100FC;
 using S100FC.ProductCatalogue;
 using S100FC.ProductCatalogue.CatalogueMapping;

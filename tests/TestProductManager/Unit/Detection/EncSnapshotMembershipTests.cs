@@ -1,6 +1,5 @@
 using ProductCatalogue.Contracts;
 using ProductCatalogueAPI.Services.Detection;
-using S100FC.ProductCatalogue.ExportSnapshots;
 using S100FC.ProductCatalogue;
 using S100FC.Topology;
 using S100FC.YAML;
@@ -17,7 +16,11 @@ public sealed class EncSnapshotMembershipTests
         var absent = Guid.Parse("00000000-0000-0000-0000-000000000003");
         var dataset = new S100FC.YAML.Dataset { CellName = "101DK001.000", Edition = 1 };
         dataset.AddInformation(new Information { Name = "SpatialQuality", ID = information.ToStableUInt64().ToString() });
-        dataset.AddFeature(new Feature { Name = "NauticalInformation", Foid = TopologyFeatureMapping.CreateFoid(feature.ToString("B")), Prim = Primitive.NoGeometry });
+        dataset.AddFeature(new Feature {
+            Name = "NauticalInformation",
+            Foid = $"110:{feature.ToStableUInt64()}:1",
+            Prim = Primitive.NoGeometry
+        });
         var yaml = dataset.Serialize();
 
         var members = EncSnapshotMembership.FindSourceMembers(yaml, [information.ToString("B"), feature.ToString("B"), absent.ToString("B")]);
