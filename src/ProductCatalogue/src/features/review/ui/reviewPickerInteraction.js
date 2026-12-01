@@ -16,6 +16,8 @@ export function captureReviewPickerInteraction(page, activeElement = document.ac
     selectionStart: inputFocused && !committed ? input.selectionStart : null,
     selectionEnd: inputFocused && !committed ? input.selectionEnd : null,
     committed,
+    resultsDismissed:
+      inputFocused && !committed && input.dataset?.productPickerResultsDismissed === "true",
   };
 }
 
@@ -28,9 +30,12 @@ export function restoreReviewPickerInteraction(page, interaction) {
   if (interaction.committed) {
     // Focusing the replacement input must not reopen the suggestions after Add.
     replacement.dataset.productPickerSuppressResults = "true";
+  } else if (interaction.resultsDismissed) {
+    // A dismissed draft is still editable and must not be treated as a selection.
+    replacement.dataset.productPickerResultsDismissed = "true";
   }
   replacement.focus({ preventScroll: true });
-  if (interaction.committed) {
+  if (interaction.committed || interaction.resultsDismissed) {
     const results = replacement
       .closest?.(".pc-product-picker")
       ?.querySelector?.(".pc-product-picker__results");

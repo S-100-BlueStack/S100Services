@@ -121,15 +121,19 @@ Product selection, its replacement input stays focused while suggestions remain 
 through subsequent sidebar renders. Clicking the already focused input reopens suggestions
 on the first click; typing or pressing ArrowDown also resumes the picker. Pointer selection
 and keyboard focus restoration do not require an extra blur/refocus. Focus outside the picker
-is never redirected to it. Analyze's
-already accepted picker behavior remains unchanged.
+is never redirected to it. Escape now closes an open suggestion list without committing or clearing
+the draft. Review retains that dismissal, draft and caret through synchronous sidebar replacement
+using its existing interaction snapshot. Click, typing or ArrowDown resumes suggestions normally.
+See the [shared picker keyboard contract](../products/README.md#workspace-picker-keyboard-dismissal).
 
 Per-Product History, IC-ENC, and Validation toggles still update the authoritative Review state and
 rerender the board and sidebar. Before that specific synchronous render, Review captures the Product
 list's `scrollTop` plus the focused Product/content-type identity. The accepted replacement DOM restores
 the scroll offset and focuses the corresponding toggle with `preventScroll` immediately after render.
 
-### PC-FE-048 Show and Remove focus retention (candidate)
+### PC-FE-048 Show and Remove focus retention
+
+Developer-tested, accepted and committed at `bd5af3a2f0d2b21dbb82cf6d591b70410aa4c2d9`.
 
 Show and Remove participate in the same Product-list snapshot using the existing canonical
 Review item ID and distinct control identities. A surviving Show, Remove, or content toggle

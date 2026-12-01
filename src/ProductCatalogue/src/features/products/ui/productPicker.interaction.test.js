@@ -11,6 +11,7 @@ import {
 function withPickerDom(run) {
   const previousDocument = globalThis.document;
   const previousWindow = globalThis.window;
+  const timeouts = [];
 
   class Element {
     children = [];
@@ -110,6 +111,7 @@ function withPickerDom(run) {
       const previous = doc.activeElement;
       doc.activeElement = this;
       previous?.emit("blur");
+      previous?.emit("focusout", { bubbles: true });
       this.emit("focus");
     }
     click() {
@@ -125,9 +127,14 @@ function withPickerDom(run) {
   const doc = { activeElement: null, createElement: (tag) => new Element(tag) };
   doc.body = new Element("body");
   globalThis.document = doc;
-  globalThis.window = { setTimeout };
+  globalThis.window = { setTimeout: (callback) => timeouts.push(callback) };
   try {
-    return run({ doc });
+    return run({
+      doc,
+      flushFocusout() {
+        while (timeouts.length) timeouts.shift()();
+      },
+    });
   } finally {
     if (previousDocument === undefined) delete globalThis.document;
     else globalThis.document = previousDocument;
@@ -200,5 +207,128 @@ test("Review picker reopens by ArrowDown while the committed field is still focu
     assert.equal(results.hidden, false);
     assert.equal(doc.activeElement, results.querySelector(".pc-product-picker__option"));
     assert.equal(input.dataset.productPickerSuppressResults, undefined);
+  });
+});
+
+for (const [workspace, suppressResultsOnCommit] of [
+  ["Review", true],
+  ["Analyze", false],
+]) {
+  const createPicker = () =>
+    createProductPickerForm({
+      eventName: "pc-product-add",
+      products,
+      suppressResultsOnCommit,
+      requireCatalogMatch: true,
+    });
+
+  test(`${workspace} Escape from a suggestion closes results without committing or losing the draft`, () => {
+    withPickerDom(({ doc, flushFocusout }) => {
+      const form = doc.body.appendChild(createPicker());
+      const input = form.querySelector(".pc-product-picker__input");
+      const results = form.querySelector(".pc-product-picker__results");
+      let additions = 0;
+      form.addEventListener("pc-product-add", () => additions++);
+      input.focus();
+      input.value = "PRI";
+      input.emit("input");
+      input.setSelectionRange(1, 2);
+      input.emit("keydown", { key: "ArrowDown" });
+      const option = results.querySelector(".pc-product-picker__option");
+      assert.equal(doc.activeElement, option);
+
+      const escape = option.emit("keydown", { key: "Escape", bubbles: true });
+      flushFocusout();
+      assert.equal(results.hidden, true);
+      assert.equal(input.getAttribute("aria-expanded"), "false");
+      assert.equal(doc.activeElement, input);
+      assert.equal(input.value, "PRI");
+      assert.deepEqual([input.selectionStart, input.selectionEnd], [1, 2]);
+      assert.equal(additions, 0);
+      assert.equal(escape.defaultPrevented, true);
+      assert.notEqual(input.emit("keydown", { key: "Escape" }).defaultPrevented, true);
+
+      input.click();
+      assert.equal(results.hidden, false);
+      assert.equal(results.querySelector(".pc-product-picker__option").textContent, "PRIMARY");
+      input.emit("keydown", { key: "Escape" });
+      input.emit("keydown", { key: "ArrowDown" });
+      assert.equal(results.hidden, false);
+      assert.equal(doc.activeElement, results.querySelector(".pc-product-picker__option"));
+      assert.equal(additions, 0);
+
+      results.querySelector(".pc-product-picker__option").click();
+      assert.equal(additions, 1);
+      assert.equal(doc.activeElement, input);
+      assert.equal(input.value, "");
+      if (suppressResultsOnCommit) {
+        assert.equal(results.hidden, true);
+        input.click();
+      }
+      assert.equal(results.hidden, false);
+      input.emit("keydown", { key: "Escape" });
+      assert.equal(results.hidden, true);
+      // A new dismissal supersedes the earlier selection's interaction marker.
+      assert.equal(form.dataset.productPickerCommitted, undefined);
+      assert.equal(input.dataset.productPickerSuppressResults, undefined);
+      assert.equal(additions, 1);
+    });
+  });
+
+  test(`${workspace} input Escape permits typing and a later independent focus entry`, () => {
+    withPickerDom(({ doc, flushFocusout }) => {
+      const form = doc.body.appendChild(createPicker());
+      const input = form.querySelector(".pc-product-picker__input");
+      const results = form.querySelector(".pc-product-picker__results");
+      const outside = doc.body.appendChild(doc.createElement("button"));
+      input.focus();
+      assert.equal(input.emit("keydown", { key: "Escape" }).defaultPrevented, true);
+      assert.equal(results.hidden, true);
+      input.value = "SEC";
+      input.emit("input");
+      assert.equal(results.hidden, false);
+      assert.equal(results.querySelector(".pc-product-picker__option").textContent, "SECONDARY");
+      input.emit("keydown", { key: "Escape" });
+      outside.focus();
+      flushFocusout();
+      assert.equal(results.hidden, true);
+      input.focus();
+      assert.equal(results.hidden, false);
+    });
+  });
+}
+
+test("Review keeps an Escape-dismissed draft closed through repeated sidebar replacements", () => {
+  withPickerDom(({ doc, flushFocusout }) => {
+    const page = doc.body.appendChild(doc.createElement("main"));
+    page.append(createReviewPicker());
+    const input = page.querySelector(".pc-product-picker__input");
+    input.focus();
+    input.value = "PRI";
+    input.emit("input");
+    input.setSelectionRange(1, 2);
+    input.emit("keydown", { key: "ArrowDown" });
+    page.querySelector(".pc-product-picker__option").emit("keydown", {
+      key: "Escape",
+      bubbles: true,
+    });
+    flushFocusout();
+
+    for (let count = 0; count < 2; count++) {
+      const interaction = captureReviewPickerInteraction(page, doc.activeElement);
+      assert.equal(interaction.committed, false);
+      page.replaceChildren(createReviewPicker());
+      restoreReviewPickerInteraction(page, interaction);
+      const next = page.querySelector(".pc-product-picker__input");
+      assert.equal(doc.activeElement, next);
+      assert.equal(next.value, "PRI");
+      assert.deepEqual([next.selectionStart, next.selectionEnd], [1, 2]);
+      assert.equal(next.getAttribute("aria-expanded"), "false");
+      assert.equal(page.querySelector(".pc-product-picker__results").hidden, true);
+    }
+
+    const next = page.querySelector(".pc-product-picker__input");
+    next.click();
+    assert.equal(page.querySelector(".pc-product-picker__results").hidden, false);
   });
 });

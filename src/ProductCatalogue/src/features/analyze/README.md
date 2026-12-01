@@ -142,6 +142,12 @@ missing specification, identity mismatch or unavailable configured source fails 
 toggles remain independent from workspace resolution. Review reuses the same targeted resolver and
 lightweight picker model.
 
+The [shared picker keyboard contract](../products/README.md#workspace-picker-keyboard-dismissal)
+keeps an Escape-dismissed draft closed through current focused picker replacement. The existing
+PC-FE-046 manager snapshot retains the draft and caret; no new workspace state or requests are
+introduced. A later Escape with the list already closed remains available to Analyze's existing
+keyboard-close handler.
+
 ## DSA-08 direct-route startup and picker ownership
 
 An explicit Analyze/Review route composition starts its targeted, source-aware Product resolution

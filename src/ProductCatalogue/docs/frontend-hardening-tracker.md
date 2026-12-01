@@ -182,11 +182,19 @@ Collection, Product search and map selection share one Main-map selection lifecy
 overlap selection also dismisses its exact picker. See the
 [Collection contract](../src/features/productCollection/README.md).
 
-**PC-FE-048 — Review focus retention:** Candidate on `cbf4a1c3` awaiting local acceptance.
+**PC-FE-048 — Review focus retention:** Developer-tested and committed at
+`bd5af3a2f0d2b21dbb82cf6d591b70410aa4c2d9`.
 Show and Remove participate in the existing Review Product-list focus/scroll snapshot. Explicit
 removal of the focused control transfers focus to a surviving neighbor or the Add product input
 when the list is empty. Asynchronous publications capture current focus; removal intent is never
 replayed. See the [Review contract](../src/features/review/README.md).
+
+**PC-REVIEW-PICKER-ESCAPE-01 — Shared workspace picker dismissal:** Candidate on
+`bd5af3a2`, awaiting developer acceptance. Escape from open suggestions closes the list, retains
+the draft and returns focus to the input without reopening. Analyze and Review preserve the
+explicit dismissal through their existing focused picker interaction snapshots. Subsequent click,
+typing or ArrowDown reopens suggestions; selection and request contracts are unchanged. See the
+[shared picker contract](../src/features/products/README.md#workspace-picker-keyboard-dismissal).
 
 ### FH hardening history
 

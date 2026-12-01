@@ -413,3 +413,28 @@ test("duplicate Product identity cannot reuse an ambiguous card or reading state
   assert.ok(!before.includes(h.cards()[0]));
   assert.equal(h.cards()[0].open, true);
 });
+
+test("Analyze preserves an explicitly dismissed picker draft when replacing the catalog", () => {
+  const h = harness();
+  const a = product("A");
+  h.render([a]);
+  const input = h.picker();
+  input.value = "Harbour";
+  input.setSelectionRange(1, 4);
+  input.focus();
+  input.dataset.productPickerResultsDismissed = "true";
+
+  for (let count = 0; count < 2; count++) {
+    h.render([a], { productCatalog: { products: ["A", "Harbour"] } });
+    const next = h.picker();
+    assert.equal(h.document.activeElement, next);
+    assert.equal(next.value, "Harbour");
+    assert.deepEqual([next.selectionStart, next.selectionEnd], [1, 4]);
+    assert.equal(next.dataset.productPickerResultsDismissed, "true");
+  }
+  const outside = h.document.body.appendChild(h.document.createElement("button"));
+  outside.focus();
+  h.render([a], { productCatalog: { products: ["A", "Harbour"] } });
+  assert.equal(h.document.activeElement, outside);
+  assert.equal(h.picker().dataset.productPickerResultsDismissed, undefined);
+});

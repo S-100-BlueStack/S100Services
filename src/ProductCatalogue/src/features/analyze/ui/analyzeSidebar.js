@@ -140,6 +140,7 @@ function capturePickerInteraction(content) {
     selectionEnd: committed ? 0 : input.selectionEnd,
     selectionDirection: committed ? "none" : input.selectionDirection,
     focused: form.contains(document.activeElement),
+    resultsDismissed: !committed && input.dataset.productPickerResultsDismissed === "true",
   };
 }
 
@@ -156,6 +157,7 @@ function restorePickerInteraction(content, interaction) {
   // Selection is dispatched synchronously by the picker. Its former option or
   // input may have been detached before the handler returns.
   if (interaction.focused && document.activeElement === document.body) {
+    if (interaction.resultsDismissed) input.dataset.productPickerResultsDismissed = "true";
     input.focus({ preventScroll: true });
   }
 }
