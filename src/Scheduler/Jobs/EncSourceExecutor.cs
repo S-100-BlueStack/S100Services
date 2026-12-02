@@ -26,18 +26,10 @@ internal sealed class EncSourceExecutor(IConfiguration configuration, ILogger<En
     /// <summary>Executes only a source scan or a versioned snapshot issued by ProductCatalogue.</summary>
     internal async Task<JobExecutionResult?> RunAsync(ClaimedJob job, JobLeaseStatus plan, CancellationToken token) {
         var catalogue = _manager?.ElectronicProductManager ?? throw new InvalidOperationException("The ENC source reader is unavailable.");
-        if (plan.Snapshot is { } snapshotPlan) {
+        if (job.JobType == ScheduledJobType.ExportDataset && plan.Snapshot is { } snapshotPlan) {
             logger.LogInformation("Building source snapshot. JobId: {JobId}. DatasetName: {DatasetName}. Edition: {Edition}. ThroughUtc: {ThroughUtc}.", job.JobId, snapshotPlan.DatasetName, snapshotPlan.Edition, snapshotPlan.ThroughUtc);
-            EncFeatureChange[] manualChanges = [];
-            if (snapshotPlan.ManualWindow is { } window && window.AfterUtc < snapshotPlan.ThroughUtc) {
-                if (catalogue is not IArchiveScanSource manualArchive)
-                    throw new InvalidOperationException("The catalogue does not implement exact UTC archive comparisons.");
-                await using var scanHistory = manualArchive.OpenArchiveScan(window.AfterUtc, snapshotPlan.ThroughUtc, [window.AfterUtc]);
-                logger.LogInformation("Reading manual export archive window. JobId: {JobId}. DatasetName: {DatasetName}.", job.JobId, window.DatasetName);
-                manualChanges = ReadChanges(await scanHistory.ReadAsync(window.AfterUtc, window.DatasetName, token));
-            }
-            var required = snapshotPlan.RequiredFeatures.Concat(manualChanges.Where(c => c.CurrentInProduct && !c.Deleted).Select(c => c.FeatureId))
-                .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+            // DPC owns archive comparisons. A snapshot only reads the current source for the reserved dataset.
+            var required = snapshotPlan.RequiredFeatures.Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
             logger.LogInformation("Reading verified ENC source geometry and attributes. JobId: {JobId}. RequiredFeatureCount: {RequiredFeatureCount}.", job.JobId, required.Length);
             var snapshot = await catalogue.CreateVerifiedExportSnapshotAsync(snapshotPlan.DatasetName,
                 snapshotPlan.InitialDataset ? ExportTypes.NewDataset : ExportTypes.NewEdition, snapshotPlan.Edition, 0, required, token);
@@ -49,10 +41,9 @@ internal sealed class EncSourceExecutor(IConfiguration configuration, ILogger<En
             string[]? priorMembers = null;
             if (snapshotPlan.PriorPublishedEdition is { } published) {
                 var knownIncluded = included.ToHashSet(StringComparer.OrdinalIgnoreCase);
-                var removed = snapshotPlan.PriorMembershipCandidates.Concat(manualChanges.Select(c => c.FeatureId))
+                var removed = snapshotPlan.PriorMembershipCandidates
                     .Where(id => !knownIncluded.Contains(id))
                     .Concat(snapshotPlan.PriorExplicitRemovals)
-                    .Concat(manualChanges.Where(c => c.Deleted || !c.CurrentInProduct).Select(c => c.FeatureId))
                     .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
                 priorMembers = [];
                 if (removed.Length > 0) {
@@ -62,12 +53,12 @@ internal sealed class EncSourceExecutor(IConfiguration configuration, ILogger<En
                     priorMembers = EncSnapshotMembership.FindSourceMembers(prior.yaml, removed).ToArray();
                 }
             }
-            logger.LogInformation("Source snapshot ready. JobId: {JobId}. IncludedFeatureCount: {IncludedFeatureCount}. ManualChangeCount: {ManualChangeCount}.", job.JobId, included.Length, manualChanges.Length);
-            return new(Request: new(job.Lease, Snapshot: new(job.Lease, yaml, included, manualChanges) { PriorPublishedMembers = priorMembers }));
+            logger.LogInformation("Source snapshot ready. JobId: {JobId}. IncludedFeatureCount: {IncludedFeatureCount}.", job.JobId, included.Length);
+            return new(Request: new(job.Lease, Snapshot: new(job.Lease, yaml, included, []) { PriorPublishedMembers = priorMembers }));
         }
 
         var scan = plan.Scan;
-        if (scan is null)
+        if (job.JobType != ScheduledJobType.DetectENCChanges || scan is null)
             return null;
         if (catalogue is not IArchiveScanSource archive)
             throw new InvalidOperationException("The catalogue does not implement exact UTC archive comparisons.");

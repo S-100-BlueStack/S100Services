@@ -18,27 +18,27 @@ internal sealed class SourceSnapshotMismatchException : InvalidOperationExceptio
     /// <summary>Creates a bounded, contextual mismatch suitable for one read-only retry.</summary>
     /// <param name="datasetName">ENC dataset whose snapshot was rejected.</param>
     /// <param name="row">Source identity, without logging its attribute values.</param>
-    /// <param name="field">Binding field or archive-presence condition that disagreed.</param>
+    /// <param name="field">Binding field or row-presence condition that disagreed.</param>
     internal SourceSnapshotMismatchException(string datasetName, SourceSnapshotAttributes row, string field)
-        : base($"S-101 source snapshot for '{datasetName}' disagrees with the current archive. Table: {row.TableName}. FeatureId: {row.Id:B}. Field: {field}. No candidate was created from this snapshot.") { }
+        : base($"S-101 source snapshot for '{datasetName}' disagrees with the current source. Table: {row.TableName}. FeatureId: {row.Id:B}. Field: {field}. No candidate was created from this snapshot.") { }
 }
 
-/// <summary>Rejects changed rows whose export read differs from the live archive, independently of ID membership checks.</summary>
+/// <summary>Rejects changed rows whose export read differs from the refreshed source, independently of ID membership checks.</summary>
 internal static class SourceSnapshotFreshness
 {
-    /// <summary>Checks current archive bindings, allowing JSON formatting and property-order differences.</summary>
+    /// <summary>Checks current source bindings, allowing JSON formatting and property-order differences.</summary>
     /// <param name="datasetName">Dataset being rebuilt.</param>
     /// <param name="read">Values actually read for export.</param>
-    /// <param name="archived">Current live archive row, or null if it was deleted or cannot be found.</param>
+    /// <param name="current">Current refreshed source row, or null if it was deleted or cannot be found.</param>
     /// <exception cref="SourceSnapshotMismatchException">A current binding or identity no longer matches the export read.</exception>
     /// <exception cref="InvalidDataException">Binding JSON is invalid; retrying a cache refresh cannot repair invalid content.</exception>
-    internal static void RequireMatch(string datasetName, SourceSnapshotAttributes read, SourceSnapshotAttributes? archived) {
-        string? field = archived is null ? "current archive row missing" :
-            read.Id != archived.Id ? "GLOBALID" :
-            !string.Equals(read.Code, archived.Code, StringComparison.Ordinal) ? "code" :
-            !JsonEquals(read.Attributes, archived.Attributes) ? "attributebindings" :
-            !JsonEquals(read.InformationBindings, archived.InformationBindings) ? "informationbindings" :
-            !JsonEquals(read.FeatureBindings, archived.FeatureBindings) ? "featurebindings" : null;
+    internal static void RequireMatch(string datasetName, SourceSnapshotAttributes read, SourceSnapshotAttributes? current) {
+        string? field = current is null ? "current source row missing" :
+            read.Id != current.Id ? "GLOBALID" :
+            !string.Equals(read.Code, current.Code, StringComparison.Ordinal) ? "code" :
+            !JsonEquals(read.Attributes, current.Attributes) ? "attributebindings" :
+            !JsonEquals(read.InformationBindings, current.InformationBindings) ? "informationbindings" :
+            !JsonEquals(read.FeatureBindings, current.FeatureBindings) ? "featurebindings" : null;
         if (field is not null)
             throw new SourceSnapshotMismatchException(datasetName, read, field);
     }
@@ -48,8 +48,8 @@ internal static class SourceSnapshotFreshness
     /// <param name="read">Creates a fresh snapshot and owns all resources for that attempt.</param>
     /// <param name="onRetry">Reports the first mismatch without changing source data.</param>
     /// <param name="cancellationToken">Cancels before either read attempt.</param>
-    /// <returns>The first archive-consistent result.</returns>
-    /// <exception cref="SourceSnapshotMismatchException">Both reads disagree with the current archive.</exception>
+    /// <returns>The first source-consistent result.</returns>
+    /// <exception cref="SourceSnapshotMismatchException">Both reads disagree with the current source.</exception>
     /// <exception cref="OperationCanceledException">Cancellation was requested.</exception>
     internal static async Task<T> ReadWithRetryAsync<T>(Func<CancellationToken, Task<T>> read, Action<SourceSnapshotMismatchException> onRetry, CancellationToken cancellationToken) {
         cancellationToken.ThrowIfCancellationRequested();

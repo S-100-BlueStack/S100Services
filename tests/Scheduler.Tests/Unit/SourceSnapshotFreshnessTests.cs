@@ -16,17 +16,17 @@ public sealed class SourceSnapshotFreshnessTests
         Assert.DoesNotContain("Atlantkaj", exception.Message);
     }
 
-    /// <summary>Verification compares live archive content rather than rejecting a legitimate later edit against the earlier scan cutoff.</summary>
+    /// <summary>Verification compares refreshed current source content rather than rejecting a legitimate later edit against the earlier scan cutoff.</summary>
     [Fact]
-    public void NewerSourceAndLiveArchiveCanAgreeAfterTheScanCutoff() {
+    public void NewerSourceAndRefreshedSourceCanAgreeAfterTheScanCutoff() {
         var read = Row("Atlantkaj 76");
-        var archive = read with { Attributes = "{ \"featureName[0].name\" : \"Atlantkaj 76\" }" };
-        SourceSnapshotFreshness.RequireMatch("101DK005ESBJG", read, archive);
+        var current = read with { Attributes = "{ \"featureName[0].name\" : \"Atlantkaj 76\" }" };
+        SourceSnapshotFreshness.RequireMatch("101DK005ESBJG", read, current);
     }
 
     /// <summary>Association edits require the same freshness guarantee as direct attribute edits.</summary>
     [Fact]
-    public void StaleAssociationAndMissingArchiveAreRejected() {
+    public void StaleAssociationAndMissingCurrentSourceAreRejected() {
         var read = Row("name");
         Assert.Throws<SourceSnapshotMismatchException>(() => SourceSnapshotFreshness.RequireMatch("dataset", read, null));
         Assert.Throws<SourceSnapshotMismatchException>(() => SourceSnapshotFreshness.RequireMatch("dataset", read, read with { InformationBindings = "[{\"informationId\":\"new\"}]" }));
@@ -54,13 +54,13 @@ public sealed class SourceSnapshotFreshnessTests
     public async Task StaleFirstSnapshotIsRebuiltOnce() {
         var attempts = 0;
         var retries = 0;
-        var archive = Row("Atlantkaj 67");
+        var current = Row("Atlantkaj 67");
         var result = await SourceSnapshotFreshness.ReadWithRetryAsync(_ => {
-            var read = ++attempts == 1 ? Row("Atlantkaj") : archive;
-            SourceSnapshotFreshness.RequireMatch("dataset", read, archive);
+            var read = ++attempts == 1 ? Row("Atlantkaj") : current;
+            SourceSnapshotFreshness.RequireMatch("dataset", read, current);
             return Task.FromResult(read);
         }, _ => retries++, default);
-        Assert.Equal(archive, result);
+        Assert.Equal(current, result);
         Assert.Equal(2, attempts);
         Assert.Equal(1, retries);
     }

@@ -15,7 +15,13 @@ public sealed record EncSourceChange(string DatasetName, DateTime AfterUtc, EncF
 /// <summary>Identifies an affected feature and its stable archive comparison paths.</summary>
 public sealed record EncFeatureChange(string FeatureId, string Code, DateTime EditedAtUtc, bool Deleted, bool CurrentInProduct, string[] Paths);
 
-/// <summary>Identifies a version-reserved snapshot operation and its required source membership.</summary>
+/// <summary>Identifies a version-reserved snapshot operation and its required current-source membership.</summary>
+/// <param name="DatasetName">S-101 source dataset selected for export.</param>
+/// <param name="Edition">Reserved candidate edition.</param>
+/// <param name="InitialDataset">Whether the source has never been published.</param>
+/// <param name="RequiredFeatures">Feature IDs already observed by DPC; empty for a manual export.</param>
+/// <param name="ManualWindow">Retained for wire compatibility; always null. Exports must not scan archive history.</param>
+/// <param name="ThroughUtc">UTC reservation cutoff, not an archive scan instruction.</param>
 public sealed record EncSnapshotPlan(string DatasetName, int Edition, bool InitialDataset, string[] RequiredFeatures, EncSourceWindow? ManualWindow, DateTime ThroughUtc)
 {
     /// <summary>Published source edition to inspect if a previous candidate is unavailable.</summary>
@@ -28,7 +34,11 @@ public sealed record EncSnapshotPlan(string DatasetName, int Edition, bool Initi
     public string[] PriorExplicitRemovals { get; init; } = [];
 }
 
-/// <summary>Submits the verified source snapshot and its observed changed-feature membership.</summary>
+/// <summary>Submits the current-source snapshot and membership of features previously observed by DPC.</summary>
+/// <param name="Lease">Identity of the active job attempt.</param>
+/// <param name="Yaml">The current-source export snapshot.</param>
+/// <param name="IncludedFeatures">DPC-observed features actually selected for the snapshot.</param>
+/// <param name="ManualChanges">Retained for wire compatibility; must be empty. Only detection receipts report archive changes.</param>
 public sealed record EncSnapshotResult(JobLease Lease, string Yaml, string[] IncludedFeatures, EncFeatureChange[] ManualChanges)
 {
     /// <summary>Matches against the published source snapshot for the IDs requested by the plan.</summary>

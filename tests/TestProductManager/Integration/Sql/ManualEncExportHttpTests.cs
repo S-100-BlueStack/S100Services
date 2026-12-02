@@ -53,8 +53,17 @@ public sealed class ManualEncExportHttpTests
         var snapshot = await ClaimAsync(http, ScheduledJobType.ExportDataset);
         Assert.Equal(snapshotId, snapshot.JobId);
         using var plan = await http.PutAsJsonAsync($"jobs/{snapshotId}/verify", new VerifyJobRequest(snapshot.Lease, Prepare: true));
-        Assert.Equal(4, (await ReadAsync<JobLeaseStatus>(plan)).Snapshot!.Edition);
+        var snapshotPlan = (await ReadAsync<JobLeaseStatus>(plan)).Snapshot!;
+        Assert.Equal(4, snapshotPlan.Edition);
+        Assert.Null(snapshotPlan.ManualWindow);
+        Assert.Empty(snapshotPlan.RequiredFeatures);
+        // Exports are not authorized to report archive observations; DPC owns those receipts.
+        var fabricatedChange = new EncFeatureChange(Guid.NewGuid().ToString("B"), "DepthArea", snapshotPlan.ThroughUtc, false, true, ["depthRangeMinimumValue"]);
+        using var rejectedArchiveReceipt = await http.PutAsJsonAsync($"jobs/{snapshotId}/receipt",
+            new CompleteJobRequest(snapshot.Lease, Snapshot: new(snapshot.Lease, Snapshot, [], [fabricatedChange])));
+        Assert.Equal(HttpStatusCode.Conflict, rejectedArchiveReceipt.StatusCode);
         Assert.Equal(ScheduledJobState.Succeeded, await CompleteSnapshotAsync(http, snapshot));
+        Assert.Equal(0, await db.QueryAsync<int>("SELECT COUNT(*) FROM dbo.JobRunState WHERE job_name = 'DetectENCChanges';"));
 
         var claims = new[] { await ClaimAsync(http, ScheduledJobType.ExportDataset), await ClaimAsync(http, ScheduledJobType.ExportDataset) };
         var s101 = Assert.Single(claims, c => c.EncMember!.Specification == "S101");

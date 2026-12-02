@@ -120,7 +120,7 @@ public sealed class ScheduledEncWorkflow(ScheduledJobRepository jobs, IS128Catal
             return new(work.Source, work.Edition101, work.Published101 == 0,
                 work.Changes.Concat(work.SinceSnapshot).Where(c => c.CurrentInProduct && !c.Deleted)
                     .Select(c => c.FeatureId).Distinct(StringComparer.OrdinalIgnoreCase).ToArray(),
-                work.Manual ? new(work.Source, work.AfterUtc, null) : null, work.ThroughUtc) {
+                null, work.ThroughUtc) {
                 PriorPublishedEdition = work.PreviousPackage is null && work.Published101 > 0 ? work.Published101 : null,
                 PriorMembershipCandidates = work.Changes.Concat(work.SinceSnapshot).Select(c => c.FeatureId)
                     .Distinct(StringComparer.OrdinalIgnoreCase).ToArray(),
@@ -134,7 +134,7 @@ public sealed class ScheduledEncWorkflow(ScheduledJobRepository jobs, IS128Catal
             var work = payload is null ? null : JsonSerializer.Deserialize<SnapshotWork>(payload);
             if (work is null || string.IsNullOrWhiteSpace(result.Yaml) || result.IncludedFeatures is not { Length: <= 200_000 } ||
                 result.IncludedFeatures.Any(id => !Guid.TryParse(id, out _)) ||
-                !ValidChanges(result.ManualChanges, work.AfterUtc, work.ThroughUtc) || !work.Manual && result.ManualChanges.Length != 0 ||
+                result.ManualChanges is not { Length: 0 } ||
                 !EncSnapshotMembership.MatchesCell(result.Yaml, work.Source) || !await IsReservedAsync(db, tx, work, token))
                 return false;
 
@@ -143,7 +143,8 @@ public sealed class ScheduledEncWorkflow(ScheduledJobRepository jobs, IS128Catal
                 return false;
 
             var included = result.IncludedFeatures.ToHashSet(StringComparer.OrdinalIgnoreCase);
-            var observed = work.Manual ? result.ManualChanges : work.Changes;
+            // Only observations already reported by DPC may contribute to an export change summary.
+            var observed = work.Changes;
             var removed = observed.Concat(work.SinceSnapshot).Where(c => c.Deleted || !c.CurrentInProduct || !included.Contains(c.FeatureId))
                 .Select(c => c.FeatureId).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
             var prior = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -199,6 +200,8 @@ public sealed class ScheduledEncWorkflow(ScheduledJobRepository jobs, IS128Catal
             } else if (!await EncPackageRepository.CreateScheduledAsync(db, tx, snapshot, true, token, reservation))
                 return false;
 
+            // The complete snapshot covers pending edits up to its reservation cutoff.
+            // RetireReplayAsync preserves newer observations and never advances the global DPC checkpoint.
             if (!work.Repair.HasValue)
                 await RetireReplayAsync(db, tx, work, token);
             return true;

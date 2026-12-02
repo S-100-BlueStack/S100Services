@@ -1827,7 +1827,13 @@ namespace S100FC.ProductCatalogue
                     Logger.Verbose("Adding {geometryType} with ID: {name}", geometry.GeometryType, name);
                 }
 
-                VerifySourceAttributes(connection, electronicProduct.datasetName!, sourceAttributes, cancellationToken);
+                if (sourceAttributes.Count > 0) {
+                    // Reopen the current source for DPC-selected rows rather than consulting archive history.
+                    // Manual snapshots have no DPC feature IDs and need no second source read.
+                    using var verificationConnection = this.OpenGeodatabase(uri);
+                    RefreshSourceVersion(verificationConnection, "VerifySnapshot", electronicProduct.datasetName);
+                    VerifySourceAttributes(verificationConnection, electronicProduct.datasetName!, sourceAttributes, cancellationToken);
+                }
                 profiler?.Next("MembershipVerification", geometries.Count);
                 if (featureTracker is not null) {
                     // A selected but unexported source feature must fail this scan before its watermark advances.
