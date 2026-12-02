@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Dapper;
 using Microsoft.Data.SqlClient;
 using ProductCatalogue.Contracts;
@@ -14,7 +15,7 @@ public sealed partial class ScheduledJobRepository
         await using var tx = (SqlTransaction)await db.BeginTransactionAsync(token);
         var export = await LockJobAsync(db, tx, exportJobId, token);
         var member = await ReadEncRowAsync(db, tx, exportJobId, requireCurrent: false, token);
-        if (export?.State != ScheduledJobState.Succeeded || member is null || member.Specification != "S101" ||
+        if (export is not { JobType: ScheduledJobType.ExportEncMember, State: ScheduledJobState.Succeeded } || member is null || member.Specification != "S101" ||
             member.RevisionId != revisionId || !string.Equals(member.DatasetName, datasetName, StringComparison.OrdinalIgnoreCase))
             return null;
 
@@ -36,7 +37,7 @@ public sealed partial class ScheduledJobRepository
             return null;
         var now = await UtcNowAsync(db, tx, token);
         await SetEncStateAsync(db, tx, member, ProductState.Validating, null, token);
-        var id = await CreateValidationAsync(db, tx, exportJobId, member, artifact.Value, now, options.Value.MaxAttempts, token);
+        var id = await CreateValidationAsync(db, tx, member, artifact.Value, now, options.Value.MaxAttempts, token);
         await tx.CommitAsync(CancellationToken.None);
         return id;
     }
@@ -45,20 +46,31 @@ public sealed partial class ScheduledJobRepository
     internal async Task<Guid?> FindEncExportAsync(Guid revisionId, CancellationToken token) {
         await using var db = (SqlConnection)connections.Create();
         return await db.ExecuteScalarAsync<Guid?>(new CommandDefinition("""
-            SELECT export_job_id FROM dbo.ScheduledEncMember WHERE revision_id = @RevisionId;
+            SELECT job_id FROM dbo.ScheduledJob WHERE job_type = 2 AND revision_id = @RevisionId;
             """, new { RevisionId = revisionId }, cancellationToken: token));
     }
 
-    private static async Task<Guid> CreateValidationAsync(SqlConnection db, SqlTransaction tx, Guid exportJobId, EncRow member,
+    /// <summary>Pins the validation job to the same revision and the exact stored exchange set.</summary>
+    /// <param name="db">Open System database connection.</param>
+    /// <param name="tx">Transaction that moved the track to Validating.</param>
+    /// <param name="member">Reserved compiler input and candidate identity.</param>
+    /// <param name="exchangeSet">Stored artifact ID for the exact candidate.</param>
+    /// <param name="now">Database UTC time for queue admission.</param>
+    /// <param name="attempts">Validator attempt budget.</param>
+    /// <param name="token">Cancels insertion before the caller commits.</param>
+    /// <returns>The new validation job ID.</returns>
+    private static async Task<Guid> CreateValidationAsync(SqlConnection db, SqlTransaction tx, EncRow member,
         Guid exchangeSet, DateTimeOffset now, int attempts, CancellationToken token) {
         var id = Guid.NewGuid();
         await db.ExecuteAsync(new CommandDefinition("""
-            INSERT dbo.ScheduledJob(job_id, operation_id, job_type, state, created_at_utc, available_at_utc, scan_through_utc, attempt, max_attempts)
-            VALUES (@Id, @Operation, @Type, 0, @Now, @Now, @SourceThroughUtc, 0, @Attempts);
-            INSERT dbo.ScheduledEncValidation (validation_job_id, export_job_id, workflow_version, exchange_set_id)
-            SELECT @Id, @ExportJob, row_version, @ExchangeSet FROM dbo.ProductExportTrack WHERE product_export_track_id = @TrackId;
+            INSERT dbo.ScheduledJob(job_id, operation_id, job_type, state, created_at_utc, available_at_utc,
+                scan_through_utc, attempt, max_attempts, package_id, revision_id, expected_track_version, input_artifact_id, payload)
+            SELECT @Id, @Operation, @Type, 0, @Now, @Now, @SourceThroughUtc, 0, @Attempts,
+                @PackageId, @RevisionId, row_version, @ExchangeSet, @Payload
+            FROM dbo.ProductExportTrack WHERE product_export_track_id = @TrackId;
             """, new { Id = id, Operation = Guid.NewGuid(), Type = (int)ScheduledJobType.ValidateEncMember, Now = now,
-                member.SourceThroughUtc, Attempts = attempts, ExportJob = exportJobId, ExchangeSet = exchangeSet, member.TrackId }, tx, cancellationToken: token));
+                member.SourceThroughUtc, Attempts = attempts, member.PackageId, member.RevisionId, ExchangeSet = exchangeSet, member.TrackId,
+                Payload = JsonSerializer.Serialize(new { member.PublishedEdition, member.PublishedUpdate }) }, tx, cancellationToken: token));
         return id;
     }
 }

@@ -197,7 +197,7 @@ public sealed class EncPackageAcknowledgementRepository(DbConnectionFactory conn
               AND EXISTS (SELECT 1 FROM dbo.ProductExportTrack t JOIN dbo.Product prod ON prod.product_id = t.product_id
                           JOIN dbo.ProductIcEncDelivery d ON d.product_export_track_id = t.product_export_track_id AND d.status = 'Accepted' AND d.is_simulation = 0 AND d.acknowledgement_source = 'Email'
                           JOIN dbo.ProductRevision r ON r.product_revision_id = d.product_revision_id AND r.product_export_track_id = t.product_export_track_id
-                          JOIN dbo.ScheduledEncMember m ON m.revision_id = r.product_revision_id AND m.package_id = p.package_id
+                          JOIN dbo.ScheduledJob j ON j.revision_id = r.product_revision_id AND j.package_id = p.package_id AND j.job_type = 2
                           WHERE prod.dataset_name = p.s57_dataset_name AND t.product_specification = 'S57' AND t.state = @Accepted
                             AND r.edition_number = t.candidate_edition AND r.update_number = t.candidate_update
                             AND NOT EXISTS (SELECT 1 FROM dbo.ProductRevision newer WHERE newer.product_export_track_id = t.product_export_track_id
@@ -205,7 +205,7 @@ public sealed class EncPackageAcknowledgementRepository(DbConnectionFactory conn
               AND EXISTS (SELECT 1 FROM dbo.ProductExportTrack t JOIN dbo.Product prod ON prod.product_id = t.product_id
                           JOIN dbo.ProductIcEncDelivery d ON d.product_export_track_id = t.product_export_track_id AND d.status = 'Accepted' AND d.is_simulation = 0 AND d.acknowledgement_source = 'Email'
                           JOIN dbo.ProductRevision r ON r.product_revision_id = d.product_revision_id AND r.product_export_track_id = t.product_export_track_id
-                          JOIN dbo.ScheduledEncMember m ON m.revision_id = r.product_revision_id AND m.package_id = p.package_id
+                          JOIN dbo.ScheduledJob j ON j.revision_id = r.product_revision_id AND j.package_id = p.package_id AND j.job_type = 2
                           WHERE prod.dataset_name = p.source_dataset_name AND t.product_specification = 'S101' AND t.state = @Accepted
                             AND r.edition_number = t.candidate_edition AND r.update_number = t.candidate_update
                             AND NOT EXISTS (SELECT 1 FROM dbo.ProductRevision newer WHERE newer.product_export_track_id = t.product_export_track_id
@@ -233,8 +233,7 @@ public sealed class EncPackageAcknowledgementRepository(DbConnectionFactory conn
             FROM dbo.ProductExportTrack t JOIN dbo.Product p ON p.product_id = t.product_id
             JOIN dbo.ProductIcEncDelivery d ON d.product_export_track_id = t.product_export_track_id AND d.status = 'Accepted' AND d.is_simulation = 0 AND d.acknowledgement_source = 'Email'
             JOIN dbo.ProductRevision r ON r.product_revision_id = d.product_revision_id AND r.product_export_track_id = t.product_export_track_id
-            JOIN dbo.ScheduledEncMember m ON m.revision_id = r.product_revision_id AND m.package_id = @PackageId
-            JOIN dbo.ScheduledJob j ON j.job_id = m.export_job_id
+            JOIN dbo.ScheduledJob j ON j.revision_id = r.product_revision_id AND j.package_id = @PackageId AND j.job_type = 2
             WHERE ((p.dataset_name = @S57 AND t.product_specification = 'S57') OR
                    (p.dataset_name = @S101 AND t.product_specification = 'S101'))
               AND t.state = @Accepted AND t.candidate_edition = r.edition_number AND t.candidate_update = r.update_number

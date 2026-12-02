@@ -35,9 +35,7 @@ public sealed partial class ScheduledJobRepository(DbConnectionFactory connectio
         var rows = await db.QueryAsync<JobRow>(new CommandDefinition($"""
             SELECT TOP (100) {Columns} FROM dbo.ScheduledJob j
             WHERE (@ActiveOnly = 0 OR j.finished_at_utc IS NULL)
-              AND (@PackageId IS NULL OR EXISTS (SELECT 1 FROM dbo.ScheduledEncMember m
-                  LEFT JOIN dbo.ScheduledEncValidation v ON v.export_job_id = m.export_job_id AND v.validation_job_id = j.job_id
-                  WHERE m.package_id = @PackageId AND (m.export_job_id = j.job_id OR v.validation_job_id = j.job_id)))
+              AND (@PackageId IS NULL OR (j.package_id = @PackageId AND j.job_type IN (2, 3)))
             ORDER BY j.created_at_utc DESC, j.job_id DESC;
             """, new { ActiveOnly = activeOnly, PackageId = packageId }, cancellationToken: token));
         return rows.Select(row => row.Status()).ToArray();
@@ -84,7 +82,7 @@ public sealed partial class ScheduledJobRepository(DbConnectionFactory connectio
         await using var tx = (SqlTransaction)await db.BeginTransactionAsync(token);
 
         // Only claimers materialize new ticks. Serialize that decision while allowing other
-        // APIs to lock an existing job independently. The unique active-type index is a second guard.
+        // APIs to lock an existing job independently. The unique active-work index is a second guard.
         var claimedLock = await db.ExecuteScalarAsync<int>(new CommandDefinition("""
             DECLARE @Result int;
             EXEC @Result = sys.sp_getapplock @Resource = @Resource,
@@ -114,10 +112,9 @@ public sealed partial class ScheduledJobRepository(DbConnectionFactory connectio
             WHERE j.job_type = @JobType AND j.finished_at_utc IS NULL
               AND (@Recurring = 1 OR j.state = 0 OR j.lease_expires_at_utc <= TODATETIMEOFFSET(SYSUTCDATETIME(), '+00:00'))
               AND (j.state <> 0 OR NOT EXISTS (
-                 SELECT 1 FROM dbo.ScheduledEncMember m
-                 LEFT JOIN dbo.ScheduledEncValidation v ON v.export_job_id = m.export_job_id AND v.validation_job_id = j.job_id
-                 JOIN dbo.ProductExportTrackFreezeHold h ON h.product_export_track_id = m.track_id
-                 WHERE m.export_job_id = j.job_id OR v.validation_job_id = j.job_id))
+                 SELECT 1 FROM dbo.ProductRevision r
+                 JOIN dbo.ProductExportTrackFreezeHold h ON h.product_export_track_id = r.product_export_track_id
+                 WHERE r.product_revision_id = j.revision_id AND j.job_type IN (2, 3)))
             ORDER BY CASE WHEN j.state = 1 THEN 0 ELSE 1 END, j.available_at_utc, j.created_at_utc, j.job_id;
             """, parameters, tx, cancellationToken: token));
         var now = await UtcNowAsync(db, tx, token);
@@ -326,15 +323,25 @@ public sealed partial class ScheduledJobRepository(DbConnectionFactory connectio
         };
         await db.ExecuteAsync(new CommandDefinition("""
             INSERT dbo.ScheduledJob(job_id, operation_id, job_type, state, created_at_utc, available_at_utc,
-                scan_after_utc, scan_through_utc, attempt, max_attempts)
+                scan_after_utc, scan_through_utc, attempt, max_attempts, work_key)
             VALUES (@JobId, @OperationId, @JobType, @State, @CreatedAtUtc, @AvailableAtUtc,
-                @ScanAfterUtc, @ScanThroughUtc, @Attempt, @MaxAttempts);
+                @ScanAfterUtc, @ScanThroughUtc, @Attempt, @MaxAttempts, 'recurrence');
             """, job, tx, cancellationToken: token));
         return job;
     }
 
+    /// <summary>Records the lease receipt and updates or requeues its job in the caller's transaction.</summary>
+    /// <param name="db">Open System database connection.</param>
+    /// <param name="tx">Transaction holding the job lock and any associated workflow writes.</param>
+    /// <param name="job">Locked job and its current lease.</param>
+    /// <param name="now">Database UTC time used for the receipt and retry schedule.</param>
+    /// <param name="next">State to record on the job and receipt.</param>
+    /// <param name="receiptKind">Indicates completion, failure or expiry.</param>
+    /// <param name="failure">Failure code when the attempt did not complete successfully.</param>
+    /// <param name="token">Cancels the SQL writes before commit.</param>
+    /// <param name="resultHash">SHA-256 of an accepted result body, if the operation has one.</param>
     private async Task ResolveAttemptAsync(SqlConnection db, SqlTransaction tx, JobRow job, DateTimeOffset now, ScheduledJobState next,
-        int receiptKind, JobFailureCode? failure, CancellationToken token) {
+        int receiptKind, JobFailureCode? failure, CancellationToken token, byte[]? resultHash = null) {
         if (IsEncJob(job.JobType) &&
             (next is ScheduledJobState.Failed or ScheduledJobState.Cancelled)) {
             var member = await ReadEncRowAsync(db, tx, job.JobId, requireCurrent: true, token, ignoreHold: true, ignoreWorkflowVersion: true);
@@ -347,7 +354,7 @@ public sealed partial class ScheduledJobRepository(DbConnectionFactory connectio
             await db.ExecuteAsync(new CommandDefinition("""
                 UPDATE r SET last_snapshot_attempt_utc = parsed.bound
                 FROM dbo.EncPackageReplay r
-                JOIN dbo.ScheduledWorkflow w ON w.work_key = r.source_dataset_name AND w.job_id = @JobId
+                JOIN dbo.ScheduledJob w ON w.work_key = r.source_dataset_name AND w.job_id = @JobId
                 CROSS APPLY (SELECT TRY_CONVERT(datetime2(7), JSON_VALUE(w.payload, '$.ThroughUtc'), 127) AS bound) parsed
                 WHERE JSON_VALUE(w.payload, '$.Manual') = 'false' AND parsed.bound >= r.scan_from_utc
                   AND (r.last_snapshot_attempt_utc IS NULL OR r.last_snapshot_attempt_utc < parsed.bound);
@@ -359,13 +366,14 @@ public sealed partial class ScheduledJobRepository(DbConnectionFactory connectio
         var available = retry ? now.AddSeconds(seconds) : job.AvailableAtUtc;
         await db.ExecuteAsync(new CommandDefinition("""
             UPDATE dbo.ScheduledJobAttempt
-            SET receipt_kind = @ReceiptKind, receipt_state = @State, receipt_failure = @Failure, received_at_utc = @Now
+            SET receipt_kind = @ReceiptKind, receipt_state = @State, receipt_failure = @Failure,
+                received_at_utc = @Now, result_sha256 = @ResultHash
             WHERE lease_id = @LeaseId;
             UPDATE dbo.ScheduledJob
             SET state = @State, available_at_utc = @Available, finished_at_utc = @Finished,
                 lease_id = NULL, lease_expires_at_utc = NULL, last_failure = @Failure
             WHERE job_id = @JobId;
-            """, new { job.JobId, job.LeaseId, ReceiptKind = receiptKind, State = (int)next, Failure = (int?)failure, Now = now,
+            """, new { job.JobId, job.LeaseId, ReceiptKind = receiptKind, State = (int)next, Failure = (int?)failure, Now = now, ResultHash = resultHash,
                 Available = available, Finished = retry ? (DateTimeOffset?)null : now }, tx, cancellationToken: token));
     }
 
@@ -406,6 +414,31 @@ public sealed partial class ScheduledJobRepository(DbConnectionFactory connectio
 
         public ScheduledJobStatus Status() =>
             new(JobId, OperationId, JobType, State, CreatedAtUtc, AvailableAtUtc, FinishedAtUtc, Attempt, MaxAttempts, CancellationRequested, LastFailure);
+    }
+
+    /// <summary>Reads an accepted result after the caller has verified attempt ownership.</summary>
+    /// <param name="db">Open System database connection.</param>
+    /// <param name="tx">Transaction holding the job lock.</param>
+    /// <param name="leaseId">Lease whose completion might be replayed.</param>
+    /// <param name="token">Cancels the receipt lookup.</param>
+    /// <returns>The completion, including acknowledgements with no body digest, or null if none was accepted.</returns>
+    private static Task<CompletionReceipt?> ReadCompletionAsync(SqlConnection db, SqlTransaction tx, Guid leaseId, CancellationToken token) =>
+        db.QuerySingleOrDefaultAsync<CompletionReceipt>(new CommandDefinition("""
+            SELECT result_sha256 AS Hash FROM dbo.ScheduledJobAttempt
+            WHERE lease_id = @LeaseId AND receipt_kind = @Completed AND receipt_state = @Succeeded;
+            """, new { LeaseId = leaseId, Completed = CompletedReceipt, Succeeded = (int)ScheduledJobState.Succeeded }, tx, cancellationToken: token));
+
+    /// <summary>Distinguishes hashless acknowledgements from receipts for submitted result bodies.</summary>
+    private sealed class CompletionReceipt
+    {
+        /// <summary>SHA-256 of the accepted body, or null when the operation has no result body.</summary>
+        public byte[]? Hash { get; init; }
+
+        /// <summary>Checks that a replay carries the same body digest as the original completion.</summary>
+        /// <param name="hash">Digest of the replayed result body, if present.</param>
+        /// <returns>Whether both receipts describe the same accepted input.</returns>
+        public bool Matches(byte[]? hash) =>
+            Hash is null ? hash is null : hash is not null && Hash.AsSpan().SequenceEqual(hash);
     }
 
     private sealed class AttemptRow

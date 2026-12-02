@@ -38,11 +38,8 @@ public sealed class AcceptedEncPublicationWorkflow(ScheduledJobRepository jobs, 
             await EncPackageAcknowledgementRepository.CompleteAsync(db, tx, plan, clock.GetUtcNow().UtcDateTime, token);
             completed.Add(packageId);
             await db.ExecuteAsync(new CommandDefinition("""
-                UPDATE dbo.ScheduledWorkflow SET payload = @Payload WHERE job_id = @Id;
-                IF @@ROWCOUNT = 0
-                    INSERT dbo.ScheduledWorkflow(job_id, job_type, work_key, payload)
-                    VALUES (@Id, @Type, 'catalogue-finalization', @Payload);
-                """, new { Id = id, Type = (int)ScheduledJobType.ReconcileAcceptedPackages, Payload = JsonSerializer.Serialize(completed) },
+                UPDATE dbo.ScheduledJob SET payload = @Payload WHERE job_id = @Id;
+                """, new { Id = id, Payload = JsonSerializer.Serialize(completed) },
                 tx, cancellationToken: token));
             return new JobReceipt(ScheduledJobState.Succeeded);
         }, token);

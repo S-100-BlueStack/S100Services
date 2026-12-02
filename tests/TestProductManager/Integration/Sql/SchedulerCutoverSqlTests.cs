@@ -232,7 +232,7 @@ public sealed class SchedulerCutoverSqlTests
         Assert.Equal(ProductState.AcceptedForDistribution, s101.State);
         Assert.Equal(ProductState.Exporting, s57.State);
         Assert.Equal(8, s57.CandidateEdition);
-        Assert.Equal(3, await db.QueryAsync<int>("SELECT COUNT(*) FROM dbo.ScheduledEncMember WHERE package_id = @Id;", new { package.Id }));
+        Assert.Equal(3, await db.QueryAsync<int>("SELECT COUNT(*) FROM dbo.ScheduledJob WHERE package_id = @Id AND job_type = 2;", new { package.Id }));
         Assert.Equal("CellName: 101DK005ESBJG.000", await db.QueryAsync<string>(
             "SELECT dataset_yaml FROM dbo.ProductRevision WHERE product_revision_id = @Revision;",
             new { Revision = members.Single(m => m.Specification == ProductSpecification.S101).RevisionId }));

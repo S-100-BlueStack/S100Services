@@ -121,7 +121,7 @@ public sealed class ManualEncExportHttpTests
             Assert.Equal(HttpStatusCode.Accepted, lost.StatusCode);
         using var replay = await TriggerAsync(http, trigger);
         var snapshotId = await ReadAcceptedJobAsync(replay);
-        Assert.Equal(1, await db.QueryAsync<int>("SELECT COUNT(*) FROM dbo.ScheduledWorkflow WHERE work_key = @Source;", new { Source }));
+        Assert.Equal(1, await db.QueryAsync<int>("SELECT COUNT(*) FROM dbo.ScheduledJob WHERE work_key = @Source AND job_type = 8;", new { Source }));
 
         using var active = await TriggerAsync(http, later);
         Assert.Equal(HttpStatusCode.Conflict, active.StatusCode);

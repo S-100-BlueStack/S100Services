@@ -18,14 +18,14 @@ public sealed partial class ScheduledJobRepository
     internal async Task<EncMemberPlan[]> ReadEncPairAsync(Guid jobId, CancellationToken token) {
         await using var db = (SqlConnection)connections.Create();
         var exportJobs = await db.QueryAsync<Guid>(new CommandDefinition("""
-            SELECT pair.export_job_id FROM dbo.ScheduledEncMember m
-            JOIN dbo.ScheduledEncMember pair ON pair.package_id = m.package_id
-            LEFT JOIN dbo.ScheduledEncValidation v ON v.export_job_id = m.export_job_id AND v.validation_job_id = @JobId
-            WHERE (m.export_job_id = @JobId OR v.validation_job_id = @JobId)
-              AND pair.revision_id = (SELECT TOP (1) newer.revision_id FROM dbo.ScheduledEncMember newer
-                  JOIN dbo.ProductRevision r ON r.product_revision_id = newer.revision_id
-                  WHERE newer.package_id = pair.package_id AND newer.track_id = pair.track_id
-                  ORDER BY r.created_at_utc DESC, r.product_revision_id DESC);
+            SELECT ranked.job_id FROM (
+                SELECT member.job_id, ROW_NUMBER() OVER (PARTITION BY r.product_export_track_id
+                    ORDER BY r.created_at_utc DESC, r.product_revision_id DESC) AS position
+                FROM dbo.ScheduledJob requested
+                JOIN dbo.ScheduledJob member ON member.package_id = requested.package_id AND member.job_type = 2
+                JOIN dbo.ProductRevision r ON r.product_revision_id = member.revision_id
+                WHERE requested.job_id = @JobId AND requested.job_type IN (2, 3)
+            ) ranked WHERE ranked.position = 1;
             """, new { JobId = jobId }, cancellationToken: token));
         var pair = new List<EncMemberPlan>(2);
         foreach (var exportJob in exportJobs) {
@@ -70,16 +70,15 @@ public sealed partial class ScheduledJobRepository
         await using var command = db.CreateCommand();
         command.CommandText = """
             SELECT CONVERT(varbinary(max), r.dataset_yaml)
-            FROM dbo.ScheduledEncMember m
-            JOIN dbo.EncPackage ep ON ep.package_id = m.package_id
-            JOIN dbo.ProductRevision r ON r.product_revision_id = m.revision_id
-            WHERE m.export_job_id = @JobId
+            FROM dbo.ScheduledJob j
+            JOIN dbo.EncPackage ep ON ep.package_id = j.package_id
+            JOIN dbo.ProductRevision r ON r.product_revision_id = j.revision_id
+            WHERE j.job_id = @JobId AND j.job_type = 2
             UNION ALL
-            SELECT a.content FROM dbo.ScheduledEncValidation v
-            JOIN dbo.ScheduledEncMember m ON m.export_job_id = v.export_job_id
-            JOIN dbo.ProductArtifact a ON a.product_artifact_id = v.exchange_set_id
-                AND a.product_revision_id = m.revision_id AND a.product_export_track_id = m.track_id AND a.artifact_kind = 'ExchangeSet'
-            WHERE v.validation_job_id = @JobId;
+            SELECT a.content FROM dbo.ScheduledJob j
+            JOIN dbo.ProductArtifact a ON a.product_artifact_id = j.input_artifact_id
+                AND a.product_revision_id = j.revision_id AND a.artifact_kind = 'ExchangeSet'
+            WHERE j.job_id = @JobId AND j.job_type = 3;
             """;
         command.Parameters.Add("@JobId", SqlDbType.UniqueIdentifier).Value = jobId;
         await using var reader = await command.ExecuteReaderAsync(CommandBehavior.SequentialAccess | CommandBehavior.SingleRow, token);
@@ -102,11 +101,9 @@ public sealed partial class ScheduledJobRepository
             job.OperationId != lease.OperationId || !await OwnsAttemptAsync(db, tx, job, lease, workerSid, token))
             return null;
 
-        var previousResult = await db.QuerySingleOrDefaultAsync<byte[]>(new CommandDefinition("""
-            SELECT result_sha256 FROM dbo.ScheduledEncReceipt WHERE lease_id = @LeaseId;
-            """, new { lease.LeaseId }, tx, cancellationToken: token));
-        if (previousResult is not null)
-            return resultHash.AsSpan().SequenceEqual(previousResult) ? new(ScheduledJobState.Succeeded) : null;
+        var previous = await ReadCompletionAsync(db, tx, lease.LeaseId, token);
+        if (previous is not null)
+            return previous.Matches(resultHash) ? new(ScheduledJobState.Succeeded) : null;
 
         var member = await ReadEncRowAsync(db, tx, jobId, requireCurrent: true, token);
         var now = await UtcNowAsync(db, tx, token);
@@ -140,15 +137,12 @@ public sealed partial class ScheduledJobRepository
         var stateHistory = await SetEncStateAsync(db, tx, member, next, validationPassed == false ? "SEVENCS_VALIDATION_FAILED" : null, token);
         await WriteEncHistoryAsync(db, tx, job, member, stateHistory, validationPassed == false, token);
         if (needsValidation && exchangeSet is Guid artifactId)
-            await CreateValidationAsync(db, tx, jobId, member, artifactId, now, job.MaxAttempts, token);
+            await CreateValidationAsync(db, tx, member, artifactId, now, job.MaxAttempts, token);
 
-        await db.ExecuteAsync(new CommandDefinition("""
-            INSERT dbo.ScheduledEncReceipt(lease_id, result_sha256) VALUES (@LeaseId, @ResultHash);
-            """, new { lease.LeaseId, ResultHash = resultHash }, tx, cancellationToken: token));
         now = await UtcNowAsync(db, tx, token);
         if (!job.CanUse(lease, now))
             return null;
-        await ResolveAttemptAsync(db, tx, job, now, ScheduledJobState.Succeeded, CompletedReceipt, null, token);
+        await ResolveAttemptAsync(db, tx, job, now, ScheduledJobState.Succeeded, CompletedReceipt, null, token, resultHash);
         await tx.CommitAsync(CancellationToken.None);
         return new(ScheduledJobState.Succeeded);
     }
@@ -163,30 +157,31 @@ public sealed partial class ScheduledJobRepository
 
     private static Task<EncRow?> ReadEncRowAsync(SqlConnection db, SqlTransaction? tx, Guid jobId, bool requireCurrent, CancellationToken token, bool ignoreHold = false, bool ignoreWorkflowVersion = false) =>
         db.QuerySingleOrDefaultAsync<EncRow>(new CommandDefinition($"""
-            SELECT m.package_id AS PackageId, COALESCE(ep.source_dataset_name, p.dataset_name) AS SourceDatasetName, p.dataset_name AS DatasetName,
-                t.product_specification AS Specification, m.track_id AS TrackId, m.revision_id AS RevisionId,
-                m.published_edition AS PublishedEdition, m.published_update AS PublishedUpdate,
-                m.edition AS Edition, m.update_number AS [Update], COALESCE(v.workflow_version, m.workflow_version) AS WorkflowVersion,
-                j.scan_through_utc AS SourceThroughUtc, v.exchange_set_id AS ExchangeSetId
-            FROM dbo.ScheduledEncMember m
-            JOIN dbo.ScheduledJob j ON j.job_id = @JobId
-            LEFT JOIN dbo.ScheduledEncValidation v ON v.export_job_id = m.export_job_id AND v.validation_job_id = j.job_id
-            {(requireCurrent ? "JOIN" : "LEFT JOIN")} dbo.EncPackage ep {(requireCurrent ? "WITH (UPDLOCK, HOLDLOCK)" : "")} ON ep.package_id = m.package_id
-            JOIN dbo.ProductExportTrack t {(requireCurrent ? "WITH (UPDLOCK, HOLDLOCK)" : "")} ON t.product_export_track_id = m.track_id
+            SELECT j.package_id AS PackageId, COALESCE(ep.source_dataset_name, p.dataset_name) AS SourceDatasetName, p.dataset_name AS DatasetName,
+                t.product_specification AS Specification, r.product_export_track_id AS TrackId, r.product_revision_id AS RevisionId,
+                expected.Edition AS PublishedEdition, expected.UpdateNumber AS PublishedUpdate,
+                r.edition_number AS Edition, r.update_number AS [Update], j.expected_track_version AS WorkflowVersion,
+                j.scan_through_utc AS SourceThroughUtc, j.input_artifact_id AS ExchangeSetId
+            FROM dbo.ScheduledJob j
+            JOIN dbo.ProductRevision r ON r.product_revision_id = j.revision_id
+            {(requireCurrent ? "JOIN" : "LEFT JOIN")} dbo.EncPackage ep {(requireCurrent ? "WITH (UPDLOCK, HOLDLOCK)" : "")} ON ep.package_id = j.package_id
+            JOIN dbo.ProductExportTrack t {(requireCurrent ? "WITH (UPDLOCK, HOLDLOCK)" : "")} ON t.product_export_track_id = r.product_export_track_id
             JOIN dbo.Product p ON p.product_id = t.product_id
-            JOIN dbo.ProductRevision r ON r.product_revision_id = m.revision_id AND r.product_export_track_id = m.track_id
-            WHERE (m.export_job_id = @JobId OR v.validation_job_id = @JobId)
+            CROSS APPLY (VALUES (TRY_CONVERT(int, JSON_VALUE(j.payload, '$.PublishedEdition')),
+                TRY_CONVERT(int, JSON_VALUE(j.payload, '$.PublishedUpdate')))) expected(Edition, UpdateNumber)
+            WHERE j.job_id = @JobId AND j.job_type IN (2, 3)
+              AND r.edition_number > expected.Edition AND expected.Edition >= 0 AND expected.UpdateNumber >= 0 AND r.update_number = 0
               AND (@RequireCurrent = 0 OR (
                 (t.product_specification = 'S101' AND p.dataset_name = ep.source_dataset_name AND ep.s101_discarded = 0
                  OR t.product_specification = 'S57' AND p.dataset_name = ep.s57_dataset_name AND ep.s57_discarded = 0)
-                AND t.state = CASE WHEN m.export_job_id = @JobId THEN @Exporting ELSE @Validating END
-                AND (@IgnoreWorkflowVersion = 1 OR t.row_version = COALESCE(v.workflow_version, m.workflow_version))
-                AND t.candidate_edition = m.edition AND t.candidate_update = m.update_number
-                AND m.revision_id = (SELECT TOP (1) latest.product_revision_id FROM dbo.ProductRevision latest WITH (UPDLOCK, HOLDLOCK)
-                    WHERE latest.product_export_track_id = m.track_id ORDER BY created_at_utc DESC, product_revision_id DESC)
-                AND t.published_edition = m.published_edition AND t.published_update = m.published_update
+                AND t.state = CASE WHEN j.job_type = 2 THEN @Exporting ELSE @Validating END
+                AND (@IgnoreWorkflowVersion = 1 OR t.row_version = j.expected_track_version)
+                AND t.candidate_edition = r.edition_number AND t.candidate_update = r.update_number
+                AND r.product_revision_id = (SELECT TOP (1) latest.product_revision_id FROM dbo.ProductRevision latest WITH (UPDLOCK, HOLDLOCK)
+                    WHERE latest.product_export_track_id = r.product_export_track_id ORDER BY created_at_utc DESC, product_revision_id DESC)
+                AND t.published_edition = expected.Edition AND t.published_update = expected.UpdateNumber
                 AND (@IgnoreHold = 1 OR NOT EXISTS (SELECT 1 FROM dbo.ProductExportTrackFreezeHold h WITH (UPDLOCK, HOLDLOCK)
-                    WHERE h.product_export_track_id = m.track_id))
+                    WHERE h.product_export_track_id = r.product_export_track_id))
               ));
             """, new { JobId = jobId, RequireCurrent = requireCurrent, IgnoreHold = ignoreHold, IgnoreWorkflowVersion = ignoreWorkflowVersion, Exporting = ProductState.Exporting, Validating = ProductState.Validating },
             tx, cancellationToken: token));

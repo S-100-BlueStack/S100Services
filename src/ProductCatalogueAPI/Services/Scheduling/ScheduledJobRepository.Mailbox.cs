@@ -20,10 +20,8 @@ public sealed partial class ScheduledJobRepository
         var now = await UtcNowAsync(db, tx, token);
         var key = settings.Mode == ValidationEmailMode.Live ? settings.MailboxKey() : null;
         var stamp = settings.ExecutionStamp();
-        var attempt = await ReadMailboxAttemptAsync(db, tx, lease.LeaseId, stamp, token);
-        if (attempt is null && await db.ExecuteScalarAsync<int>(new CommandDefinition("""
-            SELECT COUNT(*) FROM dbo.ScheduledMailboxAttempt WHERE lease_id = @LeaseId;
-            """, new { lease.LeaseId }, tx, cancellationToken: token)) != 0)
+        var attempt = await ReadMailboxAttemptAsync(db, tx, lease.LeaseId, token);
+        if (attempt is not null && !string.Equals(attempt.Stamp, stamp, StringComparison.Ordinal))
             return null;
 
         MailboxState? state = null;
@@ -39,9 +37,8 @@ public sealed partial class ScheduledJobRepository
         var due = state is not null && state.NextPollAtUtc <= now.UtcDateTime;
         if (attempt is null)
             await db.ExecuteAsync(new CommandDefinition("""
-                INSERT dbo.ScheduledMailboxAttempt(lease_id, mailbox_key, configuration_stamp, read_graph)
-                VALUES (@LeaseId, @Key, @Stamp, @Due);
-                """, new { lease.LeaseId, Key = key, Stamp = stamp, Due = due }, tx, cancellationToken: token));
+                UPDATE dbo.ScheduledJobAttempt SET execution_context = @Context WHERE lease_id = @LeaseId;
+                """, new { lease.LeaseId, Context = JsonSerializer.Serialize(new MailboxAttempt(key, stamp, due)) }, tx, cancellationToken: token));
         await tx.CommitAsync(CancellationToken.None);
         return new(due && (attempt?.ReadGraph ?? true), stamp, state?.InitialFromUtc ?? now, state?.Cursor);
     }
@@ -53,7 +50,7 @@ public sealed partial class ScheduledJobRepository
         await using var tx = (SqlTransaction)await db.BeginTransactionAsync(token);
         if (!await CanWriteMailboxAsync(db, tx, jobId, request.Lease, workerSid, token))
             return false;
-        var attempt = await ReadMailboxAttemptAsync(db, tx, request.Lease.LeaseId, stamp, token);
+        var attempt = await ReadMailboxAttemptAsync(db, tx, request.Lease.LeaseId, token, stamp);
         if (attempt is not { ReadGraph: true, Key: not null })
             return false;
         if (await ReadMailboxPageAsync(db, tx, request.PageId, request.Lease.LeaseId, token) is { } existing)
@@ -63,19 +60,19 @@ public sealed partial class ScheduledJobRepository
         var now = await UtcNowAsync(db, tx, token);
         if (state.NextPollAtUtc > now.UtcDateTime || !string.Equals(state.Cursor, request.ExpectedCursor, StringComparison.Ordinal) ||
             await db.ExecuteScalarAsync<int>(new CommandDefinition("""
-                SELECT COUNT(*) FROM dbo.ScheduledMailboxPage WHERE lease_id = @LeaseId AND committed_at_utc IS NULL;
+                SELECT COUNT(*) FROM dbo.IcEncMailboxPage WHERE lease_id = @LeaseId AND committed_at_utc IS NULL;
                 """, new { request.Lease.LeaseId }, tx, cancellationToken: token)) != 0)
             return false;
 
         await db.ExecuteAsync(new CommandDefinition("""
-            INSERT dbo.ScheduledMailboxPage(page_id, lease_id, expected_cursor, next_cursor, complete, reset, declaration_sha256)
+            INSERT dbo.IcEncMailboxPage(page_id, lease_id, expected_cursor, next_cursor, complete, reset, declaration_sha256)
             VALUES (@PageId, @LeaseId, @ExpectedCursor, @NextCursor, @Complete, @Reset, @Declaration);
             """, new { request.PageId, request.Lease.LeaseId, request.ExpectedCursor, request.NextCursor,
                 request.Complete, request.Reset, Declaration = declaration }, tx, cancellationToken: token));
         if (request.MessageIds.Length > 0) {
             var hashes = request.MessageIds.Select(id => new { request.PageId, Hash = Hash(id) });
             await db.ExecuteAsync(new CommandDefinition("""
-                INSERT dbo.ScheduledMailboxMessage(page_id, transport_id_hash) VALUES (@PageId, @Hash);
+                INSERT dbo.IcEncMailboxPageMessage(page_id, transport_id_hash) VALUES (@PageId, @Hash);
                 """, hashes, tx, cancellationToken: token));
         }
         if (!await CanWriteMailboxAsync(db, tx, jobId, request.Lease, workerSid, token))
@@ -91,14 +88,14 @@ public sealed partial class ScheduledJobRepository
         await using var tx = (SqlTransaction)await db.BeginTransactionAsync(token);
         if (!await CanWriteMailboxAsync(db, tx, jobId, lease, workerSid, token))
             return false;
-        var attempt = await ReadMailboxAttemptAsync(db, tx, lease.LeaseId, stamp, token);
+        var attempt = await ReadMailboxAttemptAsync(db, tx, lease.LeaseId, token, stamp);
         var page = await ReadMailboxPageAsync(db, tx, pageId, lease.LeaseId, token);
         if (attempt is not { ReadGraph: true, Key: not null } || page is null || page.Reset)
             return false;
 
         var parameters = new { PageId = pageId, Hash = Hash(message.Id) };
         var accounted = await db.QuerySingleOrDefaultAsync<bool?>(new CommandDefinition("""
-            SELECT accounted FROM dbo.ScheduledMailboxMessage WITH (UPDLOCK, HOLDLOCK)
+            SELECT accounted FROM dbo.IcEncMailboxPageMessage WITH (UPDLOCK, HOLDLOCK)
             WHERE page_id = @PageId AND transport_id_hash = @Hash;
             """, parameters, tx, cancellationToken: token));
         if (accounted is null || page.CommittedAtUtc.HasValue && accounted != true)
@@ -111,7 +108,7 @@ public sealed partial class ScheduledJobRepository
             await ValidationEmailRepository.InsertEvidenceAsync(db, tx, attempt.Key, message, now.UtcDateTime, token);
         }
         await db.ExecuteAsync(new CommandDefinition("""
-            UPDATE dbo.ScheduledMailboxMessage SET accounted = 1 WHERE page_id = @PageId AND transport_id_hash = @Hash;
+            UPDATE dbo.IcEncMailboxPageMessage SET accounted = 1 WHERE page_id = @PageId AND transport_id_hash = @Hash;
             """, parameters, tx, cancellationToken: token));
         if (!await CanWriteMailboxAsync(db, tx, jobId, lease, workerSid, token))
             return false;
@@ -125,7 +122,7 @@ public sealed partial class ScheduledJobRepository
         await using var tx = (SqlTransaction)await db.BeginTransactionAsync(token);
         if (!await CanWriteMailboxAsync(db, tx, jobId, request.Lease, workerSid, token))
             return false;
-        var attempt = await ReadMailboxAttemptAsync(db, tx, request.Lease.LeaseId, settings.ExecutionStamp(), token);
+        var attempt = await ReadMailboxAttemptAsync(db, tx, request.Lease.LeaseId, token, settings.ExecutionStamp());
         var page = await ReadMailboxPageAsync(db, tx, request.PageId, request.Lease.LeaseId, token);
         if (attempt is not { ReadGraph: true, Key: not null } || page is null)
             return false;
@@ -135,7 +132,7 @@ public sealed partial class ScheduledJobRepository
         var state = await ReadMailboxStateAsync(db, tx, attempt.Key, token);
         if (!string.Equals(state.Cursor, page.ExpectedCursor, StringComparison.Ordinal) ||
             await db.ExecuteScalarAsync<int>(new CommandDefinition("""
-                SELECT COUNT(*) FROM dbo.ScheduledMailboxMessage WHERE page_id = @PageId AND accounted = 0;
+                SELECT COUNT(*) FROM dbo.IcEncMailboxPageMessage WHERE page_id = @PageId AND accounted = 0;
                 """, new { request.PageId }, tx, cancellationToken: token)) != 0)
             return false;
 
@@ -145,7 +142,7 @@ public sealed partial class ScheduledJobRepository
             UPDATE dbo.IcEncMailboxSync SET cursor_url = @Cursor,
                 updated_at_utc = CONVERT(datetime2(7), @Now), next_poll_at_utc = CONVERT(datetime2(7), @Next)
             WHERE mailbox_key = @Key;
-            UPDATE dbo.ScheduledMailboxPage SET committed_at_utc = @Now WHERE page_id = @PageId;
+            UPDATE dbo.IcEncMailboxPage SET committed_at_utc = @Now WHERE page_id = @PageId;
             """, new { attempt.Key, Cursor = page.NextCursor, request.PageId, Now = now, Next = next }, tx, cancellationToken: token));
         if (!await CanWriteMailboxAsync(db, tx, jobId, request.Lease, workerSid, token))
             return false;
@@ -161,19 +158,17 @@ public sealed partial class ScheduledJobRepository
         if (job?.JobType != ScheduledJobType.PollValidationMailbox || job.OperationId != lease.OperationId ||
             !await OwnsAttemptAsync(db, tx, job, lease, workerSid, token))
             return null;
-        if (await db.ExecuteScalarAsync<int>(new CommandDefinition("""
-            SELECT COUNT(*) FROM dbo.ScheduledJobAttempt WHERE lease_id = @LeaseId AND receipt_kind = 1 AND receipt_state = 2;
-            """, new { lease.LeaseId }, tx, cancellationToken: token)) == 1)
+        if (await ReadCompletionAsync(db, tx, lease.LeaseId, token) is not null)
             return new(ScheduledJobState.Succeeded);
 
         var now = await UtcNowAsync(db, tx, token);
-        var attempt = await ReadMailboxAttemptAsync(db, tx, lease.LeaseId, stamp, token);
+        var attempt = await ReadMailboxAttemptAsync(db, tx, lease.LeaseId, token, stamp);
         if (attempt is null || !job.CanUse(lease, now))
             return null;
         var canComplete = await db.ExecuteScalarAsync<bool>(new CommandDefinition("""
             SELECT CONVERT(bit, CASE WHEN
-                NOT EXISTS (SELECT 1 FROM dbo.ScheduledMailboxPage WHERE lease_id = @LeaseId AND committed_at_utc IS NULL)
-                AND (@ReadGraph = 0 OR EXISTS (SELECT 1 FROM dbo.ScheduledMailboxPage WHERE lease_id = @LeaseId AND committed_at_utc IS NOT NULL))
+                NOT EXISTS (SELECT 1 FROM dbo.IcEncMailboxPage WHERE lease_id = @LeaseId AND committed_at_utc IS NULL)
+                AND (@ReadGraph = 0 OR EXISTS (SELECT 1 FROM dbo.IcEncMailboxPage WHERE lease_id = @LeaseId AND committed_at_utc IS NOT NULL))
                 THEN 1 ELSE 0 END);
             """, new { lease.LeaseId, attempt.ReadGraph }, tx, cancellationToken: token));
         if (!canComplete)
@@ -190,17 +185,26 @@ public sealed partial class ScheduledJobRepository
             await OwnsAttemptAsync(db, tx, job, lease, workerSid, token) && job.CanUse(lease, await UtcNowAsync(db, tx, token));
     }
 
-    private static Task<MailboxAttempt?> ReadMailboxAttemptAsync(SqlConnection db, SqlTransaction tx, Guid leaseId, string stamp, CancellationToken token) =>
-        db.QuerySingleOrDefaultAsync<MailboxAttempt>(new CommandDefinition("""
-            SELECT mailbox_key AS [Key], read_graph AS ReadGraph FROM dbo.ScheduledMailboxAttempt
-            WHERE lease_id = @LeaseId AND configuration_stamp = @Stamp;
-            """, new { LeaseId = leaseId, Stamp = stamp }, tx, cancellationToken: token));
+    /// <summary>Reads the polling plan pinned to this lease and verifies the configuration when supplied.</summary>
+    /// <param name="db">Open System database connection.</param>
+    /// <param name="tx">Transaction holding the polling job lock.</param>
+    /// <param name="leaseId">Lease that owns the polling plan.</param>
+    /// <param name="token">Cancels the plan lookup.</param>
+    /// <param name="stamp">Optional expected configuration digest.</param>
+    /// <returns>The pinned plan, or null when it has not been prepared or the configuration has changed.</returns>
+    private static async Task<MailboxAttempt?> ReadMailboxAttemptAsync(SqlConnection db, SqlTransaction tx, Guid leaseId, CancellationToken token, string? stamp = null) {
+        var context = await db.ExecuteScalarAsync<string?>(new CommandDefinition("""
+            SELECT execution_context FROM dbo.ScheduledJobAttempt WHERE lease_id = @LeaseId;
+            """, new { LeaseId = leaseId }, tx, cancellationToken: token));
+        var attempt = context is null ? null : JsonSerializer.Deserialize<MailboxAttempt>(context);
+        return stamp is null || string.Equals(attempt?.Stamp, stamp, StringComparison.Ordinal) ? attempt : null;
+    }
 
     private static Task<MailboxPage?> ReadMailboxPageAsync(SqlConnection db, SqlTransaction tx, Guid pageId, Guid leaseId, CancellationToken token) =>
         db.QuerySingleOrDefaultAsync<MailboxPage>(new CommandDefinition("""
             SELECT expected_cursor AS ExpectedCursor, next_cursor AS NextCursor, complete AS Complete, reset AS Reset,
                 declaration_sha256 AS Declaration, committed_at_utc AS CommittedAtUtc
-            FROM dbo.ScheduledMailboxPage WHERE page_id = @PageId AND lease_id = @LeaseId;
+            FROM dbo.IcEncMailboxPage WHERE page_id = @PageId AND lease_id = @LeaseId;
             """, new { PageId = pageId, LeaseId = leaseId }, tx, cancellationToken: token));
 
     private static Task<MailboxState> ReadMailboxStateAsync(SqlConnection db, SqlTransaction tx, string key, CancellationToken token) =>
@@ -211,7 +215,11 @@ public sealed partial class ScheduledJobRepository
 
     private static byte[] Hash(string value) => SHA256.HashData(Encoding.UTF8.GetBytes(value));
 
-    private sealed record MailboxAttempt(string? Key, bool ReadGraph);
+    /// <summary>Freezes the mailbox identity, configuration and permission to read Graph for one attempt.</summary>
+    /// <param name="Key">Mailbox identity, absent for retry-only execution.</param>
+    /// <param name="Stamp">Digest of the settings used to issue this plan.</param>
+    /// <param name="ReadGraph">Whether this lease may advance the live cursor.</param>
+    private sealed record MailboxAttempt(string? Key, string Stamp, bool ReadGraph);
     private sealed record MailboxState(DateTimeOffset InitialFromUtc, string? Cursor, DateTime NextPollAtUtc);
     private sealed record MailboxPage(string? ExpectedCursor, string? NextCursor, bool Complete, bool Reset, byte[] Declaration, DateTimeOffset? CommittedAtUtc);
 }

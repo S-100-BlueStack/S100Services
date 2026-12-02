@@ -1,4 +1,5 @@
 using System.Data;
+using System.Text.Json;
 using Dapper;
 using ProductCatalogueAPI.Data.Models;
 using ProductCatalogue.Contracts;
@@ -47,17 +48,17 @@ public sealed partial class EncPackageRepository
                 SELECT @RevisionId, @TrackId, 'NewEdition', @TargetEdition, 0, dataset_yaml, summary_yaml, 'ENC Scheduler reservation', @Now
                 FROM dbo.EncPackage WHERE package_id = @PackageId;
 
-                INSERT dbo.ScheduledJob(job_id, operation_id, job_type, state, created_at_utc, available_at_utc, scan_through_utc, attempt, max_attempts)
+                INSERT dbo.ScheduledJob(job_id, operation_id, job_type, state, created_at_utc, available_at_utc,
+                    scan_through_utc, attempt, max_attempts, package_id, revision_id, expected_track_version, payload)
                 SELECT @JobId, @OperationId, @ExportJob, 0, TODATETIMEOFFSET(@Now, '+00:00'), TODATETIMEOFFSET(@Now, '+00:00'),
-                    TODATETIMEOFFSET(detected_at_utc, '+00:00'), 0, @MaxAttempts FROM dbo.EncPackage WHERE package_id = @PackageId;
-                INSERT dbo.ScheduledEncMember(export_job_id, package_id, track_id, revision_id, published_edition, published_update,
-                    edition, update_number, workflow_version)
-                VALUES (@JobId, @PackageId, @TrackId, @RevisionId, @PublishedEdition, @PublishedUpdate, @TargetEdition, 0, @Token);
+                    TODATETIMEOFFSET(detected_at_utc, '+00:00'), 0, @MaxAttempts, @PackageId, @RevisionId, @Token, @Payload
+                FROM dbo.EncPackage WHERE package_id = @PackageId;
                 SELECT 1;
                 """, new { Name = name, Specification = specification.ToString(), plan.PublishedEdition, plan.PublishedUpdate,
                     plan.TargetEdition, Pending = ProductState.ChangesDetected, Exporting = ProductState.Exporting, PackageId = package.Id,
                     reservation.MaxAttempts, RevisionId = Guid.NewGuid(), JobId = Guid.NewGuid(), OperationId = Guid.NewGuid(),
-                    ExportJob = (int)ScheduledJobType.ExportEncMember }, tx, cancellationToken: token));
+                    ExportJob = (int)ScheduledJobType.ExportEncMember,
+                    Payload = JsonSerializer.Serialize(new { plan.PublishedEdition, plan.PublishedUpdate }) }, tx, cancellationToken: token));
             if (queued != 1)
                 return false;
         }

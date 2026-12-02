@@ -76,7 +76,7 @@ public sealed class ScheduledEncWorkflow(ScheduledJobRepository jobs, IS128Catal
                 SnapshotUtc = w.SnapshotUtc.HasValue ? Utc(w.SnapshotUtc.Value) : null
             }).Where(w => w.AfterUtc < through).ToArray());
             await db.ExecuteAsync(new CommandDefinition("""
-                INSERT dbo.ScheduledWorkflow(job_id, job_type, work_key, payload) VALUES (@Id, 7, 'enc-scan', @Payload);
+                UPDATE dbo.ScheduledJob SET payload = @Payload WHERE job_id = @Id;
                 """, new { Id = id, Payload = JsonSerializer.Serialize(plan) }, tx, cancellationToken: token));
             return plan;
         }, token);

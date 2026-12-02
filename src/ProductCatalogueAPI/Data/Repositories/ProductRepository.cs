@@ -531,10 +531,9 @@ public sealed class ProductRepository(DbConnectionFactory connectionFactory) : I
             DELETE FROM dbo.ProductExportTrackFreezeHold
             WHERE product_export_track_id = @TrackId
               AND NOT EXISTS (
-                SELECT 1 FROM dbo.ScheduledEncMember m
-                JOIN dbo.ScheduledJob j ON j.job_id = m.export_job_id OR EXISTS (
-                    SELECT 1 FROM dbo.ScheduledEncValidation v WHERE v.export_job_id = m.export_job_id AND v.validation_job_id = j.job_id)
-                WHERE m.track_id = @TrackId AND j.state = 1
+                SELECT 1 FROM dbo.ScheduledJob j
+                JOIN dbo.ProductRevision r ON r.product_revision_id = j.revision_id
+                WHERE r.product_export_track_id = @TrackId AND j.job_type IN (2, 3) AND j.state = 1
                   AND j.lease_expires_at_utc > TODATETIMEOFFSET(SYSUTCDATETIME(), '+00:00'));
 
             SELECT CONVERT(bit, CASE WHEN @@ROWCOUNT = 1 THEN 1 ELSE 0 END);

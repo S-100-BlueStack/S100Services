@@ -335,7 +335,7 @@ public sealed partial class EncPackageRepository(DbConnectionFactory connectionF
             LEFT JOIN dbo.ProductExportTrack t101 ON t101.product_id = p101.product_id AND t101.product_specification = 'S101'
             LEFT JOIN dbo.Product p57 ON p57.dataset_name = ep.s57_dataset_name
             LEFT JOIN dbo.ProductExportTrack t57 ON t57.product_id = p57.product_id AND t57.product_specification = 'S57'
-            WHERE NOT EXISTS (SELECT 1 FROM dbo.ScheduledEncMember m WHERE m.package_id = ep.package_id)
+            WHERE NOT EXISTS (SELECT 1 FROM dbo.ScheduledJob j WHERE j.package_id = ep.package_id AND j.job_type = 2)
               AND ((ep.s101_discarded = 0 AND (t101.product_export_track_id IS NULL OR t101.state IN (@Idle, @Pending, @Exporting, @Validating)))
                OR (ep.s57_discarded = 0 AND (t57.product_export_track_id IS NULL OR t57.state IN (@Idle, @Pending, @Exporting, @Validating))));
             """, new { Idle = ProductState.Idle, Pending = ProductState.ChangesDetected, Exporting = ProductState.Exporting, Validating = ProductState.Validating }, cancellationToken: cancellationToken));

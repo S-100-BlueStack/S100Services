@@ -76,9 +76,8 @@ public sealed partial class ScheduledJobRepository
     /// <summary>Locks admission for the work key so the caller can decide whether to reuse the active job.</summary>
     private static Task<Guid?> FindActiveWorkflowAsync(SqlConnection db, SqlTransaction tx, ScheduledJobType type, string key, CancellationToken token) =>
         db.QuerySingleOrDefaultAsync<Guid?>(new CommandDefinition("""
-            SELECT j.job_id FROM dbo.ScheduledWorkflow w WITH (UPDLOCK, HOLDLOCK)
-            JOIN dbo.ScheduledJob j ON j.job_id = w.job_id
-            WHERE w.job_type = @Type AND w.work_key = @Key AND j.finished_at_utc IS NULL;
+            SELECT job_id FROM dbo.ScheduledJob WITH (UPDLOCK, HOLDLOCK, INDEX(UX_ScheduledJob_ActiveWork))
+            WHERE job_type = @Type AND work_key = @Key AND work_key IS NOT NULL AND finished_at_utc IS NULL;
             """, new { Type = (int)type, Key = key }, tx, cancellationToken: token));
 
     /// <summary>Inserts a job and its request identity in the transaction that owns admission.</summary>
@@ -86,9 +85,9 @@ public sealed partial class ScheduledJobRepository
         var id = Guid.NewGuid();
         await db.ExecuteAsync(new CommandDefinition("""
             DECLARE @Now datetimeoffset(7) = TODATETIMEOFFSET(SYSUTCDATETIME(), '+00:00');
-            INSERT dbo.ScheduledJob(job_id, operation_id, job_type, state, created_at_utc, available_at_utc, scan_through_utc, attempt, max_attempts)
-            VALUES (@Id, @Operation, @Type, 0, @Now, @Now, @Now, 0, @Attempts);
-            INSERT dbo.ScheduledWorkflow(job_id, job_type, work_key, payload, request_id) VALUES (@Id, @Type, @Key, @Payload, @RequestId);
+            INSERT dbo.ScheduledJob(job_id, operation_id, job_type, state, created_at_utc, available_at_utc,
+                scan_through_utc, attempt, max_attempts, work_key, payload, enqueue_request_id)
+            VALUES (@Id, @Operation, @Type, 0, @Now, @Now, @Now, 0, @Attempts, @Key, @Payload, @RequestId);
             """, new { Id = id, Operation = Guid.NewGuid(), Type = (int)type, Key = key, Payload = JsonSerializer.Serialize(payload), RequestId = requestId,
                 Attempts = type == ScheduledJobType.PublishProduct ? 1 : options.Value.MaxAttempts },
             tx, cancellationToken: token));
@@ -109,8 +108,8 @@ public sealed partial class ScheduledJobRepository
         const ScheduledJobType type = ScheduledJobType.BuildEncSnapshot;
         if (requestId.HasValue) {
             var previous = await db.QuerySingleOrDefaultAsync<Guid?>(new CommandDefinition("""
-                SELECT job_id FROM dbo.ScheduledWorkflow WITH (UPDLOCK, HOLDLOCK)
-                WHERE job_type = @Type AND work_key = @Source AND request_id = @RequestId;
+                SELECT job_id FROM dbo.ScheduledJob WITH (UPDLOCK, HOLDLOCK)
+                WHERE job_type = @Type AND work_key = @Source AND enqueue_request_id = @RequestId;
                 """, new { Type = (int)type, Source = source, RequestId = requestId.Value }, tx, cancellationToken: token));
             if (previous.HasValue)
                 return previous.Value;
@@ -140,7 +139,7 @@ public sealed partial class ScheduledJobRepository
             return null;
 
         var payload = await db.QuerySingleOrDefaultAsync<string>(new CommandDefinition("""
-            SELECT payload FROM dbo.ScheduledWorkflow WHERE job_id = @Id;
+            SELECT payload FROM dbo.ScheduledJob WHERE job_id = @Id;
             """, new { Id = id }, tx, cancellationToken: token));
         var result = await apply(db, tx, payload);
         if (result is null || !job.CanUse(lease, await UtcNowAsync(db, tx, token)))
@@ -172,33 +171,21 @@ public sealed partial class ScheduledJobRepository
         if (job?.JobType != type || job.OperationId != lease.OperationId || !await OwnsAttemptAsync(db, tx, job, lease, sid, token))
             return null;
 
-        var previous = await db.QuerySingleOrDefaultAsync<WorkflowReceipt>(new CommandDefinition("""
-            SELECT r.result_sha256 AS Hash
-            FROM dbo.ScheduledJobAttempt a LEFT JOIN dbo.ScheduledWorkflowReceipt r ON r.lease_id = a.lease_id
-            WHERE a.lease_id = @LeaseId AND a.receipt_kind = 1 AND a.receipt_state = 2;
-            """, new { lease.LeaseId }, tx, cancellationToken: token));
+        var previous = await ReadCompletionAsync(db, tx, lease.LeaseId, token);
         if (previous is not null)
-            return previous.Hash is null ? resultHash is null ? new(ScheduledJobState.Succeeded) : null
-                : resultHash is not null && previous.Hash.AsSpan().SequenceEqual(resultHash) ? new(ScheduledJobState.Succeeded) : null;
+            return previous.Matches(resultHash) ? new(ScheduledJobState.Succeeded) : null;
         if (!job.CanUse(lease, await UtcNowAsync(db, tx, token)))
             return null;
         var payload = await db.QuerySingleOrDefaultAsync<string>(new CommandDefinition("""
-            SELECT payload FROM dbo.ScheduledWorkflow WHERE job_id = @Id;
+            SELECT payload FROM dbo.ScheduledJob WHERE job_id = @Id;
             """, new { Id = id }, tx, cancellationToken: token));
         if (!await apply(db, tx, payload))
             return null;
         var now = await UtcNowAsync(db, tx, token);
         if (!job.CanUse(lease, now))
             return null;
-        if (resultHash is not null)
-            await db.ExecuteAsync(new CommandDefinition("""
-                INSERT dbo.ScheduledWorkflowReceipt(lease_id, result_sha256) VALUES (@LeaseId, @Hash);
-                """, new { lease.LeaseId, Hash = resultHash }, tx, cancellationToken: token));
-        await ResolveAttemptAsync(db, tx, job, now, ScheduledJobState.Succeeded, CompletedReceipt, null, token);
+        await ResolveAttemptAsync(db, tx, job, now, ScheduledJobState.Succeeded, CompletedReceipt, null, token, resultHash);
         await tx.CommitAsync(CancellationToken.None);
         return new(ScheduledJobState.Succeeded);
-    }
-    private sealed class WorkflowReceipt {
-        public byte[]? Hash { get; init; }
     }
 }

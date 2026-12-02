@@ -57,10 +57,12 @@ public sealed class ScheduledEncExportSqlTests
         await Assert.ThrowsAsync<SqlException>(() => queue.SubmitEncAsync(s101.JobId, s101.Lease, Sid, true, null, parts, resultHash, default));
         Assert.Equal(0, await db.QueryAsync<int>("SELECT COUNT(*) FROM dbo.ProductArtifact;"));
         Assert.Equal(ProductState.Exporting, (await db.Workflows.GetTrackAsync(Source, ProductSpecification.S101))!.State);
+        Assert.Null(await db.QueryAsync<byte[]?>("SELECT result_sha256 FROM dbo.ScheduledJobAttempt WHERE lease_id = @LeaseId;", s101.Lease));
         await db.ExecuteAsync("ALTER TABLE dbo.ScheduledJob DROP CONSTRAINT CK_Test_NoValidation;");
 
         var result = await queue.SubmitEncAsync(s101.JobId, s101.Lease, Sid, true, null, parts, resultHash, default);
         Assert.Equal(ScheduledJobState.Succeeded, result?.State);
+        Assert.Equal(resultHash, await db.QueryAsync<byte[]>("SELECT result_sha256 FROM dbo.ScheduledJobAttempt WHERE lease_id = @LeaseId;", s101.Lease));
         Assert.Equal(result, await queue.SubmitEncAsync(s101.JobId, s101.Lease, Sid, false, null, parts, resultHash, default));
         Assert.Null(await queue.SubmitEncAsync(s101.JobId, s101.Lease, Sid, true, null, parts, new byte[32], default));
 
@@ -78,6 +80,13 @@ public sealed class ScheduledEncExportSqlTests
         Assert.Equal(ScheduledJobState.Succeeded,
             (await queue.SubmitEncAsync(s57.JobId, s57.Lease, Sid, true, null, [Part("ExchangeSet")], resultHash, default))?.State);
         Assert.Equal(ProductState.ReadyForDistribution, (await db.Workflows.GetTrackAsync(Mapped, ProductSpecification.S57))!.State);
+        var wrongArtifact = await db.QueryAsync<Guid>("""
+            SELECT product_artifact_id FROM dbo.ProductArtifact WHERE product_revision_id = @RevisionId AND artifact_kind = 'ExchangeSet';
+            """, s57.EncMember);
+        var mismatch = await Assert.ThrowsAsync<SqlException>(() => db.ExecuteAsync("""
+            UPDATE dbo.ScheduledJob SET input_artifact_id = @WrongArtifact WHERE job_id = @JobId;
+            """, new { WrongArtifact = wrongArtifact, validation.JobId }));
+        Assert.Equal(547, mismatch.Number);
         Assert.Null(await queue.QueueValidationAsync(s101.JobId, Source, s57.EncMember.RevisionId, default));
         var revalidation = Assert.IsType<Guid>(await queue.QueueValidationAsync(s101.JobId, Source, s101.EncMember.RevisionId, default));
         var secondLease = Assert.IsType<ClaimedJob>(await queue.ClaimAsync(Request(ScheduledJobType.ValidateEncMember), Sid, default));
@@ -99,7 +108,8 @@ public sealed class ScheduledEncExportSqlTests
         Assert.True(await queue.CancelAsync(a.JobId, default));
         await db.ExecuteAsync("""
             UPDATE t SET updated_at_utc = SYSUTCDATETIME() FROM dbo.ProductExportTrack t
-            JOIN dbo.ScheduledEncMember m ON m.track_id = t.product_export_track_id WHERE m.export_job_id = @JobId;
+            JOIN dbo.ProductRevision r ON r.product_export_track_id = t.product_export_track_id
+            JOIN dbo.ScheduledJob j ON j.revision_id = r.product_revision_id WHERE j.job_id = @JobId;
             """, b);
         Assert.Null(await queue.CheckLeaseAsync(b.JobId, b.Lease, Sid, true, default));
         foreach (var claim in new[] { a, b }) {
@@ -174,7 +184,10 @@ public sealed class ScheduledEncExportSqlTests
         var queue = db.CreateScheduledJobs();
         Assert.True(await db.CreateEncPackageRepository().TryCreateScheduledAsync(Package(), Expected(), default));
         var track = (await db.Workflows.GetTrackAsync(Source, ProductSpecification.S101))!;
-        var target = await db.QueryAsync<Guid>("SELECT export_job_id FROM dbo.ScheduledEncMember WHERE track_id = @Id;", new { track.Id });
+        var target = await db.QueryAsync<Guid>("""
+            SELECT j.job_id FROM dbo.ScheduledJob j JOIN dbo.ProductRevision r ON r.product_revision_id = j.revision_id
+            WHERE r.product_export_track_id = @Id AND j.job_type = 2;
+            """, new { track.Id });
         if (!validation)
             return (queue, track, target, ScheduledJobType.ExportEncMember);
         var export = await queue.ClaimAsync(Request(ScheduledJobType.ExportEncMember), Sid, default);
@@ -184,7 +197,10 @@ public sealed class ScheduledEncExportSqlTests
         var compiled = await queue.SubmitEncAsync(target, export.Lease, Sid, true, null,
             [Part("ExchangeSet"), Part("CompilerIndex"), Part("CatalogueSignature")], SHA256.HashData("compiler result"u8), default);
         Assert.Equal(ScheduledJobState.Succeeded, compiled?.State);
-        target = await db.QueryAsync<Guid>("SELECT validation_job_id FROM dbo.ScheduledEncValidation WHERE export_job_id = @Id;", new { Id = target });
+        target = await db.QueryAsync<Guid>("""
+            SELECT validation.job_id FROM dbo.ScheduledJob validation JOIN dbo.ScheduledJob export ON export.revision_id = validation.revision_id
+            WHERE export.job_id = @Id AND validation.job_type = 3;
+            """, new { Id = target });
         return (queue, track, target, ScheduledJobType.ValidateEncMember);
     }
 

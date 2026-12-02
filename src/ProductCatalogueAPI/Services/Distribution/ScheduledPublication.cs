@@ -68,7 +68,7 @@ public sealed class ScheduledPublication(ScheduledJobRepository jobs, IS128Catal
                     AND t.state = @Ready AND r.edition_number = t.candidate_edition AND r.update_number = t.candidate_update
                     AND NOT EXISTS (SELECT 1 FROM dbo.ProductExportTrackFreezeHold h WHERE h.product_export_track_id = t.product_export_track_id)
                     AND NOT EXISTS (SELECT 1 FROM dbo.EncPackageControl c WHERE c.source_dataset_name = ep.source_dataset_name AND c.is_paused = 1)
-                    AND NOT EXISTS (SELECT 1 FROM dbo.ScheduledWorkflow w WHERE w.job_type = @Publish AND w.work_key = CONVERT(nvarchar(36), ep.package_id))
+                    AND NOT EXISTS (SELECT 1 FROM dbo.ScheduledJob w WHERE w.job_type = @Publish AND w.work_key = CONVERT(nvarchar(36), ep.package_id))
                 )
                 SELECT TOP (100) PackageId, Source, DatasetName, Specification, Revision, Edition, [Update]
                 FROM Eligible WHERE MemberCount = 2 ORDER BY Detected, PackageId, Specification;

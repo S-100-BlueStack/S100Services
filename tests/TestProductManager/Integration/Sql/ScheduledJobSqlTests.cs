@@ -114,9 +114,10 @@ public sealed class ScheduledJobSqlTests
         var queue = db.CreateScheduledJobs();
         var job = Assert.IsType<ClaimedJob>(await queue.StartDetectionAsync(Request(), WorkerSid, default));
         Assert.NotNull(await queue.SubmitBathymetricScanAsync(job.JobId, WorkerSid, new(job.Lease, job.BathymetricScan!, []), [], default));
+        Assert.Equal(1, await db.QueryAsync<int>("SELECT COUNT(*) FROM dbo.ScheduledJobAttempt WHERE job_id = @JobId AND result_sha256 IS NOT NULL;", job));
         await db.ExecuteAsync(await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory, "DpcMigrations", "Clear-All-Tables.sql")));
         Assert.Empty(await queue.ListAsync(false, default));
-        Assert.Equal(0, await db.QueryAsync<int>("SELECT COUNT(*) FROM dbo.ScheduledWorkflowReceipt;"));
+        Assert.Equal(0, await db.QueryAsync<int>("SELECT COUNT(*) FROM dbo.ScheduledJobAttempt;"));
         Assert.Null(await queue.CheckLeaseAsync(job.JobId, job.Lease, WorkerSid, true, default));
     }
 

@@ -538,12 +538,11 @@ internal sealed class DpcSqlDatabase : IAsyncDisposable
                 await ExecuteAsync("""
                     DECLARE @Job uniqueidentifier = NEWID();
                     DECLARE @At datetimeoffset(7) = TODATETIMEOFFSET(@Observation, '+00:00');
-                    INSERT dbo.ScheduledJob(job_id, operation_id, job_type, state, created_at_utc, available_at_utc, finished_at_utc, scan_through_utc, attempt, max_attempts)
-                    VALUES (@Job, NEWID(), 2, 2, @At, @At, @At, @At, 1, 2);
-                    INSERT dbo.ScheduledEncMember(export_job_id, package_id, track_id, revision_id, published_edition,
-                        published_update, edition, update_number, workflow_version)
-                    SELECT @Job, @Package, @Track, @Revision, published_edition, published_update,
-                        candidate_edition, candidate_update, row_version FROM dbo.ProductExportTrack WHERE product_export_track_id = @Track;
+                    INSERT dbo.ScheduledJob(job_id, operation_id, job_type, state, created_at_utc, available_at_utc,
+                        finished_at_utc, scan_through_utc, attempt, max_attempts, package_id, revision_id, expected_track_version, payload)
+                    SELECT @Job, NEWID(), 2, 2, @At, @At, @At, @At, 1, 2, @Package, @Revision, row_version,
+                        (SELECT published_edition AS PublishedEdition, published_update AS PublishedUpdate FOR JSON PATH, WITHOUT_ARRAY_WRAPPER)
+                    FROM dbo.ProductExportTrack WHERE product_export_track_id = @Track;
                     """, new { member.Track, member.Revision, Package = package.Id, Observation = package.DetectedAtUtc });
             }
             // Seed persisted receipt evidence directly: active package members cannot

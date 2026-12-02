@@ -23,6 +23,8 @@ public sealed class ScheduledMailboxSqlTests
         Assert.Null(await queue.PrepareMailboxAsync(job.JobId, job.Lease, OtherSid, Settings, default));
         var plan = Assert.IsType<MailboxExecutionPlan>(await queue.PrepareMailboxAsync(job.JobId, job.Lease, Sid, Settings, default));
         Assert.True(plan.ReadGraph);
+        Assert.Null(await queue.PrepareMailboxAsync(job.JobId, job.Lease, Sid, new() { Mode = ValidationEmailMode.Simulation }, default));
+        Assert.Equal(plan, await queue.PrepareMailboxAsync(job.JobId, job.Lease, Sid, Settings, default));
 
         var declaration = new BeginMailboxPage(job.Lease, Guid.NewGuid(), plan.Cursor, Link("delta"), true, false, ["ABC", "abc"]);
         Assert.True(await queue.BeginMailboxPageAsync(job.JobId, declaration, Sid, plan.ConfigurationStamp, default));
@@ -45,6 +47,15 @@ public sealed class ScheduledMailboxSqlTests
         var receipt = await queue.CompleteMailboxAsync(job.JobId, job.Lease, Sid, plan.ConfigurationStamp, default);
         Assert.Equal(ScheduledJobState.Succeeded, receipt?.State);
         Assert.Equal(receipt, await queue.CompleteMailboxAsync(job.JobId, job.Lease, Sid, plan.ConfigurationStamp, default));
+        Assert.Equal(1, await db.QueryAsync<int>("""
+            SELECT COUNT(*) FROM dbo.ScheduledJobAttempt WHERE lease_id = @LeaseId
+                AND execution_context IS NOT NULL AND received_at_utc IS NOT NULL AND result_sha256 IS NULL;
+            """, job.Lease));
+
+        await db.ExecuteAsync(await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory, "DpcMigrations", "Clear-All-Tables.sql")));
+        Assert.Equal(0, await db.QueryAsync<int>("SELECT COUNT(*) FROM dbo.IcEncMailboxPageMessage;"));
+        Assert.Equal(0, await db.QueryAsync<int>("SELECT COUNT(*) FROM dbo.IcEncMailboxPage;"));
+        Assert.Equal(0, await db.QueryAsync<int>("SELECT COUNT(*) FROM dbo.ScheduledJobAttempt;"));
     }
 
     /// <summary>After an interrupted page a new lease resumes the same cursor and reuses immutable persisted evidence.</summary>

@@ -1,4 +1,3 @@
-using Dapper;
 using Microsoft.Data.SqlClient;
 using ProductCatalogue.Contracts;
 
@@ -15,10 +14,7 @@ public sealed partial class ScheduledJobRepository
             !await OwnsAttemptAsync(db, tx, job, lease, workerSid, token))
             return null;
 
-        var accepted = await db.ExecuteScalarAsync<int>(new CommandDefinition("""
-            SELECT COUNT(*) FROM dbo.ScheduledJobAttempt WHERE lease_id = @LeaseId AND receipt_kind = 1 AND receipt_state = 2;
-            """, new { lease.LeaseId }, tx, cancellationToken: token));
-        if (accepted == 1)
+        if (await ReadCompletionAsync(db, tx, lease.LeaseId, token) is not null)
             return new(ScheduledJobState.Succeeded);
         var now = await UtcNowAsync(db, tx, token);
         if (!job.CanUse(lease, now))

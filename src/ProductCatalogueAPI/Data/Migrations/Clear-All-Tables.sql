@@ -32,14 +32,8 @@ INSERT @ApplicationTables VALUES
     (N'IcEncInboundEmail'),
     (N'ScheduledJob'),
     (N'ScheduledJobAttempt'),
-    (N'ScheduledEncMember'),
-    (N'ScheduledEncValidation'),
-    (N'ScheduledEncReceipt'),
-    (N'ScheduledMailboxAttempt'),
-    (N'ScheduledMailboxPage'),
-    (N'ScheduledMailboxMessage'),
-    (N'ScheduledWorkflow'),
-    (N'ScheduledWorkflowReceipt');
+    (N'IcEncMailboxPage'),
+    (N'IcEncMailboxPageMessage');
 
 DECLARE @Targets TABLE (
     ObjectId int PRIMARY KEY,
