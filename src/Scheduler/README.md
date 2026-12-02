@@ -2,6 +2,21 @@
 
 The Scheduler hosts Windows Service execution slots. It submits a periodic ENC source scan tick when enabled and polls the API for work. Windows authentication must grant its service account the API's `productmanager:execute` policy. Each slot claims a job, verifies the lease, runs the implementation and submits a receipt. A renewal uses the same verify endpoint.
 
+## Configuration files
+
+Scheduler loads `appsettings.json` beside its executable and merges `appsettings.{Environment}.json` over it. The project copies these files to the build and publish directories. The base file leaves execution disabled until an environment enables it.
+
+The development file targets `https://localhost:7271/` and enables manual ENC export and validation. Start the API first, then run Scheduler from the repository root in PowerShell.
+
+```powershell
+$env:DOTNET_ENVIRONMENT = 'Development'
+dotnet run --project .\src\Scheduler\Scheduler.csproj
+```
+
+In Visual Studio, set `DOTNET_ENVIRONMENT` to `Development` in the Scheduler debug profile. For a service deployment, edit the base file beside the deployed executable or select a named environment with `DOTNET_ENVIRONMENT` and place its environment-specific file beside the executable. Restart the process after editing the files. Previously configured environment variables such as `Scheduler__ApiBaseUrl` override JSON values.
+
+SevenCs credentials continue to come from `productcatalogue_7cs_credentials` and `productmanager_encryption_key`. Keep credentials out of the committed files.
+
 | Configuration | Purpose |
 | --- | --- |
 | `Scheduler:ApiBaseUrl` | HTTPS API root, including the IIS application path if present. |

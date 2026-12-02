@@ -17,6 +17,11 @@
     <ProjectReference Include="..\ProductManagerCore\ProductCatalogue.Core.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <None Update="appsettings*.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Update="appsettings*.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+
   <PropertyGroup>
     <UseArcGisCoreHost>true</UseArcGisCoreHost>
   </PropertyGroup>

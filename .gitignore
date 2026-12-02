@@ -488,3 +488,5 @@ src/ProductCatalogueAPI/config/hangfire.connection
 /Start-ProductCatalogueGUI.bat
 /Start-DataCatalogueGUI.bat
 /src/DataCatalogueAPI/appsettings.Development.json
+/src/Scheduler/appsettings.Development.json
+/Start-Scheduler.bat
