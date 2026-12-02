@@ -76,10 +76,10 @@ integration details.
   2026-12-02. Exact local gate output and deployment are unverified. Existing
   Assignment map inspection supersedes standalone PAGE-01-FE-02. A possible
   Notice to Mariners Details tab needs separate relation contract discovery.
-- OWNER-01 is the highest priority. OWNER-01-BE-01 is a backend candidate for
-  direct geodatabase ownership, pending Windows/CoreHost and SSO acceptance.
-  OWNER-01-FE-01 follows backend acceptance. The accepted read-only popup and
-  disabled `Take workspace` remain in the frontend.
+- OWNER-01-BE-01 was locally accepted and committed on 2026-12-02 at
+  `e30788b9b985611c65d365b12d9cc364b958dccc`, as reported by the user.
+  The OWNER-01-FE-01 candidate enables advisory Workspace actions in the live
+  Main Map popup. Local two-account browser acceptance is pending.
 - Dated candidate and demo entries retain the state at delivery. Read newer
   acceptance records above those entries for current status.
 
@@ -87,7 +87,7 @@ integration details.
 
 | Priority | Task                                     | Current planning status                                                                                     |
 | -------- | ---------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| 1        | OWNER-01                                 | Verify BE-01 on Windows, then integrate claim, owner-only release and takeover confirmation in FE-01.       |
+| 1        | OWNER-01                                 | Accept the live Main Map popup candidate with two Windows accounts and the deployed API.                    |
 | 2        | Package Editor                           | Discover supported metadata and Severity mutations and the safe geometry replacement contract.              |
 | 3        | DC-ASSIGN-MATCH-PREVIEW-01               | Prospective, read-only Workspace matching before Assignment Save requires a backend contract.               |
 | 4        | JOB-01                                   | Define authoritative, durable contextual Job status, terminal outcomes and history.                         |
@@ -223,18 +223,31 @@ editing are separate follow-ups. Archive import is outside this manual slice.
 ## OWNER-01-BE-01 - Advisory Workspace locks
 
 **Baseline:** `1487857f0c4d3b0993db302eb3442b7cc17043b3`.
-**Status:** Backend candidate pending Windows native schema, two-account SSO
-and deployment verification. The existing Workspace feature stores a nullable
-B-number. The scoped lock resource supports current state, optional
-expected-owner takeover, owner-only release and optional owner profile. Legacy
-lock events are retained for replay compatibility and do not supply current
-ownership. Package History and retention follow the existing event store.
+**Status:** User-reported local acceptance and commit
+`e30788b9b985611c65d365b12d9cc364b958dccc`. The user reported 56/56 focused
+backend tests. The initial full run passed 459/460 with an outdated OpenAPI
+route assertion. The user confirmed the tests and API after the assertion
+correction. The exact final count and deployment are unverified.
 
-**Next slice:** OWNER-01-FE-01 activates the existing popup action after a
-fresh lock read, confirms takeover with the observed owner (including null),
-displays optional profile or B-number, and refreshes the lock while the popup
-is active with a bounded lifecycle. Keep general Main Map refresh separate.
-Lock enforcement, History Manager, ArcGIS Pro and durable storage are deferred.
+The Workspace feature stores a nullable B-number. The scoped lock resource
+supports current state, conditional takeover, owner-only release and optional
+AD enrichment. Legacy events remain replayable. Package History and retention
+follow the existing event store.
+
+## OWNER-01-FE-01 - Live Main Map Workspace lock candidate (2026-12-02)
+
+**Baseline:** `e30788b9b985611c65d365b12d9cc364b958dccc`.
+**Status:** Implementation candidate. Local browser, SSO and IIS acceptance pending.
+
+- The existing Workspace popup offers Take workspace, Take over with
+  confirmation, or Release workspace, based on the dedicated lock read.
+- Opening, polling after 30 seconds, explicit Package Refresh and mutation
+  reconciliation use the narrow lock resource for the active popup. Opening
+  during a pending write to the same Workspace waits for that write's readback.
+- Optional directory enrichment uses the B-number while unavailable. Claim time
+  is omitted because BE-01 does not persist it.
+- Next Main Map slices are Workspace hover and general automatic refresh.
+  Lock enforcement, durable storage, History Manager and ArcGIS Pro stay deferred.
 
 ## OWNER-01-DISPLAY - Workspace responsibility in the native popup (2026-11-27)
 
@@ -599,7 +612,7 @@ see the later DC-PACKAGE-TIMELINE-01 design preview entry.
 
 ### Accepted work and meeting priorities (historical)
 
-- `DC-MAP-POPUP` / `DC-MAP-POPUP-05`: user accepted the rebuilt native Workspace popup and the v6 header contrast correction in both themes, then reported the commit above. The earlier candidate-only status and pending visual acceptance statements below are superseded. Local checks are accepted on the basis of the reported commit; no new test run is claimed here. At that milestone, the disabled `Take workspace` action and visual `unlock` / `None` placeholder were non-authoritative. See the current OWNER-01-DISPLAY entry for the subsequent display candidate and deferred actions.
+- `DC-MAP-POPUP` / `DC-MAP-POPUP-05`: user accepted the rebuilt native Workspace popup and the v6 header contrast correction in both themes, then reported the commit above. The earlier candidate-only status and pending visual acceptance statements below are superseded. Local checks are accepted on the basis of the reported commit; no new test run is claimed here. At that milestone, the disabled `Take workspace` action and visual `unlock` / `None` placeholder were non-authoritative. See OWNER-01-DISPLAY for the subsequent display slice and OWNER-01-FE-01 for the current candidate.
 - `DC-MAP-POLISH-01`: accepted in user-reported commit `ce9e71effe8b240625158853b9d4ed6adab98acf`. The Main Map legend is usable for now; its size/placement may be revisited later. The Package Assignment legend and solid orange saved auto-match geometry are accepted. The earlier source-coverage limitation for Package geometry symbols is not a claim of renderer-level verification. `DC-ASSIGN-MATCH-PREVIEW-01` remains open; gray dashed geometry is reserved for a read-only prospective match result from a verified backend contract.
 - `DC-ASSIGN-AUTOMATCH` and `DC-PERF-03` remain closed. Do not reopen them merely to introduce the new Package UI. Historical acceptance and candidate evidence below are retained for traceability.
 

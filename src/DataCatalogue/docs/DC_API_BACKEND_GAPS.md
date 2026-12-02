@@ -5,7 +5,7 @@ and [backend contracts](BACKEND_CONTRACTS.md) for source-verified resources.
 Current follow-ups include functional Compilation/QC, persistent contextual
 status and completion history, archived Package discovery, prospective
 Workspace matching, deployed search verification, broader binding concurrency and
-Workspace ownership actions. The tracker records local acceptance of COMMENT-01.
+Workspace lock deployment verification. The tracker records local acceptance of COMMENT-01.
 Earlier candidate notes preserve the gaps known at delivery. Later entries
 record the verified geometry and binding reads that superseded the original
 proposals.
@@ -70,7 +70,7 @@ and sanitized response, including structured errors.
 
 ## OWNER-01 - Workspace responsibility actions
 
-OWNER-01-BE-01 is a candidate for direct, advisory Workspace responsibility.
+OWNER-01-BE-01 is the accepted backend for direct, advisory Workspace responsibility.
 Any caller with current catalogue access and a mapped B-number can take over.
 Only the owner can release. The lock is independent of Package assignment,
 Job progress and QC. The API uses a single-host ArcGIS transaction for
@@ -78,12 +78,13 @@ conditional takeover and release. Same-account release and reacquire cannot
 be distinguished by an owner-only precondition. Multi-writer deployment
 requires a verified provider-level conditional write.
 
-Windows CoreHost, original mobile schema, preserved retained rows, real
-Negotiate account naming and scoped AD readback still need local verification.
-Externally managed schemas require reviewed preparation and an edit-transaction
-check. STORE-01, History Manager, lock enforcement and the ArcGIS Pro plugin
-remain separate. OWNER-01-FE-01 is pending. The accepted display-only frontend
-keeps `Take workspace` disabled.
+Backend local acceptance is user-reported in the tracker. Deployments still
+need their own Windows/CoreHost, retained-row migration, Negotiate and AD
+checks. Externally managed schemas require reviewed preparation and an
+edit-transaction check. The OWNER-01-FE-01 live popup candidate needs
+two-account browser verification against the installed ArcGIS SDK and IIS.
+STORE-01, History Manager, lock enforcement and the ArcGIS Pro plugin remain
+separate.
 
 ## COMMENT-02 - Binding-scoped Main Map read contracts
 

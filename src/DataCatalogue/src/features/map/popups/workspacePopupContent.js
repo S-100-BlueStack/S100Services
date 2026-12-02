@@ -1,16 +1,10 @@
 import { workspaceSelectionKey } from "../workspaces/pipelineVisibility.js";
 
-const CLAIM_TIME_FORMAT = new Intl.DateTimeFormat("en-GB", {
-  dateStyle: "medium",
-  timeStyle: "short",
-});
-
-// The native ArcGIS Popup owns the Workspace title and close button, as in
-// ProductCatalogue. Only the action row and read-only facts belong to content.
-export function createWorkspacePopup({ CustomContent }) {
+// The ArcGIS Popup owns visibility, selection, the title and the close button.
+export function createWorkspacePopup({ CustomContent, lock }) {
   let alive = true;
-  let summaries = new Map();
-  const contentByGraphic = new Map();
+  const bindings = new Map();
+  const unsubscribe = lock?.subscribe((key, state) => bindings.get(key)?.render(state));
 
   const contentFields = ["pipelineId", "workspaceId", "pipelineName", "openJobs"];
   const customContent = new CustomContent({
@@ -19,51 +13,77 @@ export function createWorkspacePopup({ CustomContent }) {
       if (!alive) return null;
       const attributes = graphic?.attributes ?? {};
       const key = workspaceSelectionKey(attributes);
-      const { content, updateOwnership } = createContent(attributes);
-      updateOwnership(summaries.get(key));
-      if (graphic) contentByGraphic.set(graphic, { key, updateOwnership });
-      return content;
-    },
-    destroyer({ graphic } = {}) {
-      contentByGraphic.delete(graphic);
+      const binding = createContent(attributes);
+      bindings.get(key)?.render(null);
+      bindings.set(key, binding);
+      if (lock) {
+        // The SDK may recreate content for a still-open popup. Keep the latest
+        // binding and let visible/selectedFeature drive the request lifecycle.
+        const apply = (action, ...args) => {
+          if (bindings.get(key) === binding && binding.content.isConnected) {
+            lock[action](key, ...args);
+          }
+        };
+        binding.connect(apply);
+        binding.render(lock.getState(key));
+      }
+      return binding.content;
     },
   });
 
-  const template = {
-    outFields: [...contentFields, "workspaceName"],
-    title({ graphic } = {}) {
-      return escapeHtml(
-        displayName(
-          graphic?.attributes?.workspaceName,
-          graphic?.attributes?.workspaceId,
-          "Workspace"
-        )
-      );
-    },
-    content: [customContent],
-    actions: [],
-    overwriteActions: true,
-  };
-
   return {
-    template,
-    setWorkspaces(workspaces) {
-      if (!alive) return;
-      summaries = new Map(
-        workspaces.map((workspace) => [workspaceSelectionKey(workspace), workspace])
-      );
-      // The SDK owns when a content node is created and retired. Refresh updates
-      // only the application-owned facts, without touching the selected Graphic.
-      for (const { key, updateOwnership } of contentByGraphic.values()) {
-        updateOwnership(summaries.get(key));
+    template: {
+      outFields: [...contentFields, "workspaceName"],
+      title({ graphic } = {}) {
+        const { workspaceName, workspaceId } = graphic?.attributes ?? {};
+        return escapeHtml(displayName(workspaceName, workspaceId, "Workspace"));
+      },
+      content: [customContent],
+      actions: [],
+      overwriteActions: true,
+    },
+    retainWorkspaces(keys) {
+      for (const [key, binding] of bindings) {
+        if (keys.has(key)) continue;
+        binding.render(null);
+        bindings.delete(key);
       }
     },
     destroy() {
       alive = false;
-      summaries.clear();
-      contentByGraphic.clear();
+      unsubscribe?.();
+      for (const binding of bindings.values()) binding.render(null);
+      bindings.clear();
     },
   };
+}
+
+export function watchWorkspacePopupSelection({ view, layer, watch, select }) {
+  let previousPopup;
+  return watch(
+    () => {
+      const popup = view.popup;
+      const feature = popup?.selectedFeature ?? popup?.viewModel?.selectedFeature;
+      return [
+        popup,
+        popup?.visible === true &&
+          popup.collapsed !== true &&
+          popup.featureMenuOpen !== true &&
+          layer.visible &&
+          feature?.visible !== false &&
+          feature?.layer === layer,
+        feature?.attributes?.pipelineId,
+        feature?.attributes?.workspaceId,
+      ];
+    },
+    ([popup, visible, pipelineId, workspaceId]) => {
+      const scope = visible && pipelineId && workspaceId ? { pipelineId, workspaceId } : null;
+      if (scope && previousPopup && popup !== previousPopup) select(null);
+      previousPopup = popup;
+      select(scope);
+    },
+    { initial: true, sync: true }
+  );
 }
 
 function createContent(attributes) {
@@ -75,18 +95,17 @@ function createContent(attributes) {
   const actions = element("div", "dc-workspace-popup__actions");
   actions.setAttribute("role", "group");
   actions.setAttribute("aria-label", "Workspace actions");
-  const take = element("button", "dc-workspace-popup__take");
-  take.type = "button";
-  take.disabled = true;
-  take.title = "Taking a Workspace is unavailable";
-  take.setAttribute("aria-label", "Take workspace (not available)");
-  take.append(icon("hammer-lock"), text("span", "Take workspace"));
+  const take = button("Take workspace");
+  const actionLabel = take.children[0];
+  const actionIcon = icon("hammer-lock");
+  take.prepend(actionIcon);
+  take.setAttribute("aria-disabled", "true");
 
   const owner = element("div", "dc-workspace-popup__lock-owner");
   owner.setAttribute("aria-live", "polite");
   const ownerLabel = element("span", "visually-hidden");
   ownerLabel.textContent = "Workspace owner: ";
-  const ownerValue = text("span", "");
+  const ownerValue = text("span", "Unavailable");
   owner.append(ownerLabel, ownerValue);
   actions.append(take, owner);
   content.append(actions);
@@ -98,39 +117,117 @@ function createContent(attributes) {
   const details = element("dl", "dc-workspace-popup__details");
   appendDetail(details, "Workstream", pipeline);
   if (openJobs !== null) appendDetail(details, "Open packages", String(openJobs));
-  const claimTime = appendDetail(details, "Claimed at", "");
   information.append(heading, details);
   content.append(information);
 
-  let previousOwner;
-  let previousTime;
+  const feedback = element("div", "dc-workspace-popup__feedback");
+  const status = element("p", "dc-workspace-popup__status");
+  status.setAttribute("role", "status");
+  const retry = button("Retry ownership check");
+  retry.hidden = true;
+  feedback.append(status, retry);
+  content.insertBefore(feedback, information);
+
+  const prompt = element("div", "dc-workspace-popup__confirmation");
+  prompt.setAttribute("role", "group");
+  prompt.setAttribute("aria-label", "Confirm Workspace takeover");
+  prompt.hidden = true;
+  const question = text("p", "");
+  question.setAttribute("aria-live", "polite");
+  const confirm = button("Confirm takeover");
+  const cancel = button("Cancel");
+  prompt.append(question, confirm, cancel);
+  content.insertBefore(prompt, information);
+
+  let renderedConfirmation = null;
+  let previousPhotoSrc = null;
+  let photo = null;
+
+  function setPhoto(src) {
+    if (src === previousPhotoSrc) return;
+    previousPhotoSrc = src;
+    photo?.remove();
+    photo = null;
+    if (src) {
+      const image = element("img", "dc-workspace-popup__photo");
+      image.alt = "";
+      image.onerror = () => image.remove();
+      image.src = src;
+      owner.append(image);
+      photo = image;
+    }
+  }
+
   return {
     content,
-    updateOwnership({ owner, lockedAtUtc } = {}) {
-      const ownerText = owner === null ? "Unassigned" : (owner ?? "Unavailable");
-      if (previousOwner !== ownerText) {
-        previousOwner = ownerText;
-        ownerValue.textContent = ownerText;
-        ownerValue.title = ownerText;
-      }
+    connect(apply) {
+      take.onclick = () => {
+        if (take.getAttribute("aria-disabled") === "true") return;
+        apply("act");
+        if (renderedConfirmation) confirm.focus();
+      };
+      confirm.onclick = () => apply("confirm", renderedConfirmation);
+      cancel.onclick = () => apply("cancel");
+      retry.onclick = () => {
+        take.focus();
+        apply("retry");
+      };
+      content.onkeydown = (event) => {
+        if (event.key !== "Escape" || !renderedConfirmation) return;
+        event.preventDefault();
+        event.stopPropagation();
+        apply("cancel");
+      };
+    },
+    render(state) {
+      const lock = state?.lock;
+      const account = lock?.owner;
+      const name = state?.profile?.displayName || account;
+      const label = lock?.isOwnedByCurrentUser
+        ? "You"
+        : (name ?? (lock ? "Unassigned" : "Unavailable"));
+      const description = lock?.isOwnedByCurrentUser ? `You (${account})` : label;
+      // Preserve focus and avoid repeating screen reader announcements every poll.
+      updateText(ownerValue, label);
+      ownerValue.title = description;
+      updateText(
+        ownerLabel,
+        lock?.isOwnedByCurrentUser ? `Workspace owner (${account}): ` : "Workspace owner: "
+      );
+      setPhoto(state?.profile?.photoSrc ?? null);
 
-      claimTime.row.hidden = typeof owner !== "string";
-      const timestamp = claimTime.row.hidden ? null : (lockedAtUtc ?? null);
-      if (previousTime === timestamp) return;
-      previousTime = timestamp;
-      if (timestamp === null) {
-        claimTime.value.textContent = "Unavailable";
-        return;
+      let action = "Take workspace";
+      if (lock?.isOwnedByCurrentUser) action = "Release workspace";
+      else if (account) action = "Take over";
+      updateText(actionLabel, action);
+      take.setAttribute("aria-disabled", String(!lock || Boolean(state.confirmation)));
+      take.setAttribute("aria-expanded", String(Boolean(state?.confirmation)));
+      const message = state?.busy
+        ? "Updating ownership…"
+        : state?.readError || (state?.checking ? "Checking ownership…" : "");
+      updateText(status, [state?.notice, message].filter(Boolean).join(" "));
+      if (state && !state.readError && retry === document.activeElement) take.focus();
+      retry.hidden = !state?.readError;
+
+      if (renderedConfirmation && !state?.confirmation && prompt.contains(document.activeElement)) {
+        if (state) take.focus();
       }
-      const localTime = CLAIM_TIME_FORMAT.format(new Date(timestamp));
-      const time = text("time", localTime);
-      time.dateTime = timestamp;
-      time.title = `UTC: ${timestamp}`;
-      const utc = element("span", "visually-hidden");
-      utc.textContent = ` local time. UTC: ${timestamp}`;
-      claimTime.value.replaceChildren(time, utc);
+      renderedConfirmation = state?.confirmation ?? null;
+      prompt.hidden = !renderedConfirmation;
+      updateText(question, renderedConfirmation ? `Take over from ${name}?` : "");
     },
   };
+}
+
+function updateText(node, value) {
+  if (node.textContent !== value) node.textContent = value;
+}
+
+function button(label) {
+  const node = element("button", "dc-workspace-popup__take");
+  node.type = "button";
+  node.append(text("span", label));
+  return node;
 }
 
 function element(tagName, className) {
@@ -158,18 +255,15 @@ function appendDetail(details, label, value) {
   const description = text("dd", value);
   row.append(text("dt", label), description);
   details.append(row);
-  return { row, value: description };
 }
 
 function validOpenCount(count) {
   return Number.isSafeInteger(count) && count >= 0 ? count : null;
 }
 
-function displayName(primary, fallback, defaultValue) {
-  for (const candidate of [primary, fallback]) {
-    if (typeof candidate === "string" && candidate.trim()) return candidate.trim();
-  }
-  return defaultValue;
+function displayName(value, id, fallback) {
+  const name = typeof value === "string" ? value.trim() : "";
+  return name && name !== id ? name : fallback;
 }
 
 // PopupTemplate titles are HTML formatted by the SDK; do not trust API labels.

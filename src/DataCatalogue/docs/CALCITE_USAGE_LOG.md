@@ -136,15 +136,27 @@ additional component registration, or SDK dependency change is required.
 
 ---
 
+## OWNER-01-FE-01 - Workspace popup lock controls (2026-12-02)
+
+The existing native action button and public Calcite `hammer-lock` icon stay
+in the compact ArcGIS CustomContent row. App-owned native buttons also handle
+the inline confirmation, Cancel and Retry. Native buttons preserve keyboard
+activation and allow the same action button to retain focus through async state
+changes. Guarded `aria-disabled` keeps unavailable actions inert. Escape cancels
+the inline confirmation while it is active and retains the native popup path
+otherwise. The controls use the existing light and dark Workspace palette.
+The existing header compatibility adapter retains ownership of native header
+styling.
+
 ## DC-MAP-POPUP-05 - Native header compatibility exception (2026-11-24)
 
 The rebuilt Workspace popup uses the native ArcGIS `PopupTemplate` title and
 close button plus application-owned native DOM for actions and read-only facts.
 `calcite-icon` provides the public `hammer-lock` and `unlock` icons. Native
-`Take workspace` remains disabled. At this milestone, the ownership row used a
-placeholder. OWNER-01-DISPLAY supplies the accepted Overview owner and claim time
-through public ArcGIS `CustomContent` and app-owned native DOM. The native header
-adapter remains confined to the existing contrast and spacing behavior.
+`Take workspace` was disabled at this milestone and the ownership row used a
+placeholder. OWNER-01-DISPLAY subsequently supplied Overview owner and claim
+time. The native header adapter remains confined to the existing contrast and
+spacing behavior.
 
 ProductCatalogue's working-tree popup reference showed that native status-header
 backgrounds are assigned on Calcite's internal header element. The public

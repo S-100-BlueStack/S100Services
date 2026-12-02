@@ -12,6 +12,7 @@ import { normalizePackageGeometry } from "./packageGeometry.js";
 import { normalizePackageAssignmentSummary } from "./packageAssignmentSummary.js";
 import { normalizePackageAoiItem } from "./packageAoiPage.js";
 import { normalizePackageHistoryPage, validateHistoryRequest } from "./packageHistory.js";
+import { createWorkspaceLockService } from "./workspaceLocks.js";
 import { normalizeActorProfile, validateProfileRequest } from "./actorProfile.js";
 import {
   BINDING_COMMENT_PAGE_SIZE,
@@ -175,6 +176,7 @@ export function createCatalogueService(client) {
   const workspacePath = (pipelineId, workspaceId) =>
     `/v1/pipelines/${segment(pipelineId)}/workspaces/${segment(workspaceId)}`;
   return {
+    workspaceLocks: createWorkspaceLockService(client),
     async packages({
       page,
       pageSize,

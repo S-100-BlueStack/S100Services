@@ -343,6 +343,7 @@ export async function createApp(rootElement) {
     onOpenJobs: jobsPanelActions.open,
     onReturnMainMap: live
       ? ({ openJobs }) => {
+          mapController.setMainMapActive(true);
           if (jobStore.hasPendingMembershipRefresh()) {
             void jobsPanel.refreshJobs({ afterAssignment: true });
           } else if (initialRoute.creator && !hasLoadedJobCatalogue) {
@@ -353,6 +354,7 @@ export async function createApp(rootElement) {
       : undefined,
     onLeaveMainMap: live
       ? () => {
+          mapController.setMainMapActive(false);
           jobsPanel.setMainMapActive(false);
           jobStore.cancelNavigationLoad();
           cancelPendingMapRestores();
@@ -585,6 +587,7 @@ export async function createApp(rootElement) {
   jobsPanel.element.addEventListener(
     "data-catalogue:jobs-refreshed",
     (event) => {
+      if (live && event.detail?.source === "manual") mapController.refreshWorkspaceLock();
       void mapSyncCoordinator.refreshMapAfterJobsRefresh({
         jobs: event.detail?.jobs,
       });

@@ -89,26 +89,31 @@ preview while it is present, and invalidation aborts its navigation. No coordina
 text, preview labels or unaccepted geometry enter the create request. Existing
 manual coverage priority, calculated fallback and stored readback remain unchanged.
 
-## OWNER-01-DISPLAY - Read-only Workspace responsibility
+## OWNER-01 - Live Workspace responsibility
 
-The Main Map publishes ownership with the existing accepted Workspace catalogue.
-The geometry overlay forwards scoped summaries before checking geometry reuse.
-The popup owns its app-created content through the public ArcGIS `CustomContent`
-creator and destroyer. Refresh can change ownership and claim time on those
-nodes while keeping the same Workspace graphic, labels and selection. Counts,
-geometry fallback and assignment membership do not publish ownership.
-The existing Jobs generation controls catalogue freshness.
+Eventuous owns Pipeline structure and Workspace coverage references. The
+Dispatcher geodatabase stores current responsibility in `surface.locked_by`.
+The ArcGIS STA dispatcher serializes conditional comparison and edits in one
+transaction. Overview and detail can include ownership with existing geometry.
+Membership-only reads do not request ownership. Legacy lock events replay
+without supplying current ownership. See [the scoped contract](BACKEND_CONTRACTS.md#owner-01---workspace-responsibility).
 
-In the OWNER-01-BE-01 candidate, Eventuous owns Pipeline structure and Workspace
-coverage references. The Dispatcher geodatabase owns current responsibility,
-stored as `surface.locked_by` on WorkspaceCoverage. The ArcGIS STA dispatcher
-serializes claims and releases and runs owner comparison and editing in one
-transaction. Overview and detail read ownership with the existing geometry
-scope. Pipeline listings and Workspace filters share point reads in a single
-coverage scope. Membership-only reads do not request ownership. Legacy lock
-events replay without supplying ownership. The scoped REST lock resource is
-independent of Package History. Optional owner enrichment reuses the bounded
-profile service and stays outside mutations and geometry reads.
+The live Main Map injects the narrow catalogue lock service into a per-map
+controller. Public ArcGIS popup visibility and selected Workspace scope drive
+its read lifecycle. The controller schedules the next poll after each
+completed read, and a successful explicit Package Refresh joins or starts the
+active lock read. Closing, hiding, leaving Main Map or changing selection
+retires reads, profile publication, polling and takeover confirmation.
+CustomContent can be recreated without starting another read. The latest
+content binding owns button input. Profile enrichment uses a bounded,
+short-lived in-memory cache indexed by scope and owner.
+
+The controller keeps an in-flight write guard per scoped Workspace across
+popup closure and MapView reset. It reconciles a settled write only if that
+scope is active and retires older reads before writing. The app preserves
+healthy geometry and selection during manual refresh. The lock resource is
+independent of catalogue ownership summaries, Package History, Workspace
+membership and the Assignment map.
 
 ## DC-MAIN-MAP-SYNC-01 - Binding invalidation and Main Map refresh
 
@@ -427,8 +432,8 @@ selected from the actual Workspace background, independent of the theme. All
 changed inline values and priorities are restored when their owner changes.
 It does not insert controls into Calcite internals, alter backend state or own
 popup clicks. `CALCITE_USAGE_LOG.md` records the compatibility risk and
-required browser verification. The OWNER-01-DISPLAY candidate adds read-only
-ownership from Overview. Claim and release remain deferred.
+required browser verification. At this milestone the action row was disabled.
+See the [current lock lifecycle](#owner-01---live-workspace-responsibility).
 
 ---
 

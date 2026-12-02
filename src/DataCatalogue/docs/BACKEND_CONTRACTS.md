@@ -393,7 +393,7 @@ prototype is not the live Pipeline contract. Backend diagnostics remain verbatim
 
 ---
 
-## OWNER-01 - Workspace responsibility (BE-01 candidate)
+## OWNER-01 - Workspace responsibility
 
 The lock route is `/v1/pipelines/{pipelineId}/workspaces/{workspaceId}/lock`
 relative to the API base. Workspace IDs are the coverage GlobalIDs, and the
@@ -434,10 +434,21 @@ The Workspace list filters current database values before paging. Overview
 preserves geometry and Package membership when owner is unavailable, omitting
 `workspace.owner` for the affected row. Other owner-bearing reads fail when
 ownership cannot be verified. No expiry or lock enforcement is added.
-OWNER-01-DISPLAY remains read-only pending OWNER-01-FE-01.
+OWNER-01-BE-01 is committed at `e30788b9b985611c65d365b12d9cc364b958dccc`
+per the [tracker](PROJECT_TRACKER.md#owner-01-be-01---advisory-workspace-locks).
 
----workspace-responsibility-actions)
-remain open.
+The OWNER-01-FE-01 candidate compares Pipeline IDs exactly and Workspace GUIDs
+in the case-normalized hyphenated representation used by the catalogue.
+The client requires explicit `owner` and boolean `isOwnedByCurrentUser`,
+validates the bare lowercase B-number, and rejects null owner with a true
+caller flag. Every frontend POST includes `expectedOwner`. DELETE sends no
+actor or body. Mutation acknowledgements are validated for scoped identity,
+and a separate GET supplies displayed ownership. Conflicts and uncertain
+responses use readback without automatic write replay.
+
+The profile request is limited to the scoped resource. The response actor must
+match the observed B-number. History profile account validation is shared only
+at the response decoding boundary and retains its separate request validation.
 
 ---
 

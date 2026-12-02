@@ -10,7 +10,10 @@ import { normalizeWorkspacePolygon } from "../../../shared/api/workspaceGeometry
 import { workspaceSelectionKey } from "./pipelineVisibility.js";
 import { workspaceColorForOpenJobs } from "./workspaceJobColors.js";
 import { createAssignmentWorkspaceSymbol } from "./workspaceCoverageSymbol.js";
-import { createWorkspacePopup } from "../popups/workspacePopupContent.js";
+import {
+  createWorkspacePopup,
+  watchWorkspacePopupSelection,
+} from "../popups/workspacePopupContent.js";
 import { createWorkspacePopupHeaderStyle } from "../popups/workspacePopupHeaderStyle.js";
 import { createMapLabelLayers } from "../labels/createMapLabelLayers.js";
 
@@ -25,13 +28,13 @@ function loadProjection() {
   return projectionReady;
 }
 
-export function createWorkspaceGraphics({ map, view, id, colorByOpenJobs = false }) {
+export function createWorkspaceGraphics({ map, view, id, colorByOpenJobs = false, lock }) {
   const layer = new GraphicsLayer({
     id,
     title: "Workspace coverage",
     popupEnabled: colorByOpenJobs,
   });
-  const workspacePopup = colorByOpenJobs ? createWorkspacePopup({ CustomContent }) : null;
+  const workspacePopup = colorByOpenJobs ? createWorkspacePopup({ CustomContent, lock }) : null;
   const headerStyle = colorByOpenJobs
     ? createWorkspacePopupHeaderStyle({ view, layerId: id, watch: reactiveUtils.watch })
     : null;
@@ -48,6 +51,15 @@ export function createWorkspaceGraphics({ map, view, id, colorByOpenJobs = false
   let currentEntries = [];
   let visibleKeys = null;
   const graphics = new Map();
+  const lockSelection =
+    workspacePopup && lock
+      ? watchWorkspacePopupSelection({
+          view,
+          layer,
+          watch: reactiveUtils.watch,
+          select: lock.setSelection,
+        })
+      : null;
 
   function openJobCount(workspace) {
     return counts ? (counts.get(workspaceSelectionKey(workspace)) ?? 0) : null;
@@ -109,6 +121,7 @@ export function createWorkspaceGraphics({ map, view, id, colorByOpenJobs = false
       applySymbol(graphic, workspace);
     }
     closeStaleWorkspacePopup(nextKeys);
+    workspacePopup?.retainWorkspaces(nextKeys);
     for (const [key, graphic] of graphics) {
       if (!nextKeys.has(key)) {
         layer.remove(graphic);
@@ -125,6 +138,7 @@ export function createWorkspaceGraphics({ map, view, id, colorByOpenJobs = false
     if (selected?.layer?.id !== id) return;
     const key = workspaceSelectionKey(selected.attributes ?? {});
     if (validKeys.has(key) && graphics.get(key)?.visible) return;
+    lock?.setSelection(null);
     if (typeof view.closePopup === "function") view.closePopup();
     else view.popup?.close?.();
   }
@@ -160,6 +174,7 @@ export function createWorkspaceGraphics({ map, view, id, colorByOpenJobs = false
     clear() {
       if (alive) {
         closeStaleWorkspacePopup(new Set());
+        workspacePopup?.retainWorkspaces(new Set());
         currentEntries = [];
         graphics.clear();
         layer.removeAll();
@@ -170,9 +185,6 @@ export function createWorkspaceGraphics({ map, view, id, colorByOpenJobs = false
       if (!alive) return;
       currentEntries = [...entries];
       publish();
-    },
-    setWorkspaceSummaries(workspaces) {
-      workspacePopup?.setWorkspaces(workspaces);
     },
     setVisibleWorkspaces(workspaces) {
       if (!alive) return;
@@ -209,6 +221,8 @@ export function createWorkspaceGraphics({ map, view, id, colorByOpenJobs = false
       if (alive) view.animation?.stop();
     },
     destroy() {
+      lockSelection?.remove();
+      lock?.setSelection(null);
       closeStaleWorkspacePopup(new Set());
       alive = false;
       workspacePopup?.destroy();

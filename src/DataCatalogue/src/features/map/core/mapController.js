@@ -5,6 +5,7 @@ import {
 import { createPackageGeometrySource } from "../packages/createPackageGeometrySource.js";
 import { createPackageGraphics } from "../packages/createPackageGraphics.js";
 import { createPackageGeometryOverlay } from "../packages/createPackageGeometryOverlay.js";
+import { createWorkspaceLockController } from "../workspaces/createWorkspaceLockController.js";
 import { createWorkspaceGraphics } from "../workspaces/createWorkspaceGraphics.js";
 import { createWorkspaceCoverageStatus } from "../workspaces/createWorkspaceCoverageStatus.js";
 import { createWorkspaceOverlay } from "../workspaces/createWorkspaceOverlay.js";
@@ -53,6 +54,10 @@ export function createMapController({
 } = {}) {
   let mapResult = null;
   let workspaceOverlay = null;
+  const workspaceLock =
+    runtimeConfig?.sourceMode === "live" && catalogue?.workspaceLocks
+      ? createWorkspaceLockController({ service: catalogue.workspaceLocks })
+      : null;
   let packageOverlay = null;
   let packageRenderErrorHandle = null;
   let packageRenderRecoveredHandle = null;
@@ -146,6 +151,7 @@ export function createMapController({
             view: mapResult.view,
             id: "data-catalogue-jobs-workspace",
             colorByOpenJobs: true,
+            lock: workspaceLock,
           }),
           onStatus: workspaceCoverageStatus.onOverlayStatus,
         });
@@ -1031,6 +1037,8 @@ export function createMapController({
     focusWorkspace,
     start,
     destroy,
+    setMainMapActive: (active) => workspaceLock?.setEnabled(active),
+    refreshWorkspaceLock: () => workspaceLock?.refresh(),
     getView,
     getMap,
     highlightJob,
