@@ -63,26 +63,36 @@ public class IsoIec8211ExportEngine(ILogger<IsoIec8211ExportEngine> logger, stri
         // Validate before clearing candidate output so a configuration failure preserves existing files.
         var compilerExecutablePath = GetValidatedS100CompilerExecutablePath();
         var outputDirectory = ExportOutputPath.GetCandidateDirectory(request.OutputRoot, request.DatasetName, request.ProductSpecification, request.Edition, request.Update);
-        PrepareOutputDirectory(request, outputDirectory);
+        try {
+            PrepareOutputDirectory(request, outputDirectory);
 
-        var featureCatalogue = Path.Combine(_artifactsPath, "101_FC_2.0.0.xml");
-        if (!File.Exists(featureCatalogue))
-            throw new FileNotFoundException("The S-101 feature catalogue was not found.", featureCatalogue);
+            var featureCatalogue = Path.Combine(_artifactsPath, "101_FC_2.0.0.xml");
+            if (!File.Exists(featureCatalogue))
+                throw new FileNotFoundException("The S-101 feature catalogue was not found.", featureCatalogue);
 
-        var inputPath = Path.Combine(outputDirectory, $"temp_{request.DatasetName}.yaml");
-        var previousIndexPath = Path.Combine(outputDirectory, "prev.idx");
-        var compilerIndexPath = Path.Combine(outputDirectory, $"{GetCompilerDatasetName(request.DatasetName)}_{request.Update:000}.idx");
-        await File.WriteAllTextAsync(inputPath, request.DatasetYaml, Encoding.UTF8, cancellationToken);
+            var inputPath = Path.Combine(outputDirectory, $"temp_{request.DatasetName}.yaml");
+            var previousIndexPath = Path.Combine(outputDirectory, "prev.idx");
+            var compilerIndexPath = Path.Combine(outputDirectory, $"{GetCompilerDatasetName(request.DatasetName)}_{request.Update:000}.idx");
+            await File.WriteAllTextAsync(inputPath, request.DatasetYaml, Encoding.UTF8, cancellationToken);
 
-        var arguments = $"-f \"{inputPath}\" -c \"{featureCatalogue}\" -d \"{outputDirectory}\" -C \"{request.DatasetName}\" -l \"{compilerIndexPath}\"";
-        if (!string.IsNullOrWhiteSpace(request.PreviousIndex)) {
-            await File.WriteAllTextAsync(previousIndexPath, request.PreviousIndex, Encoding.UTF8, cancellationToken);
-            arguments += $" -L \"{previousIndexPath}\"";
+            var arguments = $"-f \"{inputPath}\" -c \"{featureCatalogue}\" -d \"{outputDirectory}\" -C \"{request.DatasetName}\" -l \"{compilerIndexPath}\"";
+            if (!string.IsNullOrWhiteSpace(request.PreviousIndex)) {
+                await File.WriteAllTextAsync(previousIndexPath, request.PreviousIndex, Encoding.UTF8, cancellationToken);
+                arguments += $" -L \"{previousIndexPath}\"";
+            }
+
+            await RunProcessAsync(compilerExecutablePath, arguments, outputDirectory, request.DatasetName, cancellationToken, isS100Compiler: true);
+
+            var datasetDirectory = ExportOutputPath.GetS101DatasetFilesDirectory(request.OutputRoot, request.DatasetName, request.Edition, request.Update);
+            var signaturePath = Path.Combine(ExportOutputPath.GetS101ExchangeSetDirectory(request.OutputRoot, request.DatasetName, request.Edition, request.Update), "CATALOG.SIGN");
+            _logger.LogInformation("Verifying S-101 compiler output. DatasetName: {DatasetName}. ExpectedDatasetPath: {ExpectedDatasetPath}. ExpectedIndexPath: {ExpectedIndexPath}. ExpectedSignaturePath: {ExpectedSignaturePath}.",
+                request.DatasetName, Path.Combine(datasetDirectory, $"{request.DatasetName}.{request.Update:000}"), compilerIndexPath, signaturePath);
+            return await ReadS101ExportResultAsync(request, compilerIndexPath, previousIndexPath, cancellationToken);
         }
-
-        await RunProcessAsync(compilerExecutablePath, arguments, outputDirectory, request.DatasetName, cancellationToken, isS100Compiler: true);
-
-        return await ReadS101ExportResultAsync(request, compilerIndexPath, previousIndexPath, cancellationToken);
+        catch (Exception exception) when (exception is not OperationCanceledException) {
+            ExportToolDiagnostics.LogFailure(_logger, exception, outputDirectory, request.DatasetName);
+            throw;
+        }
     }
 
     /// <summary>Reads the S-101 exchange set from the compiler's dataset-specific output layout.</summary>
@@ -123,32 +133,41 @@ public class IsoIec8211ExportEngine(ILogger<IsoIec8211ExportEngine> logger, stri
     private async Task<ExportEngineResult> ExportS57Async(ExportEngineRequest request, CancellationToken cancellationToken) {
         ValidateRequest(request);
         var outputDirectory = Path.GetFullPath(ExportOutputPath.GetCandidateDirectory(request.OutputRoot, request.DatasetName, request.ProductSpecification, request.Edition, request.Update));
-        PrepareOutputDirectory(request, outputDirectory);
+        try {
+            PrepareOutputDirectory(request, outputDirectory);
 
-        var featureCatalogue = Path.Combine(_artifactsPath, "101_FC_2.0.0.xml");
-        var pipeline = Path.GetFullPath(Path.Combine(_artifactsPath, "pipeline-S101-S57.yaml"));
-        if (!File.Exists(featureCatalogue) || !File.Exists(pipeline))
-            throw new FileNotFoundException("The S-57 mapping pipeline artifacts were not found.");
+            var featureCatalogue = Path.Combine(_artifactsPath, "101_FC_2.0.0.xml");
+            var pipeline = Path.GetFullPath(Path.Combine(_artifactsPath, "pipeline-S101-S57.yaml"));
+            if (!File.Exists(featureCatalogue) || !File.Exists(pipeline))
+                throw new FileNotFoundException("The S-57 mapping pipeline artifacts were not found.");
 
-        if (string.IsNullOrWhiteSpace(request.SourceDatasetName))
-            throw new ArgumentException("An S-101 source dataset name resolved through ProductMapping is required for an S-57 export.", nameof(request));
+            if (string.IsNullOrWhiteSpace(request.SourceDatasetName))
+                throw new ArgumentException("An S-101 source dataset name resolved through ProductMapping is required for an S-57 export.", nameof(request));
 
-        // A pair's S-101 and S-57 names may coincide. Keep mapper input outside the
-        // output directory so an unchanged input cannot stand in for mapped output.
-        var s101Yaml = Path.Combine(request.OutputRoot, $"{request.SourceDatasetName}.yaml");
-        var s57Yaml = Path.Combine(outputDirectory, $"{request.DatasetName}.yaml");
-        var mapperInput = SetMapperEdition(request.DatasetYaml, request.Edition);
-        await File.WriteAllTextAsync(s101Yaml, mapperInput, Encoding.UTF8, cancellationToken);
+            // A pair's S-101 and S-57 names may coincide. Keep mapper input outside the
+            // output directory so an unchanged input cannot stand in for mapped output.
+            var s101Yaml = Path.Combine(request.OutputRoot, $"{request.SourceDatasetName}.yaml");
+            var s57Yaml = Path.Combine(outputDirectory, $"{request.DatasetName}.yaml");
+            var mapperInput = SetMapperEdition(request.DatasetYaml, request.Edition);
+            await File.WriteAllTextAsync(s101Yaml, mapperInput, Encoding.UTF8, cancellationToken);
 
-        var mapperArguments = $"\"{s101Yaml}\" \"{s57Yaml}\" --fc \"{Path.GetFullPath(featureCatalogue)}\" --pipeline \"{pipeline}\"";
-        // The pipeline includes relative rule files, so the mapper must start beside it.
-        await RunProcessAsync(_s100MapperExecutablePath, mapperArguments, Path.GetDirectoryName(pipeline)!, request.DatasetName, cancellationToken);
-        if (!File.Exists(s57Yaml) || new FileInfo(s57Yaml).Length == 0)
-            throw new InvalidOperationException($"The S-57 mapper did not create a non-empty YAML file for '{request.DatasetName}'.");
+            var mapperArguments = $"\"{s101Yaml}\" \"{s57Yaml}\" --fc \"{Path.GetFullPath(featureCatalogue)}\" --pipeline \"{pipeline}\"";
+            // The pipeline includes relative rule files, so the mapper must start beside it.
+            await RunProcessAsync(_s100MapperExecutablePath, mapperArguments, Path.GetDirectoryName(pipeline)!, request.DatasetName, cancellationToken);
+            _logger.LogInformation("Verifying S-57 mapper output. DatasetName: {DatasetName}. ExpectedYamlPath: {ExpectedYamlPath}.", request.DatasetName, s57Yaml);
+            if (!File.Exists(s57Yaml) || new FileInfo(s57Yaml).Length == 0)
+                throw new InvalidOperationException($"The S-57 mapper did not create a non-empty YAML file for '{request.DatasetName}'.");
 
-        // The compiler takes the mapped S-57 YAML path and the output directory.
-        await RunProcessAsync(_s57CompilerExecutablePath, $"\"{s57Yaml}\" \"{outputDirectory}\"", outputDirectory, request.DatasetName, cancellationToken);
-        return await ReadS57ExportResultAsync(request, cancellationToken);
+            // The compiler takes the mapped S-57 YAML path and the output directory.
+            await RunProcessAsync(_s57CompilerExecutablePath, $"\"{s57Yaml}\" \"{outputDirectory}\"", outputDirectory, request.DatasetName, cancellationToken);
+            _logger.LogInformation("Verifying S-57 compiler output. DatasetName: {DatasetName}. OutputDirectory: {OutputDirectory}. ExpectedBaseFile: {ExpectedBaseFile}. ExpectedDatasetFile: {ExpectedDatasetFile}.",
+                request.DatasetName, outputDirectory, $"{request.DatasetName}.000", $"{request.DatasetName}.{request.Update:000}");
+            return await ReadS57ExportResultAsync(request, cancellationToken);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException) {
+            ExportToolDiagnostics.LogFailure(_logger, exception, outputDirectory, request.DatasetName);
+            throw;
+        }
     }
 
     /// <summary>Projects the reserved S-57 edition into the S-101 YAML consumed by the mapper.</summary>
@@ -266,20 +285,29 @@ public class IsoIec8211ExportEngine(ILogger<IsoIec8211ExportEngine> logger, stri
         }
 
         ExportToolDiagnostics.LogBeforeLaunch(_logger, executable, datasetName);
+        var compilerName = Path.GetFileName(executable);
+        _logger.LogInformation("Export tool command. CompilerName: {CompilerName}. DatasetName: {DatasetName}. WorkingDirectory: {WorkingDirectory}. Arguments: {Arguments}.",
+            compilerName, datasetName, workingDirectory, ExportToolDiagnostics.SafeText(arguments));
         var startInfo = new ProcessStartInfo {
             FileName = executable,
             Arguments = arguments,
             WorkingDirectory = workingDirectory,
             UseShellExecute = false,
             CreateNoWindow = true,
-            RedirectStandardOutput = false,
+            RedirectStandardOutput = true,
             RedirectStandardError = true
         };
 
+        var started = Stopwatch.GetTimestamp();
         using var process = StartCompilerProcessSafely(startInfo, datasetName, isS100Compiler);
-        var standardError = process.StandardError.ReadToEndAsync(cancellationToken);
+        // Drain both redirected streams concurrently: either pipe can otherwise block the compiler.
+        var standardOutput = ExportToolDiagnostics.CaptureOutputAsync(process.StandardOutput, cancellationToken);
+        var standardError = ExportToolDiagnostics.CaptureOutputAsync(process.StandardError, cancellationToken);
+        ExportToolDiagnostics.CapturedOutput[] output;
         try {
             await process.WaitForExitAsync(cancellationToken);
+            output = await Task.WhenAll(standardOutput, standardError);
+            cancellationToken.ThrowIfCancellationRequested();
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) {
             // Cancelling WaitForExitAsync does not stop the compiler. Stop its process tree before deleting the private workspace or retrying.
@@ -289,17 +317,21 @@ public class IsoIec8211ExportEngine(ILogger<IsoIec8211ExportEngine> logger, stri
             }
             catch (InvalidOperationException) when (process.HasExited) { }
             await process.WaitForExitAsync(CancellationToken.None);
-            try { await standardError; }
-            catch (OperationCanceledException) { }
-            _logger.LogWarning("Export compiler stopped after cancellation. DatasetName: {DatasetName}. CompilerName: {CompilerName}.", datasetName, Path.GetFileName(executable));
+            try { await Task.WhenAll(standardOutput, standardError); }
+            catch (Exception exception) when (exception is OperationCanceledException or IOException or ObjectDisposedException) { }
+            _logger.LogWarning("Export compiler stopped after cancellation. DatasetName: {DatasetName}. CompilerName: {CompilerName}. Elapsed: {Elapsed}.", datasetName, compilerName, Stopwatch.GetElapsedTime(started));
             throw;
         }
-        var error = await standardError;
 
-        if (process.ExitCode != 0) {
-            _logger.LogError("Export compiler {CompilerName} failed for {DatasetName} with exit code {ExitCode}. Stderr: {CompilerError}.", Path.GetFileName(executable), datasetName, process.ExitCode, error);
-            throw new InvalidOperationException($"The export compiler failed for '{datasetName}' with exit code {process.ExitCode}.");
-        }
+        var exitCode = process.ExitCode;
+        _logger.Log(exitCode == 0 ? LogLevel.Information : LogLevel.Error,
+            "Export tool exited. CompilerName: {CompilerName}. DatasetName: {DatasetName}. ExitCode: {ExitCode}. Elapsed: {Elapsed}. StdoutCharacters: {StdoutCharacters}. StderrCharacters: {StderrCharacters}.",
+            compilerName, datasetName, exitCode, Stopwatch.GetElapsedTime(started), output[0].CharacterCount, output[1].CharacterCount);
+        ExportToolDiagnostics.LogOutput(_logger, compilerName, datasetName, "stdout", output[0], exitCode == 0 ? LogLevel.Information : LogLevel.Error);
+        ExportToolDiagnostics.LogOutput(_logger, compilerName, datasetName, "stderr", output[1], exitCode == 0 ? LogLevel.Warning : LogLevel.Error);
+
+        if (exitCode != 0)
+            throw new InvalidOperationException($"The export compiler failed for '{datasetName}' with exit code {exitCode}.");
     }
 
     /// <summary>Archives compiler output with portable paths and an optional canonical exchange-set root.</summary>

@@ -66,6 +66,60 @@ public sealed class ExportToolDiagnosticsTests
         Assert.Empty(logger.Entries);
     }
 
+    /// <summary>Successful tools still surface diagnostics written to either redirected stream.</summary>
+    [Theory]
+    [InlineData("stdout", LogLevel.Information)]
+    [InlineData("stderr", LogLevel.Warning)]
+    public async Task OutputIsLoggedRegardlessOfSuccessfulExit(string streamName, LogLevel level) {
+        using var reader = new StringReader("compiler diagnostic");
+        var output = await ExportToolDiagnostics.CaptureOutputAsync(reader, CancellationToken.None);
+        var logger = new RecordingLogger();
+        ExportToolDiagnostics.LogOutput(logger, "s100compiler.exe", "101DK001", streamName, output, level);
+        var entry = Assert.Single(logger.Entries);
+        Assert.Equal(level, entry.Level);
+        Assert.Equal(streamName, entry.Properties["StreamName"]);
+        Assert.Equal("compiler diagnostic", entry.Properties["CompilerOutput"]);
+    }
+
+    /// <summary>Large output is drained but bounded, retaining the final complete diagnostic line.</summary>
+    [Fact]
+    public async Task LargeOutputRetainsFinalDiagnostic() {
+        var text = new string('x', ExportToolDiagnostics.MaximumOutputCharacters * 3) + "\nlast compiler error";
+        using var reader = new StringReader(text);
+        var output = await ExportToolDiagnostics.CaptureOutputAsync(reader, CancellationToken.None);
+        Assert.Equal((long)text.Length, output.CharacterCount);
+        Assert.Contains("truncated", output.Text);
+        Assert.EndsWith("last compiler error", output.Text);
+        Assert.True(output.Text.Length <= ExportToolDiagnostics.MaximumOutputCharacters + 12);
+    }
+
+    /// <summary>A credential marker suppresses the stream even if its line falls outside the retained tail.</summary>
+    [Fact]
+    public async Task CredentialDiagnosticIsSuppressed() {
+        using var reader = new StringReader("Password=secret-value\n" + new string('x', ExportToolDiagnostics.MaximumOutputCharacters * 3) + "\ncompiler error");
+        var output = await ExportToolDiagnostics.CaptureOutputAsync(reader, CancellationToken.None);
+        Assert.Equal("[diagnostic suppressed: possible credentials]", output.Text);
+    }
+
+    /// <summary>Failure inventory identifies unexpected output layouts without inspecting generated contents.</summary>
+    [Fact]
+    public void FailureLogsMessageAndGeneratedFileNamesBeforeCleanup() {
+        var directory = Path.Combine(Path.GetTempPath(), "export-inventory-" + Guid.NewGuid().ToString("N"));
+        var nested = Path.Combine(directory, "unexpected");
+        Directory.CreateDirectory(nested);
+        try {
+            File.WriteAllBytes(Path.Combine(nested, "101DK001.000"), [1, 2, 3]);
+            var logger = new RecordingLogger();
+            ExportToolDiagnostics.LogFailure(logger, new InvalidOperationException("Expected output missing"), directory, "101DK001");
+            var failure = Assert.Single(logger.Entries.Where(entry => entry.Level == LogLevel.Error));
+            Assert.Equal("Expected output missing", failure.Properties["ExceptionMessage"]);
+            var inventory = Assert.Single(logger.Entries.Where(entry => entry.Level == LogLevel.Warning));
+            Assert.Equal(1, inventory.Properties["FilesListed"]);
+            Assert.Contains(Path.Combine("unexpected", "101DK001.000") + " (3 bytes)", Assert.IsType<string>(inventory.Properties["GeneratedFiles"]));
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+
     /// <summary>Captures structured diagnostic properties without configuring the application's global logger.</summary>
     private sealed class RecordingLogger : ILogger
     {
