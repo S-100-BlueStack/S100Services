@@ -51,18 +51,7 @@ namespace TestProductCatalogueAPI.Unit.Api
 
             Assert.Equal("Disabled", response.SendToIcEnc.Mode);
             Assert.False(response.SendToIcEnc.Available);
-            Assert.Equal("Send to IC-ENC is disabled.", response.SendToIcEnc.Reason);
-        }
-
-        [Fact]
-        [Trait("Package", "PC-006")]
-        public void SimulationCapabilityIsAvailableWithoutClaimingDelivery() {
-            var result = Assert.IsType<OkObjectResult>(Controller(SendToIcEncMode.Simulation).GetCapabilities());
-            var response = Assert.IsType<ProductCatalogueCapabilitiesResponse>(result.Value);
-
-            Assert.Equal("Simulation", response.SendToIcEnc.Mode);
-            Assert.True(response.SendToIcEnc.Available);
-            Assert.Null(response.SendToIcEnc.Reason);
+            Assert.Equal("Publication is disabled.", response.SendToIcEnc.Reason);
         }
 
         private static LookupController Controller(SendToIcEncMode mode) => new(

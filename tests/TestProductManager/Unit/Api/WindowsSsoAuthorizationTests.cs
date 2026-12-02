@@ -17,7 +17,6 @@ public sealed class WindowsSsoAuthorizationTests : IDisposable
     private const string Access = "productmanager:access";
     private const string Manage = "productmanager:manage";
     private const string Distribute = "productmanager:distribute";
-    private const string Producer = "productmanager:producer";
     private const string Execute = "productmanager:execute";
     private const string ExecuteSid = "S-1-5-21-1-2-3-1004";
     private const string AccessSid = "S-1-5-21-1-2-3-1001";
@@ -46,7 +45,6 @@ public sealed class WindowsSsoAuthorizationTests : IDisposable
     [InlineData(Manage, ClaimTypes.GroupSid, ManageSid)]
     [InlineData(Distribute, ClaimTypes.PrimarySid, DistributeSid)]
     [InlineData(Execute, ClaimTypes.PrimarySid, ExecuteSid)]
-    [InlineData(Producer, ClaimTypes.GroupSid, ManageSid)]
     public async Task PoliciesRequireAnAuthenticatedPrincipalAndTheConfiguredSidClaim(string policy, string claimType, string sid) {
         using var services = CreateProvider();
         var authorization = services.GetRequiredService<IAuthorizationService>();
@@ -56,18 +54,6 @@ public sealed class WindowsSsoAuthorizationTests : IDisposable
         Assert.False((await authorization.AuthorizeAsync(Principal(claimType, "S-1-5-21-1-2-3-9999"), null, policy)).Succeeded);
         var wrongType = claimType == ClaimTypes.PrimarySid ? ClaimTypes.GroupSid : ClaimTypes.PrimarySid;
         Assert.False((await authorization.AuthorizeAsync(Principal(wrongType, sid), null, policy)).Succeeded);
-    }
-
-    [Fact]
-    public async Task ExecutionSidCannotUseExternalProducerMutationEvenIfItAlsoHasManage() {
-        using var services = CreateProvider();
-        var authorization = services.GetRequiredService<IAuthorizationService>();
-        var user = new ClaimsPrincipal(new ClaimsIdentity([
-            new Claim(ClaimTypes.PrimarySid, ExecuteSid), new Claim(ClaimTypes.GroupSid, ManageSid)
-        ], "Negotiate"));
-        Assert.True((await authorization.AuthorizeAsync(user, null, Execute)).Succeeded);
-        Assert.True((await authorization.AuthorizeAsync(user, null, Manage)).Succeeded);
-        Assert.False((await authorization.AuthorizeAsync(user, null, Producer)).Succeeded);
     }
 
     [Fact]
@@ -92,7 +78,7 @@ public sealed class WindowsSsoAuthorizationTests : IDisposable
                 var combined = await AuthorizationPolicy.CombineAsync(policies, data);
                 Assert.NotNull(combined);
                 var claimType = expected is Distribute or Execute ? ClaimTypes.PrimarySid : ClaimTypes.GroupSid;
-                var sid = expected switch { Access => AccessSid, Manage or Producer => ManageSid, Execute => ExecuteSid, _ => DistributeSid };
+                var sid = expected switch { Access => AccessSid, Manage => ManageSid, Execute => ExecuteSid, _ => DistributeSid };
                 var permitted = Principal(claimType, sid);
                 if (expected == Manage && (controller == typeof(ProductController) || controller == typeof(ValidationController)))
                     ((ClaimsIdentity)permitted.Identity!).AddClaim(new(ClaimTypes.GroupSid, AccessSid));
@@ -155,21 +141,16 @@ public sealed class WindowsSsoAuthorizationTests : IDisposable
 
     private static string ExpectedPolicy(Type controller, MethodInfo action) {
         if (controller == typeof(PublicationController)) return Distribute;
-        if (controller == typeof(ExportController))
-            return action.Name is nameof(ExportController.ReportChanges) or nameof(ExportController.CompleteExport) ? Producer : Manage;
+        if (controller == typeof(ExportController)) return Manage;
         if (controller == typeof(JobsController))
             return action.Name switch {
                 nameof(JobsController.ListAsync) or nameof(JobsController.GetAsync) => Access,
-                nameof(JobsController.CancelAsync) or nameof(JobsController.ResumeAsync) => Manage,
+                nameof(JobsController.CancelAsync) => Manage,
                 _ => Execute
             };
-        if (controller == typeof(EncExecutionController) || controller == typeof(MailboxExecutionController) ||
-            controller == typeof(CatalogueMaintenanceController) || controller == typeof(EncSourceExecutionController) ||
-            controller == typeof(PublicationExecutionController) || controller == typeof(DiscardExecutionController) ||
-            controller == typeof(BathymetricExecutionController)) return Execute;
         if (controller == typeof(ArtifactController)) return Manage;
         if (controller == typeof(ProductController))
-            return action.Name is nameof(ProductController.Pause) or nameof(ProductController.Resume) ? Manage : Access;
+            return action.Name is nameof(ProductController.Hold) or nameof(ProductController.Release) or nameof(ProductController.Discard) ? Manage : Access;
         if (controller == typeof(ValidationController))
             return action.Name == nameof(ValidationController.QueueAsync) ? Manage : Access;
         if (controller == typeof(LookupController)) return Access;

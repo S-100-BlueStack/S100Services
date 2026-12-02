@@ -34,7 +34,7 @@ public interface IEncPackageRepository
 
     /// <summary>Gets one exact current snapshot without loading its YAML.</summary>
     /// <summary>Reads the active pair by either canonical member name.</summary>
-    Task<EncPackage?> GetCurrentForDatasetAsync(string datasetName, CancellationToken token) => Task.FromResult<EncPackage?>(null);
+    Task<EncPackage?> GetCurrentForDatasetAsync(string datasetName, ProductSpecification specification, CancellationToken token) => Task.FromResult<EncPackage?>(null);
 
     Task<EncPackage?> GetByIdAsync(Guid packageId, CancellationToken cancellationToken = default);
     /// <summary>Atomically discards both unsent member candidates for the exact snapshot.</summary>

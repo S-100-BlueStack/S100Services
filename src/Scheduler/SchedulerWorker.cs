@@ -17,20 +17,12 @@ internal sealed class SchedulerWorker(ProductCatalogueClient client, IServicePro
     /// <inheritdoc/>
     protected override async Task ExecuteAsync(CancellationToken stoppingToken) {
         var slots = new List<Task>();
-        if (settings.BathymetricDetectionEnabled || settings.EncSourceEnabled || settings.CataloguePublicationEnabled)
+        if (settings.EncSourceEnabled || settings.CataloguePublicationEnabled)
             slots.Add(InitializeAndPollArcGisAsync(stoppingToken));
-        if (settings.PublicationEnabled) {
-            slots.Add(PollAsync(ScheduledJobType.PublishProduct, stoppingToken));
-            slots.Add(PollAsync(ScheduledJobType.SchedulePublication, stoppingToken));
-        }
-        if (settings.EncExecutionEnabled) {
-            slots.Add(PollAsync(ScheduledJobType.ExportEncMember, stoppingToken));
-            slots.Add(PollAsync(ScheduledJobType.ValidateEncMember, stoppingToken));
-        }
-        if (settings.MailboxExecutionEnabled)
-            slots.Add(PollAsync(ScheduledJobType.PollValidationMailbox, stoppingToken));
-        if (settings.MaintenanceExecutionEnabled)
-            slots.Add(PollAsync(ScheduledJobType.DiscardCandidate, stoppingToken));
+        if (settings.PublicationEnabled)
+            slots.Add(PollAsync(ScheduledJobType.PublishDataset, stoppingToken));
+        if (settings.EncExecutionEnabled)
+            slots.Add(PollAsync(ScheduledJobType.ValidateDataset, stoppingToken));
         await Task.WhenAll(slots);
     }
 
@@ -45,16 +37,15 @@ internal sealed class SchedulerWorker(ProductCatalogueClient client, IServicePro
             var source = services.GetRequiredService<EncSourceExecutor>();
             await AwaitOrTerminateAsync(source.InitializeAsync(), null, startup.Token);
             if (settings.EncDetectionEnabled)
-                slots.Add(PollAsync(ScheduledJobType.DetectEncChanges, stoppingToken, settings.EncDetectionIntervalSeconds));
-            slots.Add(PollAsync(ScheduledJobType.BuildEncSnapshot, stoppingToken));
+                slots.Add(PollAsync(ScheduledJobType.DetectENCChanges, stoppingToken, settings.EncDetectionIntervalSeconds));
+            if (settings.EncExecutionEnabled)
+                slots.Add(PollAsync(ScheduledJobType.ExportDataset, stoppingToken));
         }
         if (settings.CataloguePublicationEnabled) {
             var writer = services.GetRequiredService<EncPublicationWriter>();
             await AwaitOrTerminateAsync(writer.InitializeAsync(), null, startup.Token);
-            slots.Add(PollAsync(ScheduledJobType.ReconcileAcceptedPackages, stoppingToken));
+            slots.Add(PollAsync(ScheduledJobType.ApplyAcceptedDataset, stoppingToken));
         }
-        if (settings.BathymetricDetectionEnabled)
-            slots.Add(PollAsync(ScheduledJobType.DetectBathymetricChanges, stoppingToken, settings.BathymetricDetectionIntervalSeconds));
         await Task.WhenAll(slots);
     }
 
@@ -62,7 +53,9 @@ internal sealed class SchedulerWorker(ProductCatalogueClient client, IServicePro
         var failures = 0;
         while (!stoppingToken.IsCancellationRequested) {
             try {
-                var job = await client.ClaimAsync(new ClaimJobRequest(_instanceId, Guid.NewGuid(), capability), stoppingToken, detectionInterval.HasValue);
+                if (detectionInterval.HasValue)
+                    await client.EnqueueDetectionAsync(stoppingToken);
+                var job = await client.ClaimAsync(new ClaimJobRequest(_instanceId, Guid.NewGuid(), capability), stoppingToken);
                 if (job is not null)
                     await ExecuteJobAsync(job, capability, stoppingToken);
                 if (job is null || detectionInterval.HasValue)
@@ -95,7 +88,7 @@ internal sealed class SchedulerWorker(ProductCatalogueClient client, IServicePro
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(deadline.Token);
         lifetime.CancelAfter(job.LeaseLifetime);
         try {
-            var verified = await client.CheckAsync(job, renew: false, lifetime.Token);
+            var verified = await client.CheckAsync(job, renew: false, lifetime.Token, prepare: true);
             if (verified is null || verified.LeaseLifetime <= TimeSpan.Zero)
                 return;
             lifetime.CancelAfter(verified.LeaseLifetime);
@@ -103,7 +96,7 @@ internal sealed class SchedulerWorker(ProductCatalogueClient client, IServicePro
             using var stopHeartbeat = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
             var heartbeat = MaintainLeaseAsync(job, verified.LeaseLifetime, lifetime, stopHeartbeat.Token);
             try {
-                var receipt = await ExecuteWithDeadlineAsync(job, lifetime.Token);
+                var receipt = await ExecuteWithDeadlineAsync(job, verified, lifetime.Token);
 
                 if (receipt is null)
                     logger.LogWarning("The API rejected a stale execution receipt. JobId: {JobId}.", job.JobId);
@@ -120,8 +113,8 @@ internal sealed class SchedulerWorker(ProductCatalogueClient client, IServicePro
         }
     }
 
-    private async Task<JobReceipt?> ExecuteWithDeadlineAsync(ClaimedJob job, CancellationToken token) {
-        var execution = Task.Run(() => ExecuteAndReportAsync(job, token), token);
+    private async Task<JobReceipt?> ExecuteWithDeadlineAsync(ClaimedJob job, JobLeaseStatus plan, CancellationToken token) {
+        var execution = Task.Run(() => ExecuteAndReportAsync(job, plan, token), token);
         await AwaitOrTerminateAsync(execution, job.JobId, token);
         return await execution;
     }
@@ -141,27 +134,18 @@ internal sealed class SchedulerWorker(ProductCatalogueClient client, IServicePro
         }
     }
 
-    private async Task<JobReceipt?> ExecuteAndReportAsync(ClaimedJob job, CancellationToken token) {
+    private async Task<JobReceipt?> ExecuteAndReportAsync(ClaimedJob job, JobLeaseStatus plan, CancellationToken token) {
         try {
-            if (job.JobType == ScheduledJobType.ReconcileAcceptedPackages)
-                return await services.GetRequiredService<EncPublicationWriter>().RunAsync(job, token);
-            if (job.JobType == ScheduledJobType.SchedulePublication)
-                return await client.ExecuteCatalogueMaintenanceAsync(job, token);
-            if (job.JobType == ScheduledJobType.PollValidationMailbox)
-                return await services.GetRequiredService<ValidationMailboxExecutor>().RunAsync(job, token);
-            if (job.JobType is ScheduledJobType.DetectEncChanges or ScheduledJobType.BuildEncSnapshot)
-                return await services.GetRequiredService<EncSourceExecutor>().RunAsync(job, token);
-            if (job.JobType == ScheduledJobType.PublishProduct)
-                return await services.GetRequiredService<PublicationExecutor>().RunAsync(job, token);
-            if (job.JobType == ScheduledJobType.DiscardCandidate)
-                return await client.DiscardAsync(job, token);
-            if (job.JobType != ScheduledJobType.DetectBathymetricChanges)
-                return await services.GetRequiredService<EncMemberExecutor>().RunAsync(job, token);
-
-            var detector = services.GetRequiredService<DetectBathymetricSurfaceChangesJob>();
-            var plan = job.BathymetricScan ?? throw new InvalidDataException("A leased bathymetric scan requires an exact source window.");
-            var result = await detector.RunAsync(plan, token);
-            return await client.CompleteAsync(job, plan, result, token);
+            return job.JobType switch {
+                ScheduledJobType.ApplyAcceptedDataset => await services.GetRequiredService<EncPublicationWriter>().RunAsync(job, token),
+                ScheduledJobType.DetectENCChanges => await services.GetRequiredService<EncSourceExecutor>().RunAsync(job, plan, token),
+                ScheduledJobType.ExportDataset when plan.Snapshot is not null =>
+                    await services.GetRequiredService<EncSourceExecutor>().RunAsync(job, plan, token),
+                ScheduledJobType.ExportDataset or ScheduledJobType.ValidateDataset =>
+                    await services.GetRequiredService<EncMemberExecutor>().RunAsync(job, token),
+                ScheduledJobType.PublishDataset => await services.GetRequiredService<PublicationExecutor>().RunAsync(job, plan, token),
+                _ => throw new NotImplementedException("The Scheduler does not advertise this job type.")
+            };
         }
         catch (S100FC.ProductCatalogue.Archive.EncSourceArchiveDisabledException exception) when (!token.IsCancellationRequested) {
             logger.LogWarning("ENC source archive unavailable. JobId: {JobId}. {Diagnostic}", job.JobId, exception.Message);

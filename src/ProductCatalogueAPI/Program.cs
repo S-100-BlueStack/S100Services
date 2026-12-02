@@ -123,16 +123,6 @@ namespace ProductCatalogueAPI
 
             builder.Services.AddOptions<ScheduledJobOptions>()
                 .Bind(builder.Configuration.GetSection(ScheduledJobOptions.SectionName))
-                .PostConfigure<IOptions<ProductCatalogueAPI.Services.ValidationEmail.ValidationEmailOptions>>((settings, email) => {
-                    if (email.Value.Mode == ProductCatalogueAPI.Services.ValidationEmail.ValidationEmailMode.Disabled)
-                        settings.MailboxExecutionEnabled = false;
-                })
-                .PostConfigure<IOptions<ProductCatalogueAPI.Services.ValidationEmail.ValidationEmailOptions>,
-                    IOptionsMonitor<ProductCatalogueAPI.Options.SendToIcEncOptions>>((settings, email, delivery) => {
-                    if (email.Value.Mode != ProductCatalogueAPI.Services.ValidationEmail.ValidationEmailMode.Simulation ||
-                        delivery.CurrentValue.Mode != ProductCatalogue.Contracts.SendToIcEncMode.Simulation)
-                        settings.AutomaticSimulationPublicationEnabled = false;
-                })
                 .Validate(options => options.LeaseSeconds is >= 30 and <= 1800 && options.MaxAttempts is >= 1 and <= 10
                     && options.RetryLimitSeconds is >= 5 and <= 3600, "Invalid ScheduledJobs configuration.")
                 .ValidateOnStart();
@@ -230,13 +220,6 @@ namespace ProductCatalogueAPI
                             && context.User.FindFirstValue(ClaimTypes.PrimarySid) == identities[0].Value
                             && executionSids.Contains(identities[0].Value, StringComparer.Ordinal);
                     });
-                });
-                // A scheduled execution account cannot bypass lease fencing through the older producer routes.
-                options.AddPolicy("productmanager:producer", p => {
-                    p.RequireAuthenticatedUser();
-                    p.RequireClaim(ClaimTypes.GroupSid, groupPolicies["productmanager:manage"]);
-                    p.RequireAssertion(context => !context.User.FindAll(ClaimTypes.PrimarySid)
-                        .Any(claim => executionSids.Contains(claim.Value, StringComparer.Ordinal)));
                 });
                 // Unannotated routes still require the baseline application access policy.
                 options.FallbackPolicy = options.GetPolicy("productmanager:access");

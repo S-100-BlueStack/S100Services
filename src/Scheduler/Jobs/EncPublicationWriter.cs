@@ -1,3 +1,5 @@
+using System.IO.Compression;
+using System.Text.Json;
 using ArcGIS.Core.Data;
 using ProductCatalogue.Contracts;
 using S100FC.ProductCatalogue;
@@ -21,43 +23,49 @@ internal sealed class EncPublicationWriter(ProductCatalogueClient client, IConfi
                 : new Geodatabase(new DatabaseConnectionFile(uri)), "Scheduler publication");
     }
 
-    /// <summary>Publishes each exact accepted pair and confirms its SQL result through the current lease.</summary>
+    /// <summary>Applies exactly the accepted revisions supplied by the leased job.</summary>
     internal async Task<JobReceipt?> RunAsync(ClaimedJob job, CancellationToken token) {
         var writer = _manager?.ElectronicProductManager ?? throw new InvalidOperationException("The S-128 publication writer is unavailable.");
-        var pending = await client.PendingCataloguePublicationsAsync(job, token);
-        if (pending is null)
-            return null;
-        var incomplete = false;
-        foreach (var id in pending) {
-            token.ThrowIfCancellationRequested();
-            try {
-                var plan = await client.PrepareCataloguePublicationAsync(job, id, token);
-                if (plan is null) {
-                    incomplete = true;
-                    continue;
-                }
-                if (plan.PackageId != id)
-                    throw new InvalidDataException("The API returned a different accepted package.");
-                if (await client.CheckAsync(job, renew: false, token) is not { LeaseLifetime.Ticks: > 0 })
-                    return null;
-                await writer.PublishAcceptedEncPackageAsync(new(plan.PackageId, plan.S57DatasetName, plan.S57Edition, plan.S57Update,
-                    plan.S101DatasetName, plan.S101Edition, plan.S101Update, plan.DetectedAtUtc, plan.DatasetYaml, plan.CompilerIndex, plan.CatalogueSignature,
-                    (plan.S57BaseEdition, plan.S57BaseUpdate, plan.S101BaseEdition, plan.S101BaseUpdate)) {
-                    S57DetectedAtUtc = plan.S57DetectedAtUtc
-                }, token);
-                if (await client.CompleteCataloguePublicationAsync(job, id, token) is null)
-                    incomplete = true;
-            }
-            catch (Exception exception) when (!token.IsCancellationRequested) {
-                incomplete = true;
-                logger.LogWarning("Accepted package still requires S-128 reconciliation. PackageId: {PackageId}. FailureType: {FailureType}.",
-                    id, exception.GetType().Name);
+        var path = Path.Combine(Path.GetTempPath(), $"catalogue-apply-{job.Lease.LeaseId:N}.zip");
+        try {
+            await client.DownloadInputAsync(job, path, token);
+            using var zip = ZipFile.OpenRead(path);
+            AcceptedEncPublication plan;
+            await using (var metadata = OpenEntry(zip, "plan.json", 64 * 1024))
+                plan = await JsonSerializer.DeserializeAsync<AcceptedEncPublication>(metadata, cancellationToken: token)
+                    ?? throw new InvalidDataException("The authoritative application plan is missing.");
+            using var yaml = new StreamReader(OpenEntry(zip, "dataset.yaml", 256 * 1024 * 1024));
+            var datasetYaml = await yaml.ReadToEndAsync(token);
+            var index = await ReadBytesAsync(zip, "index", token);
+            var signature = await ReadBytesAsync(zip, "signature", token);
+
+            if (await client.CheckAsync(job, renew: false, token) is not { LeaseLifetime.Ticks: > 0 })
+                return null;
+            await writer.PublishAcceptedEncPackageAsync(new(plan.PackageId, plan.S57DatasetName, plan.S57Edition, plan.S57Update,
+                plan.S101DatasetName, plan.S101Edition, plan.S101Update, plan.DetectedAtUtc, datasetYaml, index, signature,
+                (plan.S57BaseEdition, plan.S57BaseUpdate, plan.S101BaseEdition, plan.S101BaseUpdate)) {
+                S57DetectedAtUtc = plan.S57DetectedAtUtc
+            }, token);
+            return await client.CompleteAsync(job, new(job.Lease), token);
+        }
+        finally {
+            try { File.Delete(path); }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) {
+                logger.LogWarning("Application input could not be removed. JobId: {JobId}. FailureType: {FailureType}.",
+                    job.JobId, exception.GetType().Name);
             }
         }
-        // SQL acceptance remains durable after failure; the next lease retries any unconfirmed pair.
-        return incomplete
-            ? await client.FailAsync(job, JobFailureCode.ExecutionFailed, token)
-            : await client.ExecuteCatalogueMaintenanceAsync(job, token);
+    }
+
+    private static Stream OpenEntry(ZipArchive zip, string name, long limit) =>
+        zip.GetEntry(name) is { Length: > 0 } entry && entry.Length <= limit
+            ? entry.Open() : throw new InvalidDataException($"Application input {name} is missing or oversized.");
+
+    private static async Task<byte[]> ReadBytesAsync(ZipArchive zip, string name, CancellationToken token) {
+        await using var input = OpenEntry(zip, name, 64 * 1024 * 1024);
+        using var output = new MemoryStream();
+        await input.CopyToAsync(output, token);
+        return output.ToArray();
     }
 
     /// <inheritdoc/>

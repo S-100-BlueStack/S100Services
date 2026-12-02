@@ -38,30 +38,13 @@ public sealed class BathymetricExportContractTests
     public void ResolvesOnlyUsableCanonicalBathymetricDatasets(string? catalogueName, int? edition, string? expectedName, int expectedEdition) {
         var products = DispatchProxy.Create<IS128Catalogue, BathymetricProductLookup>();
         ((BathymetricProductLookup)(object)products).Product = new ElectronicProduct { datasetName = catalogueName, editionNumber = edition };
-        var catalogue = new BathymetricSurfaceService(products, null!);
+        var catalogue = new BathymetricSurfaceService(products);
 
         var resolved = catalogue.ResolveDataset("102dk00test");
 
         Assert.Equal(expectedName, resolved?.DatasetName);
         Assert.Equal(expectedName is null ? (int?)null : expectedEdition, resolved?.PublishedEdition);
     }
-
-    /// <summary>Ensures a producer can report the same caller-assigned export ID on retry.</summary>
-    [Fact]
-    public void ReadsTheProducersExportId() {
-        const string json = """
-            {"exportId":"b53baa7d-25ae-4448-9d67-7f5a2f9fff1b","datasetNames":["102DK00TEST"]}
-            """;
-
-        var report = JsonSerializer.Deserialize<BathymetricChangeReport>(json, JsonOptions);
-
-        Assert.NotNull(report);
-        Assert.Equal(Guid.Parse("b53baa7d-25ae-4448-9d67-7f5a2f9fff1b"), report.ExportId);
-        Assert.Equal("102DK00TEST", Assert.Single(report.DatasetNames));
-    }
-
-    /// <summary>Provides the catalogue without initializing ArcGIS.</summary>
-    /// <param name="products">The test's electronic product lookup.</param>
 
     /// <summary>Verifies that the lookup uses the exact bathymetric specification.</summary>
     public class BathymetricProductLookup : DispatchProxy

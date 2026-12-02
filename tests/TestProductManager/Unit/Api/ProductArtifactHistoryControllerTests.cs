@@ -63,14 +63,7 @@ public sealed class ProductArtifactHistoryControllerTests
             Assert.Equal(stored.FileName, item.FileName);
             Assert.Equal(stored.MediaType, item.MediaType);
             Assert.Equal(stored.CreatedAtUtc, item.CreatedAtUtc);
-            Assert.Equal($"/products/{owner.DatasetName}/artifacts/{stored.Id:D}", item.Url);
-
-            var download = Assert.IsType<FileContentResult>(await controller.DownloadValidationArtifact(owner.DatasetName, item.Id, CancellationToken.None));
-            Assert.Equal(stored.FileName, download.FileDownloadName);
-            Assert.Equal(stored.MediaType, download.ContentType);
-            Assert.Equal("test-report"u8.ToArray(), download.FileContents);
-            var wrongOwner = owner.DatasetName == S101Name ? S57Name : S101Name;
-            Assert.IsType<NotFoundResult>(await controller.DownloadValidationArtifact(wrongOwner, item.Id, CancellationToken.None));
+            Assert.Equal($"/artifact/{stored.Id:D}/download", item.Url);
         }
         Assert.Null(Assert.Single(history, item => item.FileName == "legacy.xml").RevisionId);
         var detail = await ReadDetailAsync(controller, requestedName);

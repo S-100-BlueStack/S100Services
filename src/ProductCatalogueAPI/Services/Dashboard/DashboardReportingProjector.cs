@@ -61,15 +61,12 @@ public static class DashboardReportingProjector
 
         response.Distribution = new DashboardDistributionSummaryResponse
         {
-            Live = CountDeliveries(deliveries.Where(d => !d.IsSimulation), fromUtc, toUtc),
-            Simulation = CountDeliveries(deliveries.Where(d => d.IsSimulation), fromUtc, toUtc),
-            BySpecification = [.. deliveries.GroupBy(d => (d.ProductSpecification, d.IsSimulation))
-                .OrderBy(g => g.Key.ProductSpecification, StringComparer.Ordinal)
-                .ThenBy(g => g.Key.IsSimulation)
+            Live = CountDeliveries(deliveries, fromUtc, toUtc),
+            BySpecification = [.. deliveries.GroupBy(d => d.ProductSpecification)
+                .OrderBy(g => g.Key, StringComparer.Ordinal)
                 .Select(g => new DashboardDistributionBreakdownResponse
                 {
-                    ProductSpecification = g.Key.ProductSpecification,
-                    IsSimulation = g.Key.IsSimulation,
+                    ProductSpecification = g.Key,
                     Counts = CountDeliveries(g, fromUtc, toUtc)
                 })]
         };
@@ -92,7 +89,7 @@ public static class DashboardReportingProjector
             ValidationDiagnostics = artifacts.Count(a => a.Kind == nameof(ProductArtifactKind.ValidationDiagnostic))
         };
 
-        response.DistributionTrend = CreateDistributionTrend(deliveries.Where(d => !d.IsSimulation), fromUtc, toUtc);
+        response.DistributionTrend = CreateDistributionTrend(deliveries, fromUtc, toUtc);
         response.ReportArtifacts = [.. artifacts.OrderByDescending(a => a.CreatedAtUtc).ThenBy(a => a.Id)
             .Select(a => new DashboardReportArtifactResponse
             {

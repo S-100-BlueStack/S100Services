@@ -11,10 +11,9 @@ public class DashboardReportingProjectorTests
     private static readonly DateTime ToUtc = new(2026, 11, 14, 23, 0, 0, DateTimeKind.Utc);
 
     [Fact]
-    public void CountsImmutableLiveDecisionsWithoutTreatingSimulationOrReadyStateAsAcceptance()
+    public void CountsImmutableDecisionsWithoutTreatingTransfersAsAcceptance()
     {
         var liveAccepted = Delivery("Accepted", "S101", FromUtc.AddHours(-2), FromUtc.AddHours(2));
-        var simulatedAccepted = Delivery("Accepted", "S57", FromUtc.AddHours(1), FromUtc.AddHours(3), simulation: true);
         var liveRejected = Delivery("Rejected", "S57", FromUtc.AddHours(4), FromUtc.AddHours(5));
         var livePending = Delivery("Delivered", "S101", FromUtc.AddHours(6));
         var liveUncertain = Delivery("Uncertain", "S101", null, reserved: FromUtc.AddHours(7));
@@ -22,7 +21,7 @@ public class DashboardReportingProjectorTests
 
         DashboardReportingProjector.Apply(response,
             new DashboardReportingSnapshot(
-                [liveAccepted, simulatedAccepted, liveRejected, livePending, liveUncertain], [], []),
+                [liveAccepted, liveRejected, livePending, liveUncertain], [], []),
             Options(), [], _ => "/unused");
 
         Assert.NotNull(response.Distribution);
@@ -32,9 +31,7 @@ public class DashboardReportingProjectorTests
         Assert.Equal(1, response.Distribution.Live.Pending);
         Assert.Equal(1, response.Distribution.Live.Uncertain);
         Assert.Equal(50m, response.Distribution.Live.AcceptanceRatePercent);
-        Assert.Equal(1, response.Distribution.Simulation.Accepted);
-        Assert.Equal(0, response.Distribution.Simulation.Pending);
-        Assert.Equal(2, response.Distribution.BySpecification.Count(item => !item.IsSimulation));
+        Assert.Equal(2, response.Distribution.BySpecification.Count);
     }
 
     [Fact]
@@ -173,14 +170,13 @@ public class DashboardReportingProjectorTests
     }
 
     private static DashboardDeliveryRecord Delivery(string status, string specification, DateTime? completed,
-        DateTime? acknowledged = null, bool simulation = false, DateTime? reserved = null) => new()
+        DateTime? acknowledged = null, DateTime? reserved = null) => new()
     {
         Id = Guid.NewGuid(),
         RevisionId = Guid.NewGuid(),
         DatasetName = specification == "S57" ? "DK001" : "101DK001",
         ProductSpecification = specification,
         Status = status,
-        IsSimulation = simulation,
         CompletedAtUtc = completed,
         AcknowledgedAtUtc = acknowledged,
         ReservedAtUtc = reserved ?? FromUtc

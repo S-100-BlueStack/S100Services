@@ -11,50 +11,37 @@ namespace ProductCatalogue.Scheduler;
 /// <param name="http">Client using the Scheduler process's Windows credentials.</param>
 internal sealed class ProductCatalogueClient(HttpClient http, HttpClient? transfer = null)
 {
-    internal async Task<ClaimedJob?> ClaimAsync(ClaimJobRequest request, CancellationToken token, bool detection = false) {
+    internal async Task<ClaimedJob?> ClaimAsync(ClaimJobRequest request, CancellationToken token) {
         var started = Stopwatch.GetTimestamp();
-        var job = await PostAsync<ClaimedJob>(detection ? "jobs/detection/start" : "jobs/claim", request, HttpStatusCode.NoContent, token);
+        var job = await SendAsync<ClaimedJob>(HttpMethod.Put, "jobs/claim", request, HttpStatusCode.NoContent, token);
         return job is null ? null : job with { LeaseLifetime = job.LeaseLifetime - Stopwatch.GetElapsedTime(started) };
     }
 
-    internal async Task<JobLeaseStatus?> CheckAsync(ClaimedJob job, bool renew, CancellationToken token) {
+    internal async Task<JobLeaseStatus?> CheckAsync(ClaimedJob job, bool renew, CancellationToken token, bool prepare = false) {
         var started = Stopwatch.GetTimestamp();
-        var action = renew ? "heartbeat" : "verify";
-        var status = await PostAsync<JobLeaseStatus>($"jobs/{job.JobId:D}/{action}", job.Lease, HttpStatusCode.Conflict, token);
+        // Publication preparation is a one-time handoff. A lost response stays uncertain.
+        var request = new VerifyJobRequest(job.Lease, renew, prepare);
+        var once = prepare && job.JobType == ScheduledJobType.PublishDataset;
+        var status = await SendAsync<JobLeaseStatus>(HttpMethod.Put, $"jobs/{job.JobId:D}/verify", request, HttpStatusCode.Conflict, token, retry: !once);
         return status is null ? null : status with { LeaseLifetime = status.LeaseLifetime - Stopwatch.GetElapsedTime(started) };
     }
 
-    internal Task<JobReceipt?> CompleteAsync(ClaimedJob job, BathymetricScanPlan plan, string[] datasetNames, CancellationToken token) =>
-        PostAsync<JobReceipt>($"jobs/{job.JobId:D}/bathymetric/result", new BathymetricScanResult(job.Lease, plan, datasetNames), HttpStatusCode.Conflict, token);
+    /// <summary>Requests a scan tick with an ID preserved across HTTP retries.</summary>
+    internal async Task EnqueueDetectionAsync(CancellationToken token) =>
+        _ = await SendAsync<EnqueuedJob>(HttpMethod.Post, "jobs", new EnqueueRecurringJob(Guid.NewGuid(), ScheduledJobType.DetectENCChanges),
+            HttpStatusCode.Conflict, token);
 
+    /// <summary>Reports execution failure for the active attempt.</summary>
     internal Task<JobReceipt?> FailAsync(ClaimedJob job, JobFailureCode code, CancellationToken token) =>
-        PostAsync<JobReceipt>($"jobs/{job.JobId:D}/fail", new FailJobRequest(job.Lease, code), HttpStatusCode.Conflict, token);
+        SendAsync<JobReceipt>(HttpMethod.Put, $"jobs/{job.JobId:D}/fail", new FailJobRequest(job.Lease, code), HttpStatusCode.Conflict, token);
 
-    internal Task<JobReceipt?> ExecuteCatalogueMaintenanceAsync(ClaimedJob job, CancellationToken token) =>
-        PostAsync<JobReceipt>($"jobs/{job.JobId:D}/catalogue-maintenance", job.Lease, HttpStatusCode.Conflict, token, transfer ?? http);
-
-    internal Task<Guid[]?> PendingCataloguePublicationsAsync(ClaimedJob job, CancellationToken token) =>
-        PostAsync<Guid[]>($"jobs/{job.JobId:D}/catalogue-maintenance/pending", job.Lease, HttpStatusCode.Conflict, token);
-
-    internal Task<AcceptedEncPublication?> PrepareCataloguePublicationAsync(ClaimedJob job, Guid packageId, CancellationToken token) =>
-        PostAsync<AcceptedEncPublication>($"jobs/{job.JobId:D}/catalogue-maintenance/{packageId:D}/prepare", job.Lease, HttpStatusCode.Conflict, token, transfer ?? http);
-
-    internal Task<JobReceipt?> CompleteCataloguePublicationAsync(ClaimedJob job, Guid packageId, CancellationToken token) =>
-        PostAsync<JobReceipt>($"jobs/{job.JobId:D}/catalogue-maintenance/{packageId:D}/complete", job.Lease, HttpStatusCode.Conflict, token);
-
-    internal async Task<PublicationDispatch?> PreparePublicationAsync(ClaimedJob job, CancellationToken token) {
-        // Lost responses are intentionally ambiguous. Reconciliation owns recovery
-        // after preparation can have reserved a live transfer.
-        using var response = await (transfer ?? http).PostAsJsonAsync($"jobs/{job.JobId:D}/publication/prepare", job.Lease, token);
-        if (response.StatusCode == HttpStatusCode.Conflict)
-            return null;
-        response.EnsureSuccessStatusCode();
-        return await response.Content.ReadFromJsonAsync<PublicationDispatch>(token);
-    }
+    /// <summary>Submits the typed execution outcome through the common receipt endpoint.</summary>
+    internal Task<JobReceipt?> CompleteAsync(ClaimedJob job, CompleteJobRequest result, CancellationToken token) =>
+        SendAsync<JobReceipt>(HttpMethod.Put, $"jobs/{job.JobId:D}/receipt", result, HttpStatusCode.Conflict, token, transfer ?? http);
 
     internal async Task DownloadPublicationAsync(ClaimedJob job, Guid deliveryId, Stream destination, CancellationToken token) {
-        using var request = new HttpRequestMessage(HttpMethod.Post, $"jobs/{job.JobId:D}/publication/input") {
-            Content = JsonContent.Create(new PublicationDownload(job.Lease, deliveryId))
+        using var request = new HttpRequestMessage(HttpMethod.Post, $"jobs/{job.JobId:D}/input") {
+            Content = JsonContent.Create(new JobInputRequest(job.Lease, deliveryId))
         };
         using var response = await (transfer ?? http).SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token);
         response.EnsureSuccessStatusCode();
@@ -71,66 +58,13 @@ internal sealed class ProductCatalogueClient(HttpClient http, HttpClient? transf
         destination.Position = 0;
     }
 
-    internal Task<JobReceipt?> SimulatePublicationAsync(ClaimedJob job, CancellationToken token) =>
-        PostAsync<JobReceipt>($"jobs/{job.JobId:D}/publication/simulate", job.Lease, HttpStatusCode.Conflict, token, transfer ?? http);
-
-    internal Task<JobReceipt?> CompletePublicationAsync(ClaimedJob job, PublicationResult result, CancellationToken token) =>
-        PostAsync<JobReceipt>($"jobs/{job.JobId:D}/publication/result", result, HttpStatusCode.Conflict, token);
-
-    internal Task<JobReceipt?> FinishPairPublicationAsync(ClaimedJob job, CancellationToken token) =>
-        PostAsync<JobReceipt>($"jobs/{job.JobId:D}/publication/finish-pair", job.Lease, HttpStatusCode.Conflict, token);
-
-    internal Task<JobReceipt?> DiscardAsync(ClaimedJob job, CancellationToken token) =>
-        PostAsync<JobReceipt>($"jobs/{job.JobId:D}/discard", job.Lease, HttpStatusCode.Conflict, token, transfer ?? http);
-
-    internal Task<EncScanPlan?> PrepareEncScanAsync(ClaimedJob job, CancellationToken token) =>
-        PostAsync<EncScanPlan>($"jobs/{job.JobId:D}/enc-source/scan-plan", job.Lease, HttpStatusCode.Conflict, token, transfer ?? http);
-
-    internal Task<JobReceipt?> CompleteEncScanAsync(ClaimedJob job, EncScanResult result, CancellationToken token) =>
-        PostAsync<JobReceipt>($"jobs/{job.JobId:D}/enc-source/scan-result", result, HttpStatusCode.Conflict, token, transfer ?? http);
-
-    internal Task<EncSnapshotPlan?> PrepareSnapshotAsync(ClaimedJob job, CancellationToken token) =>
-        PostAsync<EncSnapshotPlan>($"jobs/{job.JobId:D}/enc-source/snapshot-plan", job.Lease, HttpStatusCode.Conflict, token);
-
-    internal Task<JobReceipt?> CompleteSnapshotAsync(ClaimedJob job, EncSnapshotResult result, CancellationToken token) =>
-        PostAsync<JobReceipt>($"jobs/{job.JobId:D}/enc-source/snapshot-result", result, HttpStatusCode.Conflict, token, transfer ?? http);
-
-    internal Task<MailboxExecutionPlan?> PrepareMailboxAsync(ClaimedJob job, CancellationToken token) =>
-        PostAsync<MailboxExecutionPlan>($"jobs/{job.JobId:D}/mailbox/plan", job.Lease, HttpStatusCode.Conflict, token);
-
-    internal Task<bool> BeginMailboxPageAsync(ClaimedJob job, BeginMailboxPage request, CancellationToken token) =>
-        WriteMailboxAsync(job, "pages", request, token);
-
-    internal Task<bool> RecordMailboxEvidenceAsync(ClaimedJob job, RecordMailboxEvidence request, CancellationToken token) =>
-        WriteMailboxAsync(job, "messages", request, token);
-
-    internal Task<bool> CommitMailboxPageAsync(ClaimedJob job, CommitMailboxPage request, CancellationToken token) =>
-        WriteMailboxAsync(job, "commit-page", request, token);
-
-    internal Task<JobReceipt?> FinishMailboxAsync(ClaimedJob job, CancellationToken token) =>
-        PostAsync<JobReceipt>($"jobs/{job.JobId:D}/mailbox/finish", job.Lease, HttpStatusCode.Conflict, token, transfer ?? http);
-
-    private async Task<bool> WriteMailboxAsync(ClaimedJob job, string action, object request, CancellationToken token) {
-        for (var attempt = 1; ; attempt++) {
-            try {
-                using var response = await (transfer ?? http).PostAsJsonAsync($"jobs/{job.JobId:D}/mailbox/{action}", request, token);
-                if (response.StatusCode == HttpStatusCode.Conflict)
-                    return false;
-                if (response.StatusCode == HttpStatusCode.NoContent)
-                    return true;
-                throw new HttpRequestException($"ProductCatalogue mailbox write returned HTTP {(int)response.StatusCode}.", null, response.StatusCode);
-            }
-            catch (Exception exception) when (attempt < 3 && !token.IsCancellationRequested && CanRetry(exception)) {
-                await Task.Delay(TimeSpan.FromMilliseconds(250 * attempt + Random.Shared.Next(250)), token);
-            }
-        }
-    }
-
-    internal async Task DownloadEncInputAsync(ClaimedJob job, string destination, CancellationToken token) {
-        using var request = new HttpRequestMessage(HttpMethod.Post, $"jobs/{job.JobId:D}/enc/input") { Content = JsonContent.Create(job.Lease) };
+    internal async Task DownloadInputAsync(ClaimedJob job, string destination, CancellationToken token) {
+        using var request = new HttpRequestMessage(HttpMethod.Post, $"jobs/{job.JobId:D}/input") { Content = JsonContent.Create(new JobInputRequest(job.Lease)) };
         using var response = await (transfer ?? http).SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token);
         if (!response.IsSuccessStatusCode)
             throw new HttpRequestException($"ProductCatalogue input returned HTTP {(int)response.StatusCode}.", null, response.StatusCode);
+        if (response.Content.Headers.ContentLength is > 512L * 1024 * 1024)
+            throw new InvalidDataException("The job input exceeds the transfer limit.");
         await using var output = File.Create(destination);
         await response.Content.CopyToAsync(output, token);
     }
@@ -146,7 +80,7 @@ internal sealed class ProductCatalogueClient(HttpClient http, HttpClient? transf
                     form.Add(new StringContent(passed.Value.ToString(CultureInfo.InvariantCulture)), "validationPassed");
                 foreach (var part in parts)
                     form.Add(new ByteArrayContent(part.Content), part.Kind, part.Name);
-                using var response = await (transfer ?? http).PostAsync($"jobs/{job.JobId:D}/enc/result", form, token);
+                using var response = await (transfer ?? http).PutAsync($"jobs/{job.JobId:D}/receipt", form, token);
                 if (response.StatusCode == HttpStatusCode.Conflict)
                     return null;
                 if (!response.IsSuccessStatusCode)
@@ -162,10 +96,13 @@ internal sealed class ProductCatalogueClient(HttpClient http, HttpClient? transf
 
     internal sealed record EncPart(string Kind, string Name, byte[] Content);
 
-    private async Task<T?> PostAsync<T>(string route, object request, HttpStatusCode emptyStatus, CancellationToken token, HttpClient? requestClient = null) where T : class {
+    private sealed record EnqueuedJob(Guid JobId);
+
+    private async Task<T?> SendAsync<T>(HttpMethod method, string route, object request, HttpStatusCode emptyStatus, CancellationToken token, HttpClient? requestClient = null, bool retry = true) where T : class {
         for (var attempt = 1; ; attempt++) {
             try {
-                using var response = await (requestClient ?? http).PostAsJsonAsync(route, request, token);
+                using var message = new HttpRequestMessage(method, route) { Content = JsonContent.Create(request) };
+                using var response = await (requestClient ?? http).SendAsync(message, token);
                 if (response.StatusCode == emptyStatus)
                     return null;
                 if (!response.IsSuccessStatusCode)
@@ -174,7 +111,7 @@ internal sealed class ProductCatalogueClient(HttpClient http, HttpClient? transf
                 return await response.Content.ReadFromJsonAsync<T>(token)
                     ?? throw new InvalidDataException("ProductCatalogue returned an empty execution response.");
             }
-            catch (Exception exception) when (attempt < 3 && !token.IsCancellationRequested && CanRetry(exception)) {
+            catch (Exception exception) when (retry && attempt < 3 && !token.IsCancellationRequested && CanRetry(exception)) {
                 // A server-side commit can precede a broken connection. The request keeps the exact claim or receipt identity.
                 await Task.Delay(TimeSpan.FromMilliseconds(250 * attempt + Random.Shared.Next(250)), token);
             }

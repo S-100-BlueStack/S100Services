@@ -96,14 +96,16 @@ internal sealed class ElectronicProductMappingIndex
     /// <summary>Returns distinct mapped products of the requested specification in dataset-name order.</summary>
     /// <param name="datasetName">Dataset name of the source products.</param>
     /// <param name="productSpecification">Required specification of each mapped product.</param>
+    /// <param name="sourceSpecification">Optional exact format of the source identity.</param>
     /// <returns>Products linked through S-128 ProductMapping feature bindings.</returns>
-    public IReadOnlyList<ElectronicProduct> GetMapped(string datasetName, string productSpecification) {
+    public IReadOnlyList<ElectronicProduct> GetMapped(string datasetName, string productSpecification, string? sourceSpecification = null) {
         var normalizedName = NormalizeId(datasetName);
         var normalizedSpecification = NormalizeProductSpecification(productSpecification);
+        var normalizedSource = NormalizeProductSpecification(sourceSpecification);
         var targets = new HashSet<ProductIdentity>();
 
         foreach (var (source, related) in _relationships) {
-            if (source.DatasetName != normalizedName)
+            if (source.DatasetName != normalizedName || sourceSpecification is not null && source.ProductSpecification != normalizedSource)
                 continue;
             foreach (var target in related) {
                 if (target.ProductSpecification == normalizedSpecification)

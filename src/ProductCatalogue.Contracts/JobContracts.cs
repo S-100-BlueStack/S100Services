@@ -7,25 +7,19 @@ namespace ProductCatalogue.Contracts;
 public enum ScheduledJobType
 {
     /// <summary>Reads the bathymetric sources over a fixed UTC window.</summary>
-    DetectBathymetricChanges = 1,
+    DetectBathymetricSurfaceChanges = 1,
     /// <summary>Compiles one exact member of a verified ENC snapshot.</summary>
-    ExportEncMember = 2,
+    ExportDataset = 2,
     /// <summary>Runs provider validation against the exact compiled exchange set.</summary>
-    ValidateEncMember = 3,
+    ValidateDataset = 3,
     /// <summary>Retrieves a bounded page of validation mailbox evidence on the execution host.</summary>
-    PollValidationMailbox = 4,
+    PollDeliveryDecisionEmails = 4,
     /// <summary>Runs the external S-128 writer for durably accepted packages and reports completion.</summary>
-    ReconcileAcceptedPackages = 6,
+    ApplyAcceptedDataset = 6,
     /// <summary>Compares archived ENC source data against the last committed checkpoint.</summary>
-    DetectEncChanges = 7,
-    /// <summary>Builds one verified source snapshot using an exact API-issued plan.</summary>
-    BuildEncSnapshot = 8,
-    /// <summary>Discards an exact candidate or package through the API.</summary>
-    DiscardCandidate = 9,
-    /// <summary>Executes one simulated or live publication request.</summary>
-    PublishProduct = 10,
-    /// <summary>Queues ready ENC packages for explicitly configured automatic simulation.</summary>
-    SchedulePublication = 11
+    DetectENCChanges = 7,
+    /// <summary>Delivers the exact candidate exchange sets to the configured distributor.</summary>
+    PublishDataset = 10,
 }
 
 /// <summary>Reports queue progress independently of any product workflow state.</summary>
@@ -81,8 +75,7 @@ public sealed record BathymetricScanPlan(DateTimeOffset? AfterUtc, DateTimeOffse
 /// <param name="Lease">Execution attempt identity.</param>
 /// <param name="LeaseLifetime">API-calculated remaining lease time measured at the server.</param>
 /// <param name="Attempt">Execution attempt number, beginning at one.</param>
-/// <param name="BathymetricScan">Required source window when the job type is bathymetric detection.</param>
-public sealed record ClaimedJob(Guid JobId, ScheduledJobType JobType, JobLease Lease, TimeSpan LeaseLifetime, int Attempt, BathymetricScanPlan? BathymetricScan)
+public sealed record ClaimedJob(Guid JobId, ScheduledJobType JobType, JobLease Lease, TimeSpan LeaseLifetime, int Attempt)
 {
     /// <summary>Exact member, published observation and reserved candidate when this is an ENC job.</summary>
     public EncMemberPlan? EncMember { get; init; }
@@ -115,7 +108,15 @@ public sealed record JobReceipt(ScheduledJobState State);
 
 /// <summary>Returns the remaining execution time without disclosing internal job data.</summary>
 /// <param name="LeaseLifetime">Remaining lease lifetime measured at the server.</param>
-public sealed record JobLeaseStatus(TimeSpan LeaseLifetime);
+public sealed record JobLeaseStatus(TimeSpan LeaseLifetime)
+{
+    /// <summary>Fixed archive scan window for a detection job.</summary>
+    public EncScanPlan? Scan { get; init; }
+    /// <summary>Immutable source preparation plan for an export without a compiled-member reservation.</summary>
+    public EncSnapshotPlan? Snapshot { get; init; }
+    /// <summary>One-time transport handoff for a publication job.</summary>
+    public PublicationInput[]? Publication { get; init; }
+}
 
 /// <summary>Summarizes queue progress for operators without exposing execution credentials.</summary>
 /// <param name="JobId">Stable queue identifier.</param>
@@ -132,3 +133,19 @@ public sealed record JobLeaseStatus(TimeSpan LeaseLifetime);
 public sealed record ScheduledJobStatus(Guid JobId, Guid OperationId, ScheduledJobType JobType, ScheduledJobState State,
     DateTimeOffset CreatedAtUtc, DateTimeOffset AvailableAtUtc, DateTimeOffset? FinishedAtUtc, int Attempt,
     int MaxAttempts, bool CancellationRequested, JobFailureCode? LastFailure);
+
+/// <summary>Requests a scan tick. Only implemented recurring jobs are admitted.</summary>
+public sealed record EnqueueRecurringJob(Guid RequestId, ScheduledJobType JobType);
+
+/// <summary>Verifies a lease, optionally renewing it or requesting the initial execution plan.</summary>
+public sealed record VerifyJobRequest(JobLease Lease, bool Renew = false, bool Prepare = false);
+
+/// <summary>Reports one typed result under the exact execution lease.</summary>
+public sealed record CompleteJobRequest(JobLease Lease, EncSourceChange[]? Changes = null, EncSnapshotResult? Snapshot = null,
+    PublicationOutcome[]? Transfers = null);
+
+/// <summary>Records the transport outcome for one reserved delivery.</summary>
+public sealed record PublicationOutcome(Guid DeliveryId, bool Delivered);
+
+/// <summary>Identifies execution input, optionally for a specific reserved delivery.</summary>
+public sealed record JobInputRequest(JobLease Lease, Guid? DeliveryId = null);

@@ -24,12 +24,9 @@ internal sealed class EncSourceExecutor(ProductCatalogueClient client, IConfigur
     }
 
     /// <summary>Executes only a source scan or a versioned snapshot issued by ProductCatalogue.</summary>
-    internal async Task<JobReceipt?> RunAsync(ClaimedJob job, CancellationToken token) {
+    internal async Task<JobReceipt?> RunAsync(ClaimedJob job, JobLeaseStatus plan, CancellationToken token) {
         var catalogue = _manager?.ElectronicProductManager ?? throw new InvalidOperationException("The ENC source reader is unavailable.");
-        if (job.JobType == ScheduledJobType.BuildEncSnapshot) {
-            var snapshotPlan = await client.PrepareSnapshotAsync(job, token);
-            if (snapshotPlan is null)
-                return null;
+        if (plan.Snapshot is { } snapshotPlan) {
             EncFeatureChange[] manualChanges = [];
             if (snapshotPlan.ManualWindow is { } window && window.AfterUtc < snapshotPlan.ThroughUtc) {
                 if (catalogue is not IArchiveScanSource manualArchive)
@@ -61,12 +58,12 @@ internal sealed class EncSourceExecutor(ProductCatalogueClient client, IConfigur
                     priorMembers = EncSnapshotMembership.FindSourceMembers(prior.yaml, removed).ToArray();
                 }
             }
-            return await client.CompleteSnapshotAsync(job, new(job.Lease, yaml, included, manualChanges) {
+            return await client.CompleteAsync(job, new(job.Lease, Snapshot: new(job.Lease, yaml, included, manualChanges) {
                 PriorPublishedMembers = priorMembers
-            }, token);
+            }), token);
         }
 
-        var scan = await client.PrepareEncScanAsync(job, token);
+        var scan = plan.Scan;
         if (scan is null)
             return null;
         if (catalogue is not IArchiveScanSource archive)
@@ -90,7 +87,7 @@ internal sealed class EncSourceExecutor(ProductCatalogueClient client, IConfigur
                 ? ReadChanges(await history!.ReadAsync(previous, name, token)) : [];
             changes.Add(new(name, lower, changesSinceSnapshot, observed));
         }
-        return await client.CompleteEncScanAsync(job, new(job.Lease, changes.ToArray()), token);
+        return await client.CompleteAsync(job, new(job.Lease, Changes: changes.ToArray()), token);
     }
 
     private static EncFeatureChange[] ReadChanges(Dictionary<string, ArchiveRow> rows) =>

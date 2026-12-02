@@ -71,7 +71,7 @@ public sealed class ProductArtifactQuery(DbConnectionFactory connections)
               AND r.edition_number = t.candidate_edition AND r.update_number = t.candidate_update
               AND r.product_revision_id = (SELECT TOP (1) newer.product_revision_id FROM dbo.ProductRevision newer WITH (UPDLOCK, HOLDLOCK)
                   WHERE newer.product_export_track_id = t.product_export_track_id ORDER BY created_at_utc DESC, product_revision_id DESC)
-              AND NOT EXISTS (SELECT 1 FROM dbo.ProductIcEncDelivery d WITH (UPDLOCK, HOLDLOCK) WHERE d.product_revision_id = r.product_revision_id);
+              AND NOT EXISTS (SELECT 1 FROM dbo.ProductDelivery d WITH (UPDLOCK, HOLDLOCK) WHERE d.product_revision_id = r.product_revision_id);
             IF @@ROWCOUNT = 1 SELECT @Id;
             """;
         command.Parameters.Add("@RevisionId", SqlDbType.UniqueIdentifier).Value = revisionId;
@@ -94,7 +94,7 @@ public sealed class ProductArtifactQuery(DbConnectionFactory connections)
               AND r.edition_number = t.candidate_edition AND r.update_number = t.candidate_update
               AND r.product_revision_id = (SELECT TOP (1) newer.product_revision_id FROM dbo.ProductRevision newer WITH (UPDLOCK, HOLDLOCK)
                   WHERE newer.product_export_track_id = t.product_export_track_id ORDER BY created_at_utc DESC, product_revision_id DESC)
-              AND NOT EXISTS (SELECT 1 FROM dbo.ProductIcEncDelivery d WITH (UPDLOCK, HOLDLOCK) WHERE d.product_revision_id = r.product_revision_id);
+              AND NOT EXISTS (SELECT 1 FROM dbo.ProductDelivery d WITH (UPDLOCK, HOLDLOCK) WHERE d.product_revision_id = r.product_revision_id);
             """, new { Id = id, States = new[] { (int)ProductState.ReadyForDistribution, (int)ProductState.Error } },
             cancellationToken: token)) == 1;
     }

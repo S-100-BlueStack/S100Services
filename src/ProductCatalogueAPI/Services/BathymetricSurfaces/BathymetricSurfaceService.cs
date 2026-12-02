@@ -1,16 +1,13 @@
 using ProductCatalogueAPI.Contracts;
 using ProductCatalogueAPI.Data.Models;
-using ProductCatalogueAPI.Data.Repositories;
 using ProductCatalogueAPI.Catalogue;
-using S100FC.ProductCatalogue;
 using static ProductCatalogueAPI.Contracts.ResponseTypes;
 
 namespace ProductCatalogueAPI.Services.BathymetricSurfaces;
 
 /// <summary>Resolves authoritative bathymetric datasets and projects their SQL-owned workflow state.</summary>
 /// <param name="productManager">Provides the ArcGIS-backed S-128 catalogue.</param>
-/// <param name="repository">Provides current bathymetric export and submission metadata.</param>
-public sealed class BathymetricSurfaceService(IS128Catalogue productManager, ProductExternalExportRepository repository)
+public sealed class BathymetricSurfaceService(IS128Catalogue productManager)
 {
     /// <summary>Existing IHO product metadata that identifies bathymetric rows in S-128 and SQL.</summary>
     internal const ProductSpecification Specification = ProductSpecification.S102;
@@ -22,24 +19,22 @@ public sealed class BathymetricSurfaceService(IS128Catalogue productManager, Pro
         var aois = await productManager.GetDatasetAOIs(Specification.ToString(), token);
         if (aois.Count == 0)
             return [];
-        var exports = (await repository.GetCurrentAsync(null, Specification, token)).ToDictionary(export => export.DatasetName, StringComparer.OrdinalIgnoreCase);
         return aois.Select(aoi => new AOIResponse {
             Geometry = aoi.Value,
             Attributes = new Attributes {
                 DatasetName = aoi.Key,
                 ProductSpecification = "S-102",
-                BathymetricSurface = exports.GetValueOrDefault(aoi.Key.Trim())
-                    ?? new ExternalProductExportResponse(aoi.Key, null, null, ExternalProductExportStatus.Idle, null, null, null, null)
+                BathymetricSurface = new ExternalProductExportResponse(aoi.Key, null, null, ExternalProductExportStatus.Idle, null, null, null, null)
             }
         }).ToArray();
     }
 
     /// <summary>Reads the independent workflow state for one current bathymetric dataset.</summary>
-    internal async Task<ExternalProductExportResponse?> GetCurrentAsync(string name, CancellationToken token) {
-        if (ResolveDataset(name)?.DatasetName is not string canonical)
-            return null;
-        return (await repository.GetCurrentAsync(canonical, Specification, token)).SingleOrDefault()
-            ?? new ExternalProductExportResponse(canonical, null, null, ExternalProductExportStatus.Idle, null, null, null, null);
+    internal Task<ExternalProductExportResponse?> GetCurrentAsync(string name, CancellationToken token) {
+        token.ThrowIfCancellationRequested();
+        return Task.FromResult<ExternalProductExportResponse?>(ResolveDataset(name) is { } product
+            ? new(product.DatasetName, null, null, ExternalProductExportStatus.Idle, null, null, null, null)
+            : null);
     }
 
     /// <summary>Resolves the canonical name of a dataset currently classified as a bathymetric surface.</summary>
@@ -52,16 +47,6 @@ public sealed class BathymetricSurfaceService(IS128Catalogue productManager, Pro
 
         var datasetName = catalogueName.Trim();
         return IsDatasetName(datasetName) ? (datasetName, product.editionNumber ?? 0) : null;
-    }
-
-    /// <summary>Reads the exact dataset version directly from S-128 for a producer mutation or delivery fence.</summary>
-    internal async Task<ElectronicProductVersion?> ReadPublishedVersionAsync(string name, CancellationToken token) {
-        var version = await productManager.ReadElectronicProductVersionAsync(name, Specification.ToString(), token);
-        if (version is null || !IsDatasetName(version.DatasetName) || !string.Equals(version.DatasetName, name, StringComparison.OrdinalIgnoreCase))
-            return null;
-
-        // Some unissued bathymetric records predate explicit edition and update fields.
-        return version with { Edition = version.Edition ?? 0, Update = version.Update ?? 0 };
     }
 
     /// <summary>Checks that a dataset name can be used in an API route and FTP directory.</summary>

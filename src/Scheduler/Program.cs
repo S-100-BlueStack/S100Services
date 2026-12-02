@@ -1,8 +1,6 @@
 using Microsoft.Extensions.Options;
 using ProductCatalogueAPI.Options;
 using ProductCatalogue.Scheduler.Jobs;
-using ProductCatalogueAPI.Services.ValidationEmail;
-using ProductCatalogueAPI.Services.ValidationEmail.Providers.IcEnc;
 using ProductCatalogue.Scheduler.Execution;
 
 namespace ProductCatalogue.Scheduler;
@@ -36,12 +34,11 @@ internal static class Program
         if (settings.EncSourceEnabled)
             builder.Services.AddSingleton<EncSourceExecutor>();
 
-        if (settings.EncSourceEnabled || settings.BathymetricDetectionEnabled || settings.CataloguePublicationEnabled)
+        if (settings.EncSourceEnabled || settings.CataloguePublicationEnabled)
             builder.Services.AddSingleton<IBathyDataManager, BathyDataManager>();
 
         if (settings.PublicationEnabled) {
             builder.Services.AddOptions<SendToIcEncOptions>().Bind(builder.Configuration.GetSection(SendToIcEncOptions.SectionName));
-            builder.Services.AddOptions<BathymetricSurfaceDeliveryOptions>().Bind(builder.Configuration.GetSection(BathymetricSurfaceDeliveryOptions.SectionName));
             builder.Services.AddSingleton<IcEncFtpsTransport>();
             builder.Services.AddSingleton<PublicationExecutor>();
         }
@@ -56,28 +53,8 @@ internal static class Program
             builder.Services.AddSingleton<EncMemberExecutor>();
         }
 
-        if (settings.MailboxExecutionEnabled) {
-            var email = new ValidationEmailOptions();
-            builder.Configuration.GetSection(ValidationEmailOptions.SectionName).Bind(email);
-            if (email.Mode == ValidationEmailMode.Disabled || !email.IsValid())
-                throw new InvalidOperationException("Configure the Scheduler's validation mailbox and its live provider credentials.");
-            builder.Services.AddSingleton(email);
-            builder.Services.AddSingleton(Options.Create(email));
-            builder.Services.AddSingleton(TimeProvider.System);
-            builder.Services.AddSingleton<IValidationEmailParser, IcEncReportParser>();
-            builder.Services.AddHttpClient("ValidationGraph", client => client.Timeout = TimeSpan.FromSeconds(60))
-                .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false }).RemoveAllLoggers();
-            builder.Services.AddSingleton<IValidationMailbox, GraphValidationMailbox>();
-            builder.Services.AddSingleton<ValidationMailboxExecutor>();
-        }
-
         if (settings.CataloguePublicationEnabled)
             builder.Services.AddSingleton<EncPublicationWriter>();
-
-        if (settings.BathymetricDetectionEnabled) {
-            builder.Services.AddSingleton<IBathymetricSurfaceChangeDetector, BathymetricSurfaceChangeDetector>();
-            builder.Services.AddSingleton<DetectBathymetricSurfaceChangesJob>();
-        }
 
         using var host = builder.Build();
         var logger = host.Services.GetRequiredService<ILoggerFactory>().CreateLogger("ProductCatalogue.Scheduler");

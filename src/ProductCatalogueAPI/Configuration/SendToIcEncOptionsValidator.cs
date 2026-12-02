@@ -8,7 +8,7 @@ namespace ProductCatalogueAPI.Options
         public ValidateOptionsResult Validate(string? name, SendToIcEncOptions options) {
             ArgumentNullException.ThrowIfNull(options);
 
-            if (options.Mode is SendToIcEncMode.Disabled or SendToIcEncMode.Simulation)
+            if (options.Mode == SendToIcEncMode.Disabled)
                 return ValidateOptionsResult.Success;
             if (options.Mode != SendToIcEncMode.Live)
                 return ValidateOptionsResult.Fail("SendToIcEnc:Mode is unknown.");

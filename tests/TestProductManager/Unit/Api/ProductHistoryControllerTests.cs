@@ -19,7 +19,6 @@ using ProductCatalogueAPI.Data.Repositories;
 using ProductCatalogueAPI.Options;
 using ProductCatalogueAPI.Services.Export;
 using ProductCatalogueAPI.Services.History;
-using ProductCatalogueAPI.Services.ValidationEmail;
 using S100FC.ProductCatalogue;
 using S100FC.S128.FeatureTypes;
 using static ProductCatalogueAPI.Contracts.ResponseTypes;
@@ -229,41 +228,6 @@ public class ProductHistoryControllerTests
         Assert.Equal(2, projection.Calls.Count);
     }
 
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task InvalidOrUnresolvableModeLeavesLegacyHistoryAndNeverOpensTheProjectionDatabase(bool bindingFails)
-    {
-        var settingsReads = 0;
-        var services = new ServiceCollection();
-        services.AddOptions<SendToIcEncOptions>().Configure(options =>
-        {
-            settingsReads++;
-            if (bindingFails) throw new InvalidOperationException("private fixture");
-            options.Mode = (SendToIcEncMode)99;
-        });
-        services.AddOptions<ValidationEmailOptions>().Configure(options => options.Mode = ValidationEmailMode.Simulation);
-        using var provider = services.BuildServiceProvider();
-        using var cache = new MemoryCache(new MemoryCacheOptions());
-        var connection = new UnusedHistoryConnectionFactory();
-        var projection = new ProductIcEncDeliveryHistoryRepository(
-            connection, NullLogger<ProductIcEncDeliveryHistoryRepository>.Instance,
-            provider.GetRequiredService<IOptionsMonitor<SendToIcEncOptions>>(),
-            provider.GetRequiredService<IOptions<ValidationEmailOptions>>());
-        var controller = CreateDeliveryController(cache, projection);
-
-        var legacy = DeliveryEnvelope(await controller.GetElectronicProductHistory("101DK001"));
-        Assert.Null(legacy.IcEncDeliveries);
-        Assert.Equal(0, settingsReads);
-
-        var optedIn = DeliveryEnvelope(await controller.GetElectronicProductHistory("101DK001", "true", "S101"));
-        Assert.True(optedIn.Success);
-        Assert.Equal("Unavailable", optedIn.IcEncDeliveries!.Availability);
-        Assert.Empty(optedIn.IcEncDeliveries.Items);
-        Assert.DoesNotContain("private fixture", JsonSerializer.Serialize(optedIn));
-        Assert.Equal(1, settingsReads);
-        Assert.Equal(0, connection.Calls);
-    }
 
     private sealed class UnusedHistoryConnectionFactory() : DbConnectionFactory(new ConfigurationBuilder().Build())
     {
@@ -300,7 +264,7 @@ public class ProductHistoryControllerTests
         public List<(string Dataset, string Specification)> Calls { get; } = [];
 
         public Task<ProductIcEncDeliveryHistoryResponse> GetAsync(string datasetName, string specification,
-            Func<Guid, string> downloadUrl, CancellationToken cancellationToken)
+            CancellationToken cancellationToken)
         {
             Calls.Add((datasetName, specification));
             return Failure is null

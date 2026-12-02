@@ -15,7 +15,7 @@ public sealed partial class ScheduledJobRepository
         await using var tx = (SqlTransaction)await db.BeginTransactionAsync(token);
         var export = await LockJobAsync(db, tx, exportJobId, token);
         var member = await ReadEncRowAsync(db, tx, exportJobId, requireCurrent: false, token);
-        if (export is not { JobType: ScheduledJobType.ExportEncMember, State: ScheduledJobState.Succeeded } || member is null || member.Specification != "S101" ||
+        if (export is not { JobType: ScheduledJobType.ExportDataset, State: ScheduledJobState.Succeeded } || member is null || member.Specification != "S101" ||
             member.RevisionId != revisionId || !string.Equals(member.DatasetName, datasetName, StringComparison.OrdinalIgnoreCase))
             return null;
 
@@ -23,11 +23,10 @@ public sealed partial class ScheduledJobRepository
             SELECT a.product_artifact_id FROM dbo.ProductArtifact a
             JOIN dbo.ProductExportTrack t WITH (UPDLOCK, HOLDLOCK) ON t.product_export_track_id = a.product_export_track_id
             JOIN dbo.EncPackage p WITH (UPDLOCK, HOLDLOCK) ON p.package_id = @PackageId AND p.s101_discarded = 0
-            LEFT JOIN dbo.EncPackageControl c WITH (UPDLOCK, HOLDLOCK) ON c.source_dataset_name = p.source_dataset_name
-            WHERE a.product_revision_id = @RevisionId AND a.artifact_kind = 'ExchangeSet' AND ISNULL(c.is_paused, 0) = 0
+            WHERE a.product_revision_id = @RevisionId AND a.artifact_kind = 'ExchangeSet'
               AND t.state IN @Eligible AND t.candidate_edition = @Edition AND t.candidate_update = @Update
               AND NOT EXISTS (SELECT 1 FROM dbo.ProductExportTrackFreezeHold h WITH (UPDLOCK, HOLDLOCK) WHERE h.product_export_track_id = t.product_export_track_id)
-              AND NOT EXISTS (SELECT 1 FROM dbo.ProductIcEncDelivery d WITH (UPDLOCK, HOLDLOCK)
+              AND NOT EXISTS (SELECT 1 FROM dbo.ProductDelivery d WITH (UPDLOCK, HOLDLOCK)
                   WHERE d.product_revision_id = @RevisionId AND d.status <> 'NotDelivered')
               AND @RevisionId = (SELECT TOP (1) r.product_revision_id FROM dbo.ProductRevision r WITH (UPDLOCK, HOLDLOCK)
                   WHERE r.product_export_track_id = t.product_export_track_id ORDER BY r.created_at_utc DESC, r.product_revision_id DESC);
@@ -46,7 +45,7 @@ public sealed partial class ScheduledJobRepository
     internal async Task<Guid?> FindEncExportAsync(Guid revisionId, CancellationToken token) {
         await using var db = (SqlConnection)connections.Create();
         return await db.ExecuteScalarAsync<Guid?>(new CommandDefinition("""
-            SELECT job_id FROM dbo.ScheduledJob WHERE job_type = 2 AND revision_id = @RevisionId;
+            SELECT job_id FROM dbo.Job WHERE job_type = 2 AND revision_id = @RevisionId;
             """, new { RevisionId = revisionId }, cancellationToken: token));
     }
 
@@ -63,12 +62,12 @@ public sealed partial class ScheduledJobRepository
         Guid exchangeSet, DateTimeOffset now, int attempts, CancellationToken token) {
         var id = Guid.NewGuid();
         await db.ExecuteAsync(new CommandDefinition("""
-            INSERT dbo.ScheduledJob(job_id, operation_id, job_type, state, created_at_utc, available_at_utc,
+            INSERT dbo.Job(job_id, operation_id, job_type, state, created_at_utc, available_at_utc,
                 scan_through_utc, attempt, max_attempts, package_id, revision_id, expected_track_version, input_artifact_id, payload)
             SELECT @Id, @Operation, @Type, 0, @Now, @Now, @SourceThroughUtc, 0, @Attempts,
                 @PackageId, @RevisionId, row_version, @ExchangeSet, @Payload
             FROM dbo.ProductExportTrack WHERE product_export_track_id = @TrackId;
-            """, new { Id = id, Operation = Guid.NewGuid(), Type = (int)ScheduledJobType.ValidateEncMember, Now = now,
+            """, new { Id = id, Operation = Guid.NewGuid(), Type = (int)ScheduledJobType.ValidateDataset, Now = now,
                 member.SourceThroughUtc, Attempts = attempts, member.PackageId, member.RevisionId, ExchangeSet = exchangeSet, member.TrackId,
                 Payload = JsonSerializer.Serialize(new { member.PublishedEdition, member.PublishedUpdate }) }, tx, cancellationToken: token));
         return id;

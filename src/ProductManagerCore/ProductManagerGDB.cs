@@ -1970,7 +1970,7 @@ namespace S100FC.ProductCatalogue
             });
         }
 
-        /// <summary>Publishes the two bound products and the source attachment in one geodatabase edit transaction.</summary>
+        /// <summary>Publishes accepted ENC metadata and the source attachment in one geodatabase edit transaction.</summary>
         async Task IElectronicProductManager.PublishAcceptedEncPackageAsync(EncPackagePublication publication, CancellationToken cancellationToken) {
             ArgumentNullException.ThrowIfNull(publication);
             if (publication.PackageId == Guid.Empty || string.IsNullOrWhiteSpace(publication.DatasetYaml) || publication.CompilerIndex.Length == 0)
@@ -1979,66 +1979,74 @@ namespace S100FC.ProductCatalogue
             await Dispatch(() => {
                 cancellationToken.ThrowIfCancellationRequested();
                 using var surface = _geodatabase!.OpenDataset<FeatureClass>(QualifyTableName("surface"));
-                var mapped = ElectronicProductMappingIndex.Create(ElectronicProductSurfaceRows.Read(surface, cancellationToken))
-                    .GetMapped(publication.S101DatasetName, "S-57");
-                if (mapped.Count != 1 || !string.Equals(mapped[0].datasetName, publication.S57DatasetName, StringComparison.OrdinalIgnoreCase))
-                    throw new ProductMappingIntegrityException("The accepted S-57 and S-101 products no longer have an exact ProductMapping binding.");
-
                 using var attachment = _geodatabase.OpenDataset<Table>(QualifyTableName("attachment"));
-                var existingAttachment = false;
-                var sourceSha256 = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(publication.DatasetYaml)));
-                using (var existing = attachment.Search(new QueryFilter {
-                    WhereClause = $"json LIKE '%{publication.PackageId:D}%'"
-                }, true)) {
-                    while (existing.MoveNext()) {
-                        using var document = JsonDocument.Parse(Convert.ToString(existing.Current["json"])!);
-                        if (document.RootElement.TryGetProperty("PackageId", out var id) && id.GetGuid() == publication.PackageId) {
-                            if (existingAttachment || !document.RootElement.TryGetProperty("SourceSha256", out var hash) ||
-                                !string.Equals(hash.GetString(), sourceSha256, StringComparison.Ordinal) ||
-                                !document.RootElement.TryGetProperty("DatasetName", out var name) ||
-                                !string.Equals(name.GetString(), publication.S101DatasetName, StringComparison.OrdinalIgnoreCase))
-                                throw new InvalidOperationException("Conflicting S-128 attachment metadata exists for this package.");
-                            existingAttachment = true;
-                        }
-                    }
-                }
-
                 var products = new Dictionary<string, ElectronicProduct>(StringComparer.OrdinalIgnoreCase);
-                using (var cursor = surface.Search(CreateElectronicProductVersionQueryFilter(), true)) {
-                    while (cursor.MoveNext()) {
-                        var row = cursor.Current;
-                        if (row.IsNull("attributebindings")) continue;
-                        var product = S100FC.AttributeFlattenExtensions.UnflattenFeatureType<ElectronicProduct>(Convert.ToString(row["attributebindings"])!);
-                        var specification = NormalizeProductSpecification(product.productSpecification?.name);
-                        var wanted = specification == "S57" && string.Equals(product.datasetName, publication.S57DatasetName, StringComparison.OrdinalIgnoreCase) ||
-                                     specification == "S101" && string.Equals(product.datasetName, publication.S101DatasetName, StringComparison.OrdinalIgnoreCase);
-                        if (wanted && !products.TryAdd(specification, product))
-                            throw new ProductMappingIntegrityException("Multiple S-128 ElectronicProduct rows match an accepted package product.");
-                    }
-                }
-                if (!products.TryGetValue("S57", out var s57) || !products.TryGetValue("S101", out var s101))
-                    throw new ProductMappingIntegrityException("An accepted package product is missing from the S-128 surface table.");
-
-                var s57Published = s57.editionNumber == publication.S57Edition && s57.updateNumber.GetValueOrDefault() == publication.S57Update;
-                var s101Published = s101.editionNumber == publication.S101Edition && s101.updateNumber.GetValueOrDefault() == publication.S101Update;
-                if (existingAttachment) {
-                    if (!s57Published || !s101Published)
-                        throw new InvalidOperationException("The package attachment exists but S-128 product versions do not match; manual repair is required.");
-                    return;
-                }
-                if (s57Published || s101Published || s57.editionNumber > publication.S57Edition || s101.editionNumber > publication.S101Edition)
-                    throw new InvalidOperationException("An S-128 product version changed outside package finalization; manual review is required.");
-
-                var publishedAtUtc = DateTime.UtcNow;
                 var updated = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 _geodatabase.ApplyEdits(() => {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    var mapped = ElectronicProductMappingIndex.Create(ElectronicProductSurfaceRows.Read(surface, cancellationToken))
+                        .GetMapped(publication.S101DatasetName, "S-57", "S-101");
+                    if (publication.S57DatasetName is null ? mapped.Count != 0
+                        : mapped.Count != 1 || !string.Equals(mapped[0].datasetName, publication.S57DatasetName, StringComparison.OrdinalIgnoreCase))
+                        throw new ProductMappingIntegrityException("The accepted S-57 and S-101 products no longer have an exact ProductMapping binding.");
+
+                    var existingAttachment = false;
+                    var sourceSha256 = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(publication.DatasetYaml)));
+                    var indexSha256 = Convert.ToHexString(SHA256.HashData(publication.CompilerIndex));
+                    var signatureSha256 = Convert.ToHexString(SHA256.HashData(publication.CatalogueSignature));
+                    using (var existing = attachment.Search(new QueryFilter {
+                        WhereClause = $"json LIKE '%{publication.PackageId:D}%'"
+                    }, true)) {
+                        while (existing.MoveNext()) {
+                            using var attachmentRow = existing.Current;
+                            using var document = JsonDocument.Parse(Convert.ToString(attachmentRow["json"])!);
+                            if (document.RootElement.TryGetProperty("PackageId", out var id) && id.GetGuid() == publication.PackageId) {
+                                if (existingAttachment || !document.RootElement.TryGetProperty("SourceSha256", out var hash) ||
+                                    !string.Equals(hash.GetString(), sourceSha256, StringComparison.Ordinal) ||
+                                    !document.RootElement.TryGetProperty("IndexSha256", out var indexHash) || indexHash.GetString() != indexSha256 ||
+                                    !document.RootElement.TryGetProperty("SignatureSha256", out var signatureHash) || signatureHash.GetString() != signatureSha256 ||
+                                    !document.RootElement.TryGetProperty("DatasetName", out var name) ||
+                                    !string.Equals(name.GetString(), publication.S101DatasetName, StringComparison.OrdinalIgnoreCase))
+                                    throw new InvalidOperationException("Conflicting S-128 attachment metadata exists for this package.");
+                                existingAttachment = true;
+                            }
+                        }
+                    }
+
+                    using (var cursor = surface.Search(CreateElectronicProductVersionQueryFilter(), true)) {
+                        while (cursor.MoveNext()) {
+                            using var row = cursor.Current;
+                            if (row.IsNull("attributebindings")) continue;
+                            var product = S100FC.AttributeFlattenExtensions.UnflattenFeatureType<ElectronicProduct>(Convert.ToString(row["attributebindings"])!);
+                            var specification = NormalizeProductSpecification(product.productSpecification?.name);
+                            var wanted = specification == "S57" && publication.S57DatasetName is not null && string.Equals(product.datasetName, publication.S57DatasetName, StringComparison.OrdinalIgnoreCase) ||
+                                         specification == "S101" && string.Equals(product.datasetName, publication.S101DatasetName, StringComparison.OrdinalIgnoreCase);
+                            if (wanted && !products.TryAdd(specification, product))
+                                throw new ProductMappingIntegrityException("Multiple S-128 ElectronicProduct rows match an accepted package product.");
+                        }
+                    }
+                    products.TryGetValue("S57", out var s57);
+                    if (publication.S57DatasetName is not null && s57 is null || !products.TryGetValue("S101", out var s101))
+                        throw new ProductMappingIntegrityException("An accepted package product is missing from the S-128 surface table.");
+
+                    var s57Published = s57 is not null && s57.editionNumber == publication.S57Edition && s57.updateNumber.GetValueOrDefault() == publication.S57Update;
+                    var s101Published = s101.editionNumber == publication.S101Edition && s101.updateNumber.GetValueOrDefault() == publication.S101Update;
+                    if (existingAttachment) {
+                        if ((s57 is not null && !s57Published) || !s101Published)
+                            throw new InvalidOperationException("The package attachment exists but S-128 product versions do not match; manual repair is required.");
+                        return;
+                    }
+                    if (s57Published || s101Published || s57?.editionNumber > publication.S57Edition || s101.editionNumber > publication.S101Edition)
+                        throw new InvalidOperationException("An S-128 product version changed outside package finalization; manual review is required.");
+
+                    var publishedAtUtc = DateTime.UtcNow;
                     using var cursor = surface.Search(new QueryFilter { WhereClause = "upper(ps) = 'S-128' AND code = 'ElectronicProduct'" }, false);
                     while (cursor.MoveNext()) {
                         using var row = cursor.Current;
                         if (row.IsNull("attributebindings")) continue;
                         var product = S100FC.AttributeFlattenExtensions.UnflattenFeatureType<ElectronicProduct>(Convert.ToString(row["attributebindings"])!);
                         var specification = NormalizeProductSpecification(product.productSpecification?.name);
-                        if (specification == "S57" && string.Equals(product.datasetName, publication.S57DatasetName, StringComparison.OrdinalIgnoreCase)) {
+                        if (specification == "S57" && publication.S57DatasetName is not null && string.Equals(product.datasetName, publication.S57DatasetName, StringComparison.OrdinalIgnoreCase)) {
                             if (product.editionNumber.GetValueOrDefault() != publication.ExpectedBase.S57Edition ||
                                 product.updateNumber.GetValueOrDefault() != publication.ExpectedBase.S57Update)
                                 throw new InvalidOperationException("The published S-57 version no longer matches the reserved base.");
@@ -2063,7 +2071,7 @@ namespace S100FC.ProductCatalogue
                         row.Store();
                         products[specification] = product;
                     }
-                    if (updated.Count != 2)
+                    if (updated.Count != (s57 is null ? 1 : 2))
                         throw new ProductMappingIntegrityException("An accepted product disappeared during S-128 publication.");
 
                     using var buffer = attachment.CreateRowBuffer();
@@ -2072,6 +2080,8 @@ namespace S100FC.ProductCatalogue
                     buffer["json"] = JsonSerializer.Serialize(new {
                         publication.PackageId,
                         SourceSha256 = sourceSha256,
+                        IndexSha256 = indexSha256,
+                        SignatureSha256 = signatureSha256,
                         DatasetName = publication.S101DatasetName,
                         Edition = publication.S101Edition,
                         Update = publication.S101Update,
@@ -2088,10 +2098,13 @@ namespace S100FC.ProductCatalogue
                     data.Position = 0;
                     buffer["data_size"] = data.Length;
                     buffer["data"] = data;
-                    attachment.CreateRow(buffer);
+                    using var attachmentRow = attachment.CreateRow(buffer);
                 });
 
-                AddElectronicProduct(products["S57"]);
+                if (updated.Count == 0)
+                    return;
+                if (products.TryGetValue("S57", out var mappedProduct))
+                    AddElectronicProduct(mappedProduct);
                 AddElectronicProduct(products["S101"]);
                 Logger.Information("Accepted ENC package {PackageName} published in S-128.", publication.S101DatasetName);
             });

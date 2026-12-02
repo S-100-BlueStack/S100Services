@@ -23,17 +23,10 @@ INSERT @ApplicationTables VALUES
     (N'ProductArtifact'),
     (N'ProductExportTrackFreezeHold'),
     (N'EncPackage'),
-    (N'EncPackageReplay'),
-    (N'ProductIcEncDelivery'),
-    (N'EncPackageControl'),
+    (N'ProductDelivery'),
     (N'ProductHistoryEvent'),
-    (N'ProductIcEncDeliveryFile'),
-    (N'IcEncMailboxSync'),
-    (N'IcEncInboundEmail'),
-    (N'ScheduledJob'),
-    (N'ScheduledJobAttempt'),
-    (N'IcEncMailboxPage'),
-    (N'IcEncMailboxPageMessage');
+    (N'Job'),
+    (N'JobReceipt');
 
 DECLARE @Targets TABLE (
     ObjectId int PRIMARY KEY,

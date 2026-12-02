@@ -9,24 +9,16 @@ internal sealed class SchedulerSettings
     public string? ApiBaseUrl { get; set; }
     /// <summary>Allows HTTP exclusively for local development on a loopback address.</summary>
     public bool AllowInsecureLoopback { get; set; }
-    /// <summary>Whether this process can execute the bathymetric detector.</summary>
-    public bool BathymetricDetectionEnabled { get; set; }
     /// <summary>Enables native archive reads and source snapshot construction.</summary>
     public bool EncSourceEnabled { get; set; }
     /// <summary>Enables automatic ENC detection when native ENC source access is enabled.</summary>
     public bool EncDetectionEnabled { get; set; } = true;
     /// <summary>Seconds between external ENC detection ticks.</summary>
     public int EncDetectionIntervalSeconds { get; set; } = 60;
-    /// <summary>Seconds between external bathymetric detection ticks.</summary>
-    public int BathymetricDetectionIntervalSeconds { get; set; } = 60;
     /// <summary>Enables publication dispatch and provider transfer.</summary>
     public bool PublicationEnabled { get; set; }
     /// <summary>Enables separate bounded ENC compiler and validator execution slots.</summary>
     public bool EncExecutionEnabled { get; set; }
-    /// <summary>Enables the dedicated external validation mailbox slot.</summary>
-    public bool MailboxExecutionEnabled { get; set; }
-    /// <summary>Enables separate Scheduler slots for API-owned reconciliation.</summary>
-    public bool MaintenanceExecutionEnabled { get; set; }
     /// <summary>Enables the dedicated external S-128 writer for accepted pairs.</summary>
     public bool CataloguePublicationEnabled { get; set; }
     /// <summary>Maximum runtime including artifact transfer. Providers receive cooperative cancellation.</summary>
@@ -44,7 +36,7 @@ internal sealed class SchedulerSettings
     /// <summary>Maximum connection failure backoff between claim cycles.</summary>
     public int ConnectionBackoffSeconds { get; set; } = 60;
 
-    internal bool HasCapabilities => BathymetricDetectionEnabled || EncSourceEnabled || PublicationEnabled || EncExecutionEnabled || MailboxExecutionEnabled || MaintenanceExecutionEnabled || CataloguePublicationEnabled;
+    internal bool HasCapabilities => EncSourceEnabled || PublicationEnabled || EncExecutionEnabled || CataloguePublicationEnabled;
 
     internal static SchedulerSettings Read(IConfiguration configuration, bool isDevelopment) {
         var settings = configuration.GetSection(Section).Get<SchedulerSettings>() ?? new();
@@ -52,7 +44,7 @@ internal sealed class SchedulerSettings
             settings.RequestTimeoutSeconds is < 1 or > 30 || settings.ConnectionBackoffSeconds is < 1 or > 3600 ||
             settings.ExecutionTimeoutSeconds is < 30 or > 21600 || settings.StopGraceSeconds is < 1 or > 25 ||
             settings.NativeStartupTimeoutSeconds is < 5 or > 300 ||
-            settings.EncDetectionIntervalSeconds is < 30 or > 86400 || settings.BathymetricDetectionIntervalSeconds is < 30 or > 86400)
+            settings.EncDetectionIntervalSeconds is < 30 or > 86400)
             throw new InvalidOperationException("Scheduler timing settings are outside the supported ranges.");
         if (settings.AllowInsecureLoopback && !isDevelopment)
             throw new InvalidOperationException("Insecure loopback is only available in the Development environment.");

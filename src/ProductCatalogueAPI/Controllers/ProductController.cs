@@ -1,3 +1,5 @@
+using ProductCatalogueAPI.Services.Operations;
+using ProductCatalogueAPI.Services.Locking;
 using System.Diagnostics;
 using System.Globalization;
 using System.Security.Cryptography;
@@ -6,8 +8,6 @@ using System.Text;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Caching.Memory;
-using NetTopologySuite.Geometries;
-using NetTopologySuite.IO;
 using ProductCatalogueAPI.Contracts;
 using ProductCatalogueAPI.Data.Models;
 using ProductCatalogueAPI.Data.Repositories;
@@ -266,7 +266,9 @@ namespace ProductCatalogueAPI.Controllers
                         Geometry = mappedProduct.Geometry,
                         Attributes = mappedProduct.S57 is { } member
                             ? CreateEncPackageAttributes(selectedLayer, mappedProduct.Product, member, s101Track, s57Track, activePackage)
-                            : CreateStandaloneAttributes(mappedProduct.Product, s101Track)
+                            : activePackage is not null
+                                ? CreateEncPackageAttributes(selectedLayer, mappedProduct.Product, null, s101Track, null, activePackage)
+                                : CreateStandaloneAttributes(mappedProduct.Product, s101Track)
                     });
                 }
                 mappingStopwatch.Stop();
@@ -387,7 +389,7 @@ namespace ProductCatalogueAPI.Controllers
                     artifact.FileName,
                     artifact.MediaType,
                     artifact.CreatedAtUtc,
-                    Url.Action(nameof(DownloadValidationArtifact), new { name = track.DatasetName, artifactId = artifact.Id }) ?? $"/products/{Uri.EscapeDataString(track.DatasetName)}/artifacts/{artifact.Id:D}"))
+                    Url.RouteUrl(ArtifactController.DownloadRoute, new { id = artifact.Id }) ?? $"/artifact/{artifact.Id:D}/download"))
                     .ToArray();
 
                 exports.Add(new ProductExport(
@@ -426,16 +428,6 @@ namespace ProductCatalogueAPI.Controllers
             return this.Ok(response);
         }
 
-        /// <summary>Downloads a validator diagnostic associated with the requested dataset.</summary>
-        [ProducesResponseType(typeof(FileContentResult), StatusCodes.Status200OK)]
-        [ProducesResponseType(StatusCodes.Status404NotFound)]
-        [HttpGet("{name}/artifacts/{artifactId:guid}", Name = "DownloadValidationArtifact")]
-        public async Task<IActionResult> DownloadValidationArtifact(string name, Guid artifactId, CancellationToken cancellationToken)
-        {
-            var artifact = await _workflowRepository.GetValidationArtifactAsync(name, artifactId, cancellationToken);
-            return artifact is null ? NotFound() : File(artifact.Content, artifact.MediaType, artifact.FileName);
-        }
-
         /// <summary>Gets every validation artifact created for the product's S-57 and S-101 export tracks.</summary>
         /// <param name="name">The name of the dataset.</param>
         /// <param name="cancellationToken">The request cancellation token.</param>
@@ -472,8 +464,7 @@ namespace ProductCatalogueAPI.Controllers
                     artifact.FileName,
                     artifact.MediaType,
                     artifact.CreatedAtUtc,
-                    Url.Action(nameof(DownloadValidationArtifact), new { name = track.DatasetName, artifactId = artifact.Id })
-                        ?? $"/products/{Uri.EscapeDataString(track.DatasetName)}/artifacts/{artifact.Id:D}")));
+                    Url.RouteUrl(ArtifactController.DownloadRoute, new { id = artifact.Id }) ?? $"/artifact/{artifact.Id:D}/download")));
             }
 
             response.Data = [.. artifacts.OrderByDescending(artifact => artifact.CreatedAtUtc)];
@@ -694,9 +685,7 @@ namespace ProductCatalogueAPI.Controllers
             if (reporting is not null)
                 DashboardReportingProjector.Apply(responseData, reporting, queryOptions,
                     queryResult.FilteredActivities,
-                    artifact => Url?.Action(nameof(DownloadValidationArtifact),
-                        new { name = artifact.DatasetName, artifactId = artifact.Id })
-                        ?? $"/products/{Uri.EscapeDataString(artifact.DatasetName)}/artifacts/{artifact.Id:D}");
+                    artifact => Url?.RouteUrl(ArtifactController.DownloadRoute, new { id = artifact.Id }) ?? $"/artifact/{artifact.Id:D}/download");
 
             var response = new ApiResponse<DashboardResponse>
             {
@@ -818,9 +807,7 @@ namespace ProductCatalogueAPI.Controllers
                     && string.Equals(exactProduct?.productSpecification?.name?.Replace("-", string.Empty).Trim().ToUpperInvariant(),
                         specification, StringComparison.Ordinal))
                 {
-                    var history = await deliveryHistoryRepository.GetAsync(owner, specification,
-                        artifactId => Url?.Action(nameof(DownloadValidationArtifact), new { name = owner, artifactId })
-                            ?? $"/products/{Uri.EscapeDataString(owner)}/artifacts/{artifactId:D}", cancellationToken);
+                    var history = await deliveryHistoryRepository.GetAsync(owner, specification, cancellationToken);
                     cancellationToken.ThrowIfCancellationRequested();
                     return history;
                 }
@@ -929,12 +916,12 @@ namespace ProductCatalogueAPI.Controllers
             if (!MatchesProductSpecification(source, ProductSpecification.S101) || string.IsNullOrWhiteSpace(source.datasetName)) return null;
             var sourceName = source.datasetName.Trim();
             var mapped = _electronicProductManager.GetMappedElectronicProducts(sourceName, ProductSpecification.S57.ToString());
-            if (mapped.Count != 1 || !MatchesProductSpecification(mapped[0], ProductSpecification.S57) ||
-                string.IsNullOrWhiteSpace(mapped[0].datasetName) || string.Equals(sourceName, mapped[0].datasetName!.Trim(), StringComparison.OrdinalIgnoreCase)) return null;
-            var s57 = mapped[0];
-            var tracks = await _workflowRepository.GetTracksByNamesAsync([sourceName, s57.datasetName!], cancellationToken);
+            if (mapped.Count > 1 || mapped.Count == 1 && (!MatchesProductSpecification(mapped[0], ProductSpecification.S57) ||
+                string.IsNullOrWhiteSpace(mapped[0].datasetName))) return null;
+            var s57 = mapped.SingleOrDefault();
+            var tracks = await _workflowRepository.GetTracksByNamesAsync(s57 is null ? [sourceName] : [sourceName, s57.datasetName!], cancellationToken);
             var s101Track = tracks.FirstOrDefault(track => track.ProductSpecification == ProductSpecification.S101 && string.Equals(track.DatasetName, sourceName, StringComparison.OrdinalIgnoreCase));
-            var s57Track = tracks.FirstOrDefault(track => track.ProductSpecification == ProductSpecification.S57 && string.Equals(track.DatasetName, s57.datasetName, StringComparison.OrdinalIgnoreCase));
+            var s57Track = tracks.FirstOrDefault(track => track.ProductSpecification == ProductSpecification.S57 && string.Equals(track.DatasetName, s57?.datasetName, StringComparison.OrdinalIgnoreCase));
             var active = _packageRepository is null ? null : (await _packageRepository.GetActiveAsync([sourceName], cancellationToken, includeSourceYaml: false)).GetValueOrDefault(sourceName);
             return CreateEncPackageAttributes(PackageLayer.ENC, source, s57, s101Track, s57Track, active);
         }
@@ -961,7 +948,7 @@ namespace ProductCatalogueAPI.Controllers
 
         /// <summary>Shared status projection for complete AOI loads and single-product status reads.</summary>
         private static Attributes CreateEncPackageAttributes(
-            PackageLayer layer, ElectronicProduct product, ElectronicProduct s57,
+            PackageLayer layer, ElectronicProduct product, ElectronicProduct? s57,
             ProductExportTrackRecord? s101Track,
             ProductExportTrackRecord? s57Track, EncPackage? activePackage)
         {
@@ -971,9 +958,10 @@ namespace ProductCatalogueAPI.Controllers
                 : null;
             var package = new EncPackageResponse(layer, product.datasetName!.Trim(), product.specificUsage,
                 product.optimumDisplayScale, activePackage?.DetectedAtUtc, status, packageError,
-                CreatePackageProduct(s57, ProductSpecification.S57, s57Track, activePackage?.S57Discarded == true),
+                s57 is null ? null : CreatePackageProduct(s57, ProductSpecification.S57, s57Track, activePackage?.S57Discarded == true),
                 CreatePackageProduct(product, ProductSpecification.S101, s101Track, activePackage?.S101Discarded == true))
             {
+                PackageId = activePackage?.Id,
                 HasActivePackage = activePackage is not null,
                 BuiltAtUtc = activePackage?.BuiltAtUtc
             };
@@ -981,7 +969,7 @@ namespace ProductCatalogueAPI.Controllers
             {
                 DatasetName = product.datasetName,
                 Package = package,
-                PairedActionsAvailable = true,
+                PairedActionsAvailable = s57 is not null,
                 Status = status switch
                 {
                     EncPackageStatus.Error => ProductStatus.Error,
@@ -1259,5 +1247,71 @@ namespace ProductCatalogueAPI.Controllers
             string Status,
             string Title,
             string Description);
+        /// <summary>Discards of the exact current candidate or its owning pair.</summary>
+        [Authorize("productmanager:manage")]
+        [HttpPut("{name}/discard")]
+        public async Task<IActionResult> Discard(string name, [FromServices] CandidateDiscard discard, [FromServices] IEncPackageRepository packages, CancellationToken token,
+            [FromBody(EmptyBodyBehavior = Microsoft.AspNetCore.Mvc.ModelBinding.EmptyBodyBehavior.Allow)] CandidateDiscardRequest? request = null) {
+            var product = ExportProductResolver.Resolve(_electronicProductManager, name);
+            if (product is null)
+                return NotFound();
+            var actor = User.Identity?.Name ?? "Authenticated operator";
+            var package = await packages.GetCurrentForDatasetAsync(product.DatasetName, product.ProductSpecification, token);
+            if (request?.RejectedDeliveryIds is { Length: > 0 and <= 2 } rejected && request.PackageId is Guid expectedPackage) {
+                if (product.ProductSpecification != ProductSpecification.S101 || rejected.Any(id => id == Guid.Empty))
+                    return BadRequest();
+                var result = await packages.TryAcknowledgeFailureAsync(product.DatasetName, expectedPackage, rejected, actor,
+                    TimeProvider.System.GetUtcNow().UtcDateTime, token);
+                return result.Status is EncPackageFailureAcknowledgementStatus.Acknowledged or EncPackageFailureAcknowledgementStatus.AlreadyAcknowledged
+                    ? NoContent() : Conflict("The selected rejection cannot be retired.");
+            }
+            if (request is not null && request.PackageId != package?.Id)
+                return Conflict("The selected package changed.");
+            var discarded = package is null ? await discard.DiscardMemberAsync(product.DatasetName, product.ProductSpecification, actor, token)
+                : await discard.DiscardPackageAsync(package.Id, actor, token);
+            return discarded ? NoContent() : Conflict("There is no eligible candidate.");
+        }
+
+        /// <summary>Blocks new export work and publication while preserving the current candidate.</summary>
+        [Authorize("productmanager:manage")]
+        [HttpPut("{name}/hold")]
+        public Task<IActionResult> Hold(string name, [FromServices] IDatasetLockService locks, CancellationToken token) => SetHoldAsync(name, true, locks, token);
+
+        /// <summary>Releases a manual hold so the persisted source replay can resume.</summary>
+        [Authorize("productmanager:manage")]
+        [HttpDelete("{name}/hold")]
+        public Task<IActionResult> Release(string name, [FromServices] IDatasetLockService locks, CancellationToken token) => SetHoldAsync(name, false, locks, token);
+
+        private async Task<IActionResult> SetHoldAsync(string name, bool enabled, IDatasetLockService locks, CancellationToken token) {
+            var catalogue = _electronicProductManager;
+            var product = ExportProductResolver.Resolve(catalogue, name);
+            if (product is null)
+                return NotFound();
+            await using var gate = await locks.TryAcquireAsync(ProductTrackLockKey.For(product.DatasetName, product.ProductSpecification), token);
+            if (gate is null)
+                return Conflict("The selected product is busy.");
+            var track = await _workflowRepository.GetTrackAsync(product.DatasetName, product.ProductSpecification, token);
+            if (!enabled) {
+                if (track is { IsManuallyFrozen: true } &&
+                    !await _workflowRepository.ClearManualFreezeAsync(track.Id, User.Identity?.Name, TimeProvider.System.GetUtcNow().UtcDateTime, token))
+                    return Conflict("The previous execution lease must expire before this hold can be released.");
+                return NoContent();
+            }
+            if (track is null) {
+                var version = await catalogue.ReadElectronicProductVersionAsync(product.DatasetName, product.ProductSpecification.ToString(), token);
+                if (version?.Edition is not int edition || version.Update is not int update)
+                    return Conflict("No current published version is available.");
+                var engine = product.ProductSpecification == ProductSpecification.S102 ? ExportEngineKind.Hdf5 : ExportEngineKind.IsoIec8211;
+                track = await _workflowRepository.GetOrCreateTrackAsync(product.DatasetName, product.ProductSpecification, engine, edition, update, token);
+            }
+            if (track.IsManuallyFrozen)
+                return NoContent();
+            if (track.State == ProductState.InTransit || !await _workflowRepository.SetManualFreezeAsync(track.Id, User.Identity?.Name, TimeProvider.System.GetUtcNow().UtcDateTime, token))
+                return Conflict("The product state prevents a hold.");
+            return NoContent();
+        }
     }
 }
+
+/// <summary>Optionally pins a discard to a package or supplies exact rejected deliveries to retire.</summary>
+public sealed record CandidateDiscardRequest(Guid? PackageId, Guid[]? RejectedDeliveryIds);

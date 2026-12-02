@@ -14,6 +14,8 @@ namespace ProductCatalogueAPI.Controllers;
 [Route("artifact")]
 public sealed class ArtifactController(ProductArtifactQuery query) : ControllerBase
 {
+    internal const string DownloadRoute = "DownloadProductArtifact";
+
     /// <summary>Lists artifacts for one exact product or revision.</summary>
     /// <param name="productId">Optional product scope.</param>
     /// <param name="revisionId">Optional revision scope.</param>
@@ -45,7 +47,7 @@ public sealed class ArtifactController(ProductArtifactQuery query) : ControllerB
     /// <param name="id">Stable artifact identifier.</param>
     /// <param name="token">Cancels the stream if the caller disconnects.</param>
     /// <returns>The stream response or HTTP 404.</returns>
-    [HttpGet("{id:guid}/download")]
+    [HttpGet("{id:guid}/download", Name = DownloadRoute)]
     public async Task<IActionResult> Download(Guid id, CancellationToken token) {
         var found = await query.StreamAsync(id, async (fileName, contentType, bytes, stream, cancellationToken) => {
             var name = Path.GetFileName(fileName.Replace('\\', '/'));

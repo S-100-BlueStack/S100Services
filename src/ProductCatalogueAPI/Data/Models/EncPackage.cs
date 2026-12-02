@@ -18,15 +18,13 @@ public sealed class EncPackage
     /// <summary>Gets or sets the S-101 AOI and source dataset name.</summary>
     public string SourceDatasetName { get; set; } = string.Empty;
     /// <summary>Gets or sets the mapped S-57 product name.</summary>
-    public string S57DatasetName { get; set; } = string.Empty;
+    public string? S57DatasetName { get; set; }
     /// <summary>Gets or sets the scan lower bound retained only when DPC replaces a ready package.</summary>
     public DateTime ScanFromUtc { get; set; }
     /// <summary>Gets or sets the timestamp of the source scan that created this snapshot.</summary>
     public DateTime DetectedAtUtc { get; set; }
     /// <summary>The UTC creation time of this shared snapshot; null only when an older package has no recorded build time.</summary>
     public DateTime? BuiltAtUtc { get; set; }
-    /// <summary>Gets the source's current delivery Pause policy, projected from EncPackageControl without changing candidate states.</summary>
-    public bool IsPaused { get; set; }
     /// <summary>Gets or sets the YAML snapshot shared by both encoders.</summary>
     public string DatasetYaml { get; set; } = string.Empty;
     /// <summary>Gets or sets the YAML summary of the edits that triggered this package.</summary>

@@ -3,7 +3,6 @@ using Microsoft.Extensions.Options;
 using ProductCatalogueAPI.Data.Models;
 using ProductCatalogueAPI.Data.Repositories;
 using ProductCatalogueAPI.Options;
-using ProductCatalogueAPI.Services.ValidationEmail;
 
 namespace ProductCatalogueAPI.Services.Distribution;
 
@@ -15,9 +14,7 @@ public enum IcEncAcknowledgementSource {
     /// <summary>A verified provider mailbox notice.</summary>
     Email,
     /// <summary>An authenticated operator's verified external notice.</summary>
-    Manual,
-    /// <summary>A generated reply bound to a permanently marked simulated reservation.</summary>
-    Simulation
+    Manual
 }
 
 /// <summary>
@@ -33,11 +30,14 @@ public sealed record IcEncAcknowledgementResult(Guid DeliveryId, Guid? PackageId
 {
     /// <summary>Gets the owning package's S-101 source name for diagnostics, including notices for its S-57 member.</summary>
     public string? PackageName { get; init; }
+
+    /// <summary>Job queued atomically when the final required delivery is accepted.</summary>
+    public Guid? ApplicationJobId { get; init; }
 }
 
-/// <summary>Applies exact notices and leaves accepted pairs discoverable for the Scheduler writer.</summary>
+/// <summary>Validates distributor evidence before committing the exact delivery decision.</summary>
 public sealed class IcEncAcknowledgementService(IEncPackageAcknowledgementRepository repository,
-    IOptionsMonitor<SendToIcEncOptions> options, TimeProvider clock, ILogger<IcEncAcknowledgementService> logger, IOptions<ValidationEmailOptions>? emailOptions = null)
+    TimeProvider clock, ILogger<IcEncAcknowledgementService> logger)
 {
     /// <summary>Records an exact delivery decision for the current candidate.</summary>
     /// <param name="acknowledgement">Verified acceptance or rejection with its source and candidate identity.</param>
@@ -45,24 +45,18 @@ public sealed class IcEncAcknowledgementService(IEncPackageAcknowledgementReposi
     /// <returns>The matched delivery, or null when there is no eligible exact match.</returns>
     /// <exception cref="ArgumentNullException">The acknowledgement is null.</exception>
     /// <exception cref="ArgumentException">The acknowledgement lacks a valid identity or notice reference.</exception>
-    /// <exception cref="InvalidOperationException">The notice source conflicts with the configured mode.</exception>
     public async Task<IcEncAcknowledgementResult?> RecordAsync(IcEncAcknowledgement acknowledgement, CancellationToken cancellationToken) {
         ArgumentNullException.ThrowIfNull(acknowledgement);
-        var simulation = acknowledgement.Source == IcEncAcknowledgementSource.Simulation;
-        if (simulation ? options.CurrentValue.Mode != SendToIcEncMode.Simulation || emailOptions?.Value.Mode != ValidationEmailMode.Simulation : options.CurrentValue.Mode != SendToIcEncMode.Live)
-            throw new InvalidOperationException("The notice provenance does not match the configured delivery and email modes.");
-        if (acknowledgement.Source == IcEncAcknowledgementSource.Manual && acknowledgement.Decision == IcEncDecision.Accepted)
-            throw new ArgumentException("Live acceptance requires a matched IC-ENC mailbox notice.", nameof(acknowledgement));
         if (acknowledgement.Specification is not (ProductSpecification.S57 or ProductSpecification.S101) ||
             string.IsNullOrWhiteSpace(acknowledgement.DatasetName) || acknowledgement.DatasetName.Length > 64 ||
             acknowledgement.Edition < 0 || acknowledgement.Update < 0 ||
             !Enum.IsDefined(acknowledgement.Decision) || !Enum.IsDefined(acknowledgement.Source) ||
             string.IsNullOrWhiteSpace(acknowledgement.NoticeReference) || acknowledgement.NoticeReference.Length > 256 ||
             acknowledgement.Reason?.Length > 1000 ||
-            (acknowledgement.Source is (IcEncAcknowledgementSource.Email or IcEncAcknowledgementSource.Simulation) &&
+            (acknowledgement.Source == IcEncAcknowledgementSource.Email &&
                 (string.IsNullOrWhiteSpace(acknowledgement.SourceEventId) || acknowledgement.SourceEventId.Length > 256)) ||
             (acknowledgement.Source == IcEncAcknowledgementSource.Manual && acknowledgement.SourceEventId is not null) ||
-            acknowledgement.DeliveryId == Guid.Empty)
+            acknowledgement.DeliveryId is null || acknowledgement.DeliveryId == Guid.Empty)
             throw new ArgumentException("The IC-ENC acknowledgement requires an exact ENC product/version and a bounded notice reference.", nameof(acknowledgement));
 
         var result = await repository.RecordAsync(acknowledgement with { DatasetName = acknowledgement.DatasetName.Trim(), NoticeReference = acknowledgement.NoticeReference.Trim() },

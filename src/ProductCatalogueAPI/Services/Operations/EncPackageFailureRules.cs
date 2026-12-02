@@ -14,12 +14,13 @@ public static class EncPackageFailureRules
     /// <param name="s57">Current mapped S-57 track.</param>
     /// <returns>True when the pair contains a current rejection and neither member has work that prevents acknowledgement.</returns>
     public static bool CanAcknowledge(EncPackage package, ProductExportTrackRecord? s101, ProductExportTrackRecord? s57) =>
-        s101 is not null && s57 is not null &&
-        s101.ProductSpecification == ProductSpecification.S101 && s57.ProductSpecification == ProductSpecification.S57 &&
+        s101 is not null &&
+        s101.ProductSpecification == ProductSpecification.S101 &&
         string.Equals(s101.DatasetName, package.SourceDatasetName, StringComparison.OrdinalIgnoreCase) &&
-        string.Equals(s57.DatasetName, package.S57DatasetName, StringComparison.OrdinalIgnoreCase) &&
-        IsRetirable(s101) && IsRetirable(s57) &&
-        (s101.State == ProductState.Rejected || s57.State == ProductState.Rejected);
+        (package.S57DatasetName is null ? s57 is null :
+            s57 is { ProductSpecification: ProductSpecification.S57 } &&
+            string.Equals(s57.DatasetName, package.S57DatasetName, StringComparison.OrdinalIgnoreCase) && IsRetirable(s57)) &&
+        IsRetirable(s101) && (s101.State == ProductState.Rejected || s57?.State == ProductState.Rejected);
 
     /// <summary>Creates a receipt bound to one exact rejected delivery, including across replacement attempts.</summary>
     /// <param name="packageId">Shared snapshot that owns the rejected delivery.</param>

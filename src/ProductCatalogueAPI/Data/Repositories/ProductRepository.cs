@@ -125,8 +125,13 @@ public sealed class ProductRepository(DbConnectionFactory connectionFactory) : I
     public async Task SetSuccessfulRunUtcAsync(string jobName, DateTime dateTime) {
         using var connection = _connectionFactory.Create();
         await connection.ExecuteAsync("""
-            INSERT INTO dbo.JobRunState (job_name, last_successful_run_utc)
-            VALUES (@JobName, @LastSuccessfulRunUtc);
+            SET XACT_ABORT ON;
+            BEGIN TRANSACTION;
+            UPDATE dbo.JobRunState WITH (UPDLOCK, HOLDLOCK)
+            SET last_successful_run_utc = @LastSuccessfulRunUtc WHERE job_name = @JobName;
+            IF @@ROWCOUNT = 0
+                INSERT INTO dbo.JobRunState (job_name, last_successful_run_utc) VALUES (@JobName, @LastSuccessfulRunUtc);
+            COMMIT TRANSACTION;
             """, new { JobName = jobName, LastSuccessfulRunUtc = dateTime });
     }
 
@@ -297,7 +302,7 @@ public sealed class ProductRepository(DbConnectionFactory connectionFactory) : I
                   WHERE product_export_track_id = @TrackId
               )
               AND NOT EXISTS (
-                  SELECT 1 FROM dbo.ProductIcEncDelivery d WITH (UPDLOCK, HOLDLOCK)
+                  SELECT 1 FROM dbo.ProductDelivery d WITH (UPDLOCK, HOLDLOCK)
                   INNER JOIN dbo.ProductRevision r ON r.product_revision_id = d.product_revision_id
                   WHERE d.product_export_track_id = t.product_export_track_id
                     AND t.candidate_edition IS NOT NULL AND t.candidate_update IS NOT NULL
@@ -531,7 +536,7 @@ public sealed class ProductRepository(DbConnectionFactory connectionFactory) : I
             DELETE FROM dbo.ProductExportTrackFreezeHold
             WHERE product_export_track_id = @TrackId
               AND NOT EXISTS (
-                SELECT 1 FROM dbo.ScheduledJob j
+                SELECT 1 FROM dbo.Job j
                 JOIN dbo.ProductRevision r ON r.product_revision_id = j.revision_id
                 WHERE r.product_export_track_id = @TrackId AND j.job_type IN (2, 3) AND j.state = 1
                   AND j.lease_expires_at_utc > TODATETIMEOFFSET(SYSUTCDATETIME(), '+00:00'));

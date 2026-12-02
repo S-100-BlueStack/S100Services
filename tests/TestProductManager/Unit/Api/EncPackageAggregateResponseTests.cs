@@ -55,35 +55,4 @@ public sealed class EncPackageAggregateResponseTests
     }
 
     /// <summary>Every possible failure combination wins over a successful, held, or processing counterpart.</summary>
-    [Fact]
-    public void FailureWinsAgainstEveryOtherMemberState() {
-        foreach (var state in Enum.GetValues<ProductState>()) {
-            Assert.Equal(EncPackageStatus.Error, EncPackageStatusResolver.Resolve(new(), new() { State = ProductState.Error }, new() { State = state }));
-            Assert.Equal(EncPackageStatus.Error, EncPackageStatusResolver.Resolve(new(), new() { State = state }, new() { State = ProductState.Rejected }));
-        }
-    }
-
-    /// <summary>The actions response reports the same aggregate and safe diagnostic as status and AOI projections.</summary>
-    [Fact]
-    public async Task ActionsIncludeAggregateStatusAndFailureMessage() {
-        var fixture = await DpcRunFixture.CreatedPackageAsync();
-        var package = fixture.Packages.Active[DpcRunFixture.Source];
-        var s101 = await fixture.TrackAsync(ProductSpecification.S101);
-        s101.State = ProductState.Error;
-        s101.ErrorCode = "SEVENCS_VALIDATION_FAILED";
-        s101.ErrorMessage = "SevenCs found one critical finding.";
-        var controls = DpcProxy<IEncPackageControlRepository>.Create((method, _) => method.Name == nameof(IEncPackageControlRepository.GetForPackageAsync)
-            ? Task.FromResult<EncPackageControlState?>(new() { PackageId = package.Id, SourceDatasetName = package.SourceDatasetName })
-            : throw new NotSupportedException(method.Name));
-        var environment = DpcProxy<IHostEnvironment>.Create((method, _) => method.Name == "get_EnvironmentName" ? "Production" : throw new NotSupportedException(method.Name));
-        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["EncPackageActions:Enabled"] = "true" }).Build();
-        var service = new EncPackageActionService(fixture.Packages, controls, fixture.Workflow, null!, null!, configuration, fixture.Clock);
-
-        var response = await service.ReadAsync(DpcRunFixture.Source);
-
-        Assert.NotNull(response);
-        Assert.Equal(EncPackageStatus.Error, response.Status);
-        Assert.Equal(s101.ErrorMessage, response.ErrorMessage);
-        Assert.Equal(package.BuiltAtUtc, response.BuiltAtUtc);
-    }
 }

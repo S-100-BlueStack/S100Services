@@ -62,7 +62,6 @@
 	</ItemGroup>
 
   <ItemGroup>
-    <Using Include="ProductCatalogue.Contracts.BathymetricChangeReport" Alias="BathymetricChangeReport" />
     <Using Include="ProductCatalogue.Contracts.ExternalProductExportResponse" Alias="ExternalProductExportResponse" />
     <Using Include="ProductCatalogue.Contracts.ExternalProductExportStatus" Alias="ExternalProductExportStatus" />
   </ItemGroup>

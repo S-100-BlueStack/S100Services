@@ -23,8 +23,11 @@ public enum EncPackageStatus
 public sealed record EncPackageProductResponse(string DatasetName, ProductSpecification ProductSpecification, int CurrentEdition, int CurrentUpdate, DateOnly? IssueDate, int? CandidateEdition, int? CandidateUpdate, ProductState Status, bool Held, bool Discarded, string? ErrorMessage);
 
 /// <summary>Exposes one S-101 AOI with its shared package and two independent export tracks.</summary>
-public sealed record EncPackageResponse(PackageLayer Layer, string SourceDatasetName, int? UsageBand, int? DisplayScale, DateTime? DetectedAtUtc, EncPackageStatus Status, string? ErrorMessage, EncPackageProductResponse S57, EncPackageProductResponse S101)
+public sealed record EncPackageResponse(PackageLayer Layer, string SourceDatasetName, int? UsageBand, int? DisplayScale, DateTime? DetectedAtUtc, EncPackageStatus Status, string? ErrorMessage, EncPackageProductResponse? S57, EncPackageProductResponse S101)
 {
+    /// <summary>Current shared snapshot identity used by publication and discard actions.</summary>
+    public Guid? PackageId { get; init; }
+
     /// <summary>True only when an active EncPackage exists; never inferred from member track states.</summary>
     public bool HasActivePackage { get; init; }
     /// <summary>UTC creation time of the current shared snapshot, refreshed only when a replacement package is saved.</summary>
@@ -40,18 +43,16 @@ public static class EncPackageStatusResolver
     /// <param name="s101">The S-101 workflow track.</param>
     /// <returns>The aggregate status, independent of member edition and update numbers.</returns>
     public static EncPackageStatus Resolve(EncPackage? package, ProductExportTrackRecord? s57, ProductExportTrackRecord? s101) {
-        if (package?.IsPaused == true)
-            return EncPackageStatus.Hold;
         if (!string.IsNullOrWhiteSpace(package?.ErrorMessage) || IsError(s57, package?.S57Discarded == true) || IsError(s101, package?.S101Discarded == true) ||
             IsUncertain(s57) || IsUncertain(s101))
             return EncPackageStatus.Error;
         if (package is null)
             return IsHeld(s57) || IsHeld(s101) ? EncPackageStatus.Hold : EncPackageStatus.Idle;
-        if (s57 is null || s101 is null || package.S57Discarded || package.S101Discarded)
+        if (s101 is null || package.S57DatasetName is not null && s57 is null || package.S57Discarded || package.S101Discarded)
             return EncPackageStatus.Error;
         if (IsHeld(s57) || IsHeld(s101))
             return EncPackageStatus.Hold;
-        if (s57.State == ProductState.ReadyForDistribution && s101.State == ProductState.ReadyForDistribution)
+        if ((s57 is null || s57.State == ProductState.ReadyForDistribution) && s101.State == ProductState.ReadyForDistribution)
             return EncPackageStatus.Ready;
         if (IsAwaitingCompletion(s57) || IsAwaitingCompletion(s101))
             return EncPackageStatus.InTransit;
@@ -76,7 +77,7 @@ public static class EncPackageStatusResolver
             return PublicExportError.GenericMessage;
         if (IsError(s57, package?.S57Discarded == true))
             return PublicExportError.GenericMessage;
-        if (package is not null && (s57 is null || s101 is null || package.S57Discarded || package.S101Discarded))
+        if (package is not null && (s101 is null || package.S57DatasetName is not null && s57 is null || package.S57Discarded || package.S101Discarded))
             return "The ENC package does not contain both required export candidates.";
         if (Resolve(package, s57, s101) == EncPackageStatus.Error)
             return "The ENC export candidates are in inconsistent states.";
@@ -100,12 +101,12 @@ public static class EncPackageStatusResolver
     /// <summary>Preserves a delivery status until accepted candidates have completed package finalization.</summary>
     /// <param name="track">The current candidate track.</param>
     /// <returns>Whether delivery or acceptance is still outstanding.</returns>
-    private static bool IsAwaitingCompletion(ProductExportTrackRecord track) => track.State is ProductState.InTransit or ProductState.AcceptedForDistribution;
+    private static bool IsAwaitingCompletion(ProductExportTrackRecord? track) => track?.State is ProductState.InTransit or ProductState.AcceptedForDistribution;
 
     /// <summary>Maps detailed build progress and completed/cancelled candidates to the simplified Idle presentation.</summary>
     /// <param name="track">The candidate whose detailed status remains available on the member response.</param>
     /// <returns>Whether this state has no separate package-level label.</returns>
-    private static bool IsIdlePresentation(ProductExportTrackRecord track) => track.State is ProductState.ChangesDetected or ProductState.Exporting or ProductState.Validating or ProductState.Published or ProductState.Cancelled;
+    private static bool IsIdlePresentation(ProductExportTrackRecord? track) => track?.State is ProductState.ChangesDetected or ProductState.Exporting or ProductState.Validating or ProductState.Published or ProductState.Cancelled;
 
     private static bool IsError(ProductExportTrackRecord? track, bool discarded) => !discarded && track is { State: ProductState.Error or ProductState.Rejected };
     private static bool IsUncertain(ProductExportTrackRecord? track) => track?.ErrorCode == "IC_ENC_DELIVERY_UNCERTAIN" && track.State == ProductState.InTransit;

@@ -15,10 +15,10 @@ public sealed class SqlDashboardReportingRepository(DbConnectionFactory connecti
         using var reader = await connection.QueryMultipleAsync(new CommandDefinition("""
             SELECT d.delivery_id AS Id, d.product_revision_id AS RevisionId,
                    p.dataset_name AS DatasetName, t.product_specification AS ProductSpecification,
-                   d.status AS Status, d.is_simulation AS IsSimulation,
+                   d.status AS Status,
                    d.reserved_at_utc AS ReservedAtUtc, d.completed_at_utc AS CompletedAtUtc,
                    d.acknowledged_at_utc AS AcknowledgedAtUtc
-            FROM dbo.ProductIcEncDelivery d
+            FROM dbo.ProductDelivery d
             INNER JOIN dbo.ProductExportTrack t ON t.product_export_track_id = d.product_export_track_id
             INNER JOIN dbo.Product p ON p.product_id = t.product_id
             WHERE (@DatasetName IS NULL OR p.dataset_name = @DatasetName)

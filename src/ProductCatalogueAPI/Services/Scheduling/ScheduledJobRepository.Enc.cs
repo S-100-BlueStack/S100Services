@@ -21,8 +21,8 @@ public sealed partial class ScheduledJobRepository
             SELECT ranked.job_id FROM (
                 SELECT member.job_id, ROW_NUMBER() OVER (PARTITION BY r.product_export_track_id
                     ORDER BY r.created_at_utc DESC, r.product_revision_id DESC) AS position
-                FROM dbo.ScheduledJob requested
-                JOIN dbo.ScheduledJob member ON member.package_id = requested.package_id AND member.job_type = 2
+                FROM dbo.Job requested
+                JOIN dbo.Job member ON member.package_id = requested.package_id AND member.job_type = 2
                 JOIN dbo.ProductRevision r ON r.product_revision_id = member.revision_id
                 WHERE requested.job_id = @JobId AND requested.job_type IN (2, 3)
             ) ranked WHERE ranked.position = 1;
@@ -42,7 +42,7 @@ public sealed partial class ScheduledJobRepository
         await db.OpenAsync(token);
         await using var tx = (SqlTransaction)await db.BeginTransactionAsync(token);
         var job = await LockJobAsync(db, tx, jobId, token);
-        if (job is null || !IsEncJob(job.JobType) ||
+        if (job is null || !IsEncMember(job) ||
             !await OwnsAttemptAsync(db, tx, job, lease, workerSid, token))
             return;
 
@@ -70,12 +70,12 @@ public sealed partial class ScheduledJobRepository
         await using var command = db.CreateCommand();
         command.CommandText = """
             SELECT CONVERT(varbinary(max), r.dataset_yaml)
-            FROM dbo.ScheduledJob j
+            FROM dbo.Job j
             JOIN dbo.EncPackage ep ON ep.package_id = j.package_id
             JOIN dbo.ProductRevision r ON r.product_revision_id = j.revision_id
             WHERE j.job_id = @JobId AND j.job_type = 2
             UNION ALL
-            SELECT a.content FROM dbo.ScheduledJob j
+            SELECT a.content FROM dbo.Job j
             JOIN dbo.ProductArtifact a ON a.product_artifact_id = j.input_artifact_id
                 AND a.product_revision_id = j.revision_id AND a.artifact_kind = 'ExchangeSet'
             WHERE j.job_id = @JobId AND j.job_type = 3;
@@ -97,7 +97,7 @@ public sealed partial class ScheduledJobRepository
         await db.OpenAsync(token);
         await using var tx = (SqlTransaction)await db.BeginTransactionAsync(token);
         var job = await LockJobAsync(db, tx, jobId, token);
-        if (job is null || job.JobType is not (ScheduledJobType.ExportEncMember or ScheduledJobType.ValidateEncMember) ||
+        if (job is null || job.JobType is not (ScheduledJobType.ExportDataset or ScheduledJobType.ValidateDataset) ||
             job.OperationId != lease.OperationId || !await OwnsAttemptAsync(db, tx, job, lease, workerSid, token))
             return null;
 
@@ -110,7 +110,7 @@ public sealed partial class ScheduledJobRepository
         if (member is null || !job.CanUse(lease, now) || !catalogueMatches)
             return null;
 
-        var compile = job.JobType == ScheduledJobType.ExportEncMember;
+        var compile = job.JobType == ScheduledJobType.ExportDataset;
         if ((compile && validationPassed.HasValue) || (!compile && !validationPassed.HasValue))
             return null;
         var requiredKinds = member.Specification == "S101"
@@ -149,7 +149,7 @@ public sealed partial class ScheduledJobRepository
 
     private static async Task<ClaimedJob?> ClaimContractAsync(SqlConnection db, SqlTransaction tx, JobRow job, Guid instanceId, DateTimeOffset now, CancellationToken token) {
         var response = job.Claim(instanceId, now);
-        if (!IsEncJob(job.JobType))
+        if (!IsEncMember(job))
             return response;
         var member = await ReadEncRowAsync(db, tx, job.JobId, requireCurrent: true, token);
         return member is null ? null : response with { EncMember = member.Plan() };
@@ -162,7 +162,7 @@ public sealed partial class ScheduledJobRepository
                 expected.Edition AS PublishedEdition, expected.UpdateNumber AS PublishedUpdate,
                 r.edition_number AS Edition, r.update_number AS [Update], j.expected_track_version AS WorkflowVersion,
                 j.scan_through_utc AS SourceThroughUtc, j.input_artifact_id AS ExchangeSetId
-            FROM dbo.ScheduledJob j
+            FROM dbo.Job j
             JOIN dbo.ProductRevision r ON r.product_revision_id = j.revision_id
             {(requireCurrent ? "JOIN" : "LEFT JOIN")} dbo.EncPackage ep {(requireCurrent ? "WITH (UPDLOCK, HOLDLOCK)" : "")} ON ep.package_id = j.package_id
             JOIN dbo.ProductExportTrack t {(requireCurrent ? "WITH (UPDLOCK, HOLDLOCK)" : "")} ON t.product_export_track_id = r.product_export_track_id
@@ -209,7 +209,7 @@ public sealed partial class ScheduledJobRepository
             VALUES (NEWID(), @OperationId, @StateHistory, @DatasetName, @EventType, @Outcome, @Code, @Message, @JobId,
                 @Specification, @At, @At, @At, @At);
             """, new { job.OperationId, StateHistory = stateHistory, member.DatasetName,
-                EventType = job.JobType == ScheduledJobType.ExportEncMember ? "Export" : "Validation",
+                EventType = job.JobType == ScheduledJobType.ExportDataset ? "Export" : "Validation",
                 Outcome = findings ? "Failed" : "Succeeded", Code = findings ? "SEVENCS_VALIDATION_FAILED" : "OPERATION_SUCCEEDED",
                 Message = findings ? "The validator reported critical findings." : "The operation completed successfully.",
                 JobId = job.JobId.ToString("D"), member.Specification }, tx, cancellationToken: token));

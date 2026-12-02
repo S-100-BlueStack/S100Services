@@ -1,3 +1,8 @@
+using System.Text.Json;
+using Microsoft.AspNetCore.Http.Features;
+using System.Security.Cryptography;
+using System.Text;
+using ProductCatalogueAPI.Services.Detection;
 using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -12,9 +17,12 @@ namespace ProductCatalogueAPI.Controllers;
 /// <param name="catalogue">Authoritative S-128 version check for ENC executions.</param>
 [ApiController]
 [Route("jobs")]
-public sealed class JobsController(ScheduledJobRepository jobs, EncCatalogueVersionFence catalogue, ScheduledPublication publication) : ControllerBase
+public sealed class JobsController(ScheduledJobRepository jobs, EncCatalogueVersionFence catalogue, ScheduledPublication publication,
+    ScheduledEncWorkflow source, AcceptedEncPublicationWorkflow accepted) : ControllerBase
 {
     /// <summary>Route name used for the Location of an accepted export.</summary>
+    private const long MaximumRequestBytes = 512L * 1024 * 1024;
+
     internal const string StatusRoute = "ScheduledJobStatus";
 
     /// <summary>Lists recent jobs in the SQL-backed queue.</summary>
@@ -43,10 +51,10 @@ public sealed class JobsController(ScheduledJobRepository jobs, EncCatalogueVers
     /// <param name="token">Cancels the claim request.</param>
     /// <returns>The claimed execution, or HTTP 204 when no eligible work exists.</returns>
     [Authorize("productmanager:execute")]
-    [HttpPost("claim")]
+    [HttpPut("claim")]
     public async Task<ActionResult<ClaimedJob>> ClaimAsync(ClaimJobRequest request, CancellationToken token) {
         if (request.InstanceId == Guid.Empty || request.RequestId == Guid.Empty ||
-            !Enum.IsDefined(request.Capability) || ScheduledJobRepository.IsDetection(request.Capability))
+            !Enum.IsDefined(request.Capability) || request.Capability is ScheduledJobType.DetectBathymetricSurfaceChanges or ScheduledJobType.PollDeliveryDecisionEmails)
             return BadRequest();
 
         var job = await jobs.ClaimAsync(request, WorkerSid, token);
@@ -57,44 +65,13 @@ public sealed class JobsController(ScheduledJobRepository jobs, EncCatalogueVers
         return job is null ? NoContent() : Ok(job);
     }
 
-    /// <summary>Records a detection tick explicitly initiated by the external Scheduler.</summary>
-    [Authorize("productmanager:execute")]
-    [HttpPost("detection/start")]
-    public async Task<ActionResult<ClaimedJob>> StartDetectionAsync(ClaimJobRequest request, CancellationToken token) {
-        if (request.InstanceId == Guid.Empty || request.RequestId == Guid.Empty ||
-            !ScheduledJobRepository.IsDetection(request.Capability))
-            return BadRequest();
-        var job = await jobs.StartDetectionAsync(request, WorkerSid, token);
-        return job is null ? NoContent() : Ok(job);
-    }
-
-    /// <summary>Verifies that the execution still owns the job.</summary>
-    /// <param name="id">Job that was leased.</param>
-    /// <param name="lease">Execution attempt issued by ProductCatalogue.</param>
-    /// <param name="token">Cancels the request.</param>
-    /// <returns>Current lease status, or HTTP 409.</returns>
-    [Authorize("productmanager:execute")]
-    [HttpPost("{id:guid}/verify")]
-    public Task<ActionResult<JobLeaseStatus>> VerifyAsync(Guid id, JobLease lease, CancellationToken token) =>
-        CheckAsync(id, lease, renew: false, token);
-
-    /// <summary>Renews a current lease if the attempt has not been cancelled.</summary>
-    /// <param name="id">Job that was leased.</param>
-    /// <param name="lease">Execution attempt issued by ProductCatalogue.</param>
-    /// <param name="token">Cancels the renewal request.</param>
-    /// <returns>Renewed lease status, or HTTP 409.</returns>
-    [Authorize("productmanager:execute")]
-    [HttpPost("{id:guid}/heartbeat")]
-    public Task<ActionResult<JobLeaseStatus>> HeartbeatAsync(Guid id, JobLease lease, CancellationToken token) =>
-        CheckAsync(id, lease, renew: true, token);
-
     /// <summary>Records a failed attempt and lets the API decide whether to retry.</summary>
     /// <param name="id">Job that was executed.</param>
     /// <param name="request">Attempt identity and a restricted failure code.</param>
     /// <param name="token">Cancels the request before commit.</param>
     /// <returns>The accepted receipt, or HTTP 409 if the attempt is stale.</returns>
     [Authorize("productmanager:execute")]
-    [HttpPost("{id:guid}/fail")]
+    [HttpPut("{id:guid}/fail")]
     public async Task<ActionResult<JobReceipt>> FailAsync(Guid id, FailJobRequest request, CancellationToken token) {
         if (!IsValid(request.Lease) || request.Code is not (JobFailureCode.ExecutionFailed or JobFailureCode.ExecutionNotImplemented))
             return BadRequest();
@@ -108,20 +85,20 @@ public sealed class JobsController(ScheduledJobRepository jobs, EncCatalogueVers
     /// <param name="token">Cancels the request.</param>
     /// <returns>HTTP 202 when requested, or HTTP 409 if there is no active job.</returns>
     [Authorize("productmanager:manage")]
-    [HttpPost("{id:guid}/cancel")]
+    [HttpPut("{id:guid}/cancel")]
     public async Task<IActionResult> CancelAsync(Guid id, CancellationToken token) =>
-        await jobs.GetAsync(id, token) is { } job && !ScheduledJobRepository.IsDetection(job.JobType) &&
+        await jobs.GetAsync(id, token) is { JobType: not ScheduledJobType.ApplyAcceptedDataset } &&
         await jobs.CancelAsync(id, token) ? Accepted() : Conflict();
-
-    /// <summary>Re-enables the next due recurrence after an implementation blocker has been resolved.</summary>
-    [Authorize("productmanager:manage")]
-    [HttpPost("{id:guid}/resume")]
-    public async Task<IActionResult> ResumeAsync(Guid id, CancellationToken token) =>
-        await jobs.ResumeRecurrenceAsync(id, token) ? NoContent() : Conflict();
 
     private string WorkerSid => User.FindFirstValue(ClaimTypes.PrimarySid)!;
 
-    private async Task<ActionResult<JobLeaseStatus>> CheckAsync(Guid id, JobLease lease, bool renew, CancellationToken token) {
+    /// <summary>Verifies current eligibility and can return the exact work assigned to the lease.</summary>
+    [Authorize("productmanager:execute")]
+    [HttpPut("{id:guid}/verify")]
+    public async Task<ActionResult<JobLeaseStatus>> VerifyAsync(Guid id, VerifyJobRequest request, CancellationToken token) {
+        var (lease, renew, prepare) = request;
+        if (renew && prepare)
+            return BadRequest();
         if (!IsValid(lease))
             return BadRequest();
 
@@ -131,12 +108,176 @@ public sealed class JobsController(ScheduledJobRepository jobs, EncCatalogueVers
             await jobs.SupersedeEncAsync(id, lease, WorkerSid, token);
             return Conflict();
         }
-        if (!renew && status is not null && await jobs.GetAsync(id, token) is { JobType: ScheduledJobType.PublishProduct } &&
+        if (!renew && status is not null && await jobs.GetAsync(id, token) is { JobType: ScheduledJobType.PublishDataset } &&
             !await publication.IsTransferCurrentAsync(id, lease, WorkerSid, token))
             return Conflict();
-        return status is null ? Conflict() : Ok(status);
+        if (status is null)
+            return Conflict();
+        if (!prepare)
+            return Ok(status);
+
+        var job = await jobs.GetAsync(id, token);
+        if (job?.JobType == ScheduledJobType.DetectENCChanges)
+            return await source.PlanScanAsync(id, lease, WorkerSid, token) is { } scan ? Ok(status with { Scan = scan }) : Conflict();
+        if (job?.JobType == ScheduledJobType.ExportDataset && await jobs.ReadEncPlanAsync(id, token) is null)
+            return await source.ReadSnapshotAsync(id, lease, WorkerSid, token) is { } snapshot ? Ok(status with { Snapshot = snapshot }) : Conflict();
+        if (job?.JobType == ScheduledJobType.PublishDataset)
+            return await publication.PrepareAsync(id, lease, WorkerSid, token) is { } transfers ? Ok(status with { Publication = transfers }) : Conflict();
+        return Ok(status);
     }
 
     private static bool IsValid(JobLease? lease) =>
         lease is not null && lease.InstanceId != Guid.Empty && lease.OperationId != Guid.Empty && lease.LeaseId != Guid.Empty;
+
+    /// <summary>Enqueues an implemented recurring tick, coalescing concurrent requests.</summary>
+    [Authorize("productmanager:execute")]
+    [HttpPost]
+    public async Task<IActionResult> EnqueueAsync(EnqueueRecurringJob request, CancellationToken token) {
+        if (request.RequestId == Guid.Empty || request.JobType != ScheduledJobType.DetectENCChanges)
+            return BadRequest("Only the ENC source scan can be enqueued here.");
+        var id = await jobs.EnqueueDetectionAsync(request.RequestId, token);
+        return AcceptedAtRoute(StatusRoute, new { id }, new { jobId = id });
+    }
+
+    /// <summary>Streams an immutable input authorized by the active execution lease.</summary>
+    [Authorize("productmanager:execute")]
+    [HttpPost("{id:guid}/input")]
+    public async Task<IActionResult> InputAsync(Guid id, JobInputRequest request, CancellationToken token) {
+        if (!IsValid(request.Lease) || await jobs.CheckLeaseAsync(id, request.Lease, WorkerSid, false, token) is null)
+            return Conflict();
+        if (request.DeliveryId is Guid deliveryId)
+            return await publication.IsTransferCurrentAsync(id, request.Lease, WorkerSid, token) &&
+                await jobs.StreamPublicationAsync(id, request.Lease, WorkerSid, deliveryId, async (stream, hash, length, ct) => {
+                    Response.ContentType = "application/octet-stream";
+                    Response.ContentLength = length;
+                    Response.Headers["X-Content-SHA256"] = hash;
+                    await stream.CopyToAsync(Response.Body, ct);
+                }, token) ? new EmptyResult() : Conflict();
+
+        if (await jobs.GetAsync(id, token) is { JobType: ScheduledJobType.ApplyAcceptedDataset }) {
+            var apply = await accepted.PrepareAsync(id, request.Lease, WorkerSid, token);
+            return apply is null ? Conflict() : File(apply, "application/zip");
+        }
+
+        if (await jobs.ReadEncPlanAsync(id, token) is not { } member ||
+            !await catalogue.IsCurrentAsync(id, member, token))
+            return Conflict();
+
+        Response.ContentType = "application/octet-stream";
+        return await jobs.StreamEncInputAsync(id, request.Lease, WorkerSid, Response.Body, token) ? new EmptyResult() : Conflict();
+    }
+
+    /// <summary>Applies a typed JSON result or a multipart artifact result under the exact execution lease.</summary>
+    /// <param name="id">Job that issued the lease.</param>
+    /// <param name="token">Cancels request parsing or persistence before commit.</param>
+    /// <returns>The committed receipt, including an identical replay, or a conflict for a stale attempt.</returns>
+    [Authorize("productmanager:execute")]
+    [HttpPut("{id:guid}/receipt")]
+    [Consumes("application/json", "multipart/form-data")]
+    [RequestSizeLimit(MaximumRequestBytes)]
+    [RequestFormLimits(MultipartBodyLengthLimit = MaximumRequestBytes)]
+    [ProducesResponseType<JobReceipt>(StatusCodes.Status200OK)]
+    public async Task<ActionResult<JobReceipt>> ReceiptAsync(Guid id, CancellationToken token) {
+        if (Request.HasFormContentType) {
+            var form = await Request.ReadFormAsync(token);
+            if (!Guid.TryParse(form["instanceId"], out var instanceId) || !Guid.TryParse(form["operationId"], out var operationId) ||
+                !Guid.TryParse(form["leaseId"], out var leaseId))
+                return BadRequest();
+            bool? passed = null;
+            if (form.TryGetValue("validationPassed", out var value)) {
+                if (value.Count != 1 || !bool.TryParse(value, out var validationPassed))
+                    return BadRequest();
+                passed = validationPassed;
+            }
+            return await AcceptArtifactsAsync(id, new(instanceId, operationId, leaseId), passed, form.Files, token);
+        }
+
+        if (HttpContext.Features.Get<IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } size)
+            size.MaxRequestBodySize = 256L * 1024 * 1024;
+        CompleteJobRequest? request;
+        try {
+            request = await Request.ReadFromJsonAsync<CompleteJobRequest>(token);
+        }
+        catch (JsonException) {
+            return BadRequest("Invalid job receipt.");
+        }
+        if (request is null || !IsValid(request.Lease))
+            return BadRequest();
+
+        var job = await jobs.GetAsync(id, token);
+        var receipt = job?.JobType switch {
+            ScheduledJobType.DetectENCChanges when request is { Changes: { } changes, Snapshot: null, Transfers: null } =>
+                await source.AcceptScanAsync(id, WorkerSid, new(request.Lease, changes), token),
+            ScheduledJobType.ExportDataset when request is { Changes: null, Snapshot: { } snapshot, Transfers: null } =>
+                await source.AcceptSnapshotAsync(id, WorkerSid, snapshot with { Lease = request.Lease }, token),
+            ScheduledJobType.PublishDataset when request is { Changes: null, Snapshot: null, Transfers: { Length: > 0 and <= 2 } transfers }
+                && transfers.All(transfer => transfer is not null && transfer.DeliveryId != Guid.Empty) =>
+                await publication.SubmitAsync(id, WorkerSid, request.Lease, transfers, token),
+            ScheduledJobType.ApplyAcceptedDataset when request is { Changes: null, Snapshot: null, Transfers: null } =>
+                await accepted.CompleteAsync(id, request.Lease, WorkerSid, token),
+            _ => null
+        };
+        return receipt is null ? Conflict() : Ok(receipt);
+    }
+
+    private async Task<ActionResult<JobReceipt>> AcceptArtifactsAsync(Guid id, JobLease lease, bool? validationPassed, IFormFileCollection outputs, CancellationToken token) {
+        if (id == Guid.Empty || !IsValid(lease))
+            return BadRequest();
+
+        var plan = await jobs.ReadEncPlanAsync(id, token);
+        if (plan is null)
+            return Conflict();
+
+        if (outputs.Count > 10 || outputs.Sum(file => file.Length) > MaximumRequestBytes ||
+            outputs.Any(file => file.Length <= 0 || !IsSafeFileName(file.FileName) || !IsKnownKind(file.Name)) ||
+            outputs.Select(file => $"{file.Name}/{file.FileName}").Distinct(StringComparer.OrdinalIgnoreCase).Count() != outputs.Count ||
+            outputs.Where(file => file.Name != "ValidationDiagnostic").GroupBy(file => file.Name, StringComparer.Ordinal).Any(group => group.Count() > 1))
+            return BadRequest("Invalid or oversized ENC result files.");
+
+        var parts = new List<ScheduledJobRepository.EncOutput>(outputs.Count);
+        using var digest = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        digest.AppendData([(byte)(validationPassed == true ? 1 : validationPassed == false ? 2 : 0)]);
+        foreach (var file in outputs.OrderBy(file => file.Name, StringComparer.Ordinal).ThenBy(file => file.FileName, StringComparer.Ordinal)) {
+            await using var stream = file.OpenReadStream();
+            if (file.Name == "ExchangeSet") {
+                try {
+                    _ = ValidationOutgoingManifest.Read(stream, plan.Specification, plan.DatasetName, plan.Update);
+                    stream.Position = 0;
+                    await EncExchangeSetVersion.VerifyAsync(stream, plan, token);
+                }
+                catch (Exception exception) when (exception is InvalidDataException or IOException or ArgumentException or System.Xml.XmlException) {
+                    return BadRequest("The compiled exchange set does not match the reserved dataset.");
+                }
+                stream.Position = 0;
+            }
+
+            var hash = await SHA256.HashDataAsync(stream, token);
+            digest.AppendData(Encoding.UTF8.GetBytes($"{file.Name}/{file.FileName}\n"));
+            digest.AppendData(hash);
+            parts.Add(new(file.Name, file.FileName, file, hash));
+        }
+
+        if (validationPassed is null && plan.Specification == "S101" &&
+            parts.SingleOrDefault(part => part.Kind == "CatalogueSignature") is { } signature &&
+            parts.SingleOrDefault(part => part.Kind == "ExchangeSet") is { } exchangeSet) {
+            await using var stream = exchangeSet.File.OpenReadStream();
+            if (!await EncExchangeSetVersion.HasSignatureAsync(stream, signature.Sha256, token))
+                return BadRequest("The catalogue signature does not match the compiled exchange set.");
+        }
+
+        var matches = await catalogue.IsCurrentAsync(id, plan, token);
+        var receipt = await jobs.SubmitEncAsync(id, lease, WorkerSid, matches,
+            validationPassed, parts, digest.GetHashAndReset(), token);
+        if (receipt is null && !matches)
+            await jobs.SupersedeEncAsync(id, lease, WorkerSid, token);
+        return receipt is null ? Conflict() : Ok(receipt);
+    }
+
+    private static bool IsSafeFileName(string name) =>
+        name.Length is > 0 and <= 200 && name is not ("." or "..") &&
+        name.All(ch => char.IsAsciiLetterOrDigit(ch) || ch is '.' or '_' or '-');
+
+    private static bool IsKnownKind(string kind) =>
+        kind is "ExchangeSet" or "CompilerIndex" or "CatalogueSignature" or "ValidationDiagnostic";
+
 }

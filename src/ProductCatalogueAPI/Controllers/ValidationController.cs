@@ -14,7 +14,7 @@ namespace ProductCatalogueAPI.Controllers;
 public sealed class ValidationController(ScheduledJobRepository jobs, EncCatalogueVersionFence versions, IProductWorkflowRepository workflows) : ControllerBase
 {
     /// <summary>Queues validation of the selected S-101 candidate or the latest exact revision when none is specified.</summary>
-    [HttpPost("{datasetName}")]
+    [HttpPut("{datasetName}")]
     [Authorize("productmanager:manage")]
     public async Task<IActionResult> QueueAsync(string datasetName, ValidationRequest request, CancellationToken token) {
         if (!string.Equals(request.ProductSpecification, "S101", StringComparison.OrdinalIgnoreCase))
@@ -28,13 +28,9 @@ public sealed class ValidationController(ScheduledJobRepository jobs, EncCatalog
             return Conflict("The selected candidate no longer matches S-128.");
 
         var id = await jobs.QueueValidationAsync(export, track.DatasetName, revisionId, token);
-        return id is Guid job ? Accepted($"validation/{job:D}", new { jobId = job }) : Conflict("The exact candidate cannot be validated.");
+        return id is Guid job ? Accepted($"jobs/{job:D}", new { jobId = job }) : Conflict("The exact candidate cannot be validated.");
     }
 
-    /// <summary>Returns execution status for a technical validation job.</summary>
-    [HttpGet("{id:guid}")]
-    public async Task<ActionResult<ScheduledJobStatus>> Status(Guid id, CancellationToken token) =>
-        await jobs.GetAsync(id, token) is { JobType: ScheduledJobType.ValidateEncMember } status ? Ok(status) : NotFound();
 }
 
 /// <summary>Identifies the specification and optional immutable candidate revision to validate.</summary>

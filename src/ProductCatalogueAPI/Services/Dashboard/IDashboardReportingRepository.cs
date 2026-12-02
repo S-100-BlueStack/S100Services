@@ -22,7 +22,6 @@ public sealed class DashboardDeliveryRecord
     public string DatasetName { get; set; } = string.Empty;
     public string ProductSpecification { get; set; } = string.Empty;
     public string Status { get; set; } = string.Empty;
-    public bool IsSimulation { get; set; }
     public DateTime ReservedAtUtc { get; set; }
     public DateTime? CompletedAtUtc { get; set; }
     public DateTime? AcknowledgedAtUtc { get; set; }

@@ -11,6 +11,6 @@ public sealed class SchedulerSettingsTests
     public void DisabledServiceNeedsNoApiUrl() {
         var settings = SchedulerSettings.Read(new ConfigurationManager(), isDevelopment: false);
         Assert.False(settings.EncExecutionEnabled);
-        Assert.False(settings.BathymetricDetectionEnabled);
+        Assert.False(settings.HasCapabilities);
     }
 }

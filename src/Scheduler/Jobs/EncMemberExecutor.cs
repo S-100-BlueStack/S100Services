@@ -25,8 +25,8 @@ internal sealed class EncMemberExecutor(ProductCatalogueClient client, IsoIec821
         Directory.CreateDirectory(root);
         try {
             var input = Path.Combine(root, "input");
-            await client.DownloadEncInputAsync(job, input, token);
-            if (job.JobType == ScheduledJobType.ExportEncMember) {
+            await client.DownloadInputAsync(job, input, token);
+            if (job.JobType == ScheduledJobType.ExportDataset) {
                 var yaml = await File.ReadAllTextAsync(input, Encoding.Unicode, token);
                 if (string.IsNullOrWhiteSpace(yaml) || plan.ExchangeSetId.HasValue)
                     throw new InvalidDataException("Compiler input must identify only the verified ENC snapshot.");
@@ -37,7 +37,7 @@ internal sealed class EncMemberExecutor(ProductCatalogueClient client, IsoIec821
                     result.Artifacts.Select(a => new ProductCatalogueClient.EncPart(a.Kind.ToString(), a.FileName, a.Content)).ToArray(), token);
             }
 
-            if (job.JobType != ScheduledJobType.ValidateEncMember || plan.Specification != "S101" || !plan.ExchangeSetId.HasValue)
+            if (job.JobType != ScheduledJobType.ValidateDataset || plan.Specification != "S101" || !plan.ExchangeSetId.HasValue)
                 throw new InvalidDataException("Validation requires an exact S-101 exchange set.");
 
             await RestoreValidationDatasetAsync(plan, root, input, token);
@@ -48,9 +48,7 @@ internal sealed class EncMemberExecutor(ProductCatalogueClient client, IsoIec821
             var diagnostics = validation.Diagnostics.Where(a => a.Content.Length > 0)
                 .Select(a => new ProductCatalogueClient.EncPart("ValidationDiagnostic", a.FileName, a.Content)).ToList();
             var passed = validation.Summary.Critical == 0;
-            // Keep the findings downloadable even when SevenCs supplies a summary only.
-            if (!passed && diagnostics.Count == 0)
-                diagnostics.Add(new("ValidationDiagnostic", $"{plan.DatasetName}-validation-summary.json", JsonSerializer.SerializeToUtf8Bytes(validation.Summary)));
+            diagnostics.Add(new("ValidationDiagnostic", $"{plan.DatasetName}-validation-summary.json", JsonSerializer.SerializeToUtf8Bytes(validation.Summary)));
             return await client.CompleteEncAsync(job, passed, diagnostics, token);
         }
         finally {

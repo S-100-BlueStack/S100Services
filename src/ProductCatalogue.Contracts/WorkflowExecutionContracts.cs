@@ -36,19 +36,5 @@ public sealed record EncSnapshotResult(JobLease Lease, string Yaml, string[] Inc
 }
 
 /// <summary>Captures an immutable live delivery after it has been reserved by the API.</summary>
-public sealed record PublicationInput(Guid DeliveryId, string DatasetName, string Specification, int Edition, int Update);
+public sealed record PublicationInput(Guid DeliveryId, string DatasetName, string Specification, int Edition, int Update, Guid RevisionId);
 
-/// <summary>Reports the exact transfer outcome. A failed transfer can require operator reconciliation.</summary>
-public sealed record PublicationResult(JobLease Lease, Guid DeliveryId, bool Delivered);
-
-/// <summary>Specifies simulation or the one-time transfer payload.</summary>
-public sealed record PublicationDispatch(bool Simulation, PublicationInput? Transfer) {
-    /// <summary>Exact transfer handoffs reserved together for a paired ENC send.</summary>
-    public PublicationInput[]? PairTransfers { get; init; }
-}
-
-/// <summary>Requests bytes for the exact prepared delivery under its original lease.</summary>
-public sealed record PublicationDownload(JobLease Lease, Guid DeliveryId);
-
-/// <summary>Reports every dataset identified by a complete bathymetric scan of the issued window.</summary>
-public sealed record BathymetricScanResult(JobLease Lease, BathymetricScanPlan Window, string[] DatasetNames);

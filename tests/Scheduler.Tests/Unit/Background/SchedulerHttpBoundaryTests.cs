@@ -8,36 +8,36 @@ namespace ProductCatalogue.Scheduler.Tests;
 /// <summary>Checks the Scheduler's standalone HTTP protocol without starting an API project.</summary>
 public sealed class SchedulerHttpBoundaryTests
 {
-    /// <summary>A detection tick calls its explicit endpoint and retains the execution identity.</summary>
-    [Theory]
-    [InlineData(ScheduledJobType.DetectEncChanges)]
-    [InlineData(ScheduledJobType.DetectBathymetricChanges)]
-    public async Task DetectionUsesTheExternalStartEndpoint(ScheduledJobType type) {
+    /// <summary>A detection tick calls the common queue and retains the execution identity.</summary>
+    [Fact]
+    public async Task DetectionUsesTheCommonClaimEndpoint() {
+        const ScheduledJobType type = ScheduledJobType.DetectENCChanges;
         var request = new ClaimJobRequest(Guid.NewGuid(), Guid.NewGuid(), type);
         var job = new ClaimedJob(Guid.NewGuid(), type, new(request.InstanceId, Guid.NewGuid(), Guid.NewGuid()),
-            TimeSpan.FromMinutes(2), 1, null);
+            TimeSpan.FromMinutes(2), 1);
         using var http = CreateClient(async message => {
-            Assert.Equal("/catalogue/jobs/detection/start", message.RequestUri!.AbsolutePath);
+            Assert.Equal(HttpMethod.Put, message.Method);
+            Assert.Equal("/catalogue/jobs/claim", message.RequestUri!.AbsolutePath);
             Assert.Equal(request, await message.Content!.ReadFromJsonAsync<ClaimJobRequest>());
             return new(HttpStatusCode.OK) { Content = JsonContent.Create(job) };
         });
-        var result = await new ProductCatalogueClient(http).ClaimAsync(request, default, detection: true);
+        var result = await new ProductCatalogueClient(http).ClaimAsync(request, default);
         Assert.Equal(job.JobId, result?.JobId);
         Assert.Equal(job.Lease, result?.Lease);
     }
 
-    /// <summary>The catalogue writer sends the exact lease when confirming a package.</summary>
+    /// <summary>The catalogue writer sends the exact lease when confirming authoritative application.</summary>
     [Fact]
     public async Task PublicationConfirmsTheExactPackageAndLease() {
-        var job = new ClaimedJob(Guid.NewGuid(), ScheduledJobType.ReconcileAcceptedPackages,
-            new(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid()), TimeSpan.FromMinutes(2), 1, null);
-        var packageId = Guid.NewGuid();
+        var job = new ClaimedJob(Guid.NewGuid(), ScheduledJobType.ApplyAcceptedDataset,
+            new(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid()), TimeSpan.FromMinutes(2), 1);
         using var http = CreateClient(async message => {
-            Assert.Equal($"/catalogue/jobs/{job.JobId:D}/catalogue-maintenance/{packageId:D}/complete", message.RequestUri!.AbsolutePath);
-            Assert.Equal(job.Lease, await message.Content!.ReadFromJsonAsync<JobLease>());
+            Assert.Equal($"/catalogue/jobs/{job.JobId:D}/receipt", message.RequestUri!.AbsolutePath);
+            Assert.Equal(HttpMethod.Put, message.Method);
+            Assert.Equal(job.Lease, (await message.Content!.ReadFromJsonAsync<CompleteJobRequest>())?.Lease);
             return new(HttpStatusCode.Conflict);
         });
-        Assert.Null(await new ProductCatalogueClient(http).CompleteCataloguePublicationAsync(job, packageId, default));
+        Assert.Null(await new ProductCatalogueClient(http).CompleteAsync(job, new(job.Lease), default));
     }
 
     private static HttpClient CreateClient(Func<HttpRequestMessage, Task<HttpResponseMessage>> send) =>

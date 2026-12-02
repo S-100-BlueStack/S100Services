@@ -34,9 +34,9 @@
   <ItemGroup Condition="'$(PortableTests)' == 'true'">
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <Compile Include="Unit/Background/*.cs;Unit/DetectS102ChangesJobTests.cs" />
-    <Compile Include="../../src/ProductCatalogue.Contracts/*.cs" Link="Protocol/%(Filename)%(Extension)" />
+    <ProjectReference Include="../../src/ProductCatalogue.Contracts/ProductCatalogue.Contracts.csproj" />
     <Compile Include="../../src/Scheduler/ProductCatalogueClient.cs;../../src/Scheduler/SchedulerSettings.cs" Link="Scheduler/%(Filename)%(Extension)" />
-    <Compile Include="../../src/Scheduler/Jobs/DetectBathymetricSurfaceChangesJob.cs;../../src/Scheduler/Jobs/IBathymetricSurfaceChangeDetector.cs;../../src/Scheduler/Jobs/ValidationMailboxExecutor.cs" Link="Scheduler/%(Filename)%(Extension)" />
+    <Compile Include="../../src/Scheduler/Jobs/DetectBathymetricSurfaceChangesJob.cs;../../src/Scheduler/Jobs/IBathymetricSurfaceChangeDetector.cs" Link="Scheduler/%(Filename)%(Extension)" />
     <Using Include="Microsoft.Extensions.Logging" />
     <Using Include="Microsoft.Extensions.Configuration" />
   </ItemGroup>

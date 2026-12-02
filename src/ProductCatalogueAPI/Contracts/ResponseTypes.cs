@@ -122,7 +122,6 @@ namespace ProductCatalogueAPI.Contracts
         public class DashboardDistributionSummaryResponse
         {
             public DashboardDistributionCountsResponse Live { get; set; } = new();
-            public DashboardDistributionCountsResponse Simulation { get; set; } = new();
             public List<DashboardDistributionBreakdownResponse> BySpecification { get; set; } = [];
         }
 
@@ -140,7 +139,6 @@ namespace ProductCatalogueAPI.Contracts
         public class DashboardDistributionBreakdownResponse
         {
             public required string ProductSpecification { get; set; }
-            public bool IsSimulation { get; set; }
             public DashboardDistributionCountsResponse Counts { get; set; } = new();
         }
 

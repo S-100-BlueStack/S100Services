@@ -1,5 +1,5 @@
 using ProductCatalogueAPI.Data.Models;
-using ProductCatalogueAPI.Services.ValidationEmail;
+using ProductCatalogue.Contracts;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO.Compression;

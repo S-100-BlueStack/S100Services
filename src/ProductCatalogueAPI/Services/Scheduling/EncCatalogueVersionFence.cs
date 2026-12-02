@@ -9,20 +9,18 @@ public sealed class EncCatalogueVersionFence(ScheduledJobRepository jobs, IS128C
 {
     internal async Task<bool> IsCurrentAsync(Guid jobId, EncMemberPlan plan, CancellationToken token) {
         var pair = await jobs.ReadEncPairAsync(jobId, token);
-        if (pair is not [var first, var second])
-            return false;
-        var source = first.Specification == "S101" ? first : second;
-        var mappedMember = first.Specification == "S57" ? first : second;
-        if (source.Specification != "S101" || mappedMember.Specification != "S57" ||
-            source.PackageId != plan.PackageId || mappedMember.PackageId != plan.PackageId ||
+        var source = pair.SingleOrDefault(member => member.Specification == "S101");
+        var mappedMember = pair.SingleOrDefault(member => member.Specification == "S57");
+        if (source is null || source.PackageId != plan.PackageId ||
+            (mappedMember is not null && mappedMember.PackageId != plan.PackageId) ||
             !string.Equals(source.DatasetName, plan.SourceDatasetName, StringComparison.OrdinalIgnoreCase))
             return false;
 
         var (s101, s57) = await products.ReadMappedEncVersionsAsync(source.DatasetName, token);
-        return Matches(s101, source) && Matches(s57, mappedMember);
+        return Matches(s101, source) && (mappedMember is null ? s57 is null : Matches(s57, mappedMember));
     }
 
     private static bool Matches(ElectronicProductVersion? observed, EncMemberPlan expected) =>
         observed is not null && string.Equals(observed.DatasetName, expected.DatasetName, StringComparison.OrdinalIgnoreCase) &&
-        observed.Edition == expected.PublishedEdition && observed.Update == expected.PublishedUpdate;
+        observed.Edition == expected.PublishedEdition && (observed.Update ?? (observed.Edition == 0 ? 0 : null)) == expected.PublishedUpdate;
 }

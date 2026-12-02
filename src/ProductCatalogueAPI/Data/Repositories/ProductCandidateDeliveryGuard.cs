@@ -14,7 +14,7 @@ internal static class ProductCandidateDeliveryGuard
     /// </summary>
     internal static async Task<bool> IsBlockedAsync(IDbConnection connection, IDbTransaction transaction, Guid trackId, int? edition, int? update, ProductState state, CancellationToken cancellationToken) =>
         await connection.ExecuteScalarAsync<int>(new CommandDefinition("""
-            SELECT COUNT(1) FROM dbo.ProductIcEncDelivery d WITH (UPDLOCK, HOLDLOCK)
+            SELECT COUNT(1) FROM dbo.ProductDelivery d WITH (UPDLOCK, HOLDLOCK)
             WHERE d.product_export_track_id = @TrackId
               AND d.status <> 'NotDelivered'
               AND NOT (d.status = 'Rejected' AND @State = @Rejected)

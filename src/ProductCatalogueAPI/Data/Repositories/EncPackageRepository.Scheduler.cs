@@ -13,7 +13,7 @@ public sealed partial class EncPackageRepository
             (ProductSpecification.S101, package.SourceDatasetName, reservation.S101),
             (ProductSpecification.S57, package.S57DatasetName, reservation.S57)
         }) {
-            if (only.HasValue && specification != only.Value)
+            if (name is null || only.HasValue && specification != only.Value)
                 continue;
             var queued = await db.ExecuteScalarAsync<int>(new CommandDefinition("""
                 DECLARE @TrackId uniqueidentifier, @ObservedTarget int;
@@ -48,7 +48,7 @@ public sealed partial class EncPackageRepository
                 SELECT @RevisionId, @TrackId, 'NewEdition', @TargetEdition, 0, dataset_yaml, summary_yaml, 'ENC Scheduler reservation', @Now
                 FROM dbo.EncPackage WHERE package_id = @PackageId;
 
-                INSERT dbo.ScheduledJob(job_id, operation_id, job_type, state, created_at_utc, available_at_utc,
+                INSERT dbo.Job(job_id, operation_id, job_type, state, created_at_utc, available_at_utc,
                     scan_through_utc, attempt, max_attempts, package_id, revision_id, expected_track_version, payload)
                 SELECT @JobId, @OperationId, @ExportJob, 0, TODATETIMEOFFSET(@Now, '+00:00'), TODATETIMEOFFSET(@Now, '+00:00'),
                     TODATETIMEOFFSET(detected_at_utc, '+00:00'), 0, @MaxAttempts, @PackageId, @RevisionId, @Token, @Payload
@@ -57,7 +57,7 @@ public sealed partial class EncPackageRepository
                 """, new { Name = name, Specification = specification.ToString(), plan.PublishedEdition, plan.PublishedUpdate,
                     plan.TargetEdition, Pending = ProductState.ChangesDetected, Exporting = ProductState.Exporting, PackageId = package.Id,
                     reservation.MaxAttempts, RevisionId = Guid.NewGuid(), JobId = Guid.NewGuid(), OperationId = Guid.NewGuid(),
-                    ExportJob = (int)ScheduledJobType.ExportEncMember,
+                    ExportJob = (int)ScheduledJobType.ExportDataset,
                     Payload = JsonSerializer.Serialize(new { plan.PublishedEdition, plan.PublishedUpdate }) }, tx, cancellationToken: token));
             if (queued != 1)
                 return false;

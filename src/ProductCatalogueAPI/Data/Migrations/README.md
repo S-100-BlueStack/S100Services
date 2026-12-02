@@ -1,17 +1,22 @@
-# System database setup
+# ProductCatalogue System database
 
-Use `Create-All-Tables.sql` once in an empty ProductCatalogue System database. The database owner selects the target and runs the entire script. It creates the workflow, history, artifact, delivery, mailbox and Scheduler job tables in one transaction. The API account needs access to those tables. Scheduler uses only the API and has no System database grants.
+Run `Create-All-Tables.sql` once against a fresh ProductCatalogue System database. The API account owns its workflow operations. Scheduler needs access to ProductCatalogue API routes and the execution resources for its enabled jobs.
 
-The branch uses a fresh database. There are no incremental upgrade scripts. `Clear-All-Tables.sql` is a development reset scoped to the ProductCatalogue tables. Stop ProductCatalogueAPI and Scheduler before resetting a disposable database.
+`Clear-All-Tables.sql` resets the schema's rows in foreign-key order. Use it only on an explicitly selected disposable development database with both services stopped.
 
-## Scheduler persistence
-
-| Table | What it owns |
+| Table | Purpose |
 | --- | --- |
-| `ScheduledJob` | One row per job. `job_type` is the stable `ScheduledJobType` discriminator, and the API exposes it by name. The row owns queue state, retry policy, a typed JSON payload when needed, and enqueue idempotency through `work_key` and `enqueue_request_id`. |
-| `ScheduledJobAttempt` | One row per lease, linked to the job. The row starts with the claim identity and may store a per-lease execution context. Completion, failure or expiry fills in the receipt. An accepted result can include the SHA-256 digest used to check a replay. One job can have several attempts and receipts. |
-| `IcEncMailboxPage` and `IcEncMailboxPageMessage` | Staged mailbox cursor changes and durable accounting for every declared message on a page. An attempt can have multiple pages. The cursor advances only when every message on the current page has been accounted for. |
+| `Product` | Stable dataset identity shared by its specification tracks. |
+| `ProductExportTrack` | One operational state and version fence per dataset and specification. |
+| `ProductExportTrackFreezeHold` | Per-track operator holds. Its separate row preserves the version fence of a paused candidate. |
+| `ProductRevision` | Exact candidate edition, update and immutable source YAML. |
+| `ProductArtifact` | Immutable binary artifacts and metadata. |
+| `ProductDelivery` | Exact delivered revision, exchange set, job, transfer outcome and independent distributor decision. |
+| `ProductStateHistory` | State transitions and version history for an export track. |
+| `ProductHistoryEvent` | Structured operation events keyed by their operation ID. |
+| `EncPackage` | Active shared ENC snapshot and required members. The S-57 association is optional. |
+| `Job` | Queue, execution intent, version fences and current lease. |
+| `JobReceipt` | One durable attempt per claim. Completion saves the receipt outcome and result digest. |
+| `JobRunState` | Recurring job checkpoints and source-specific replay windows retained when a dataset is blocked. |
 
-ENC compiler and validation jobs link to their exact `ProductRevision` and record their expected track row version. The payload supplies the independently reserved published edition and update. The revision supplies the candidate version and owning track. Validation also links to the exact `ProductArtifact` with a foreign key that requires the artifact to belong to that revision. The compiler receipt, artifacts, and validation admission still commit together. The package GUID provides history and job list filtering after the active package is retired.
-
-Workflow JSON is for values used by one execution type. The queue's state, claim identity and revision/artifact relationships remain columns so SQL can constrain or index them directly.
+The export receipt, reference to the stored exchange set, product transition and validation job commit together. The final required distributor acceptance and authoritative application job also commit together. The S-128 write uses its own edit transaction and an attachment identity. The API verifies authoritative versions before closing the SQL candidate.

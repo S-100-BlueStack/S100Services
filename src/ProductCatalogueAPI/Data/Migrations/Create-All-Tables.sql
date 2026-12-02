@@ -29,17 +29,10 @@ INSERT @ApplicationTables (TableName) VALUES
     (N'ProductArtifact'),
     (N'ProductExportTrackFreezeHold'),
     (N'EncPackage'),
-    (N'EncPackageReplay'),
-    (N'ProductIcEncDelivery'),
-    (N'EncPackageControl'),
+    (N'ProductDelivery'),
     (N'ProductHistoryEvent'),
-    (N'ProductIcEncDeliveryFile'),
-    (N'IcEncMailboxSync'),
-    (N'IcEncInboundEmail'),
-    (N'ScheduledJob'),
-    (N'ScheduledJobAttempt'),
-    (N'IcEncMailboxPage'),
-    (N'IcEncMailboxPageMessage');
+    (N'Job'),
+    (N'JobReceipt');
 
 BEGIN TRY
     BEGIN TRANSACTION;
@@ -63,11 +56,19 @@ BEGIN TRY
 -- dbo.JobRunState
 CREATE TABLE dbo.JobRunState (
     id bigint IDENTITY(1,1) NOT NULL CONSTRAINT PK_JobRunState PRIMARY KEY,
-    job_name nvarchar(256) NOT NULL,
-    last_successful_run_utc datetime2(7) NOT NULL
+    job_name nvarchar(256) NULL,
+    last_successful_run_utc datetime2(7) NULL,
+    source_dataset_name nvarchar(64) NULL,
+    scan_from_utc datetime2(7) NULL,
+    last_snapshot_attempt_utc datetime2(7) NULL,
+    observed_through_utc datetime2(7) NULL,
+    CONSTRAINT CK_JobRunState_Kind CHECK (
+        (job_name IS NOT NULL AND source_dataset_name IS NULL AND last_successful_run_utc IS NOT NULL AND scan_from_utc IS NULL)
+        OR (job_name IS NULL AND source_dataset_name IS NOT NULL AND last_successful_run_utc IS NULL AND scan_from_utc IS NOT NULL)),
+    CONSTRAINT CK_JobRunState_SourceWindow CHECK (last_snapshot_attempt_utc IS NULL OR last_snapshot_attempt_utc >= scan_from_utc)
 );
-
-CREATE INDEX IX_JobRunState_JobNameId ON dbo.JobRunState(job_name, id DESC);
+CREATE UNIQUE INDEX UX_JobRunState_JobName ON dbo.JobRunState(job_name) WHERE job_name IS NOT NULL;
+CREATE UNIQUE INDEX UX_JobRunState_Source ON dbo.JobRunState(source_dataset_name) WHERE source_dataset_name IS NOT NULL;
 
 -- dbo.Product
 CREATE TABLE dbo.Product (
@@ -131,13 +132,6 @@ CREATE TABLE dbo.ProductRevision (
     change_summary_yaml nvarchar(max) NULL,
     created_by nvarchar(256) NULL,
     created_at_utc datetime2(7) NOT NULL,
-    external_operation_id uniqueidentifier NULL,
-    external_published_edition int NULL,
-    external_published_update int NULL,
-    CONSTRAINT CK_ProductRevision_ExternalPublishedVersion CHECK (
-        (external_published_edition IS NULL AND external_published_update IS NULL) OR
-        (external_operation_id IS NOT NULL AND external_published_edition IS NOT NULL AND external_published_update IS NOT NULL
-            AND external_published_edition >= 0 AND external_published_update >= 0)),
     CONSTRAINT FK_ProductRevision_ProductExportTrack FOREIGN KEY (product_export_track_id) REFERENCES dbo.ProductExportTrack(product_export_track_id),
     CONSTRAINT UQ_ProductRevision_IdTrack UNIQUE (product_revision_id, product_export_track_id),
     CONSTRAINT CK_ProductRevision_Type CHECK (revision_type IN ('NewEdition', 'Update')),
@@ -145,10 +139,6 @@ CREATE TABLE dbo.ProductRevision (
 );
 
 CREATE INDEX IX_ProductRevision_TrackVersionCreatedAt ON dbo.ProductRevision(product_export_track_id, edition_number, update_number, created_at_utc DESC);
-
-CREATE UNIQUE INDEX UX_ProductRevision_ExternalOperation
-    ON dbo.ProductRevision(product_export_track_id, external_operation_id)
-    WHERE external_operation_id IS NOT NULL;
 
 -- dbo.ProductArtifact
 CREATE TABLE dbo.ProductArtifact (
@@ -183,7 +173,7 @@ CREATE TABLE dbo.ProductExportTrackFreezeHold (
 CREATE TABLE dbo.EncPackage (
     package_id uniqueidentifier NOT NULL CONSTRAINT PK_EncPackage PRIMARY KEY,
     source_dataset_name nvarchar(64) NOT NULL,
-    s57_dataset_name nvarchar(64) NOT NULL,
+    s57_dataset_name nvarchar(64) NULL,
     scan_from_utc datetime2(7) NOT NULL,
     detected_at_utc datetime2(7) NOT NULL,
     dataset_yaml nvarchar(max) NOT NULL,
@@ -196,26 +186,15 @@ CREATE TABLE dbo.EncPackage (
     CONSTRAINT CK_EncPackage_ScanWindow CHECK (scan_from_utc <= detected_at_utc)
 );
 
-CREATE UNIQUE INDEX UX_EncPackage_S57Dataset ON dbo.EncPackage(s57_dataset_name);
+CREATE UNIQUE INDEX UX_EncPackage_S57Dataset ON dbo.EncPackage(s57_dataset_name) WHERE s57_dataset_name IS NOT NULL;
 
--- dbo.EncPackageReplay
-CREATE TABLE dbo.EncPackageReplay (
-    source_dataset_name nvarchar(64) NOT NULL CONSTRAINT PK_EncPackageReplay PRIMARY KEY,
-    scan_from_utc datetime2(7) NOT NULL,
-    last_snapshot_attempt_utc datetime2(7) NULL,
-    observed_through_utc datetime2(7) NULL,
-    CONSTRAINT CK_EncPackageReplay_SnapshotAttempt CHECK (
-        last_snapshot_attempt_utc IS NULL OR last_snapshot_attempt_utc >= scan_from_utc
-    )
-);
-
--- dbo.ProductIcEncDelivery
-CREATE TABLE dbo.ProductIcEncDelivery (
-    delivery_id uniqueidentifier NOT NULL CONSTRAINT PK_ProductIcEncDelivery PRIMARY KEY,
+-- dbo.ProductDelivery
+CREATE TABLE dbo.ProductDelivery (
+    delivery_id uniqueidentifier NOT NULL CONSTRAINT PK_ProductDelivery PRIMARY KEY,
     product_export_track_id uniqueidentifier NOT NULL,
     product_revision_id uniqueidentifier NOT NULL,
-    job_id nvarchar(100) NOT NULL,
-    is_simulation bit NOT NULL CONSTRAINT DF_ProductIcEncDelivery_IsSimulation DEFAULT (0),
+    job_id uniqueidentifier NOT NULL,
+    exchange_set_id uniqueidentifier NOT NULL,
     status varchar(16) NOT NULL,
     reserved_at_utc datetime2 NOT NULL,
     completed_at_utc datetime2 NULL,
@@ -225,31 +204,20 @@ CREATE TABLE dbo.ProductIcEncDelivery (
     source_event_id nvarchar(256) NULL,
     notice_reference nvarchar(256) NULL,
     rejection_reason nvarchar(1000) NULL,
-    CONSTRAINT FK_ProductIcEncDelivery_Track FOREIGN KEY (product_export_track_id) REFERENCES dbo.ProductExportTrack(product_export_track_id),
-    CONSTRAINT FK_ProductIcEncDelivery_Revision FOREIGN KEY (product_revision_id, product_export_track_id) REFERENCES dbo.ProductRevision(product_revision_id, product_export_track_id),
-    CONSTRAINT CK_ProductIcEncDelivery_Status CHECK (status IN ('Sending', 'Delivered', 'Uncertain', 'NotDelivered', 'Accepted', 'Rejected')),
-    CONSTRAINT CK_ProductIcEncDelivery_AcknowledgementSource CHECK (acknowledgement_source IS NULL OR acknowledgement_source IN ('Email', 'Manual', 'Simulation'))
+    CONSTRAINT FK_ProductDelivery_Track FOREIGN KEY (product_export_track_id) REFERENCES dbo.ProductExportTrack(product_export_track_id),
+    CONSTRAINT FK_ProductDelivery_Revision FOREIGN KEY (product_revision_id, product_export_track_id) REFERENCES dbo.ProductRevision(product_revision_id, product_export_track_id),
+    CONSTRAINT FK_ProductDelivery_ExchangeSet FOREIGN KEY (exchange_set_id, product_revision_id)
+        REFERENCES dbo.ProductArtifact(product_artifact_id, product_revision_id),
+    CONSTRAINT CK_ProductDelivery_Status CHECK (status IN ('Sending', 'Delivered', 'Uncertain', 'NotDelivered', 'Accepted', 'Rejected')),
+    CONSTRAINT CK_ProductDelivery_AcknowledgementSource CHECK (acknowledgement_source IS NULL OR acknowledgement_source IN ('Email', 'Manual'))
 );
 
-CREATE UNIQUE INDEX UX_ProductIcEncDelivery_ActiveRevision ON dbo.ProductIcEncDelivery(product_revision_id)
+CREATE UNIQUE INDEX UX_ProductDelivery_ActiveRevision ON dbo.ProductDelivery(product_revision_id)
         WHERE status <> 'NotDelivered';
-CREATE INDEX IX_ProductIcEncDelivery_Track ON dbo.ProductIcEncDelivery(product_export_track_id, reserved_at_utc DESC);
-CREATE UNIQUE INDEX UX_ProductIcEncDelivery_SourceEvent
-    ON dbo.ProductIcEncDelivery(acknowledgement_source, source_event_id, product_export_track_id)
+CREATE INDEX IX_ProductDelivery_Track ON dbo.ProductDelivery(product_export_track_id, reserved_at_utc DESC);
+CREATE UNIQUE INDEX UX_ProductDelivery_SourceEvent
+    ON dbo.ProductDelivery(acknowledgement_source, source_event_id, product_export_track_id)
     WHERE source_event_id IS NOT NULL;
-
--- dbo.EncPackageControl
-CREATE TABLE dbo.EncPackageControl (
-    source_dataset_name nvarchar(64) NOT NULL CONSTRAINT PK_EncPackageControl PRIMARY KEY,
-    is_paused bit NOT NULL CONSTRAINT DF_EncPackageControl_IsPaused DEFAULT (0),
-    paused_at_utc datetime2(7) NULL,
-    updated_at_utc datetime2(7) NOT NULL,
-    row_version rowversion NOT NULL,
-    CONSTRAINT CK_EncPackageControl_PauseTimestamp CHECK (
-        (is_paused = 1 AND paused_at_utc IS NOT NULL)
-        OR (is_paused = 0 AND paused_at_utc IS NULL)
-    )
-);
 
 -- dbo.ProductHistoryEvent
 CREATE TABLE [dbo].[ProductHistoryEvent]
@@ -281,148 +249,87 @@ CREATE NONCLUSTERED INDEX [IX_ProductHistoryEvent_Pending]
         ON [dbo].[ProductHistoryEvent] ([UpdatedAtUtc] ASC, [OperationId] ASC)
         INCLUDE ([FinalizedAtUtc]) WHERE [FinalizedAtUtc] IS NULL;
 
-CREATE TABLE dbo.ProductIcEncDeliveryFile (
-    delivery_id uniqueidentifier NOT NULL,
-    file_name varchar(128) COLLATE Latin1_General_100_BIN2 NOT NULL,
-    sha256 binary(32) NOT NULL,
-    crc varchar(8) COLLATE Latin1_General_100_BIN2 NULL,
-    CONSTRAINT PK_ProductIcEncDeliveryFile PRIMARY KEY (delivery_id, file_name),
-    CONSTRAINT FK_ProductIcEncDeliveryFile_Delivery FOREIGN KEY (delivery_id) REFERENCES dbo.ProductIcEncDelivery(delivery_id)
-);
-CREATE INDEX IX_ProductIcEncDeliveryFile_Name ON dbo.ProductIcEncDeliveryFile(file_name);
-
-CREATE TABLE dbo.IcEncMailboxSync (
-    mailbox_key char(64) NOT NULL CONSTRAINT PK_IcEncMailboxSync PRIMARY KEY,
-    initial_from_utc datetimeoffset(7) NOT NULL,
-    cursor_url nvarchar(max) NULL,
-    next_poll_at_utc datetime2(7) NOT NULL,
-    updated_at_utc datetime2(7) NOT NULL
-);
-
-CREATE TABLE dbo.IcEncInboundEmail (
-    inbound_id uniqueidentifier NOT NULL CONSTRAINT PK_IcEncInboundEmail PRIMARY KEY,
-    mailbox_key char(64) NOT NULL,
-    transport_id_hash binary(32) NOT NULL,
-    received_at_utc datetimeoffset(7) NOT NULL,
-    message_json nvarchar(max) NOT NULL,
-    result_json nvarchar(max) NULL,
-    review_json nvarchar(max) NULL,
-    status varchar(16) NOT NULL CONSTRAINT DF_IcEncInboundEmail_Status DEFAULT 'Pending',
-    delivery_id uniqueidentifier NULL,
-    revision_id uniqueidentifier NULL,
-    attempts int NOT NULL CONSTRAINT DF_IcEncInboundEmail_Attempts DEFAULT 0,
-    next_attempt_at_utc datetime2(7) NOT NULL,
-    last_error_code varchar(64) NULL,
-    created_at_utc datetime2(7) NOT NULL,
-    updated_at_utc datetime2(7) NOT NULL,
-    CONSTRAINT UX_IcEncInboundEmail_Message UNIQUE (mailbox_key, transport_id_hash),
-    CONSTRAINT CK_IcEncInboundEmail_MessageJson CHECK (ISJSON(message_json) = 1),
-    CONSTRAINT CK_IcEncInboundEmail_ResultJson CHECK (result_json IS NULL OR ISJSON(result_json) = 1),
-    CONSTRAINT CK_IcEncInboundEmail_ReviewJson CHECK (review_json IS NULL OR ISJSON(review_json) = 1),
-    CONSTRAINT CK_IcEncInboundEmail_Status CHECK (status IN ('Pending', 'Review', 'Applied', 'Recorded', 'DryRun', 'Dismissed'))
-);
-CREATE INDEX IX_IcEncInboundEmail_Pending ON dbo.IcEncInboundEmail(status, next_attempt_at_utc);
-CREATE INDEX IX_IcEncInboundEmail_Delivery ON dbo.IcEncInboundEmail(delivery_id, received_at_utc);
-
 -- Scheduler owns execution via HTTP. These rows remain exclusively in the System database.
-CREATE TABLE dbo.ScheduledJob (
-    job_id uniqueidentifier NOT NULL CONSTRAINT PK_ScheduledJob PRIMARY KEY,
-    operation_id uniqueidentifier NOT NULL CONSTRAINT UQ_ScheduledJob_Operation UNIQUE,
+CREATE TABLE dbo.Job (
+    job_id uniqueidentifier NOT NULL CONSTRAINT PK_Job PRIMARY KEY,
+    operation_id uniqueidentifier NOT NULL CONSTRAINT UQ_Job_Operation UNIQUE,
     job_type int NOT NULL,
     state int NOT NULL,
     work_key nvarchar(240) NULL,
     enqueue_request_id uniqueidentifier NULL,
     payload nvarchar(max) NULL,
     package_id uniqueidentifier NULL,
-    revision_id uniqueidentifier NULL CONSTRAINT FK_ScheduledJob_Revision REFERENCES dbo.ProductRevision(product_revision_id),
+    revision_id uniqueidentifier NULL CONSTRAINT FK_Job_Revision REFERENCES dbo.ProductRevision(product_revision_id),
+    related_revision_id uniqueidentifier NULL CONSTRAINT FK_Job_RelatedRevision REFERENCES dbo.ProductRevision(product_revision_id),
     expected_track_version binary(8) NULL,
     input_artifact_id uniqueidentifier NULL,
     created_at_utc datetimeoffset(7) NOT NULL,
     available_at_utc datetimeoffset(7) NOT NULL,
     finished_at_utc datetimeoffset(7) NULL,
-    scan_after_utc datetimeoffset(7) NULL,
     scan_through_utc datetimeoffset(7) NOT NULL,
     attempt int NOT NULL,
     max_attempts int NOT NULL,
     lease_id uniqueidentifier NULL,
     lease_expires_at_utc datetimeoffset(7) NULL,
-    cancellation_requested bit NOT NULL CONSTRAINT DF_ScheduledJob_Cancellation DEFAULT (0),
+    cancellation_requested bit NOT NULL CONSTRAINT DF_Job_Cancellation DEFAULT (0),
     last_failure int NULL,
-    CONSTRAINT FK_ScheduledJob_InputArtifact FOREIGN KEY (input_artifact_id, revision_id)
+    CONSTRAINT FK_Job_InputArtifact FOREIGN KEY (input_artifact_id, revision_id)
         REFERENCES dbo.ProductArtifact(product_artifact_id, product_revision_id),
-    CONSTRAINT CK_ScheduledJob_Type CHECK (job_type IN (1, 2, 3, 4, 6, 7, 8, 9, 10, 11)),
-    CONSTRAINT CK_ScheduledJob_State CHECK (state BETWEEN 0 AND 5),
-    CONSTRAINT CK_ScheduledJob_Payload CHECK (payload IS NULL OR ISJSON(payload) = 1),
-    CONSTRAINT CK_ScheduledJob_Request CHECK (enqueue_request_id IS NULL OR work_key IS NOT NULL),
-    CONSTRAINT CK_ScheduledJob_ArtifactTarget CHECK (input_artifact_id IS NULL OR revision_id IS NOT NULL),
-    CONSTRAINT CK_ScheduledJob_EncTarget CHECK (job_type NOT IN (2, 3) OR
+    CONSTRAINT CK_Job_Type CHECK (job_type IN (2, 3, 6, 7, 10)),
+    CONSTRAINT CK_Job_State CHECK (state BETWEEN 0 AND 5),
+    CONSTRAINT CK_Job_Payload CHECK (payload IS NULL OR ISJSON(payload) = 1),
+    CONSTRAINT CK_Job_Request CHECK (enqueue_request_id IS NULL OR work_key IS NOT NULL),
+    CONSTRAINT CK_Job_ArtifactTarget CHECK (input_artifact_id IS NULL OR revision_id IS NOT NULL),
+    CONSTRAINT CK_Job_EncTarget CHECK (
+        job_type NOT IN (2, 3) OR
+        (job_type = 2 AND revision_id IS NULL AND package_id IS NULL AND work_key IS NOT NULL AND payload IS NOT NULL) OR
         (package_id IS NOT NULL AND revision_id IS NOT NULL AND expected_track_version IS NOT NULL AND payload IS NOT NULL
-         AND ((job_type = 2 AND input_artifact_id IS NULL) OR (job_type = 3 AND input_artifact_id IS NOT NULL)))),
-    CONSTRAINT CK_ScheduledJob_Attempts CHECK (attempt BETWEEN 0 AND max_attempts AND max_attempts BETWEEN 1 AND 10),
-    CONSTRAINT CK_ScheduledJob_Window CHECK (scan_after_utc IS NULL OR scan_after_utc < scan_through_utc),
-    CONSTRAINT CK_ScheduledJob_Lease CHECK (
+            AND ((job_type = 2 AND input_artifact_id IS NULL) OR (job_type = 3 AND input_artifact_id IS NOT NULL)))),
+    CONSTRAINT CK_Job_ApplicationTarget CHECK (job_type <> 6 OR (package_id IS NOT NULL AND revision_id IS NOT NULL)),
+    CONSTRAINT CK_Job_Attempts CHECK (attempt BETWEEN 0 AND max_attempts AND max_attempts BETWEEN 1 AND 10),
+    CONSTRAINT CK_Job_Lease CHECK (
         (state = 1 AND lease_id IS NOT NULL AND lease_expires_at_utc IS NOT NULL) OR
         (state <> 1 AND lease_id IS NULL AND lease_expires_at_utc IS NULL)),
-    CONSTRAINT CK_ScheduledJob_Terminal CHECK (
+    CONSTRAINT CK_Job_Terminal CHECK (
         (state IN (0, 1) AND finished_at_utc IS NULL) OR (state IN (2, 3, 4, 5) AND finished_at_utc IS NOT NULL))
 );
 
-CREATE INDEX IX_ScheduledJob_TypeCreated ON dbo.ScheduledJob(job_type, created_at_utc DESC);
+CREATE INDEX IX_Job_TypeCreated ON dbo.Job(job_type, created_at_utc DESC);
 
-CREATE INDEX IX_ScheduledJob_Claim ON dbo.ScheduledJob(job_type, available_at_utc, created_at_utc) WHERE finished_at_utc IS NULL;
-CREATE INDEX IX_ScheduledJob_Work ON dbo.ScheduledJob(job_type, work_key) WHERE work_key IS NOT NULL;
-CREATE UNIQUE INDEX UX_ScheduledJob_ActiveWork ON dbo.ScheduledJob(job_type, work_key) INCLUDE (finished_at_utc)
+CREATE INDEX IX_Job_Claim ON dbo.Job(job_type, available_at_utc, created_at_utc) WHERE finished_at_utc IS NULL;
+CREATE INDEX IX_Job_Work ON dbo.Job(job_type, work_key) WHERE work_key IS NOT NULL;
+CREATE UNIQUE INDEX UX_Job_ActiveWork ON dbo.Job(job_type, work_key) INCLUDE (finished_at_utc)
     WHERE finished_at_utc IS NULL AND work_key IS NOT NULL;
-CREATE UNIQUE INDEX UX_ScheduledJob_EnqueueRequest ON dbo.ScheduledJob(job_type, work_key, enqueue_request_id)
+CREATE UNIQUE INDEX UX_Job_EnqueueRequest ON dbo.Job(job_type, work_key, enqueue_request_id)
     WHERE enqueue_request_id IS NOT NULL;
-CREATE UNIQUE INDEX UX_ScheduledJob_ExportRevision ON dbo.ScheduledJob(revision_id) WHERE job_type = 2;
-CREATE INDEX IX_ScheduledJob_RevisionType ON dbo.ScheduledJob(revision_id, job_type) WHERE revision_id IS NOT NULL;
-CREATE INDEX IX_ScheduledJob_PackageType ON dbo.ScheduledJob(package_id, job_type) INCLUDE (revision_id)
+CREATE UNIQUE INDEX UX_Job_ExportRevision ON dbo.Job(revision_id) WHERE job_type = 2 AND revision_id IS NOT NULL;
+CREATE INDEX IX_Job_RevisionType ON dbo.Job(revision_id, job_type) WHERE revision_id IS NOT NULL;
+CREATE INDEX IX_Job_PackageType ON dbo.Job(package_id, job_type) INCLUDE (revision_id)
     WHERE package_id IS NOT NULL;
 
-CREATE TABLE dbo.ScheduledJobAttempt (
-    lease_id uniqueidentifier NOT NULL CONSTRAINT PK_ScheduledJobAttempt PRIMARY KEY,
-    job_id uniqueidentifier NOT NULL CONSTRAINT FK_ScheduledJobAttempt_Job REFERENCES dbo.ScheduledJob(job_id),
+CREATE TABLE dbo.JobReceipt (
+    lease_id uniqueidentifier NOT NULL CONSTRAINT PK_JobReceipt PRIMARY KEY,
+    job_id uniqueidentifier NOT NULL CONSTRAINT FK_JobReceipt_Job REFERENCES dbo.Job(job_id),
     instance_id uniqueidentifier NOT NULL,
     request_id uniqueidentifier NOT NULL,
     worker_sid varchar(184) COLLATE Latin1_General_100_BIN2 NOT NULL,
     claimed_at_utc datetimeoffset(7) NOT NULL,
-    execution_context nvarchar(max) NULL,
     receipt_kind int NULL,
     receipt_state int NULL,
     receipt_failure int NULL,
     received_at_utc datetimeoffset(7) NULL,
     result_sha256 binary(32) NULL,
-    CONSTRAINT CK_ScheduledJobAttempt_Context CHECK (execution_context IS NULL OR ISJSON(execution_context) = 1),
-    CONSTRAINT CK_ScheduledJobAttempt_Result CHECK (result_sha256 IS NULL OR (receipt_kind IS NOT NULL AND receipt_kind = 1 AND receipt_state = 2)),
-    CONSTRAINT UQ_ScheduledJobAttempt_ClaimRequest UNIQUE (worker_sid, instance_id, request_id),
-    CONSTRAINT CK_ScheduledJobAttempt_Receipt CHECK (
+    CONSTRAINT CK_JobReceipt_Result CHECK (result_sha256 IS NULL OR (receipt_kind IS NOT NULL AND receipt_kind = 1 AND receipt_state = 2)),
+    CONSTRAINT UQ_JobReceipt_ClaimRequest UNIQUE (worker_sid, instance_id, request_id),
+    CONSTRAINT CK_JobReceipt_Receipt CHECK (
         (receipt_kind IS NULL AND receipt_state IS NULL AND received_at_utc IS NULL AND receipt_failure IS NULL) OR
         (receipt_kind IS NOT NULL AND receipt_kind BETWEEN 1 AND 3 AND receipt_state IS NOT NULL
             AND receipt_state BETWEEN 0 AND 5 AND received_at_utc IS NOT NULL AND
             ((receipt_kind = 1 AND receipt_failure IS NULL) OR (receipt_kind IN (2, 3) AND receipt_failure IS NOT NULL))))
 );
 
-CREATE TABLE dbo.IcEncMailboxPage (
-    page_id uniqueidentifier NOT NULL CONSTRAINT PK_IcEncMailboxPage PRIMARY KEY,
-    lease_id uniqueidentifier NOT NULL CONSTRAINT FK_IcEncMailboxPage_Attempt REFERENCES dbo.ScheduledJobAttempt(lease_id),
-    expected_cursor nvarchar(max) NULL,
-    next_cursor nvarchar(max) NULL,
-    complete bit NOT NULL,
-    reset bit NOT NULL,
-    declaration_sha256 binary(32) NOT NULL,
-    committed_at_utc datetimeoffset(7) NULL,
-    CONSTRAINT CK_IcEncMailboxPage_Cursors CHECK ((reset = 1 AND expected_cursor IS NOT NULL AND next_cursor IS NULL)
-        OR (reset = 0 AND next_cursor IS NOT NULL))
-);
-CREATE UNIQUE INDEX UX_IcEncMailboxPage_Open ON dbo.IcEncMailboxPage(lease_id) WHERE committed_at_utc IS NULL;
 
-CREATE TABLE dbo.IcEncMailboxPageMessage (
-    page_id uniqueidentifier NOT NULL CONSTRAINT FK_IcEncMailboxPageMessage_Page REFERENCES dbo.IcEncMailboxPage(page_id),
-    transport_id_hash binary(32) NOT NULL,
-    accounted bit NOT NULL CONSTRAINT DF_IcEncMailboxPageMessage_Accounted DEFAULT (0),
-    CONSTRAINT PK_IcEncMailboxPageMessage PRIMARY KEY (page_id, transport_id_hash)
-);
+    ALTER TABLE dbo.ProductDelivery ADD CONSTRAINT FK_ProductDelivery_Job FOREIGN KEY (job_id) REFERENCES dbo.Job(job_id);
 
     IF EXISTS (
         SELECT 1 FROM @ApplicationTables expected

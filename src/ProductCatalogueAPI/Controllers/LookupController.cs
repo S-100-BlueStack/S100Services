@@ -22,9 +22,9 @@ namespace ProductCatalogueAPI.Controllers
         [ProducesResponseType(typeof(ProductCatalogueCapabilitiesResponse), StatusCodes.Status200OK)]
         public IActionResult GetCapabilities() {
             var mode = _sendToIcEncOptions.CurrentValue.Mode;
-            var available = mode is SendToIcEncMode.Simulation or SendToIcEncMode.Live;
+            var available = mode == SendToIcEncMode.Live;
             var reason = mode switch {
-                SendToIcEncMode.Simulation or SendToIcEncMode.Live => null,
+                SendToIcEncMode.Live => null,
                 SendToIcEncMode.Disabled => "Publication is disabled.",
                 _ => "The configured publication mode is unsupported."
             };
@@ -41,11 +41,11 @@ namespace ProductCatalogueAPI.Controllers
         /// <summary>Lists recognized specifications and their implemented workflow capabilities.</summary>
         [HttpGet("productspecifications")]
         public IActionResult GetProductSpecifications() => Ok(new[] {
-            new { Name = "S-57", Export = true, ExternalExport = false, Validation = false, Publication = true, SimulationPublication = true },
-            new { Name = "S-101", Export = true, ExternalExport = false, Validation = true, Publication = true, SimulationPublication = true },
-            new { Name = "S-102", Export = false, ExternalExport = true, Validation = false, Publication = false, SimulationPublication = true },
-            new { Name = "S-122", Export = false, ExternalExport = false, Validation = false, Publication = false, SimulationPublication = false },
-            new { Name = "S-128", Export = false, ExternalExport = false, Validation = false, Publication = false, SimulationPublication = false }
+            new { Name = "S-57", Export = true, ExternalExport = false, Validation = false, Publication = true },
+            new { Name = "S-101", Export = true, ExternalExport = false, Validation = true, Publication = true },
+            new { Name = "S-102", Export = false, ExternalExport = false, Validation = false, Publication = false },
+            new { Name = "S-122", Export = false, ExternalExport = false, Validation = false, Publication = false },
+            new { Name = "S-128", Export = false, ExternalExport = false, Validation = false, Publication = false }
         });
 
         [HttpGet("productstates")]

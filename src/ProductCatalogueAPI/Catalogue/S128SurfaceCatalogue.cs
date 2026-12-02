@@ -78,9 +78,13 @@ internal sealed class S128SurfaceCatalogue : IS128Catalogue, IDisposable
     public Task<(ElectronicProductVersion? S101, ElectronicProductVersion? S57)> ReadMappedEncVersionsAsync(string source, CancellationToken token) =>
         ReadAsync(surface => {
             var snapshot = ReadSnapshot(surface, token);
-            var mapped = snapshot.Mapping.GetMapped(source, "S57");
-            return mapped is [var target] && target.datasetName is { } name
-                ? (Version(snapshot, source, "S101"), Version(snapshot, name, "S57")) : (null, null);
+            var mapped = snapshot.Mapping.GetMapped(source, "S57", "S101");
+            return mapped switch {
+                [] => (Version(snapshot, source, "S101"), null),
+                [var target] when target.datasetName is { } name && Version(snapshot, name, "S57") is { } member =>
+                    (Version(snapshot, source, "S101"), member),
+                _ => (null, null)
+            };
         }, token);
 
     private static ElectronicProductVersion? Version(CatalogueSnapshot snapshot, string datasetName, string specification) {

@@ -32,7 +32,7 @@ public sealed class ManualEncExportHttpTests
     private const string Source = "101DK005ESBJG";
     private const string Mapped = "DK5ESBJG";
     private const string Snapshot = "CellName: 101DK005ESBJG.000\nEdition: 4\n";
-    private const string Export = "export/" + Source + "/newexport";
+    private const string Export = "export/" + Source;
     private readonly Guid _instance = Guid.NewGuid();
 
     /// <summary>Verifies exact compiler reservations, automatic SevenCs work, stale lease rejection, and downloadable output.</summary>
@@ -48,15 +48,15 @@ public sealed class ManualEncExportHttpTests
         var snapshotId = await ReadAcceptedJobAsync(accepted);
         Assert.Equal("/pc/jobs/" + snapshotId, accepted.Headers.Location?.AbsolutePath);
         var queued = await http.GetFromJsonAsync<ScheduledJobStatus>(accepted.Headers.Location);
-        Assert.Equal((ScheduledJobType.BuildEncSnapshot, ScheduledJobState.Pending), (queued!.JobType, queued.State));
+        Assert.Equal((ScheduledJobType.ExportDataset, ScheduledJobState.Pending), (queued!.JobType, queued.State));
 
-        var snapshot = await ClaimAsync(http, ScheduledJobType.BuildEncSnapshot);
+        var snapshot = await ClaimAsync(http, ScheduledJobType.ExportDataset);
         Assert.Equal(snapshotId, snapshot.JobId);
-        using var plan = await http.PostAsJsonAsync($"jobs/{snapshotId}/enc-source/snapshot-plan", snapshot.Lease);
-        Assert.Equal(4, (await ReadAsync<EncSnapshotPlan>(plan)).Edition);
+        using var plan = await http.PutAsJsonAsync($"jobs/{snapshotId}/verify", new VerifyJobRequest(snapshot.Lease, Prepare: true));
+        Assert.Equal(4, (await ReadAsync<JobLeaseStatus>(plan)).Snapshot!.Edition);
         Assert.Equal(ScheduledJobState.Succeeded, await CompleteSnapshotAsync(http, snapshot));
 
-        var claims = new[] { await ClaimAsync(http, ScheduledJobType.ExportEncMember), await ClaimAsync(http, ScheduledJobType.ExportEncMember) };
+        var claims = new[] { await ClaimAsync(http, ScheduledJobType.ExportDataset), await ClaimAsync(http, ScheduledJobType.ExportDataset) };
         var s101 = Assert.Single(claims, c => c.EncMember!.Specification == "S101");
         var s57 = Assert.Single(claims, c => c.EncMember!.Specification == "S57");
         Assert.Equal((3, 5, 4, 0), Version(s101));
@@ -66,7 +66,7 @@ public sealed class ManualEncExportHttpTests
         Assert.Equal(Encoding.Unicode.GetBytes(Snapshot), await ReadInputAsync(http, s57));
 
         Assert.Equal(ScheduledJobState.Succeeded, await SubmitAsync(http, s57, null, ("ExchangeSet", Mapped + ".zip", ExchangeSet(s57))));
-        using var noValidation = await http.PostAsJsonAsync("jobs/claim", new ClaimJobRequest(_instance, Guid.NewGuid(), ScheduledJobType.ValidateEncMember));
+        using var noValidation = await http.PutAsJsonAsync("jobs/claim", new ClaimJobRequest(_instance, Guid.NewGuid(), ScheduledJobType.ValidateDataset));
         Assert.Equal(HttpStatusCode.NoContent, noValidation.StatusCode);
 
         var exchangeSet = ExchangeSet(s101);
@@ -74,13 +74,13 @@ public sealed class ManualEncExportHttpTests
             ("CatalogueSignature", "CATALOG.SIGN", [1]), ("CompilerIndex", "cell.idx", [2])));
         Assert.Equal(ProductState.Validating, (await db.Workflows.GetTrackAsync(Source, ProductSpecification.S101))!.State);
 
-        var failedAttempt = await ClaimAsync(http, ScheduledJobType.ValidateEncMember);
-        using var failed = await http.PostAsJsonAsync($"jobs/{failedAttempt.JobId}/fail", new FailJobRequest(failedAttempt.Lease, JobFailureCode.ExecutionFailed));
+        var failedAttempt = await ClaimAsync(http, ScheduledJobType.ValidateDataset);
+        using var failed = await http.PutAsJsonAsync($"jobs/{failedAttempt.JobId}/fail", new FailJobRequest(failedAttempt.Lease, JobFailureCode.ExecutionFailed));
         Assert.Equal(ScheduledJobState.Pending, (await ReadAsync<JobReceipt>(failed)).State);
         Assert.Equal(ProductState.Validating, (await db.Workflows.GetTrackAsync(Source, ProductSpecification.S101))!.State);
-        await db.ExecuteAsync("UPDATE dbo.ScheduledJob SET available_at_utc = SYSUTCDATETIME() WHERE job_id = @JobId;", failedAttempt);
+        await db.ExecuteAsync("UPDATE dbo.Job SET available_at_utc = SYSUTCDATETIME() WHERE job_id = @JobId;", failedAttempt);
 
-        var validation = await ClaimAsync(http, ScheduledJobType.ValidateEncMember);
+        var validation = await ClaimAsync(http, ScheduledJobType.ValidateDataset);
         Assert.Equal(failedAttempt.JobId, validation.JobId);
         Assert.NotEqual(failedAttempt.Lease, validation.Lease);
         Assert.Equal(2, validation.Attempt);
@@ -121,11 +121,11 @@ public sealed class ManualEncExportHttpTests
             Assert.Equal(HttpStatusCode.Accepted, lost.StatusCode);
         using var replay = await TriggerAsync(http, trigger);
         var snapshotId = await ReadAcceptedJobAsync(replay);
-        Assert.Equal(1, await db.QueryAsync<int>("SELECT COUNT(*) FROM dbo.ScheduledJob WHERE work_key = @Source AND job_type = 8;", new { Source }));
+        Assert.Equal(1, await db.QueryAsync<int>("SELECT COUNT(*) FROM dbo.Job WHERE work_key = @Source AND job_type = 2 AND revision_id IS NULL;", new { Source }));
 
         using var active = await TriggerAsync(http, later);
         Assert.Equal(HttpStatusCode.Conflict, active.StatusCode);
-        var snapshot = await ClaimAsync(http, ScheduledJobType.BuildEncSnapshot);
+        var snapshot = await ClaimAsync(http, ScheduledJobType.ExportDataset);
         Assert.Equal(snapshotId, snapshot.JobId);
         Assert.Equal(ScheduledJobState.Succeeded, await CompleteSnapshotAsync(http, snapshot));
         using var terminalReplay = await TriggerAsync(http, trigger);
@@ -133,15 +133,15 @@ public sealed class ManualEncExportHttpTests
 
         using var blocked = await TriggerAsync(http, later);
         Assert.Equal(HttpStatusCode.Conflict, blocked.StatusCode);
-        var claims = new[] { await ClaimAsync(http, ScheduledJobType.ExportEncMember), await ClaimAsync(http, ScheduledJobType.ExportEncMember) };
+        var claims = new[] { await ClaimAsync(http, ScheduledJobType.ExportDataset), await ClaimAsync(http, ScheduledJobType.ExportDataset) };
         foreach (var claim in claims) {
-            using var cancel = await http.PostAsync($"jobs/{claim.JobId}/cancel", null);
+            using var cancel = await http.PutAsync($"jobs/{claim.JobId}/cancel", null);
             Assert.Equal(HttpStatusCode.Accepted, cancel.StatusCode);
         }
         // Expire the stopped work and let the normal claim route settle the cancelled revisions.
-        await db.ExecuteAsync("UPDATE dbo.ScheduledJob SET lease_expires_at_utc = DATEADD(second, -1, SYSUTCDATETIME()) WHERE job_type = 2;");
+        await db.ExecuteAsync("UPDATE dbo.Job SET lease_expires_at_utc = DATEADD(second, -1, SYSUTCDATETIME()) WHERE job_type = 2 AND state = 1;");
         for (var index = 0; index < claims.Length; index++) {
-            using var settled = await http.PostAsJsonAsync("jobs/claim", new ClaimJobRequest(_instance, Guid.NewGuid(), ScheduledJobType.ExportEncMember));
+            using var settled = await http.PutAsJsonAsync("jobs/claim", new ClaimJobRequest(_instance, Guid.NewGuid(), ScheduledJobType.ExportDataset));
             Assert.Equal(HttpStatusCode.NoContent, settled.StatusCode);
         }
         foreach (var claim in claims)
@@ -170,9 +170,8 @@ public sealed class ManualEncExportHttpTests
         builder.Services.AddSingleton(db.CreateArtifactQuery());
         builder.Services.AddSingleton<EncCatalogueVersionFence>();
         builder.Services.AddSingleton<ScheduledEncWorkflow>();
-        builder.Services.AddSingleton<ScheduledDiscard>();
-        builder.Services.AddSingleton<ScheduledPublication>(_ => new(db.CreateScheduledJobs(),
-            DispatchProxy.Create<IS128Catalogue, Catalogue>(), db.Workflows, null!, null!, null!, null!, null!, null!, TimeProvider.System));
+        builder.Services.AddSingleton<ScheduledPublication>();
+        builder.Services.AddSingleton<AcceptedEncPublicationWorkflow>();
         var api = builder.Build();
         api.UsePathBase("/pc");
         api.UseAuthentication();
@@ -196,18 +195,18 @@ public sealed class ManualEncExportHttpTests
     }
 
     private async Task<ClaimedJob> ClaimAsync(HttpClient client, ScheduledJobType type) {
-        using var response = await client.PostAsJsonAsync("jobs/claim", new ClaimJobRequest(_instance, Guid.NewGuid(), type));
+        using var response = await client.PutAsJsonAsync("jobs/claim", new ClaimJobRequest(_instance, Guid.NewGuid(), type));
         return await ReadAsync<ClaimedJob>(response);
     }
 
     private static async Task<ScheduledJobState> CompleteSnapshotAsync(HttpClient client, ClaimedJob claim) {
-        using var response = await client.PostAsJsonAsync($"jobs/{claim.JobId}/enc-source/snapshot-result",
-            new EncSnapshotResult(claim.Lease, Snapshot, [], []));
+        using var response = await client.PutAsJsonAsync($"jobs/{claim.JobId}/receipt",
+            new CompleteJobRequest(claim.Lease, Snapshot: new(claim.Lease, Snapshot, [], [])));
         return (await ReadAsync<JobReceipt>(response)).State;
     }
 
     private static async Task<byte[]> ReadInputAsync(HttpClient client, ClaimedJob claim) {
-        using var response = await client.PostAsJsonAsync($"jobs/{claim.JobId}/enc/input", claim.Lease);
+        using var response = await client.PostAsJsonAsync($"jobs/{claim.JobId}/input", new JobInputRequest(claim.Lease));
         response.EnsureSuccessStatusCode();
         return await response.Content.ReadAsByteArrayAsync();
     }
@@ -226,7 +225,7 @@ public sealed class ManualEncExportHttpTests
             form.Add(new StringContent(passed.Value.ToString()), "validationPassed");
         foreach (var (kind, name, bytes) in parts)
             form.Add(new ByteArrayContent(bytes), kind, name);
-        return await client.PostAsync($"jobs/{claim.JobId}/enc/result", form);
+        return await client.PutAsync($"jobs/{claim.JobId}/receipt", form);
     }
 
     private static async Task<T> ReadAsync<T>(HttpResponseMessage response) {
@@ -276,7 +275,7 @@ public sealed class ManualEncExportHttpTests
     {
         /// <inheritdoc/>
         protected override object? Invoke(MethodInfo? targetMethod, object?[]? args) => targetMethod?.Name switch {
-            nameof(IS128Catalogue.ResolveExportProduct) when Equals(args![0], Source) => new ElectronicProduct {
+            nameof(IS128Catalogue.ElectronicProduct) when Equals(args![0], Source) => new ElectronicProduct {
                 datasetName = Source, productSpecification = new S100FC.S128.ComplexAttributes.productSpecification { name = "S-101" }
             },
             nameof(IS128Catalogue.ReadMappedEncVersionsAsync) => Task.FromResult<(ElectronicProductVersion?, ElectronicProductVersion?)>(

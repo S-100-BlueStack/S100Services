@@ -47,7 +47,7 @@ public sealed partial class EncPackageRepository(DbConnectionFactory connectionF
             throw new ArgumentException("An import baseline must be normalized UTC.", nameof(baselineUtc));
         using var connection = _connectionFactory.Create();
         await connection.ExecuteAsync(new CommandDefinition("""
-            UPDATE dbo.EncPackageReplay
+            UPDATE dbo.JobRunState
             SET scan_from_utc = CASE WHEN scan_from_utc < @BaselineUtc THEN @BaselineUtc ELSE scan_from_utc END,
                 last_snapshot_attempt_utc = CASE WHEN scan_from_utc < @BaselineUtc OR last_snapshot_attempt_utc < @BaselineUtc THEN NULL ELSE last_snapshot_attempt_utc END
             WHERE scan_from_utc < @BaselineUtc OR last_snapshot_attempt_utc < @BaselineUtc;
@@ -55,11 +55,11 @@ public sealed partial class EncPackageRepository(DbConnectionFactory connectionF
     }
 
     /// <inheritdoc/>
-    public async Task<EncPackage?> GetCurrentForDatasetAsync(string datasetName, CancellationToken token) {
+    public async Task<EncPackage?> GetCurrentForDatasetAsync(string datasetName, ProductSpecification specification, CancellationToken token) {
         using var connection = _connectionFactory.Create();
         return await connection.QuerySingleOrDefaultAsync<EncPackage>(new CommandDefinition(
-            $"{SelectHeaderSql} WHERE source_dataset_name = @Name OR s57_dataset_name = @Name;",
-            new { Name = datasetName }, cancellationToken: token));
+            $"{SelectHeaderSql} WHERE (@Specification = 'S101' AND source_dataset_name = @Name) OR (@Specification = 'S57' AND s57_dataset_name = @Name);",
+            new { Name = datasetName, Specification = specification.ToString() }, cancellationToken: token));
     }
 
     /// <inheritdoc/>
@@ -110,17 +110,18 @@ public sealed partial class EncPackageRepository(DbConnectionFactory connectionF
         // per-source discard tombstone, deleting that replay or processing it blindly is unsafe.
         // Fail closed until the newer source revision has been reconciled.
         var pendingReplay = await connection.ExecuteScalarAsync<int>(new CommandDefinition("""
-            SELECT COUNT(1) FROM dbo.EncPackageReplay WITH (UPDLOCK, HOLDLOCK)
+            SELECT COUNT(1) FROM dbo.JobRunState WITH (UPDLOCK, HOLDLOCK)
             WHERE source_dataset_name = @SourceDatasetName;
             """, new { package.SourceDatasetName }, transaction, cancellationToken: cancellationToken));
         if (!preserveScanBound && pendingReplay != 0) return new(EncPackageDiscardStatus.Conflict, []);
 
-        var members = new (string DatasetName, ProductSpecification Specification, bool Discarded)[] {
+        var members = new (string? DatasetName, ProductSpecification Specification, bool Discarded)[] {
             (package.SourceDatasetName, ProductSpecification.S101, package.S101Discarded),
             (package.S57DatasetName, ProductSpecification.S57, package.S57Discarded)
         };
         var candidates = new List<DiscardTrack>(2);
         foreach (var member in members) {
+            if (member.DatasetName is null) continue;
             var track = await connection.QuerySingleOrDefaultAsync<DiscardTrack>(new CommandDefinition("""
                 SELECT t.product_export_track_id AS Id, t.state AS State,
                        t.candidate_previous_state AS PreviousState,
@@ -203,13 +204,13 @@ public sealed partial class EncPackageRepository(DbConnectionFactory connectionF
 
     public async Task<DateTime?> GetReplayFromUtcAsync(CancellationToken cancellationToken = default) {
         using var connection = _connectionFactory.Create();
-        return await connection.QuerySingleOrDefaultAsync<DateTime?>(new CommandDefinition("SELECT MIN(scan_from_utc) FROM dbo.EncPackageReplay;", cancellationToken: cancellationToken));
+        return await connection.QuerySingleOrDefaultAsync<DateTime?>(new CommandDefinition("SELECT MIN(scan_from_utc) FROM dbo.JobRunState;", cancellationToken: cancellationToken));
     }
 
     /// <inheritdoc/>
     public async Task<IReadOnlyDictionary<string, DateTime>> GetReplayBoundsAsync(CancellationToken cancellationToken = default) {
         using var connection = _connectionFactory.Create();
-        var rows = await connection.QueryAsync<ReplayRow>(new CommandDefinition("SELECT source_dataset_name AS SourceDatasetName, scan_from_utc AS ScanFromUtc FROM dbo.EncPackageReplay;", cancellationToken: cancellationToken));
+        var rows = await connection.QueryAsync<ReplayRow>(new CommandDefinition("SELECT source_dataset_name AS SourceDatasetName, scan_from_utc AS ScanFromUtc FROM dbo.JobRunState WHERE source_dataset_name IS NOT NULL;", cancellationToken: cancellationToken));
         return rows.ToDictionary(row => row.SourceDatasetName, row => DateTime.SpecifyKind(row.ScanFromUtc, DateTimeKind.Utc), StringComparer.OrdinalIgnoreCase);
     }
 
@@ -227,7 +228,7 @@ public sealed partial class EncPackageRepository(DbConnectionFactory connectionF
         using var connection = _connectionFactory.Create();
         var rows = await connection.QueryAsync<SnapshotAttemptRow>(new CommandDefinition("""
             SELECT source_dataset_name AS SourceDatasetName, last_snapshot_attempt_utc AS AttemptedThroughUtc
-            FROM dbo.EncPackageReplay WHERE last_snapshot_attempt_utc IS NOT NULL;
+            FROM dbo.JobRunState WHERE last_snapshot_attempt_utc IS NOT NULL;
             """, cancellationToken: cancellationToken));
         return rows.ToDictionary(row => row.SourceDatasetName, row => DateTime.SpecifyKind(row.AttemptedThroughUtc, DateTimeKind.Utc), StringComparer.OrdinalIgnoreCase);
     }
@@ -242,7 +243,7 @@ public sealed partial class EncPackageRepository(DbConnectionFactory connectionF
         using var transaction = connection.BeginTransaction(IsolationLevel.Serializable);
         await UpsertReplayAsync(connection, transaction, sourceDatasetName, scanFromUtc, cancellationToken);
         await connection.ExecuteAsync(new CommandDefinition("""
-            UPDATE dbo.EncPackageReplay
+            UPDATE dbo.JobRunState
             SET last_snapshot_attempt_utc = CASE
                 WHEN last_snapshot_attempt_utc IS NULL OR last_snapshot_attempt_utc < @AttemptedThroughUtc
                 THEN @AttemptedThroughUtc ELSE last_snapshot_attempt_utc END
@@ -254,7 +255,7 @@ public sealed partial class EncPackageRepository(DbConnectionFactory connectionF
     /// <inheritdoc/>
     public async Task ClearReplayAsync(string sourceDatasetName, CancellationToken cancellationToken = default) {
         using var connection = _connectionFactory.Create();
-        await connection.ExecuteAsync(new CommandDefinition("DELETE FROM dbo.EncPackageReplay WHERE source_dataset_name = @SourceDatasetName;", new { SourceDatasetName = sourceDatasetName }, cancellationToken: cancellationToken));
+        await connection.ExecuteAsync(new CommandDefinition("DELETE FROM dbo.JobRunState WHERE source_dataset_name = @SourceDatasetName;", new { SourceDatasetName = sourceDatasetName }, cancellationToken: cancellationToken));
     }
 
     /// <inheritdoc/>
@@ -270,7 +271,7 @@ public sealed partial class EncPackageRepository(DbConnectionFactory connectionF
                 WHERE p.dataset_name = @SourceDatasetName AND t.product_specification = 'S101'
                   AND h.error_code = 'ENC_PACKAGE_ACKNOWLEDGED');
             IF @AcknowledgedThroughUtc > @ExpectedScanFromUtc SET @ExpectedScanFromUtc = @AcknowledgedThroughUtc;
-            DELETE FROM dbo.EncPackageReplay
+            DELETE FROM dbo.JobRunState
             WHERE source_dataset_name = @SourceDatasetName AND scan_from_utc = @ExpectedScanFromUtc;
             """, WithUtcTimes(new { SourceDatasetName = sourceDatasetName, ExpectedScanFromUtc = expectedScanFromUtc }, ("ExpectedScanFromUtc", expectedScanFromUtc)), cancellationToken: cancellationToken));
     }
@@ -322,7 +323,7 @@ public sealed partial class EncPackageRepository(DbConnectionFactory connectionF
             !await ReserveScheduledPairAsync(connection, transaction, package, reservation, cancellationToken))
             return false;
         if (affected == 1 && !queueMembers)
-            await connection.ExecuteAsync(new CommandDefinition("DELETE FROM dbo.EncPackageReplay WHERE source_dataset_name = @SourceDatasetName AND scan_from_utc >= @ScanFromUtc;", new { package.SourceDatasetName, package.ScanFromUtc }, transaction, cancellationToken: cancellationToken));
+            await connection.ExecuteAsync(new CommandDefinition("DELETE FROM dbo.JobRunState WHERE source_dataset_name = @SourceDatasetName AND scan_from_utc >= @ScanFromUtc;", new { package.SourceDatasetName, package.ScanFromUtc }, transaction, cancellationToken: cancellationToken));
         return affected == 1;
     }
 
@@ -335,7 +336,7 @@ public sealed partial class EncPackageRepository(DbConnectionFactory connectionF
             LEFT JOIN dbo.ProductExportTrack t101 ON t101.product_id = p101.product_id AND t101.product_specification = 'S101'
             LEFT JOIN dbo.Product p57 ON p57.dataset_name = ep.s57_dataset_name
             LEFT JOIN dbo.ProductExportTrack t57 ON t57.product_id = p57.product_id AND t57.product_specification = 'S57'
-            WHERE NOT EXISTS (SELECT 1 FROM dbo.ScheduledJob j WHERE j.package_id = ep.package_id AND j.job_type = 2)
+            WHERE NOT EXISTS (SELECT 1 FROM dbo.Job j WHERE j.package_id = ep.package_id AND j.job_type = 2)
               AND ((ep.s101_discarded = 0 AND (t101.product_export_track_id IS NULL OR t101.state IN (@Idle, @Pending, @Exporting, @Validating)))
                OR (ep.s57_discarded = 0 AND (t57.product_export_track_id IS NULL OR t57.state IN (@Idle, @Pending, @Exporting, @Validating))));
             """, new { Idle = ProductState.Idle, Pending = ProductState.ChangesDetected, Exporting = ProductState.Exporting, Validating = ProductState.Validating }, cancellationToken: cancellationToken));
@@ -370,7 +371,7 @@ public sealed partial class EncPackageRepository(DbConnectionFactory connectionF
                OR (p.dataset_name = @S57 AND t.product_specification = 'S57')
             ORDER BY CASE WHEN t.product_specification = 'S101' THEN 0 ELSE 1 END;
             """, new { S101 = package.SourceDatasetName, S57 = package.S57DatasetName }, transaction, cancellationToken: cancellationToken))).ToArray();
-        if (rows.Length != 2) return false;
+        if (rows.Length != (package.S57DatasetName is null ? 1 : 2)) return false;
         foreach (var track in rows) {
             var unstarted = track.State is (ProductState.Idle or ProductState.ChangesDetected) && track.Edition is null && track.Update is null &&
                 (track.State == ProductState.ChangesDetected || track.PreviousState is null) &&
@@ -424,23 +425,21 @@ public sealed partial class EncPackageRepository(DbConnectionFactory connectionF
             WHERE p.dataset_name = @SourceDatasetName AND t.product_specification = 'S101'
               AND h.error_code = 'ENC_PACKAGE_ACKNOWLEDGED');
         IF @AcknowledgedThroughUtc > @ScanFromUtc SET @ScanFromUtc = @AcknowledgedThroughUtc;
-        UPDATE dbo.EncPackageReplay WITH (UPDLOCK, HOLDLOCK)
+        UPDATE dbo.JobRunState WITH (UPDLOCK, HOLDLOCK)
         SET scan_from_utc = CASE WHEN scan_from_utc < @AcknowledgedThroughUtc THEN @AcknowledgedThroughUtc
                                 WHEN scan_from_utc < @ScanFromUtc THEN scan_from_utc ELSE @ScanFromUtc END,
             last_snapshot_attempt_utc = CASE WHEN last_snapshot_attempt_utc < @AcknowledgedThroughUtc THEN NULL ELSE last_snapshot_attempt_utc END
         WHERE source_dataset_name = @SourceDatasetName;
         IF @@ROWCOUNT = 0
-            INSERT INTO dbo.EncPackageReplay (source_dataset_name, scan_from_utc) VALUES (@SourceDatasetName, @ScanFromUtc);
+            INSERT INTO dbo.JobRunState (source_dataset_name, scan_from_utc) VALUES (@SourceDatasetName, @ScanFromUtc);
         """, WithUtcTimes(new { SourceDatasetName = sourceDatasetName, ScanFromUtc = scanFromUtc }, ("ScanFromUtc", scanFromUtc)), transaction, cancellationToken: cancellationToken));
 
-    /// <summary>Reads lightweight snapshot metadata together with its independently persisted delivery Pause.</summary>
+    /// <summary>Reads lightweight snapshot metadata together without loading source bytes.</summary>
     private const string SelectHeaderSql = """
         SELECT package_id AS Id, source_dataset_name AS SourceDatasetName, s57_dataset_name AS S57DatasetName,
                scan_from_utc AS ScanFromUtc, detected_at_utc AS DetectedAtUtc, built_at_utc AS BuiltAtUtc,
                s57_discarded AS S57Discarded, s101_discarded AS S101Discarded,
-               error_message AS ErrorMessage,
-               COALESCE((SELECT control.is_paused FROM dbo.EncPackageControl control
-                         WHERE control.source_dataset_name = dbo.EncPackage.source_dataset_name), CONVERT(bit, 0)) AS IsPaused
+               error_message AS ErrorMessage
         FROM dbo.EncPackage
         """;
 
@@ -449,9 +448,7 @@ public sealed partial class EncPackageRepository(DbConnectionFactory connectionF
         SELECT package_id AS Id, source_dataset_name AS SourceDatasetName, s57_dataset_name AS S57DatasetName,
                scan_from_utc AS ScanFromUtc, detected_at_utc AS DetectedAtUtc, built_at_utc AS BuiltAtUtc, dataset_yaml AS DatasetYaml,
                summary_yaml AS SummaryYaml, s57_discarded AS S57Discarded, s101_discarded AS S101Discarded,
-               error_message AS ErrorMessage,
-               COALESCE((SELECT control.is_paused FROM dbo.EncPackageControl control
-                         WHERE control.source_dataset_name = dbo.EncPackage.source_dataset_name), CONVERT(bit, 0)) AS IsPaused
+               error_message AS ErrorMessage
         FROM dbo.EncPackage
         """;
 

@@ -9,7 +9,6 @@ using ProductCatalogueAPI.Services.Distribution;
 using ProductCatalogueAPI.Services.History;
 using ProductCatalogueAPI.Services.Locking;
 using ProductCatalogueAPI.Services.Operations;
-using ProductCatalogueAPI.Services.ValidationEmail;
 
 namespace ProductCatalogueAPI.Hosting;
 
@@ -20,26 +19,20 @@ public static class BackendRegistrations
     public static IServiceCollection AddProductCatalogueBackend(this IServiceCollection services, IConfiguration configuration) {
         services.AddSingleton<IValidateOptions<SendToIcEncOptions>, SendToIcEncOptionsValidator>();
         services.AddOptions<SendToIcEncOptions>().Bind(configuration.GetSection(SendToIcEncOptions.SectionName)).ValidateOnStart();
-        services.AddScoped<IIcEncDeliveryRepository, IcEncDeliveryRepository>();
+        services.AddScoped<IcEncDeliveryRepository>();
         services.AddScoped<ScheduledPublication>();
         services.AddScoped<AcceptedEncPublicationWorkflow>();
         services.AddScoped<ScheduledEncWorkflow>();
-        services.AddScoped<ScheduledDiscard>();
+        services.AddScoped<CandidateDiscard>();
         services.AddSingleton<DbConnectionFactory>();
-        services.AddOptions<BathymetricSurfaceDeliveryOptions>()
-            .Bind(configuration.GetSection(BathymetricSurfaceDeliveryOptions.SectionName));
-        services.AddScoped<ProductExternalExportRepository>();
         services.AddScoped<BathymetricSurfaceService>();
         services.AddScoped<ProductRepository>();
         services.AddScoped<IProductRepository>(provider => provider.GetRequiredService<ProductRepository>());
         services.AddScoped<IDashboardReportingRepository, SqlDashboardReportingRepository>();
         services.AddScoped<IProductWorkflowRepository>(provider => provider.GetRequiredService<ProductRepository>());
         services.AddScoped<IEncPackageRepository, EncPackageRepository>();
-        services.AddScoped<IEncPackageControlRepository, EncPackageControlRepository>();
-        services.AddScoped<IEncPackageActionService, EncPackageActionService>();
         services.AddScoped<IEncPackageAcknowledgementRepository, EncPackageAcknowledgementRepository>();
         services.AddScoped<IcEncAcknowledgementService>();
-        services.AddValidationEmailProcessing(configuration);
         services.AddScoped<IProductWorkspaceFreshnessRepository, ProductWorkspaceFreshnessRepository>();
         services.AddScoped<IProductIcEncDeliveryHistoryRepository, ProductIcEncDeliveryHistoryRepository>();
         services.AddScoped<IProductHistoryEventRepository, ProductHistoryEventRepository>();

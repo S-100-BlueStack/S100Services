@@ -1,8 +1,9 @@
+using System.Text.RegularExpressions;
 using System.Globalization;
 using System.IO.Compression;
 using System.Security.Cryptography;
 
-namespace ProductCatalogueAPI.Services.ValidationEmail;
+namespace ProductCatalogue.Contracts;
 
 /// <summary>Immutable actual dataset filenames and checksums captured before delivery leaves the process.</summary>
 public static class ValidationOutgoingManifest
@@ -32,11 +33,11 @@ public static class ValidationOutgoingManifest
     /// <param name="update">Reserved update number.</param>
     /// <returns>Manifest entries after file identity, size and checksum validation.</returns>
     public static Entry[] Read(Stream exchangeSet, string specification, string datasetName, int update) {
-        if (update is < 0 or > 999 || string.IsNullOrWhiteSpace(datasetName) || !ValidationDatasetFile.IsDatasetFile(datasetName + ".000"))
+        if (update is < 0 or > 999 || string.IsNullOrWhiteSpace(datasetName) || !IsDatasetFile(datasetName + ".000"))
             throw new ArgumentException("A supported exact dataset name and three-digit update are required.");
         using var zip = new ZipArchive(exchangeSet, ZipArchiveMode.Read, leaveOpen: true);
         var root = specification == "S57" ? "ENC_ROOT/" : specification == "S101" ? "S100_ROOT/" : throw new ArgumentException("Only S57 and S101 are supported.", nameof(specification));
-        var files = zip.Entries.Where(e => e.FullName.Replace('\\', '/').StartsWith(root, StringComparison.OrdinalIgnoreCase) && ValidationDatasetFile.IsDatasetFile(GetFileName(e))).ToArray();
+        var files = zip.Entries.Where(e => e.FullName.Replace('\\', '/').StartsWith(root, StringComparison.OrdinalIgnoreCase) && IsDatasetFile(GetFileName(e))).ToArray();
         var expected = datasetName + "." + update.ToString("000", CultureInfo.InvariantCulture);
         var targets = files.Where(f => GetFileName(f).Equals(expected, StringComparison.OrdinalIgnoreCase)).ToArray();
         if (targets.Length != 1 || files.Any(f => f.Length > 256 * 1024 * 1024 || !GetFileName(f).StartsWith(datasetName + ".", StringComparison.OrdinalIgnoreCase) || int.Parse(GetFileName(f)[^3..], CultureInfo.InvariantCulture) > update) ||
@@ -52,6 +53,10 @@ public static class ValidationOutgoingManifest
             throw new InvalidDataException("The exchange set contains an unsafe dataset path.");
         return path[(path.LastIndexOf('/') + 1)..];
     }
+
+    private static bool IsDatasetFile(string name) =>
+        Regex.IsMatch(name, @"\A(?:101[A-Z0-9_]{3,60}|[A-Z]{2}[1-6][A-Z0-9]{5})\.[0-9]{3}\z",
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(250));
 
     private static Entry ReadEntry(ZipArchiveEntry file, string specification) {
         using var content = file.Open();

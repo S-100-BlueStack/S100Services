@@ -19,7 +19,7 @@ public sealed partial class EncPackageRepository
         CROSS APPLY (SELECT TOP (1) r.product_revision_id, r.edition_number, r.update_number
             FROM dbo.ProductRevision r WHERE r.product_export_track_id = t.product_export_track_id
             ORDER BY r.created_at_utc DESC, r.product_revision_id DESC) r
-        JOIN dbo.ProductIcEncDelivery d ON d.product_revision_id = r.product_revision_id AND d.product_export_track_id = t.product_export_track_id
+        JOIN dbo.ProductDelivery d ON d.product_revision_id = r.product_revision_id AND d.product_export_track_id = t.product_export_track_id
         WHERE ep.package_id = @PackageId AND t.state = @Rejected AND d.status = 'Rejected'
           AND t.candidate_edition = r.edition_number AND t.candidate_update = r.update_number;
         """;
@@ -57,12 +57,9 @@ public sealed partial class EncPackageRepository
             return new(EncPackageFailureAcknowledgementStatus.AlreadyAcknowledged, DateTime.SpecifyKind(recordedAt.Value, DateTimeKind.Utc));
         }
         if (package is null) return new(EncPackageFailureAcknowledgementStatus.Conflict);
-        // Lock policy before tracks, matching Pause and send reservation order.
-        await connection.ExecuteScalarAsync<bool?>(new CommandDefinition("""
-            SELECT is_paused FROM dbo.EncPackageControl WITH (UPDLOCK, HOLDLOCK) WHERE source_dataset_name = @SourceName;
-            """, new { SourceName = sourceName }, transaction, cancellationToken: cancellationToken));
         var tracks = new List<ProductExportTrackRecord>(2);
         foreach (var (name, specification) in new[] { (package.SourceDatasetName, ProductSpecification.S101), (package.S57DatasetName, ProductSpecification.S57) }) {
+            if (name is null) continue;
             var track = await connection.QuerySingleOrDefaultAsync<ProductExportTrackRecord>(new CommandDefinition("""
                 SELECT t.product_export_track_id AS Id, p.dataset_name AS DatasetName, t.product_specification AS ProductSpecification,
                     t.state AS State, t.published_edition AS PublishedEdition, t.published_update AS PublishedUpdate,
@@ -78,7 +75,7 @@ public sealed partial class EncPackageRepository
             if (track is null) return new(EncPackageFailureAcknowledgementStatus.Conflict);
             tracks.Add(track);
         }
-        if (!EncPackageFailureRules.CanAcknowledge(package, tracks[0], tracks[1]))
+        if (!EncPackageFailureRules.CanAcknowledge(package, tracks[0], tracks.Count == 2 ? tracks[1] : null))
             return new(EncPackageFailureAcknowledgementStatus.Conflict);
         var rejectedTracks = tracks.Where(t => t.State == ProductState.Rejected).ToArray();
         var rejected = (await connection.QueryAsync<RejectedDelivery>(new CommandDefinition(CurrentRejectionsSql,
@@ -86,7 +83,7 @@ public sealed partial class EncPackageRepository
         if (rejected.Count != rejectedTracks.Length || !rejected.Values.Select(row => row.DeliveryId).ToHashSet().SetEquals(rejectedDeliveryIds))
             return new(EncPackageFailureAcknowledgementStatus.Conflict);
 
-        var retirePair = rejectedTracks.Length == 2 ||
+        var retirePair = rejectedTracks.Length == tracks.Count ||
             tracks.Any(t => t.State == ProductState.ChangesDetected && t.CandidateEdition is null);
         foreach (var track in rejectedTracks) {
             // The other member keeps its revision and can still receive a late provider decision.
@@ -115,14 +112,13 @@ public sealed partial class EncPackageRepository
                 WHERE t.state = @ChangesDetected AND t.candidate_edition IS NULL
                   AND ((p.dataset_name = @SourceName AND t.product_specification = 'S101')
                     OR (p.dataset_name = @MappedName AND t.product_specification = 'S57'));
-                DELETE FROM dbo.EncPackageReplay WHERE source_dataset_name = @SourceName;
-                UPDATE dbo.EncPackageControl SET is_paused = 0, paused_at_utc = NULL, updated_at_utc = @NowUtc WHERE source_dataset_name = @SourceName;
+                DELETE FROM dbo.JobRunState WHERE source_dataset_name = @SourceName;
                 DELETE FROM dbo.EncPackage WHERE package_id = @PackageId AND source_dataset_name = @SourceName;
                 """, new { SourceName = sourceName, MappedName = package.S57DatasetName, PackageId = packageId, NowUtc = nowUtc, Idle = ProductState.Idle, ChangesDetected = ProductState.ChangesDetected }, transaction, cancellationToken: cancellationToken));
         } else {
             // Start the retained pair's comparison at the acknowledgement, preserving new edits while the other delivery is pending.
             await connection.ExecuteAsync(new CommandDefinition("""
-                DELETE FROM dbo.EncPackageReplay WHERE source_dataset_name = @SourceName AND scan_from_utc < @At
+                DELETE FROM dbo.JobRunState WHERE source_dataset_name = @SourceName AND scan_from_utc < @At
                     AND (observed_through_utc IS NULL OR observed_through_utc <= @At);
                 """, WithUtcTimes(new { PackageId = packageId, SourceName = sourceName }, ("At", nowUtc)), transaction,
                 cancellationToken: cancellationToken));
