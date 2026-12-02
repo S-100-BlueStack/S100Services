@@ -37,14 +37,21 @@ class CustomContent {
   }
 }
 
-class Element {
+class Element extends EventTarget {
   children = [];
   attributes = new Map();
   isConnected = true;
   hidden = false;
   value = "";
   constructor(tagName) {
+    super();
     this.tagName = tagName;
+  }
+  get parentNode() {
+    return this.parent;
+  }
+  getRootNode() {
+    return document;
   }
   get textContent() {
     return this.children.length
@@ -61,6 +68,9 @@ class Element {
   getAttribute(name) {
     return this.attributes.get(name) ?? null;
   }
+  removeAttribute(name) {
+    this.attributes.delete(name);
+  }
   append(...nodes) {
     this.children.push(...nodes);
     for (const node of nodes) node.parent = this;
@@ -74,7 +84,11 @@ class Element {
     node.parent = this;
   }
   remove() {
+    if (!this.parent) return;
+    if (this.contains(document.activeElement)) document.activeElement = null;
     this.parent.children = this.parent.children.filter((node) => node !== this);
+    this.isConnected = false;
+    this.parent = null;
   }
   contains(node) {
     return node === this || this.children.some((child) => child.contains(node));
@@ -85,14 +99,42 @@ class Element {
 }
 
 async function withDocument(callback) {
-  const prior = globalThis.document;
+  const prior = {
+    document: globalThis.document,
+    window: globalThis.window,
+    MutationObserver: globalThis.MutationObserver,
+  };
+  const mutationCallbacks = new Set();
   globalThis.document = { createElement: (tag) => new Element(tag), activeElement: null };
+  globalThis.window = new EventTarget();
+  globalThis.MutationObserver = class {
+    constructor(callback) {
+      this.callback = callback;
+    }
+    observe() {
+      mutationCallbacks.add(this.callback);
+    }
+    disconnect() {
+      mutationCallbacks.delete(this.callback);
+    }
+  };
   try {
-    await callback();
+    await callback(() => {
+      for (const notify of mutationCallbacks) notify();
+    });
   } finally {
-    if (prior === undefined) delete globalThis.document;
-    else globalThis.document = prior;
+    for (const [key, value] of Object.entries(prior)) {
+      if (value === undefined) delete globalThis[key];
+      else globalThis[key] = value;
+    }
   }
+}
+
+function escape() {
+  const event = new Event("keydown", { cancelable: true });
+  Object.defineProperty(event, "key", { value: "Escape" });
+  window.dispatchEvent(event);
+  return event.defaultPrevented;
 }
 
 function createPopup(service) {
@@ -119,16 +161,22 @@ function createPopup(service) {
 
 function details(content) {
   return content.children
-    .at(-1)
+    .find(({ tagName }) => tagName === "section")
     .children[1].children.map((row) => row.children.map((cell) => cell.textContent));
 }
 
 function actions(content) {
   const [take, owner] = content.children[0].children;
   const [status, retry] = content.children[1].children;
-  const prompt = content.children[2];
-  const [question, confirm, cancel] = prompt.children;
-  return { take, owner, status, retry, prompt, question, confirm, cancel };
+  return { take, owner, status, retry };
+}
+
+function confirmation(content) {
+  const popover = content.children.find(({ tagName }) => tagName === "calcite-popover");
+  if (!popover) return null;
+  const [question, controls] = popover.children[0].children;
+  const [cancel, confirm] = controls.children;
+  return { popover, question, confirm, cancel };
 }
 
 test("native title owns the header; facts preserve names and valid counts", () =>
@@ -259,7 +307,7 @@ test("recreated content shares reads and supports Escape, confirmation and profi
     popup.lock.setSelection(scope);
     assert.match(first.status.textContent, /Checking/);
     const current = popup.content();
-    const { take, owner, prompt, question, confirm, cancel } = actions(current);
+    const { take, owner } = actions(current);
     resolve({ owner: "b23", isOwnedByCurrentUser: false });
     await flush();
     assert.equal(reads, 1);
@@ -272,31 +320,49 @@ test("recreated content shares reads and supports Escape, confirmation and profi
     assert.equal(owner.children[1].textContent, profileName);
     assert.equal(owner.children.length, 2);
     first.take.onclick();
-    assert.equal(prompt.hidden, true);
+    assert.equal(confirmation(current), null);
     take.onclick();
-    assert.equal(prompt.hidden, false);
-    assert.match(question.textContent, /<Example Owner>/);
-    assert.equal(document.activeElement, confirm);
-    let consumed = 0;
-    current.onkeydown({
-      key: "Escape",
-      preventDefault() {
-        consumed++;
-      },
-      stopPropagation() {
-        consumed++;
-      },
-    });
-    assert.equal(consumed, 2);
-    assert.equal(prompt.hidden, true);
+    const firstPrompt = confirmation(current);
+    assert.equal(firstPrompt.popover.open, true);
+    assert.equal(firstPrompt.popover.referenceElement, take);
+    assert.equal(firstPrompt.popover.overlayPositioning, "fixed");
+    assert.equal(firstPrompt.popover.triggerDisabled, true);
+    assert.equal(take.getAttribute("aria-haspopup"), "dialog");
+    assert.equal(take.getAttribute("aria-expanded"), "true");
+    assert.match(firstPrompt.question.textContent, /<Example Owner> \(b23\)/);
+    assert.deepEqual(details(current), [
+      ["Workstream", "Survey"],
+      ["Open packages", "5"],
+    ]);
+    firstPrompt.popover.dispatchEvent(new Event("calcitePopoverOpen"));
+    assert.equal(document.activeElement, firstPrompt.cancel);
+
+    let receivedByPopup = 0;
+    window.addEventListener("keydown", () => receivedByPopup++);
+    assert.equal(escape(), true);
+    assert.equal(confirmation(current), null);
+    assert.equal(take.getAttribute("aria-expanded"), "false");
     assert.equal(document.activeElement, take);
+    assert.equal(receivedByPopup, 0);
+    assert.equal(escape(), false);
+    assert.equal(receivedByPopup, 1);
+
     take.onclick();
-    cancel.focus();
-    cancel.onclick();
-    assert.equal(prompt.hidden, true);
+    const secondPrompt = confirmation(current);
+    firstPrompt.popover.dispatchEvent(new Event("calcitePopoverBeforeClose"));
+    firstPrompt.cancel.onclick();
+    firstPrompt.confirm.onclick();
+    assert.equal(confirmation(current).popover, secondPrompt.popover);
+    secondPrompt.cancel.focus();
+    secondPrompt.cancel.onclick();
+    assert.equal(confirmation(current), null);
+    assert.equal(document.activeElement, take);
     assert.deepEqual(claims, []);
+
     take.onclick();
-    confirm.onclick();
+    const invoked = confirmation(current);
+    invoked.confirm.onclick();
+    invoked.confirm.onclick();
     assert.deepEqual(claims, [[scope, "b23"]]);
     await flush();
     assert.equal(reads, 2);
@@ -367,7 +433,7 @@ test("manual Overview refresh reuses geometry and preserves authoritative owners
     await flush();
     overviewOwner = "b99";
     await refresh();
-    assert.equal(owner.children[1].textContent, "Unassigned");
+    assert.equal(owner.children[1].textContent, "Unlocked");
     assert.equal(take.getAttribute("aria-disabled"), "false");
     assert.deepEqual(details(content), [
       ["Workstream", "Survey"],
@@ -439,7 +505,159 @@ test("failed read is unavailable; Retry can authorize release and refresh to unl
     assert.equal(releases, 1);
     await flush();
     assert.equal(calls, 3);
-    assert.equal(owner.children[1].textContent, "Unassigned");
+    assert.equal(owner.children[1].textContent, "Unlocked");
     assert.equal(take.textContent, "Take workspace");
     popup.destroy();
   }));
+
+test("only the current anchored token can act through polls, recreation, and dismissal", (t) =>
+  withDocument(async (notifyMutations) => {
+    const calls = [];
+    let owner = "b23";
+    let shouldFail = false;
+    const profile = Promise.withResolvers();
+    const popup = createPopup({
+      async read() {
+        calls.push("read");
+        if (shouldFail) throw new Error("Offline");
+        return { owner, isOwnedByCurrentUser: false };
+      },
+      async profile(_scope, account) {
+        calls.push(`profile:${account}`);
+        return account === "b23" ? profile.promise : null;
+      },
+      async claim() {
+        calls.push("claim");
+      },
+    });
+    let content = popup.content();
+    let { take } = actions(content);
+    popup.lock.setSelection(scope);
+    await flush();
+    take.onclick();
+    const original = confirmation(content);
+    original.popover.dispatchEvent(new Event("calcitePopoverOpen"));
+    assert.equal(document.activeElement, original.cancel);
+    assert.match(original.question.textContent, /b23/);
+
+    popup.lock.refresh();
+    profile.resolve({ displayName: "Example owner" });
+    await flush();
+    assert.equal(confirmation(content).popover, original.popover);
+    assert.equal(document.activeElement, original.cancel);
+    assert.match(original.question.textContent, /Example owner \(b23\)/);
+    assert.deepEqual(calls, ["read", "profile:b23", "read"]);
+
+    const next = popup.content();
+    const nextTake = actions(next).take;
+    assert.equal(confirmation(next), null);
+    assert.equal(confirmation(content), null);
+    assert.equal(document.activeElement, null);
+    assert.equal(nextTake.getAttribute("aria-disabled"), "false");
+    nextTake.onclick();
+    original.confirm.onclick();
+    original.popover.dispatchEvent(new Event("calcitePopoverClose"));
+    const outside = document.createElement("button");
+    outside.focus();
+    confirmation(next).popover.dispatchEvent(new Event("calcitePopoverBeforeClose"));
+    assert.equal(confirmation(next), null);
+    assert.equal(document.activeElement, outside);
+
+    nextTake.onclick();
+    const outsideDismissal = confirmation(next);
+    outsideDismissal.cancel.focus();
+    outsideDismissal.popover.dispatchEvent(new Event("calcitePopoverBeforeClose"));
+    assert.equal(confirmation(next), null);
+    assert.equal(document.activeElement, null);
+
+    nextTake.onclick();
+    const beforeOwnerChange = confirmation(next);
+    owner = "b99";
+    popup.lock.refresh();
+    await flush();
+    beforeOwnerChange.confirm.onclick();
+    assert.equal(confirmation(next), null);
+
+    nextTake.onclick();
+    shouldFail = true;
+    popup.lock.refresh();
+    await flush();
+    assert.equal(confirmation(next), null);
+    assert.equal(nextTake.getAttribute("aria-disabled"), "true");
+    shouldFail = false;
+    popup.lock.refresh();
+    await flush();
+
+    nextTake.onclick();
+    const detached = confirmation(next);
+    nextTake.remove();
+    outside.focus();
+    notifyMutations();
+    detached.confirm.onclick();
+    assert.equal(confirmation(next), null);
+    assert.equal(document.activeElement, outside);
+    assert.equal(escape(), false);
+
+    content = popup.content();
+    take = actions(content).take;
+    take.onclick();
+    const deactivated = confirmation(content);
+    deactivated.cancel.focus();
+    popup.lock.setEnabled(false);
+    assert.equal(document.activeElement, null);
+    deactivated.confirm.onclick();
+    assert.equal(confirmation(content), null);
+    assert.equal(escape(), false);
+    const beforeDestroy = calls.length;
+    popup.destroy();
+    assert.equal(calls.length, beforeDestroy);
+    assert.deepEqual(calls, ["read", "profile:b23", "read", "read", "profile:b99", "read", "read"]);
+    t.diagnostic(
+      "5 ownership reads and 2 profile reads from selection or refresh; 0 writes from the prompt"
+    );
+  }));
+
+for (const invalidation of ["owner change", "read error"]) {
+  test(`takeover focus follows the current binding after ${invalidation}`, () =>
+    withDocument(async () => {
+      let pendingRead;
+      let writes = 0;
+      const popup = createPopup({
+        read() {
+          pendingRead = Promise.withResolvers();
+          return pendingRead.promise;
+        },
+        async profile() {
+          return null;
+        },
+        async claim() {
+          writes++;
+        },
+      });
+      const content = popup.content();
+      const { take } = actions(content);
+      const outside = document.createElement("button");
+      popup.lock.setSelection(scope);
+
+      for (const moveFocus of [false, true]) {
+        pendingRead.resolve({ owner: "b23", isOwnedByCurrentUser: false });
+        await flush();
+        take.onclick();
+        const prompt = confirmation(content);
+        prompt.popover.dispatchEvent(new Event("calcitePopoverOpen"));
+        assert.equal(document.activeElement, prompt.cancel);
+        popup.lock.refresh();
+        if (moveFocus) outside.focus();
+        if (invalidation === "read error") pendingRead.reject(new Error("Offline"));
+        else pendingRead.resolve({ owner: "b99", isOwnedByCurrentUser: false });
+        await flush();
+
+        assert.equal(confirmation(content), null);
+        assert.equal(document.activeElement, moveFocus ? outside : take);
+        prompt.confirm.onclick();
+        assert.equal(writes, 0);
+        if (!moveFocus) popup.lock.refresh();
+      }
+      popup.destroy();
+    }));
+}

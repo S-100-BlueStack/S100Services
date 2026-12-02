@@ -78,8 +78,14 @@ integration details.
   Notice to Mariners Details tab needs separate relation contract discovery.
 - OWNER-01-BE-01 was locally accepted and committed on 2026-12-02 at
   `e30788b9b985611c65d365b12d9cc364b958dccc`, as reported by the user.
-  The OWNER-01-FE-01 candidate enables advisory Workspace actions in the live
-  Main Map popup. Local two-account browser acceptance is pending.
+  The user reports that OWNER-01-FE-01 was deployed, tested and committed at
+  `e85af49b425e3f622177d9523edbef0481359616`. Detailed deployment logs and
+  request traces were not supplied.
+- DC-MAIN-MAP-HOVER-01 v2 is a candidate based on `e85af49b`. Workspace
+  hover now uses the serial pointer coalescing from section 8.49. A lock
+  refresh that invalidates a focused takeover prompt returns focus to the
+  current opener. Focused Node checks passed. Local ArcGIS and Calcite
+  browser acceptance is pending.
 - Dated candidate and demo entries retain the state at delivery. Read newer
   acceptance records above those entries for current status.
 
@@ -87,22 +93,16 @@ integration details.
 
 | Priority | Task                                     | Current planning status                                                                                     |
 | -------- | ---------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| 1        | OWNER-01                                 | Accept the live Main Map popup candidate with two Windows accounts and the deployed API.                    |
-| 2        | Package Editor                           | Discover supported metadata and Severity mutations and the safe geometry replacement contract.              |
-| 3        | DC-ASSIGN-MATCH-PREVIEW-01               | Prospective, read-only Workspace matching before Assignment Save requires a backend contract.               |
-| 4        | JOB-01                                   | Define authoritative, durable contextual Job status, terminal outcomes and history.                         |
-| 5        | DC-PACKAGE-QC-01                         | Functional Compilation/QC follows authoritative scope and status semantics. The design preview is accepted. |
-| 6        | Archive import and external integrations | Verify contracts for WorkZone, Notices to Mariners and other integrations.                                  |
+| 1        | DC-MAIN-MAP-HOVER-01                     | Local acceptance for live Workspace hover, compact lock action and anchored takeover confirmation.          |
+| 2        | DC-MAIN-MAP-AUTO-REFRESH-01              | Plan general refresh with one lifecycle coordinator, preserved scope and safe hidden-tab handling.          |
+| 3        | Package Editor                           | Discover supported metadata and Severity mutations and the safe geometry replacement contract.              |
+| 4        | DC-ASSIGN-MATCH-PREVIEW-01               | Prospective, read-only Workspace matching before Assignment Save requires a backend contract.               |
+| 5        | JOB-01                                   | Define authoritative, durable contextual Job status, terminal outcomes and history.                         |
+| 6        | DC-PACKAGE-QC-01                         | Functional Compilation/QC follows authoritative scope and status semantics. The design preview is accepted. |
+| 7        | Archive import and external integrations | Verify contracts for WorkZone, Notices to Mariners and other integrations.                                  |
 
-Separate deferred Main Map tasks (proposed IDs):
-
-- **DC-MAIN-MAP-HOVER-01** — Investigate transient hover for the live Workspace
-  layer. Existing `mapHover` covers AOI/Job layers. Preserve selected highlights
-  and account for visibility, pointer/async lifecycle and cleanup.
-- **DC-MAIN-MAP-AUTO-REFRESH-01** — General refresh should reuse one lifecycle
-  coordinator, avoid overlapping work, preserve scopes, drafts and graphics,
-  skip hidden tabs and resume safely. ProductCatalogue is a reference. Its
-  two-minute default does not establish a DataCatalogue interval.
+ProductCatalogue is a reference for general refresh. DataCatalogue's interval,
+scope and behavior still require a separate decision.
 
 Parallel backend work covers STORE-01, Source URI, BIND-02 and the authoritative
 Job/QC model. PAGE-02 remains measurement-driven after acceptance of Main Map

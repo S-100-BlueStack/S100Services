@@ -132,7 +132,7 @@ test("takeover cancel is write-free; a new owner retires the captured confirmati
   const oldProfile = f.last();
   f.act(aKey);
   const cancelled = f.state().confirmation;
-  f.cancel(aKey);
+  f.cancel(aKey, cancelled);
   f.confirm(aKey, cancelled);
   f.expectCalls("read", "profile");
   f.act(aKey);
@@ -149,6 +149,8 @@ test("takeover cancel is write-free; a new owner retires the captured confirmati
   f.act(aKey);
   const valid = f.state().confirmation;
   assert.equal(valid.owner, "b2");
+  f.cancel(aKey, obsolete);
+  assert.equal(f.state().confirmation, valid);
   f.confirm(aKey, valid);
   f.confirm(aKey, valid);
   assert.deepEqual(f.last().scope, a);

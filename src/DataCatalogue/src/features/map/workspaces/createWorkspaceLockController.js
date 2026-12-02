@@ -248,8 +248,8 @@ export function createWorkspaceLockController({
       }
       void changeLock(session, session.lock);
     },
-    cancel(key) {
-      if (active?.key !== key || !active.confirmation) return;
+    cancel(key, confirmation) {
+      if (active?.key !== key || !confirmation || active.confirmation !== confirmation) return;
       active.confirmation = null;
       publish(active, state(active));
     },

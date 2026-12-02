@@ -16,6 +16,7 @@ import {
 } from "../popups/workspacePopupContent.js";
 import { createWorkspacePopupHeaderStyle } from "../popups/workspacePopupHeaderStyle.js";
 import { createMapLabelLayers } from "../labels/createMapLabelLayers.js";
+import { createMapHoverController } from "../layers/mapHover.js";
 
 let projectionReady;
 function loadProjection() {
@@ -28,7 +29,14 @@ function loadProjection() {
   return projectionReady;
 }
 
-export function createWorkspaceGraphics({ map, view, id, colorByOpenJobs = false, lock }) {
+export function createWorkspaceGraphics({
+  map,
+  view,
+  id,
+  colorByOpenJobs = false,
+  lock,
+  mainMapActive = true,
+}) {
   const layer = new GraphicsLayer({
     id,
     title: "Workspace coverage",
@@ -60,6 +68,18 @@ export function createWorkspaceGraphics({ map, view, id, colorByOpenJobs = false
           select: lock.setSelection,
         })
       : null;
+
+  const hover = colorByOpenJobs
+    ? createMapHoverController({
+        view,
+        workspace: {
+          layer,
+          active: mainMapActive,
+          hasGraphic: (key, graphic) => graphics.get(key) === graphic,
+        },
+        watch: reactiveUtils.watch,
+      })
+    : null;
 
   function openJobCount(workspace) {
     return counts ? (counts.get(workspaceSelectionKey(workspace)) ?? 0) : null;
@@ -173,6 +193,7 @@ export function createWorkspaceGraphics({ map, view, id, colorByOpenJobs = false
     },
     clear() {
       if (alive) {
+        hover?.clearHover();
         closeStaleWorkspacePopup(new Set());
         workspacePopup?.retainWorkspaces(new Set());
         currentEntries = [];
@@ -183,12 +204,22 @@ export function createWorkspaceGraphics({ map, view, id, colorByOpenJobs = false
     },
     replace(entries) {
       if (!alive) return;
+      hover?.clearHover();
       currentEntries = [...entries];
       publish();
     },
     setVisibleWorkspaces(workspaces) {
       if (!alive) return;
-      visibleKeys = new Set(workspaces.map(workspaceSelectionKey));
+      const nextKeys = new Set(workspaces.map(workspaceSelectionKey));
+      if (
+        hover &&
+        (!visibleKeys ||
+          visibleKeys.size !== nextKeys.size ||
+          [...nextKeys].some((key) => !visibleKeys.has(key)))
+      ) {
+        hover.clearHover();
+      }
+      visibleKeys = nextKeys;
       for (const [key, graphic] of graphics) graphic.visible = visibleKeys.has(key);
       closeStaleWorkspacePopup();
       syncLabels();
@@ -206,6 +237,12 @@ export function createWorkspaceGraphics({ map, view, id, colorByOpenJobs = false
       }
       headerStyle?.refresh();
     },
+    clearHover() {
+      hover?.clearHover();
+    },
+    setMainMapActive(active) {
+      hover?.setWorkspaceActive(active);
+    },
     async focus(entries, { shouldApply = () => true } = {}) {
       if (!(await ready) || !alive || !shouldApply() || !entries.length) return;
       const extent = entries
@@ -221,6 +258,7 @@ export function createWorkspaceGraphics({ map, view, id, colorByOpenJobs = false
       if (alive) view.animation?.stop();
     },
     destroy() {
+      hover?.destroy();
       lockSelection?.remove();
       lock?.setSelection(null);
       closeStaleWorkspacePopup(new Set());

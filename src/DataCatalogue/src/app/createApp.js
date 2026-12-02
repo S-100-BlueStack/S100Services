@@ -126,6 +126,7 @@ export async function createApp(rootElement) {
     readBindingComments: live ? catalogue.bindingComments : undefined,
     onScopeChange(scope) {
       currentWorkScope = scope;
+      mapController.clearWorkspaceHover();
       if (!applyingWorkspaceCatalogue) applyWorkScopeToMap();
     },
   });

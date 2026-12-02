@@ -279,23 +279,25 @@ html[data-theme="dark"] .esri-popup {
   white-space: nowrap;
   flex-shrink: 0;
   min-height: 32px;
-  padding: 5px 6px;
-  border: 0;
+  box-sizing: border-box;
+  padding: 4px 6px;
+  border: 1px solid var(--calcite-color-border-1, var(--dc-popup-border));
   border-radius: 0;
   color: var(--dc-popup-text);
-  background: transparent;
+  background: var(--dc-popup-surface-alt);
+  cursor: pointer;
   text-align: left;
 }
 
 .dc-workspace-popup__take[aria-disabled="true"] {
   color: var(--dc-popup-text-muted);
-  opacity: 0.65;
+  background: var(--dc-popup-surface);
   cursor: not-allowed;
 }
 
 .dc-workspace-popup__take:not([aria-disabled="true"]):hover,
 .dc-workspace-popup__take:focus-visible {
-  background: var(--dc-popup-surface-alt);
+  background: color-mix(in srgb, var(--dc-popup-text) 10%, var(--dc-popup-surface-alt));
 }
 
 .dc-workspace-popup__take:focus-visible {
@@ -303,15 +305,31 @@ html[data-theme="dark"] .esri-popup {
   outline-offset: -2px;
 }
 
-.dc-workspace-popup__feedback,
-.dc-workspace-popup__confirmation {
+.dc-workspace-popup__feedback {
   color: var(--dc-popup-text-muted);
   background: var(--dc-popup-surface-alt);
 }
 
-.dc-workspace-popup__status:not(:empty),
-.dc-workspace-popup__confirmation:not([hidden]) {
+.dc-workspace-popup__status:not(:empty) {
   padding: 5px 10px;
+}
+
+.dc-workspace-popup__popover {
+  position: fixed;
+  --calcite-popover-corner-radius: 0;
+  --calcite-popover-max-size-x: min(16rem, calc(100vw - 2rem));
+}
+
+.dc-workspace-popup__confirmation {
+  display: grid;
+  gap: 0.4rem;
+  padding: 0.5rem;
+}
+
+.dc-workspace-popup__confirmation-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.35rem;
 }
 
 .dc-workspace-popup__status,
@@ -334,6 +352,12 @@ html[data-theme="dark"] .esri-popup {
   color: var(--dc-popup-text-muted);
   line-height: 1.25;
   text-align: right;
+}
+
+.dc-workspace-popup__lock-owner > span:not(.visually-hidden) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .dc-workspace-popup__photo {

@@ -437,7 +437,7 @@ ownership cannot be verified. No expiry or lock enforcement is added.
 OWNER-01-BE-01 is committed at `e30788b9b985611c65d365b12d9cc364b958dccc`
 per the [tracker](PROJECT_TRACKER.md#owner-01-be-01---advisory-workspace-locks).
 
-The OWNER-01-FE-01 candidate compares Pipeline IDs exactly and Workspace GUIDs
+The OWNER-01-FE-01 implementation compares Pipeline IDs exactly and Workspace GUIDs
 in the case-normalized hyphenated representation used by the catalogue.
 The client requires explicit `owner` and boolean `isOwnedByCurrentUser`,
 validates the bare lowercase B-number, and rejects null owner with a true

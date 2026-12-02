@@ -106,7 +106,9 @@ active lock read. Closing, hiding, leaving Main Map or changing selection
 retires reads, profile publication, polling and takeover confirmation.
 CustomContent can be recreated without starting another read. The latest
 content binding owns button input. Profile enrichment uses a bounded,
-short-lived in-memory cache indexed by scope and owner.
+short-lived in-memory cache indexed by scope and owner. The fixed, anchored
+Calcite confirmation presents one exact controller token. Recreation or
+detachment retires that token without extending the lock-read lifecycle.
 
 The controller keeps an in-flight write guard per scoped Workspace across
 popup closure and MapView reset. It reconciles a settled write only if that
@@ -114,6 +116,17 @@ scope is active and retires older reads before writing. The app preserves
 healthy geometry and selection during manual refresh. The lock resource is
 independent of catalogue ownership summaries, Package History, Workspace
 membership and the Assignment map.
+
+## DC-MAIN-MAP-HOVER-01 - Transient Workspace highlight
+
+The live Workspace renderer supplies its layer and current graphic membership
+to the existing map hover controller. The live View appends ProductCatalogue's
+named yellow highlight style to its built-in options. A coalesced frame queue
+keeps one SDK hit test in flight. Work Scope, geometry replacement, catalogue
+refresh, navigation and native popup selection retire obsolete results. The
+first eligible hit defines the Workspace, and the same compound identity as
+native selection suppresses hover at that position. The controller removes
+only its own highlight handle, and hover has no catalogue service dependency.
 
 ## DC-MAIN-MAP-SYNC-01 - Binding invalidation and Main Map refresh
 

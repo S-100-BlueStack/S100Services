@@ -54,6 +54,8 @@ export function createMapController({
 } = {}) {
   let mapResult = null;
   let workspaceOverlay = null;
+  let workspaceRenderer = null;
+  let mainMapActive = true;
   const workspaceLock =
     runtimeConfig?.sourceMode === "live" && catalogue?.workspaceLocks
       ? createWorkspaceLockController({ service: catalogue.workspaceLocks })
@@ -141,18 +143,20 @@ export function createMapController({
           onStatus: setStatus,
           onCoverageError: onWorkspaceCoverageError,
         });
+        workspaceRenderer = createWorkspaceGraphics({
+          map: mapResult.map,
+          view: mapResult.view,
+          id: "data-catalogue-jobs-workspace",
+          colorByOpenJobs: true,
+          lock: workspaceLock,
+          mainMapActive,
+        });
         workspaceOverlay = createWorkspaceOverlay({
           source: createWorkspaceGeometrySource({
             catalogue,
             getOverview: () => workspaceOverview,
           }),
-          renderer: createWorkspaceGraphics({
-            map: mapResult.map,
-            view: mapResult.view,
-            id: "data-catalogue-jobs-workspace",
-            colorByOpenJobs: true,
-            lock: workspaceLock,
-          }),
+          renderer: workspaceRenderer,
           onStatus: workspaceCoverageStatus.onOverlayStatus,
         });
         packageRenderErrorHandle = mapResult.view.on("layerview-create-error", ({ layer }) => {
@@ -314,6 +318,7 @@ export function createMapController({
   }
 
   function setWorkspaceCatalog(workspaces, { overview = null, reuseUnchanged = false } = {}) {
+    workspaceRenderer?.clearHover();
     const status = workspaceOverlay?.getStatus();
     const reuseGeometry =
       reuseUnchanged &&
@@ -388,6 +393,7 @@ export function createMapController({
     workspaceCoverageStatus = null;
     workspaceOverlay?.destroy();
     workspaceOverlay = null;
+    workspaceRenderer = null;
     packageOverlay?.destroy();
     packageOverlay = null;
     packageRenderErrorHandle?.remove();
@@ -1037,7 +1043,12 @@ export function createMapController({
     focusWorkspace,
     start,
     destroy,
-    setMainMapActive: (active) => workspaceLock?.setEnabled(active),
+    setMainMapActive(active) {
+      mainMapActive = active;
+      workspaceRenderer?.setMainMapActive(active);
+      workspaceLock?.setEnabled(active);
+    },
+    clearWorkspaceHover: () => workspaceRenderer?.clearHover(),
     refreshWorkspaceLock: () => workspaceLock?.refresh(),
     getView,
     getMap,

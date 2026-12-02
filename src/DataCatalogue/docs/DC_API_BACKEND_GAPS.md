@@ -81,8 +81,9 @@ requires a verified provider-level conditional write.
 Backend local acceptance is user-reported in the tracker. Deployments still
 need their own Windows/CoreHost, retained-row migration, Negotiate and AD
 checks. Externally managed schemas require reviewed preparation and an
-edit-transaction check. The OWNER-01-FE-01 live popup candidate needs
-two-account browser verification against the installed ArcGIS SDK and IIS.
+edit-transaction check. The user reports deployment and acceptance of
+OWNER-01-FE-01. The tracker records the accepted commit and follow-up
+browser acceptance for the hover and confirmation candidate.
 STORE-01, History Manager, lock enforcement and the ArcGIS Pro plugin remain
 separate.
 

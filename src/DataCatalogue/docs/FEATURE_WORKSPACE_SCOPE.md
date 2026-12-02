@@ -60,9 +60,13 @@ Ownership and locks are distinct from Job progress, QC and binding state.
 OWNER-01-BE-01 defines an advisory Workspace lock. Catalogue users with a
 mapped B-number may take responsibility, including takeover from an existing
 owner. The current owner can release. Responsibility has no expiry and
-does not restrict Package, Job or Workspace actions. The OWNER-01-FE-01
-candidate uses the [scoped lock contract](BACKEND_CONTRACTS.md#owner-01---workspace-responsibility)
-for claim, confirmed takeover, release and active-popup refresh.
+does not restrict Package, Job or Workspace actions. The native Workspace popup
+uses the [scoped lock contract](BACKEND_CONTRACTS.md#owner-01---workspace-responsibility)
+for claim, confirmed takeover, release and active-popup refresh. Explicit null
+ownership appears as `Unlocked`. An unverified owner appears as `Unavailable`.
+The takeover prompt is anchored to its action and uses the observed owner
+as the precondition. Main Map hover follows currently visible Workspace
+polygons and leaves native popup selection intact.
 
 Severity uses exact unsigned 64-bit ordering: `0` is highest priority,
 `18446744073709551615` is `Not prioritized`, and null or missing is

@@ -160,12 +160,14 @@ Workspace geometry does not close unrelated popup types. Assignment Map popups
 remain disabled. The tracker records browser acceptance of the native popup and
 header. Recheck the native header in both themes after SDK upgrades.
 
-## OWNER-01-FE-01 - Active Workspace lock candidate
+## Live Workspace lock and hover
 
 The live Main Map popup derives its action from the scoped lock GET. Explicit
-null means Unassigned. An unavailable or malformed response leaves actions
+null means Unlocked. An unavailable or malformed response leaves actions
 inert and offers Retry. The backend caller flag controls Release workspace.
-Take over requires an inline confirmation against the observed B-number.
+Take over opens a fixed Calcite popover for the observed B-number. Confirm
+uses that exact controller token. Cancel and Escape dismiss it and restore
+focus to the current opener. Recreating the content retires the token.
 The public popup selection and visibility determine when lock reads are active,
 including when collapsed content or a feature menu hides the action. The
 controller retires work on closure, workflow departure or map reset. It polls
@@ -181,6 +183,15 @@ Manual Package Refresh keeps healthy coverage and reads current ownership
 through the same lock controller when a Workspace popup is open. Overview
 and fallback geometry do not set popup ownership. Assignment and mock modes
 have no Workspace lock reader. See the [lock contract](../../../../docs/BACKEND_CONTRACTS.md#owner-01---workspace-responsibility).
+
+The live Workspace renderer supplies the existing coverage layer and exact
+current graphic membership to `createMapHoverController`. It clears hover
+when visible Workspaces change or geometry is replaced. The hover controller
+uses ProductCatalogue's named yellow style on the first eligible hit and
+suppresses it for the selected Workspace. It preserves native selection,
+label layers and count colors. Catalogue refresh clears transient hover even
+when it can reuse the existing coverage. Assignment uses the renderer without
+hover. The hover path uses prepared geometry and makes no service requests.
 
 ## DC-MAP-LABEL - Main Map labels (2026-11-24)
 

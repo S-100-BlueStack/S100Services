@@ -148,6 +148,19 @@ otherwise. The controls use the existing light and dark Workspace palette.
 The existing header compatibility adapter retains ownership of native header
 styling.
 
+## DC-MAIN-MAP-HOVER-01 - Anchored Workspace takeover (2026-12-02)
+
+The existing Calcite Popover import supplies a fixed overlay anchored to the
+native lock button. Calcite handles placement, flipping and outside dismissal.
+The native buttons keep the existing compact lock row and keyboard activation
+through changes to ownership. Cancel receives initial focus when the opener
+still has focus. Capture-phase Escape belongs to the prompt only while that
+confirmation is active. The app restores focus for explicit dismissal and
+retires the prompt on scope, owner or content changes. Public placement and
+style APIs keep the overlay outside the row's layout, with square corners and
+the existing popup theme. The OWNER-01-FE-01 entry above describes the earlier
+inline interaction.
+
 ## DC-MAP-POPUP-05 - Native header compatibility exception (2026-11-24)
 
 The rebuilt Workspace popup uses the native ArcGIS `PopupTemplate` title and

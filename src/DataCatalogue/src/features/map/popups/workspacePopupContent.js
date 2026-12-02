@@ -6,6 +6,14 @@ export function createWorkspacePopup({ CustomContent, lock }) {
   const bindings = new Map();
   const unsubscribe = lock?.subscribe((key, state) => bindings.get(key)?.render(state));
 
+  function retireBinding(key) {
+    const binding = bindings.get(key);
+    if (!binding) return;
+    bindings.delete(key);
+    const token = binding.retire();
+    if (token) lock?.cancel(key, token);
+  }
+
   const contentFields = ["pipelineId", "workspaceId", "pipelineName", "openJobs"];
   const customContent = new CustomContent({
     outFields: contentFields,
@@ -14,17 +22,16 @@ export function createWorkspacePopup({ CustomContent, lock }) {
       const attributes = graphic?.attributes ?? {};
       const key = workspaceSelectionKey(attributes);
       const binding = createContent(attributes);
-      bindings.get(key)?.render(null);
+      retireBinding(key);
       bindings.set(key, binding);
       if (lock) {
         // The SDK may recreate content for a still-open popup. Keep the latest
         // binding and let visible/selectedFeature drive the request lifecycle.
-        const apply = (action, ...args) => {
-          if (bindings.get(key) === binding && binding.content.isConnected) {
-            lock[action](key, ...args);
-          }
-        };
-        binding.connect(apply);
+        binding.connect({
+          isCurrent: () => bindings.get(key) === binding,
+          apply: (action, ...args) => lock[action](key, ...args),
+          retire: () => retireBinding(key),
+        });
         binding.render(lock.getState(key));
       }
       return binding.content;
@@ -43,17 +50,14 @@ export function createWorkspacePopup({ CustomContent, lock }) {
       overwriteActions: true,
     },
     retainWorkspaces(keys) {
-      for (const [key, binding] of bindings) {
-        if (keys.has(key)) continue;
-        binding.render(null);
-        bindings.delete(key);
+      for (const key of bindings.keys()) {
+        if (!keys.has(key)) retireBinding(key);
       }
     },
     destroy() {
       alive = false;
       unsubscribe?.();
-      for (const binding of bindings.values()) binding.render(null);
-      bindings.clear();
+      for (const key of bindings.keys()) retireBinding(key);
     },
   };
 }
@@ -100,6 +104,7 @@ function createContent(attributes) {
   const actionIcon = icon("hammer-lock");
   take.prepend(actionIcon);
   take.setAttribute("aria-disabled", "true");
+  take.setAttribute("aria-expanded", "false");
 
   const owner = element("div", "dc-workspace-popup__lock-owner");
   owner.setAttribute("aria-live", "polite");
@@ -128,18 +133,8 @@ function createContent(attributes) {
   feedback.append(status, retry);
   content.insertBefore(feedback, information);
 
-  const prompt = element("div", "dc-workspace-popup__confirmation");
-  prompt.setAttribute("role", "group");
-  prompt.setAttribute("aria-label", "Confirm Workspace takeover");
-  prompt.hidden = true;
-  const question = text("p", "");
-  question.setAttribute("aria-live", "polite");
-  const confirm = button("Confirm takeover");
-  const cancel = button("Cancel");
-  prompt.append(question, confirm, cancel);
-  content.insertBefore(prompt, information);
-
-  let renderedConfirmation = null;
+  let confirmation = null;
+  let binding;
   let previousPhotoSrc = null;
   let photo = null;
 
@@ -160,24 +155,23 @@ function createContent(attributes) {
 
   return {
     content,
-    connect(apply) {
+    connect(actions) {
+      binding = actions;
       take.onclick = () => {
-        if (take.getAttribute("aria-disabled") === "true") return;
-        apply("act");
-        if (renderedConfirmation) confirm.focus();
+        if (!isCurrent() || take.getAttribute("aria-disabled") === "true") return;
+        binding.apply("act");
       };
-      confirm.onclick = () => apply("confirm", renderedConfirmation);
-      cancel.onclick = () => apply("cancel");
       retry.onclick = () => {
+        if (!isCurrent()) return;
         take.focus();
-        apply("retry");
+        binding.apply("retry");
       };
-      content.onkeydown = (event) => {
-        if (event.key !== "Escape" || !renderedConfirmation) return;
-        event.preventDefault();
-        event.stopPropagation();
-        apply("cancel");
-      };
+    },
+    retire() {
+      const token = confirmation?.token;
+      closeConfirmation();
+      take.setAttribute("aria-disabled", "true");
+      return token;
     },
     render(state) {
       const lock = state?.lock;
@@ -185,7 +179,7 @@ function createContent(attributes) {
       const name = state?.profile?.displayName || account;
       const label = lock?.isOwnedByCurrentUser
         ? "You"
-        : (name ?? (lock ? "Unassigned" : "Unavailable"));
+        : (name ?? (account === null ? "Unlocked" : "Unavailable"));
       const description = lock?.isOwnedByCurrentUser ? `You (${account})` : label;
       // Preserve focus and avoid repeating screen reader announcements every poll.
       updateText(ownerValue, label);
@@ -200,8 +194,9 @@ function createContent(attributes) {
       if (lock?.isOwnedByCurrentUser) action = "Release workspace";
       else if (account) action = "Take over";
       updateText(actionLabel, action);
+      if (account && !lock.isOwnedByCurrentUser) take.setAttribute("aria-haspopup", "dialog");
+      else take.removeAttribute("aria-haspopup");
       take.setAttribute("aria-disabled", String(!lock || Boolean(state.confirmation)));
-      take.setAttribute("aria-expanded", String(Boolean(state?.confirmation)));
       const message = state?.busy
         ? "Updating ownership…"
         : state?.readError || (state?.checking ? "Checking ownership…" : "");
@@ -209,14 +204,130 @@ function createContent(attributes) {
       if (state && !state.readError && retry === document.activeElement) take.focus();
       retry.hidden = !state?.readError;
 
-      if (renderedConfirmation && !state?.confirmation && prompt.contains(document.activeElement)) {
-        if (state) take.focus();
+      const token = state?.confirmation ?? null;
+      if (token !== (confirmation?.token ?? null)) {
+        // Only an authoritative change or read error may restore focus here.
+        // Explicit and outside dismissals keep their own focus behavior.
+        const restoreFocus =
+          !token &&
+          confirmation &&
+          (state?.readError ||
+            (lock && (lock.owner !== confirmation.token.owner || lock.isOwnedByCurrentUser))) &&
+          isCurrent() &&
+          confirmation.popover.contains(take.getRootNode().activeElement);
+        closeConfirmation();
+        if (isCurrent()) {
+          if (token) openConfirmation(token);
+          else if (restoreFocus) take.focus({ preventScroll: true });
+        }
       }
-      renderedConfirmation = state?.confirmation ?? null;
-      prompt.hidden = !renderedConfirmation;
-      updateText(question, renderedConfirmation ? `Take over from ${name}?` : "");
+      if (confirmation) {
+        const observedOwner =
+          name && name !== token.owner ? `${name} (${token.owner})` : token.owner;
+        updateText(confirmation.question, `Take over from ${observedOwner}?`);
+      }
     },
   };
+
+  function isCurrent() {
+    return binding?.isCurrent() && take.isConnected && content.contains(take);
+  }
+
+  function closeConfirmation() {
+    const open = confirmation;
+    if (!open) return;
+    // Invalidate before closing. Calcite can emit close events after this binding is gone.
+    confirmation = null;
+    open.events.abort();
+    open.observer.disconnect();
+    open.popover.open = false;
+    open.popover.remove();
+    take.setAttribute("aria-expanded", "false");
+  }
+
+  function openConfirmation(token) {
+    // Each controller token has its own element and listeners. An older close
+    // transition therefore cannot dismiss a subsequent confirmation.
+    const popover = element("calcite-popover", "dc-workspace-popup__popover");
+    Object.assign(popover, {
+      referenceElement: take,
+      label: "Confirm Workspace takeover",
+      triggerDisabled: true,
+      autoClose: true,
+      focusTrapDisabled: true,
+      overlayPositioning: "fixed",
+      placement: "bottom-start",
+      flipPlacements: ["top-start", "bottom-end", "top-end"],
+      scale: "s",
+    });
+
+    const prompt = element("div", "dc-workspace-popup__confirmation");
+    const question = text("p", "");
+    const controls = element("div", "dc-workspace-popup__confirmation-actions");
+    const cancel = button("Cancel");
+    const confirm = button("Confirm");
+    controls.append(cancel, confirm);
+    prompt.append(question, controls);
+    popover.append(prompt);
+
+    const events = new AbortController();
+    const observer = new MutationObserver(() => {
+      if (confirmation?.token === token && (!isCurrent() || !popover.isConnected)) {
+        binding.retire();
+      }
+    });
+    const options = { signal: events.signal };
+    confirmation = { token, popover, question, events, observer };
+
+    const isOpen = () => confirmation?.token === token && isCurrent() && popover.isConnected;
+    const finish = (action, restoreFocus = false) => {
+      if (!isOpen()) return;
+      binding.apply(action, token);
+      if (
+        restoreFocus &&
+        !confirmation &&
+        isCurrent() &&
+        take.getRootNode().activeElement !== take
+      ) {
+        take.focus({ preventScroll: true });
+      }
+    };
+    confirm.onclick = () => finish("confirm", true);
+    cancel.onclick = () => finish("cancel", true);
+    popover.addEventListener("calcitePopoverBeforeClose", () => finish("cancel"), options);
+    popover.addEventListener(
+      "calcitePopoverOpen",
+      () => {
+        if (isOpen() && take.getRootNode().activeElement === take) {
+          cancel.focus({ preventScroll: true });
+        }
+      },
+      options
+    );
+
+    // Capture only while a confirmation owns Escape, before the event reaches
+    // either Calcite's or the native ArcGIS Popup's keyboard handling.
+    window.addEventListener(
+      "keydown",
+      (event) => {
+        if (event.key !== "Escape" || !isOpen()) return;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        finish("cancel", true);
+      },
+      { ...options, capture: true }
+    );
+
+    content.append(popover);
+    // CustomContent can replace the opener independently of selection.
+    // Watch only its ancestor chain, including a possible shadow-root boundary.
+    for (let node = take; node; node = node.parentNode ?? node.host) {
+      if (node.parentNode) observer.observe(node.parentNode, { childList: true });
+    }
+    take.setAttribute("aria-expanded", "true");
+    take.focus({ preventScroll: true });
+    popover.open = true;
+  }
 }
 
 function updateText(node, value) {
