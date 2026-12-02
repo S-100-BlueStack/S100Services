@@ -1,6 +1,6 @@
 # Dashboard
 
-Current reviewed Dashboard baseline: `6a29ee5abee23b5ce741a69732d9f67ad805b95d`.
+PC-UX-POLISH-01D candidate baseline: `db14a692dd0a7330ca93797d96edc10e1c628903`.
 
 FI-001 introduces a separate read-only Dashboard route at `/dashboard`. The Dashboard is intentionally isolated from the main map, Product Collection, Analyze and Review state. It summarizes operational activity for a selected range and links users onward to product-level Review or Analyze pages.
 
@@ -21,7 +21,7 @@ Implemented scope:
 - Committed valid date and time changes apply automatically; invalid or incomplete drafts remain editable without requesting or changing the route.
 - Compact icon-only `Refresh` reloads the currently applied range and retains an accessible name and hover help.
 - An adjacent `HH:MM` value represents only the most recent accepted successful Dashboard load.
-- Summary cards for operational activity counts.
+- Grouped overview of six operational metrics, with independent help and a Failed events filter.
 - Compact activity list with product links. Activity status labels fit on one line at the shared
   typography scale; the status column reserves additional space without reducing text size.
   Narrow layouts retain horizontal scrolling in the existing Activity table wrapper.
@@ -47,6 +47,19 @@ Implemented scope:
 - Dashboard History panel uses the shared collapsed Product History event renderer.
 - Backend activity classification maps raw product states into dashboard-oriented activity type, status, severity and title values.
 - Direct report URLs when supplied and on-demand artifact-history downloads for electronic Product report links.
+
+## PC-UX-POLISH-01D presentation (candidate)
+
+The Activity workspace contains responsive labeled filters, a sticky native table header,
+and a separate paging row. The table retains its own vertical and horizontal scroll viewport.
+At narrower widths the reporting or detail area follows Activity. The shared type roles
+still apply at all widths.
+
+The reporting column uses dividers between sections and between independent insight scopes.
+Sparse trend plots show each recorded day's exact series values below the bars. Zero and
+unavailable values remain distinct. The latest-14-bucket display limit, proportional
+bar heights, date labels, totals, summary filter actions and distribution disclosure retain
+their existing contracts. Native browser acceptance on the configured deployment is pending.
 
 ## Backend contract
 

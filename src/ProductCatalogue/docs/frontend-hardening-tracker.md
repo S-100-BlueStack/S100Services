@@ -124,10 +124,16 @@ The Product popup refines the distinction between Package and per-member states 
 validation actions with their owning column. Collection uses an inline count, an explicit Clear
 label and a compact work list. See the [design backlog](ui-ux-design-backlog.md) for scope.
 
-**PC-UX-POLISH-01C — Main Map tool panels:** Candidate against
-`fe608a1e78ebbcb23aae94ee7af93bdae704bd22`, pending local gate and native browser acceptance.
+**PC-UX-POLISH-01C — Main Map tool panels:** Developer accepted and committed at
+`db14a692dd0a7330ca93797d96edc10e1c628903`. The architect confirmed all ten replacement files
+match the committed export byte for byte.
 Filters and the overlap picker use flatter rows, and Search, Locator and Sources share the
 compact panel treatment. See the [design backlog](ui-ux-design-backlog.md) for scope.
+
+**PC-UX-POLISH-01D — Dashboard visual refinement:** Candidate against
+`db14a692dd0a7330ca93797d96edc10e1c628903`. Groups Dashboard metrics, clarifies the Activity
+filters and table, and simplifies the reporting surface. Architect review, the local npm gate
+and native browser acceptance are pending. FI-010 manual verification remains open.
 
 ### Demo stability audit follow-up
 

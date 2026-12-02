@@ -123,9 +123,35 @@ test("Daily chart uses complete backend trend buckets and preserves exact failed
   assert.equal(panel.children[1].classList.contains("is-sparse"), true);
   assert.equal(plot.children[0].title, "13/11-2026: Activities 80, Failed events 2");
   assert.equal(plot.children[0].children[1].textContent, "13/11");
-  assert.equal(plot.children[0].children[0].children[0].attributes.get("data-value"), "80");
+  assert.deepEqual(
+    Array.from(plot.children[0].children[2].children, (value) => value.textContent),
+    ["80", "2"]
+  );
   assert.equal(plot.children[0].children[0].children[0].style.height, "100%");
   assert.equal(plot.children[0].children[0].children[1].style.height, "3%");
+});
+
+test("Sparse distribution charts distinguish unavailable values from zero without adding buckets", async () => {
+  const { createDistributionTrendPanel } = await createHarness();
+  const panel = createDistributionTrendPanel([
+    { day: "2026-11-13", sent: 123456789, accepted: 0, rejected: null },
+  ]);
+  const plot = panel.children[1].children[0];
+  assert.equal(plot.children.length, 1);
+  assert.match(
+    plot.attributes.get("aria-label"),
+    /Sent 123456789, Distributed 0, Rejected unavailable/
+  );
+  const [bars, , values] = plot.children[0].children;
+  assert.equal(values.attributes.get("aria-hidden"), "true");
+  assert.deepEqual(
+    Array.from(values.children, (value) => value.textContent),
+    ["123456789", "0", "—"]
+  );
+  assert.deepEqual(
+    Array.from(bars.children, (bar) => bar.style.height),
+    ["100%", "0", "0"]
+  );
 });
 
 test("Long daily trends limit chart density without changing totals", async () => {

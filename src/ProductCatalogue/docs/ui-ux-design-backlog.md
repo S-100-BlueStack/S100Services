@@ -27,13 +27,23 @@ treatment as the preview. The Main Map Collection presents a count in its headin
 Clear action, and a locate marker on the existing Product name button. Main Map and Analyze
 continue to own their respective four- and three-slot action rows.
 
-### PC-UX-POLISH-01C – Main Map tool panels (candidate)
+### PC-UX-POLISH-01C – Main Map tool panels (accepted)
 
 Filters use a square panel, provider dividers and aligned contextual counts. Overlaps use a
 flat Product list with wrapping identity and status text. Product results share the input's
 surface, the native geographic Locator keeps the matching popover frame, and Sources use
 wrapping labels with readable status and independently aligned switches. Basemap and Zoom
-retain their native presentation. The local gate and native browser acceptance remain pending.
+retain their native presentation. The developer accepted 01C at
+`db14a692dd0a7330ca93797d96edc10e1c628903`. The architect confirmed all ten replacement
+files match the committed export byte for byte.
+
+### PC-UX-POLISH-01D – Dashboard visual refinement (candidate)
+
+The six KPIs share one compact surface. Responsive filters and a sticky native table header
+keep Activity first, with horizontal scrolling within the table. The reporting column uses
+section dividers, readable counters and a shorter sparse trend plot with exact daily values.
+The Dashboard-owned detail panels keep existing artifact actions and Activity scroll/focus
+retention. Local native browser acceptance is pending.
 
 ### Historical PC-UX-R04 – Analyze/Review information hierarchy (candidate record)
 

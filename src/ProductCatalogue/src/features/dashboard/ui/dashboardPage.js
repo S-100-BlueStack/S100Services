@@ -2477,7 +2477,8 @@ function createDailyBarChart(rows, series) {
   const chart = document.createElement("div");
   chart.className = "pc-dashboard-daily-chart";
   const visible = rows.slice(-14);
-  chart.classList.toggle("is-sparse", visible.length > 0 && visible.length <= 3);
+  const isSparse = visible.length > 0 && visible.length <= 3;
+  chart.classList.toggle("is-sparse", isSparse);
   if (!visible.length) {
     chart.appendChild(createEmptyText("No activity for the selected range."));
     return chart;
@@ -2508,15 +2509,25 @@ function createDailyBarChart(rows, series) {
       bar.className = `pc-dashboard-daily-chart__bar is-${tone}`;
       const value = row[key] ?? 0;
       bar.style.height = value > 0 ? `${Math.max(3, (value / maximum) * 100)}%` : "0";
-      if (visible.length <= 3 && value > 0) {
-        bar.setAttribute("data-value", String(value));
-      }
       bars.appendChild(bar);
     }
     const label = document.createElement("span");
     label.className = "pc-dashboard-daily-chart__day-label";
     label.textContent = formatDashboardTrendDay(row.day);
     day.append(bars, label);
+    if (isSparse) {
+      // Below the plot, values have room to wrap without overlapping adjacent bars.
+      const values = document.createElement("div");
+      values.className = "pc-dashboard-daily-chart__values";
+      values.setAttribute("aria-hidden", "true");
+      for (const { key, tone } of series) {
+        const value = document.createElement("span");
+        value.className = `pc-dashboard-daily-chart__value is-${tone}`;
+        value.textContent = String(row[key] ?? "—");
+        values.appendChild(value);
+      }
+      day.appendChild(values);
+    }
     plot.appendChild(day);
   }
   chart.appendChild(plot);
