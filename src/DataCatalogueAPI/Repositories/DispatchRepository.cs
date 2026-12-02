@@ -59,13 +59,24 @@ namespace DataCatalague.Api.Repositories
                 throw new System.ArgumentOutOfRangeException(nameof(options.Value.Geodatabase));
 
             var definitions = arcDispatcher.ExecuteAsync(() => {
+                this.PrepareWorkspaceLockSchema(string.Equals(IO.Path.GetExtension(geodatabase), ".geodatabase", StringComparison.OrdinalIgnoreCase));
                 using var connector = this.createGeodatabase();
 
                 var syntax = connector.GetSQLSyntax();
 
-                return (
-                    connector.GetDefinitions<FeatureClassDefinition>().ToDictionary(e => syntax.ParseTableName(e.GetName()).Item3.ToLowerInvariant(), e => e),
-                    connector.GetDefinitions<TableDefinition>().ToDictionary(e => syntax.ParseTableName(e.GetName()).Item3.ToLowerInvariant(), e => e));
+                var featureClasses = connector.GetDefinitions<FeatureClassDefinition>();
+                try {
+                    var featureDefinitions = featureClasses.ToDictionary(e => syntax.ParseTableName(e.GetName()).Item3.ToLowerInvariant(), e => e);
+                    if (!ValidateWorkspaceOwnerField(featureDefinitions["surface"])) {
+                        throw new InvalidOperationException("The locked_by field on surface is missing after schema preparation.");
+                    }
+                    return (featureDefinitions,
+                        connector.GetDefinitions<TableDefinition>().ToDictionary(e => syntax.ParseTableName(e.GetName()).Item3.ToLowerInvariant(), e => e));
+                }
+                catch {
+                    foreach (var definition in featureClasses) { definition.Dispose(); }
+                    throw;
+                }
             }).ConfigureAwait(false).GetAwaiter().GetResult();
 
             this._featureClassDefinitions = definitions.Item1;

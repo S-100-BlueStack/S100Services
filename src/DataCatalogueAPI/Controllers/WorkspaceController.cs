@@ -25,6 +25,7 @@ public sealed class WorkspaceController(WorkspaceQueryService queries) : Control
     /// <param name="pageSize">Results per page, from 1 to 200.</param>
     /// <param name="cancellationToken">Cancels the listing.</param>
     [HttpGet]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
     [ProducesResponseType<PagedResponse<WorkspaceListResponse>>(StatusCodes.Status200OK)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status400BadRequest)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status401Unauthorized)]

@@ -99,6 +99,17 @@ nodes while keeping the same Workspace graphic, labels and selection. Counts,
 geometry fallback and assignment membership do not publish ownership.
 The existing Jobs generation controls catalogue freshness.
 
+In the OWNER-01-BE-01 candidate, Eventuous owns Pipeline structure and Workspace
+coverage references. The Dispatcher geodatabase owns current responsibility,
+stored as `surface.locked_by` on WorkspaceCoverage. The ArcGIS STA dispatcher
+serializes claims and releases and runs owner comparison and editing in one
+transaction. Overview and detail read ownership with the existing geometry
+scope. Pipeline listings and Workspace filters share point reads in a single
+coverage scope. Membership-only reads do not request ownership. Legacy lock
+events replay without supplying ownership. The scoped REST lock resource is
+independent of Package History. Optional owner enrichment reuses the bounded
+profile service and stays outside mutations and geometry reads.
+
 ## DC-MAIN-MAP-SYNC-01 - Binding invalidation and Main Map refresh
 
 The live Assignment service reports binding write outcomes and differences

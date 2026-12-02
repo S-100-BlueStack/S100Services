@@ -70,27 +70,39 @@ integration details.
   Manual API checks covered omitted and explicit empty `q` (34 records each),
   six `harbour` matches, a valid empty Discarded result and 400 for duplicate
   `q`. Deployment and production-scale performance are unverified.
-- PAGE-01-FE-01 (revised) is an integrated Assignment search and History
-  candidate pending local acceptance on `c09b636fcd7a876270fb43b798240c38ab4733ef`.
-  It uses the existing search input, filters and list paging and adds compact
-  Details and History tabs. The user rejected the standalone navigation
-  proposal. Existing Assignment map inspection supersedes the proposed
-  PAGE-01-FE-02 standalone map preview. A possible future Notice to Mariners
-  tab needs separate relation contract discovery.
+- PAGE-01-FE-01 revised Assignment search and compact Details/History tabs
+  were accepted locally and committed at
+  `1487857f0c4d3b0993db302eb3442b7cc17043b3`, as reported by the user on
+  2026-12-02. Exact local gate output and deployment are unverified. Existing
+  Assignment map inspection supersedes standalone PAGE-01-FE-02. A possible
+  Notice to Mariners Details tab needs separate relation contract discovery.
+- OWNER-01 is the highest priority. OWNER-01-BE-01 is a backend candidate for
+  direct geodatabase ownership, pending Windows/CoreHost and SSO acceptance.
+  OWNER-01-FE-01 follows backend acceptance. The accepted read-only popup and
+  disabled `Take workspace` remain in the frontend.
 - Dated candidate and demo entries retain the state at delivery. Read newer
   acceptance records above those entries for current status.
 
-### Current functional priorities (2026-12-01)
+### Current functional priorities (2026-12-02)
 
-| Priority | Task                                     | Current planning status                                                                                                                             |
-| -------- | ---------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1        | PAGE-01 Integrated Assignment Search     | BE-01 accepted locally. Revised FE-01 candidate pending local acceptance. Durable historical lifecycle and retention remain open.                   |
-| 2        | Package Editor                           | Discover the supported metadata and Severity mutations and safe geometry replacement contract.                                                      |
-| 3        | DC-ASSIGN-MATCH-PREVIEW-01               | Prospective, read-only Workspace matching before Assignment Save requires a backend contract.                                                       |
-| 4        | JOB-01                                   | Define authoritative, durable contextual Job status, terminal outcomes and history.                                                                 |
-| 5        | DC-PACKAGE-QC-01                         | Functional Compilation/QC follows authoritative scope and status semantics. The design preview is accepted.                                         |
-| 6        | OWNER-01                                 | Define eligibility, authorization and concurrency for Workspace ownership changes. OWNER-01-DISPLAY is read-only and Take workspace stays disabled. |
-| 7        | Archive import and external integrations | Verify contracts for WorkZone, Notices to Mariners and other integrations.                                                                          |
+| Priority | Task                                     | Current planning status                                                                                     |
+| -------- | ---------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| 1        | OWNER-01                                 | Verify BE-01 on Windows, then integrate claim, owner-only release and takeover confirmation in FE-01.       |
+| 2        | Package Editor                           | Discover supported metadata and Severity mutations and the safe geometry replacement contract.              |
+| 3        | DC-ASSIGN-MATCH-PREVIEW-01               | Prospective, read-only Workspace matching before Assignment Save requires a backend contract.               |
+| 4        | JOB-01                                   | Define authoritative, durable contextual Job status, terminal outcomes and history.                         |
+| 5        | DC-PACKAGE-QC-01                         | Functional Compilation/QC follows authoritative scope and status semantics. The design preview is accepted. |
+| 6        | Archive import and external integrations | Verify contracts for WorkZone, Notices to Mariners and other integrations.                                  |
+
+Separate deferred Main Map tasks (proposed IDs):
+
+- **DC-MAIN-MAP-HOVER-01** — Investigate transient hover for the live Workspace
+  layer. Existing `mapHover` covers AOI/Job layers. Preserve selected highlights
+  and account for visibility, pointer/async lifecycle and cleanup.
+- **DC-MAIN-MAP-AUTO-REFRESH-01** — General refresh should reuse one lifecycle
+  coordinator, avoid overlapping work, preserve scopes, drafts and graphics,
+  skip hidden tabs and resume safely. ProductCatalogue is a reference. Its
+  two-minute default does not establish a DataCatalogue interval.
 
 Parallel backend work covers STORE-01, Source URI, BIND-02 and the authoritative
 Job/QC model. PAGE-02 remains measurement-driven after acceptance of Main Map
@@ -207,6 +219,22 @@ Use the [Creator README](../src/features/packageCreator/README.md) and delivered
 Review for local steps. The Windows/native AOI target, actual category routing,
 IIS route and SSO require local acceptance. Detail drawing and existing-record
 editing are separate follow-ups. Archive import is outside this manual slice.
+
+## OWNER-01-BE-01 - Advisory Workspace locks
+
+**Baseline:** `1487857f0c4d3b0993db302eb3442b7cc17043b3`.
+**Status:** Backend candidate pending Windows native schema, two-account SSO
+and deployment verification. The existing Workspace feature stores a nullable
+B-number. The scoped lock resource supports current state, optional
+expected-owner takeover, owner-only release and optional owner profile. Legacy
+lock events are retained for replay compatibility and do not supply current
+ownership. Package History and retention follow the existing event store.
+
+**Next slice:** OWNER-01-FE-01 activates the existing popup action after a
+fresh lock read, confirms takeover with the observed owner (including null),
+displays optional profile or B-number, and refreshes the lock while the popup
+is active with a bounded lifecycle. Keep general Main Map refresh separate.
+Lock enforcement, History Manager, ArcGIS Pro and durable storage are deferred.
 
 ## OWNER-01-DISPLAY - Workspace responsibility in the native popup (2026-11-27)
 

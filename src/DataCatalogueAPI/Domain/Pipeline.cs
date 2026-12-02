@@ -3,14 +3,11 @@ using static DataCatalague.Api.Domain.PipelineEvents;
 
 namespace DataCatalague.Api.Domain
 {
-    /// <summary>A pipeline work area with optional ownership by a normalized username.</summary>
+    /// <summary>A pipeline work area identified by its coverage feature.</summary>
     public record Workspace(string DisplayName, DisplayScale DisplayScale, string GeometryRef)
     {
         // The coverage GlobalID remains stable when a workspace is renamed in future.
         public string Id => Guid.Parse(GeometryRef[(GeometryRef.IndexOf("::", StringComparison.Ordinal) + 2)..]).ToString("D");
-        /// <summary>The normalized account name, or null when unassigned.</summary>
-        public string? Owner { get; init; }
-        public DateTimeOffset? LockedAtUtc { get; init; }
     }
 
     public sealed class WorkspaceConflictException(string message) : Exception(message);
@@ -32,14 +29,9 @@ namespace DataCatalague.Api.Domain
         public PipelineState() {
             this.On<V1.PipelineCreated>(Created);
             this.On<V1.WorkspaceAdded>(WorkspaceAdded);
-            this.On<V1.WorkspaceLocked>((state, e) => state with {
-                Workspaces = state.Workspaces.Select(w => w.Id == e.WorkspaceId ? w with { Owner = e.Owner, LockedAtUtc = e.UTC } : w).ToArray(),
-                LastUpdatedUtc = e.UTC,
-            });
-            this.On<V1.WorkspaceUnlocked>((state, e) => state with {
-                Workspaces = state.Workspaces.Select(w => w.Id == e.WorkspaceId ? w with { Owner = null, LockedAtUtc = null } : w).ToArray(),
-                LastUpdatedUtc = e.UTC,
-            });
+            // Retained streams can contain these events. Ownership now lives on coverage.
+            this.On<V1.WorkspaceLocked>((state, e) => state with { LastUpdatedUtc = e.UTC });
+            this.On<V1.WorkspaceUnlocked>((state, e) => state with { LastUpdatedUtc = e.UTC });
         }
 
         static PipelineState Created(PipelineState state, V1.PipelineCreated e)
@@ -79,30 +71,6 @@ namespace DataCatalague.Api.Domain
             }
             this.Apply(new V1.WorkspaceAdded(DisplayName, DisplayScale, GeometryRef, DateTime.UtcNow));
         }
-
-        /// <summary>Claims the workspace, replacing any current owner in one event.</summary>
-        public Task LockWorkspace(string workspaceId, string username) {
-            this.EnsureExists();
-            username = Extensions.NormalizeUserName(username);
-            ArgumentException.ThrowIfNullOrWhiteSpace(username);
-            var workspace = this.State.Workspaces.SingleOrDefault(w => w.Id == workspaceId)
-                ?? throw new KeyNotFoundException("Workspace not found.");
-            if (workspace.Owner == username) { return Task.CompletedTask; }
-            this.Apply(new V1.WorkspaceLocked(workspaceId, username, DateTimeOffset.UtcNow));
-            return Task.CompletedTask;
-        }
-
-        /// <summary>Clears the workspace owner regardless of who currently owns it.</summary>
-        public Task UnlockWorkspace(string workspaceId, string username) {
-            this.EnsureExists();
-            username = Extensions.NormalizeUserName(username);
-            ArgumentException.ThrowIfNullOrWhiteSpace(username);
-            var workspace = this.State.Workspaces.SingleOrDefault(w => w.Id == workspaceId)
-                ?? throw new KeyNotFoundException("Workspace not found.");
-            if (workspace.Owner is null) { return Task.CompletedTask; }
-            this.Apply(new V1.WorkspaceUnlocked(workspaceId, username, DateTimeOffset.UtcNow));
-            return Task.CompletedTask;
-        }
     }
 
     public static class PipelineCommands
@@ -110,10 +78,6 @@ namespace DataCatalague.Api.Domain
         public record Create(string PipelineId, string DisplayName, string? Description = default);
 
         public record CreateWorkspace(string PipelineId, string DisplayName, DisplayScale DisplayScale, string GeometryRef);
-
-        public record LockWorkspace(string PipelineId, string WorkspaceId, string Username);
-
-        public record UnlockWorkspace(string PipelineId, string WorkspaceId, string Username);
     }
 
     public static class PipelineEvents

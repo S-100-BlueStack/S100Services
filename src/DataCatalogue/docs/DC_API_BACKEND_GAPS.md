@@ -18,10 +18,10 @@ proposals.
 ## PAGE-01 - Retained search and historical lifecycle (2026-12-01)
 
 PAGE-01-BE-01 was accepted locally at `968c7a95a9631659e095f522aec9b7c2bb954efb`.
-The revised FE-01 candidate uses the existing `GET /v1/packages` query and
-required acknowledgment in Package Assignment, with read-only individual
-History. Frontend/browser acceptance and deployed API/performance checks
-remain pending. Existing Assignment map inspection supersedes the proposed
+The revised FE-01 was accepted locally and committed at
+`1487857f0c4d3b0993db302eb3442b7cc17043b3` per the user. It uses the existing
+`GET /v1/packages` query and required acknowledgment in Package Assignment
+with read-only individual History. Deployed API/performance checks remain pending. Existing Assignment map inspection supersedes the proposed
 standalone FE-02 map preview. A category-specific Notice to Mariners viewer
 would require separate relation contract discovery. Older PAGE-01 and
 PAGE-02 notes below describe their original deliveries.
@@ -70,13 +70,20 @@ and sanitized response, including structured errors.
 
 ## OWNER-01 - Workspace responsibility actions
 
-The OWNER-01-DISPLAY candidate reads existing ownership fields from the accepted
-Main Map Overview. It leaves `Take workspace` disabled. Existing backend
-actions allow access-group takeover and clearing another user's ownership, and
-they lack a caller-supplied expected-owner/version precondition. Decide whether
-responsibility is advisory or exclusive, which actors may claim, take over or
-clear, and what stale-state protection is required before enabling writes.
-Workspace responsibility is separate from Package assignment, Job progress and QC.
+OWNER-01-BE-01 is a candidate for direct, advisory Workspace responsibility.
+Any caller with current catalogue access and a mapped B-number can take over.
+Only the owner can release. The lock is independent of Package assignment,
+Job progress and QC. The API uses a single-host ArcGIS transaction for
+conditional takeover and release. Same-account release and reacquire cannot
+be distinguished by an owner-only precondition. Multi-writer deployment
+requires a verified provider-level conditional write.
+
+Windows CoreHost, original mobile schema, preserved retained rows, real
+Negotiate account naming and scoped AD readback still need local verification.
+Externally managed schemas require reviewed preparation and an edit-transaction
+check. STORE-01, History Manager, lock enforcement and the ArcGIS Pro plugin
+remain separate. OWNER-01-FE-01 is pending. The accepted display-only frontend
+keeps `Take workspace` disabled.
 
 ## COMMENT-02 - Binding-scoped Main Map read contracts
 
@@ -448,7 +455,7 @@ response shapes before frontend work begins.
 This is a frontend correction. No backend endpoints, contracts or auth rules have changed.
 
 Baseline: `829bb6ee9ff9b6925431d5f040f9a1b55eba297d`. Updated: 2026-10-29.
-Backend projects were read only. Confirmed product decisions are not reopened here.
+Historical snapshot. Use the current sections above for PAGE-01 and OWNER-01.
 
 | ID          | Status                                            | Evidence / precise gap                                                                                                                                                                                                                                             | Candidate behavior / verification needed                                                                                                                                                                                                                                                              |
 | ----------- | ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

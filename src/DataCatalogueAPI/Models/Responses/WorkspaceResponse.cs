@@ -6,7 +6,7 @@ namespace DataCatalague.Api.Models.V1;
 /// <summary>A workspace and its current responsibility owner.</summary>
 public sealed record WorkspaceResponse(string Id, string DisplayName, DisplayScale DisplayScale, string? Owner, DateTimeOffset? LockedAtUtc)
 {
-    internal static WorkspaceResponse FromState(Workspace workspace) => new(workspace.Id, workspace.DisplayName, workspace.DisplayScale, workspace.Owner, workspace.LockedAtUtc);
+    internal static WorkspaceResponse FromState(Workspace workspace, string? owner) => new(workspace.Id, workspace.DisplayName, workspace.DisplayScale, owner, null);
 }
 
 /// <summary>A bound package whose stored AOI intersects the workspace.</summary>

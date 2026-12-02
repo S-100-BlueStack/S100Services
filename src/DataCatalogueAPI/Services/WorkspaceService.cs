@@ -69,37 +69,57 @@ public sealed class WorkspaceService(IEventStore eventStore, StreamNameMap strea
         finally { MutationGate.Release(); }
     }
 
-    /// <summary>Claims or clears a workspace; returns null when it does not belong to the pipeline.</summary>
-    public async Task<PipelineState?> SetLockAsync(string pipelineId, string workspaceId, string username, bool locked, CancellationToken cancellationToken) {
-        username = Extensions.NormalizeUserName(username);
-        ArgumentException.ThrowIfNullOrWhiteSpace(username);
-        await MutationGate.WaitAsync(cancellationToken);
-        try {
-            var pipeline = await GetPipelineAsync(pipelineId, cancellationToken);
-            if (!Guid.TryParse(workspaceId, out var parsedId)) { throw new InvalidDataException("Workspace ID must be a GUID."); }
-            var workspace = pipeline.Workspaces.SingleOrDefault(w => w.Id == parsedId.ToString("D"));
-            if (workspace is null) {
-                logger.LogWarning("Workspace does not belong to the requested pipeline. PipelineId: {PipelineId}, WorkspaceId: {WorkspaceId}, AvailableWorkspaceIds: {AvailableWorkspaceIds}.", pipelineId, workspaceId, string.Join(", ", pipeline.Workspaces.Select(w => w.Id)));
-                return null;
-            }
-            if (locked && workspace.Owner == username || !locked && workspace.Owner is null) { return pipeline; }
-            // Eventuous dispatches using the generic command type. Handle each concrete
-            // command before combining the results; an object-typed command has no handler.
-            var result = locked
-                ? await commands.Handle(new PipelineCommands.LockWorkspace(pipelineId, workspace.Id, username), cancellationToken)
-                : await commands.Handle(new PipelineCommands.UnlockWorkspace(pipelineId, workspace.Id, username), cancellationToken);
-            if (!result.Success) {
-                logger.LogError(result.Exception, "Workspace ownership command failed. PipelineId: {PipelineId}, WorkspaceId: {WorkspaceId}, User: {User}, Assigned: {Assigned}.", pipelineId, workspace.Id, username, locked);
-                if (result.Exception is WrongVersion) {
-                    throw new WorkspaceConflictException("Pipeline changed while updating workspace ownership; retry the request.");
-                }
-                result.ThrowIfError();
-            }
-            logger.LogInformation("Updated workspace ownership. PipelineId: {PipelineId}, WorkspaceId: {WorkspaceId}, User: {User}, PreviousOwner: {PreviousOwner}, Owner: {Owner}.", pipelineId, workspace.Id, username, workspace.Owner, locked ? username : null);
-            return result.Get()!.State;
-        }
-        finally { MutationGate.Release(); }
+    /// <summary>Reads the current owner without loading geometry or Package membership.</summary>
+    internal async Task<WorkspaceLockResponse> GetLockAsync(string pipelineId, string workspaceId, string caller, CancellationToken cancellationToken) {
+        var workspace = FindWorkspace(await GetPipelineAsync(pipelineId, cancellationToken), workspaceId);
+        var owners = await dispatcher.ExecuteAsync(() => coverage.ReadWorkspaceOwners([(pipelineId, workspace.GeometryRef)], cancellationToken));
+        return new(pipelineId, workspace.Id, owners[0], owners[0] == caller);
     }
+
+    /// <summary>Claims or releases a Workspace in one serialized geodatabase transaction.</summary>
+    internal async Task<PipelineResponse> SetLockAsync(string pipelineId, string workspaceId, string caller, bool claim,
+        WorkspaceLockExpectation expectation, CancellationToken cancellationToken) {
+        var pipeline = await GetPipelineAsync(pipelineId, cancellationToken);
+        var workspace = FindWorkspace(pipeline, workspaceId);
+        var owners = await dispatcher.ExecuteAsync(() =>
+            coverage.SetWorkspaceOwner(pipelineId, pipeline.Workspaces, workspace, caller, claim, expectation, cancellationToken));
+        return MapPipeline(pipeline, pipeline.Workspaces.Select((item, index) => WorkspaceResponse.FromState(item, owners[index])).ToArray());
+    }
+
+    internal async Task<IReadOnlyList<PipelineResponse>> DescribePipelinesAsync(
+        IReadOnlyList<PipelineState> pipelines, CancellationToken cancellationToken) {
+        var responses = await DescribeWorkspacesAsync(pipelines.SelectMany(pipeline =>
+            pipeline.Workspaces.Select(workspace => (pipeline.Id!.Value, workspace))).ToArray(), cancellationToken);
+        var pipelineResponses = new PipelineResponse[pipelines.Count];
+        var offset = 0;
+        for (var index = 0; index < pipelines.Count; index++) {
+            var pipeline = pipelines[index];
+            var end = offset + pipeline.Workspaces.Length;
+            pipelineResponses[index] = MapPipeline(pipeline, responses[offset..end]);
+            offset = end;
+        }
+        return pipelineResponses;
+    }
+
+    internal async Task<PipelineResponse> DescribePipelineAsync(PipelineState state, CancellationToken cancellationToken) =>
+        (await DescribePipelinesAsync([state], cancellationToken))[0];
+
+    internal async Task<WorkspaceResponse[]> DescribeWorkspacesAsync(
+        IReadOnlyList<(string PipelineId, Workspace Workspace)> workspaces, CancellationToken cancellationToken) {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (workspaces.Count == 0) { return []; }
+        var references = workspaces.Select(item => (item.PipelineId, item.Workspace.GeometryRef)).ToArray();
+        var owners = await dispatcher.ExecuteAsync(() => coverage.ReadWorkspaceOwners(references, cancellationToken));
+        return workspaces.Select((item, index) => WorkspaceResponse.FromState(item.Workspace, owners[index])).ToArray();
+    }
+
+    private static PipelineResponse MapPipeline(PipelineState state, IReadOnlyList<WorkspaceResponse> workspaces) => new() {
+        Id = state.Id!,
+        DisplayName = state.DisplayName,
+        Description = state.Description,
+        LastUpdatedUtc = state.LastUpdatedUtc,
+        Workspaces = workspaces,
+    };
 
     /// <summary>Returns workspaces whose geometry intersects the package stored AOI in this pipeline.</summary>
     public async Task<IReadOnlyList<WorkspaceResponse>> GetIntersectionsAsync(string packageId, string pipelineId, CancellationToken cancellationToken) {
@@ -119,14 +139,19 @@ public sealed class WorkspaceService(IEventStore eventStore, StreamNameMap strea
             eventStateMs = total.Elapsed.TotalMilliseconds;
             var workspaces = pipeline.Workspaces;
             workspaceCount = workspaces.Count();
-            var references = workspaces.Select(workspace => workspace.GeometryRef).ToArray();
+            var reads = workspaces.Select(workspace => new WorkspaceGeometryRead(workspace.GeometryRef, cancellationToken, pipelineId)).ToArray();
             var queuedAt = Stopwatch.GetTimestamp();
             var matches = await dispatcher.ExecuteAsync<IReadOnlyList<WorkspaceResponse>>(() => {
                 queueWaitMs = Stopwatch.GetElapsedTime(queuedAt).TotalMilliseconds;
                 cancellationToken.ThrowIfCancellationRequested();
                 var geometryTimer = Stopwatch.StartNew();
                 IReadOnlyList<Polygon> geometries;
-                try { geometries = coverage.GetWorkspaceGeometries(references, cancellationToken); }
+                IReadOnlyList<WorkspaceGeometryReadResult> rows;
+                try {
+                    rows = coverage.ReadWorkspaceGeometryBatch(reads, out _);
+                    geometries = rows.Select(row => row.Error is { } error
+                        ? throw error : row.Geometry!).ToArray();
+                }
                 finally { geometryReadMs = geometryTimer.Elapsed.TotalMilliseconds; }
                 var intersectionTimer = Stopwatch.StartNew();
                 IReadOnlyList<bool> intersections;
@@ -137,9 +162,12 @@ public sealed class WorkspaceService(IEventStore eventStore, StreamNameMap strea
                 }
                 finally { intersectionMs = intersectionTimer.Elapsed.TotalMilliseconds; }
                 var result = new List<WorkspaceResponse>();
-                for (var index = 0; index < workspaces.Count(); index++) {
+                for (var index = 0; index < workspaces.Length; index++) {
                     cancellationToken.ThrowIfCancellationRequested();
-                    if (intersections[index]) { result.Add(WorkspaceResponse.FromState(workspaces[index])); }
+                    if (!intersections[index]) { continue; }
+                    var row = rows[index];
+                    if (row.OwnerError is { } error) { throw error; }
+                    result.Add(WorkspaceResponse.FromState(workspaces[index], row.Owner));
                 }
                 return result;
             });
@@ -175,7 +203,7 @@ public sealed class WorkspaceService(IEventStore eventStore, StreamNameMap strea
             // Preserve event-state validation before an ArcGIS request is admitted.
             var workspace = FindWorkspace(await GetPipelineAsync(pipelineId, cancellationToken), workspaceId);
             eventStateMs = total.Elapsed.TotalMilliseconds;
-            var geometry = await readBatcher.ReadGeometryAsync(workspace.GeometryRef, cancellationToken);
+            var geometry = await readBatcher.ReadGeometryAsync(pipelineId, workspace.GeometryRef, cancellationToken);
             batchSize = geometry.BatchSize;
             batchWaitMs = geometry.BatchWaitMs;
             queueWaitMs = geometry.ArcGisQueueWaitMs;
@@ -184,7 +212,7 @@ public sealed class WorkspaceService(IEventStore eventStore, StreamNameMap strea
             serializationMs = geometry.SerializationMs;
             cancellationToken.ThrowIfCancellationRequested();
             outcome = "Succeeded";
-            return new(WorkspaceResponse.FromState(workspace), geometry.EsriJson);
+            return new(WorkspaceResponse.FromState(workspace, geometry.Owner), geometry.EsriJson);
         }
         catch (OperationCanceledException) {
             outcome = "Canceled";
@@ -285,7 +313,7 @@ public sealed class WorkspaceService(IEventStore eventStore, StreamNameMap strea
             // Both datasets are opened once for this bounded page, not once per HTTP request.
             // ArcGIS polygons and geodatabase handles must never leave the STA thread.
             var geometryReads = selected.Select(workspace =>
-                new WorkspaceGeometryRead(workspace.GeometryRef, cancellationToken)).ToArray();
+                new WorkspaceGeometryRead(workspace.GeometryRef, cancellationToken, pipelineId)).ToArray();
             var geometries = coverage.ReadWorkspaceGeometryBatch(geometryReads, out workspaceScopeMs);
             cancellationToken.ThrowIfCancellationRequested();
 
@@ -357,7 +385,16 @@ public sealed class WorkspaceService(IEventStore eventStore, StreamNameMap strea
                     }
                     if (pageData is null) { packageFailures++; }
                 }
-                results[index] = new WorkspaceOverviewResponse(WorkspaceResponse.FromState(selected[index]), json, pageData);
+                var workspace = selected[index];
+                var ownerError = geometries[index].OwnerError;
+                if (ownerError is not null) {
+                    logger.LogWarning(ownerError, "Workspace overview ownership unavailable. PipelineId: {PipelineId}, WorkspaceId: {WorkspaceId}.", pipelineId, workspace.Id);
+                }
+                // A missing property is unknown. A present JSON null is a confirmed unlocked row.
+                JsonElement? owner = geometries[index].Error is null && ownerError is null
+                    ? JsonSerializer.SerializeToElement(geometries[index].Owner) : null;
+                results[index] = new WorkspaceOverviewResponse(
+                    new WorkspaceOverviewSummary(workspace.Id, workspace.DisplayName, workspace.DisplayScale, owner, null), json, pageData);
             }
             cancellationToken.ThrowIfCancellationRequested();
             return results;

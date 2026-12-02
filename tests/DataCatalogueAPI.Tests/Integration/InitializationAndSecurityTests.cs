@@ -195,6 +195,14 @@ public sealed class InitializationAndSecurityTests(CatalogueFixture runtime) : C
         var paths = document.RootElement.GetProperty("paths");
         Assert.True(paths.GetProperty("/v1/packages").TryGetProperty("post", out _));
         Assert.True(paths.GetProperty("/v1/packages/repository").GetProperty("post").GetProperty("responses").TryGetProperty("201", out _));
-        Assert.True(paths.GetProperty("/v1/pipelines/{id}/workspaces/{workspace}").TryGetProperty("post", out _));
+        var workspacePath = paths.GetProperty("/v1/pipelines/{id}/workspaces/{workspace}");
+        Assert.False(workspacePath.TryGetProperty("post", out _));
+
+        var lockPath = paths.GetProperty("/v1/pipelines/{id}/workspaces/{workspace}/lock");
+        Assert.True(lockPath.TryGetProperty("get", out _));
+        Assert.True(lockPath.TryGetProperty("post", out _));
+        Assert.True(lockPath.TryGetProperty("delete", out _));
+
+        Assert.True(paths.GetProperty("/v1/pipelines/{id}/workspaces/{workspace}/lock/profile").TryGetProperty("get", out _));
     }
 }

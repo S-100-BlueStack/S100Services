@@ -57,6 +57,12 @@ That complete tuple is its internal identity. Package Severity is shared across
 contexts; Job workflow status is independent mock state per tuple and remains in
 browser memory only. The terminal UI actions are `Done` and `No update`.
 Ownership and locks are distinct from Job progress, QC and binding state.
+OWNER-01-BE-01 defines an advisory Workspace lock. Catalogue users with a
+mapped B-number may take responsibility, including takeover from an existing
+owner. The current owner can release. Responsibility has no expiry and
+does not restrict Package, Job or Workspace actions. See the [backend contract](BACKEND_CONTRACTS.md#owner-01---workspace-responsibility-be-01-candidate)
+for conditional takeover and authoritative reads. The actionable popup and
+active-popup lock refresh are OWNER-01-FE-01.
 
 Severity uses exact unsigned 64-bit ordering: `0` is highest priority,
 `18446744073709551615` is `Not prioritized`, and null or missing is

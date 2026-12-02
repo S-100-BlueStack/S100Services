@@ -26,12 +26,14 @@ public sealed class DataCatalogueReadService(PackageRepository packages, IPipeli
     public async Task<PagedResponse<PipelineResponse>> GetPipelinesAsync(int page, int pageSize, CancellationToken cancellationToken) {
         var result = await pipelines.GetPipelinesAsync(cancellationToken);
         var offset = ((long)page - 1) * pageSize;
-        var items = offset >= result.Count ? Array.Empty<PipelineResponse>() : result.OrderBy(pipeline => pipeline.Id!.Value, StringComparer.Ordinal).Skip((int)offset).Take(pageSize).Select(MapPipeline).ToArray();
+        var selected = offset >= result.Count ? Array.Empty<PipelineState>() : result.OrderBy(pipeline => pipeline.Id!.Value, StringComparer.Ordinal).Skip((int)offset).Take(pageSize).ToArray();
+        var items = await workspaces.DescribePipelinesAsync(selected, cancellationToken);
         return new() { Items = items, Page = page, PageSize = pageSize, TotalCount = result.Count };
     }
 
     /// <inheritdoc/>
-    public async Task<PipelineResponse> GetPipelineAsync(string pipelineId, CancellationToken cancellationToken) => MapPipeline(await workspaces.GetPipelineAsync(pipelineId, cancellationToken));
+    public async Task<PipelineResponse> GetPipelineAsync(string pipelineId, CancellationToken cancellationToken) =>
+        await workspaces.DescribePipelineAsync(await workspaces.GetPipelineAsync(pipelineId, cancellationToken), cancellationToken);
 
     /// <inheritdoc/>
     public Task<PagedResponse<WorkspaceListResponse>> GetWorkspacesAsync(string? pipelineId, string? owner, bool? unassigned, string? currentUser, int page, int pageSize, CancellationToken cancellationToken) => workspaceQueries.ListAsync(pipelineId, owner, unassigned, currentUser, page, pageSize, cancellationToken);
@@ -68,11 +70,4 @@ public sealed class DataCatalogueReadService(PackageRepository packages, IPipeli
         };
     }
 
-    private static PipelineResponse MapPipeline(PipelineState state) => new() {
-        Id = state.Id!,
-        DisplayName = state.DisplayName,
-        Description = state.Description,
-        LastUpdatedUtc = state.LastUpdatedUtc,
-        Workspaces = state.Workspaces.Select(WorkspaceResponse.FromState).ToArray(),
-    };
 }

@@ -354,6 +354,33 @@ compare repeated warm requests, not one cold request. See
 [DC_BIND_PERF_01_VALIDATION.md](docs/DC_BIND_PERF_01_VALIDATION.md) for tests,
 limits, and baseline provenance.
 
+## Advisory Workspace locks (OWNER-01-BE-01 candidate)
+
+The Workspace coverage feature on `surface` owns the nullable `locked_by`
+text field (at least 16 characters, editable, without a domain or non-null
+default). The Dispatcher uses the public ArcGIS SDK to add the missing field
+to the configured mobile geodatabase before caching definitions. It leaves a
+compatible field and its values in place. The existing sample extraction can
+recreate the demo database. A retained database must remain outside that
+demo extraction and deletion path. Workspace definitions still depend on the
+existing event store.
+
+For a managed geodatabase, review and add the field to the existing feature
+class with a supported ArcGIS schema tool before startup. Confirm the
+Workspace feature's GlobalID, editable field, null handling, absence of
+attribute rules or defaults that populate it, and support for
+`Geodatabase.ApplyEdits` under the API account. Automatic schema editing is
+limited to the configured mobile geodatabase. Run native verification with
+the licensed x64 CoreHost and the original template before using this candidate.
+
+The REST lock resource, identity rules and read behavior are documented in
+[DataCatalogue backend contracts](../DataCatalogue/docs/BACKEND_CONTRACTS.md#owner-01---workspace-responsibility-be-01-candidate).
+Lock writes do not append events or generate claim timestamps. The current
+single-host dispatcher serializes edits; multiple host processes and ArcGIS
+Pro writers require a database-level conditional write verified for that
+provider. The optional profile lookup qualifies the stored B-number in
+`PROD`; confirm that trusted account convention on the target Windows host.
+
 ## Workspace Packages read performance
 
 `GET /api/v1/pipelines/{pipelineId}/workspaces/{workspaceId}/packages`

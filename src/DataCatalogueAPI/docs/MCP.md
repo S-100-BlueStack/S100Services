@@ -3,7 +3,7 @@
 The API hosts a stateless MCP Streamable HTTP endpoint at `<API base URL>/mcp`.
 For an IIS application mounted at `/DataCatalogue`, use
 `https://<server>/DataCatalogue/mcp`. The endpoint is independent of REST API
-versioning. Existing REST routes and response contracts are unchanged.
+versioning. The REST Workspace lock resource is separate from the MCP tools.
 
 The transport uses the official `ModelContextProtocol.AspNetCore` SDK, pinned
 to version `2.4.0`. There are no session IDs, server-initiated requests, legacy
@@ -23,8 +23,9 @@ MCP client that requires OAuth/Bearer authentication cannot use this endpoint
 directly. Adding this server does not automatically connect it to ChatGPT or
 another client.
 
-`owner="current"` uses the authenticated HTTP request identity. The tool schema
-does not expose a `currentUser` parameter. Read-only annotations describe the
+`owner="current"` uses the authenticated HTTP request identity and the
+Workspace lock boundary's trusted B-number mapping. The tool schema does not
+expose a `currentUser` parameter. Read-only annotations describe the
 tools, while the explicit tool allowlist and query-only service contract enforce
 which operations clients can call. Existing write-capable REST endpoints retain
 their existing authorization and behavior.
@@ -57,8 +58,13 @@ omitted by default from geometry lists, and all coordinate groups retain their
 stored spatial references. Workspace details retain the REST `esriJSON` string;
 package AOIs and detail groups are JSON objects.
 
-Lists use the existing subscription projections and may briefly lag a new event.
-Single-package and single-pipeline reads load their current event state. No MCP
+Lists use the existing subscription projections and may briefly lag new
+Packages, Pipelines or Workspace definitions. Single-package and single-pipeline
+reads load their current event state. In the OWNER-01-BE-01 candidate, current
+Workspace ownership comes from the same geodatabase feature rows used by REST.
+Owner filters apply before paging. `lockedAtUtc` remains present and null.
+An unavailable owner read fails visibly. MCP exposes neither a lock mutation
+nor a profile lookup. No MCP
 call repairs geometry, creates sample data, claims a workspace, binds a package,
 uploads a file or appends catalogue events.
 

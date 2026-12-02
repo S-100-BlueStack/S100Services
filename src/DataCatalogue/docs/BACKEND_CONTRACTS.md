@@ -42,7 +42,8 @@ Workspace and MCP reads retain their existing contract.
 
 BE-01 was accepted locally on 2026-12-01 at
 `968c7a95a9631659e095f522aec9b7c2bb954efb` per the user. Deployment and
-production scale are unverified. The revised PAGE-01-FE-01 candidate uses
+production scale are unverified. The revised PAGE-01-FE-01 was accepted locally
+at `1487857f0c4d3b0993db302eb3442b7cc17043b3` as reported by the user. It uses
 this contract in the existing Package Assignment selector. Each browse,
 query, page, filter and refresh requests 25 items and explicit `q`, including
 `q=`. The shared service validates the acknowledged query, requested page,
@@ -392,21 +393,50 @@ prototype is not the live Pipeline contract. Backend diagnostics remain verbatim
 
 ---
 
-## OWNER-01-DISPLAY - Workspace summary ownership
+## OWNER-01 - Workspace responsibility (BE-01 candidate)
 
-The existing access-protected `GET /v1/pipelines/{pipelineId}/workspaces/overview`
-returns `workspace.owner` and `workspace.lockedAtUtc` through `WorkspaceResponse`.
-These are current Pipeline event-state fields for the corresponding
-`(pipelineId, workspaceId)`. Explicit `owner: null` means unassigned. A null
-geometry or membership component can coexist with valid ownership. The client
-uses the accepted Overview and treats missing or malformed owner data as
-unavailable. Claim time is a nullable UTC timestamp. The popup preserves the
-exact wire value and formats a valid claim time in browser-local time.
+The lock route is `/v1/pipelines/{pipelineId}/workspaces/{workspaceId}/lock`
+relative to the API base. Workspace IDs are the coverage GlobalIDs, and the
+Workspace must belong to the requested Pipeline. The existing Windows SSO
+and `datacatalogue:access` policy apply. Lock actions and the lock reads require
+a `PROD\B<number>` principal under the catalogue's current domain convention.
+The account is normalized to lowercase and persisted as a bare B-number.
 
-The controller's claim and clear actions are governed by the existing catalogue
-access policy and the authenticated principal. Claim can replace another owner,
-and clear can remove another owner's assignment. The popup is read-only while
-the [write-policy decisions](DC_API_BACKEND_GAPS.md#owner-01---workspace-responsibility-actions)
+| Method and suffix   | Behavior                                                                                            |
+| ------------------- | --------------------------------------------------------------------------------------------------- |
+| GET `/lock`         | Returns `{ pipelineId, workspaceId, owner, isOwnedByCurrentUser }`. No geometry, memberships or AD. |
+| POST `/lock`        | Claims or takes over for the caller. An optional `expectedOwner` checks the current row.            |
+| DELETE `/lock`      | Releases only the caller's lock. A confirmed unlocked row is an idempotent success.                 |
+| GET `/lock/profile` | Returns optional directory enrichment for the stored owner or 204 when unavailable or unlocked.     |
+
+An omitted body, or an object without `expectedOwner`, makes a claim
+unconditional. Explicit `{"expectedOwner":null}` requires unlocked state.
+A B-number value represents the observed owner. Invalid or duplicate input
+returns 400. A matching current caller makes a claim an idempotent success even
+if the old expectation differs. Otherwise, a stale expectation or a release
+attempt by a different owner returns 409 and preserves the row. POST and DELETE
+return the existing `PipelineResponse`; use GET to reconcile a lost response.
+The previous POST URL without `/lock` is retired.
+
+A successful current-lock read always includes `owner`. Explicit null confirms
+unlocked. The profile uses the existing actor DTO, with `actor` equal to the
+stored B-number. Callers must discard profiles that no longer match their
+Workspace and owner snapshot. The directory lookup is optional, uses the
+trusted domain and accepts no caller-supplied actor. Owner reads/writes work
+independently of AD. The lock and profile use `Cache-Control: no-store`.
+Malformed Workspace IDs return 400, invalid authentication/account identity
+returns 401, denied access returns 403, and unknown or out-of-Pipeline
+Workspaces return 404.
+
+Existing Workspace-bearing REST and MCP reads use current coverage ownership.
+They retain `owner` and nullable `lockedAtUtc`; claim time is always null.
+The Workspace list filters current database values before paging. Overview
+preserves geometry and Package membership when owner is unavailable, omitting
+`workspace.owner` for the affected row. Other owner-bearing reads fail when
+ownership cannot be verified. No expiry or lock enforcement is added.
+OWNER-01-DISPLAY remains read-only pending OWNER-01-FE-01.
+
+---workspace-responsibility-actions)
 remain open.
 
 ---
