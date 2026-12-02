@@ -139,7 +139,7 @@ namespace S100FC.ProductCatalogue
 
                                 //var exist = IO.Path.Exists(path);
 
-                                Logger.Information("Adding connection for {productSpecification}  with connection file: {path}.", e.ProductSpecification, uri?.OriginalString);
+                                Logger.Information("Adding connection for {ProductSpecification}.", e.ProductSpecification);
 
 
                                 return new Connection(e.ProductSpecification, uri);

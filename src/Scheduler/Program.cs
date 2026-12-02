@@ -1,4 +1,8 @@
 using Microsoft.Extensions.Options;
+using Microsoft.Extensions.Hosting.WindowsServices;
+using Serilog;
+using Serilog.Events;
+using Serilog.Extensions.Logging;
 using ProductCatalogueAPI.Options;
 using ProductCatalogue.Scheduler.Jobs;
 using ProductCatalogue.Scheduler.Execution;
@@ -17,58 +21,82 @@ internal static class Program
             catch (IOException) { }
             catch (PlatformNotSupportedException) { }
         }
-        var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings {
-            Args = args,
-            ContentRootPath = AppContext.BaseDirectory
-        });
-        builder.Services.AddWindowsService(options => options.ServiceName = "ProductCatalogue Scheduler");
-        var settings = SchedulerSettings.Read(builder.Configuration, builder.Environment.IsDevelopment());
-        builder.Services.AddSingleton(settings);
-        // Let cooperative job cleanup and the bounded failure receipt finish during a normal service stop.
-        builder.Services.Configure<HostOptions>(options => options.ShutdownTimeout = TimeSpan.FromSeconds(settings.StopGraceSeconds + settings.RequestTimeoutSeconds * 3 + 10));
+        // Initialize the process-wide logger before the host or any ArcGIS services are created.
+        var providers = new LoggerProviderCollection();
+        Log.Logger = new LoggerConfiguration()
+            .MinimumLevel.Information()
+            .MinimumLevel.Override("Microsoft", LogEventLevel.Warning)
+            .MinimumLevel.Override("Microsoft.Hosting.Lifetime", LogEventLevel.Information)
+            .Enrich.FromLogContext()
+            .WriteTo.Console(outputTemplate: "[{Timestamp:yyyy-MM-dd HH:mm:ss.fff zzz} {Level:u3}] {SourceContext} {Message:lj}{NewLine}{Exception}")
+            .WriteTo.Providers(providers, restrictedToMinimumLevel: LogEventLevel.Warning)
+            .CreateLogger();
 
-        if (settings.HasCapabilities) {
-            var baseAddress = settings.GetApiBaseUri();
-            builder.Services.AddSingleton(_ => new ProductCatalogueClient(new HttpClient(CreateHandler()) {
-                BaseAddress = baseAddress,
-                Timeout = TimeSpan.FromSeconds(settings.RequestTimeoutSeconds)
-            }, new HttpClient(CreateHandler()) {
-                BaseAddress = baseAddress,
-                Timeout = Timeout.InfiniteTimeSpan
-            }));
-            builder.Services.AddHostedService<SchedulerWorker>();
+        try {
+            Log.Information("Scheduler Serilog logging initialized.");
+            var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings {
+                Args = args,
+                ContentRootPath = AppContext.BaseDirectory
+            });
+            builder.Services.AddWindowsService(options => options.ServiceName = "ProductCatalogue Scheduler");
+            builder.Logging.ClearProviders();
+            // Retain Windows Service warning/error diagnostics without duplicating console output.
+            if (WindowsServiceHelpers.IsWindowsService())
+                builder.Logging.AddEventLog();
+            // Both ILogger<T> and the static Serilog logger in Scheduler.Core must use the same sink.
+            builder.Services.AddSerilog(Log.Logger, dispose: false, providers: providers);
+            var settings = SchedulerSettings.Read(builder.Configuration, builder.Environment.IsDevelopment());
+            builder.Services.AddSingleton(settings);
+            // Let cooperative job cleanup and the bounded failure receipt finish during a normal service stop.
+            builder.Services.Configure<HostOptions>(options => options.ShutdownTimeout = TimeSpan.FromSeconds(settings.StopGraceSeconds + settings.RequestTimeoutSeconds * 3 + 10));
+
+            if (settings.HasCapabilities) {
+                var baseAddress = settings.GetApiBaseUri();
+                builder.Services.AddSingleton(_ => new ProductCatalogueClient(new HttpClient(CreateHandler()) {
+                    BaseAddress = baseAddress,
+                    Timeout = TimeSpan.FromSeconds(settings.RequestTimeoutSeconds)
+                }, new HttpClient(CreateHandler()) {
+                    BaseAddress = baseAddress,
+                    Timeout = Timeout.InfiniteTimeSpan
+                }));
+                builder.Services.AddHostedService<SchedulerWorker>();
+            }
+
+            if (settings.EncSourceEnabled)
+                builder.Services.AddSingleton<EncSourceExecutor>();
+
+            if (settings.EncSourceEnabled || settings.CataloguePublicationEnabled)
+                builder.Services.AddSingleton<IBathyDataManager, BathyDataManager>();
+
+            if (settings.PublicationEnabled) {
+                builder.Services.AddOptions<SendToIcEncOptions>().Bind(builder.Configuration.GetSection(SendToIcEncOptions.SectionName));
+                builder.Services.AddSingleton<IcEncFtpsTransport>();
+                builder.Services.AddSingleton<PublicationExecutor>();
+            }
+
+            if (settings.EncExecutionEnabled) {
+                var configuration = builder.Configuration;
+                builder.Services.AddSingleton(provider => new IsoIec8211ExportEngine(provider.GetRequiredService<ILogger<IsoIec8211ExportEngine>>(),
+                    configuration["ArtifactsPath"] ?? throw new InvalidOperationException("ArtifactsPath is required for ENC execution."),
+                    S100CompilerConfiguration.ResolveExecutablePath(configuration), ExportToolConfiguration.ResolveMapperExecutablePath(configuration),
+                    ExportToolConfiguration.ResolveS57ExecutablePath(configuration)));
+                builder.Services.AddSingleton<ISevenCsService, SevenCsService>();
+                builder.Services.AddSingleton<EncMemberExecutor>();
+            }
+
+            if (settings.CataloguePublicationEnabled)
+                builder.Services.AddSingleton<EncPublicationWriter>();
+
+            using var host = builder.Build();
+            var logger = host.Services.GetRequiredService<ILoggerFactory>().CreateLogger("ProductCatalogue.Scheduler");
+            if (!settings.HasCapabilities)
+                logger.LogInformation("Scheduler is configured without an execution capability.");
+            await host.RunAsync();
         }
-
-        if (settings.EncSourceEnabled)
-            builder.Services.AddSingleton<EncSourceExecutor>();
-
-        if (settings.EncSourceEnabled || settings.CataloguePublicationEnabled)
-            builder.Services.AddSingleton<IBathyDataManager, BathyDataManager>();
-
-        if (settings.PublicationEnabled) {
-            builder.Services.AddOptions<SendToIcEncOptions>().Bind(builder.Configuration.GetSection(SendToIcEncOptions.SectionName));
-            builder.Services.AddSingleton<IcEncFtpsTransport>();
-            builder.Services.AddSingleton<PublicationExecutor>();
+        finally {
+            // The host does not own the static logger; flush it after hosted services have stopped.
+            await Log.CloseAndFlushAsync();
         }
-
-        if (settings.EncExecutionEnabled) {
-            var configuration = builder.Configuration;
-            builder.Services.AddSingleton(provider => new IsoIec8211ExportEngine(provider.GetRequiredService<ILogger<IsoIec8211ExportEngine>>(),
-                configuration["ArtifactsPath"] ?? throw new InvalidOperationException("ArtifactsPath is required for ENC execution."),
-                S100CompilerConfiguration.ResolveExecutablePath(configuration), ExportToolConfiguration.ResolveMapperExecutablePath(configuration),
-                ExportToolConfiguration.ResolveS57ExecutablePath(configuration)));
-            builder.Services.AddSingleton<ISevenCsService, SevenCsService>();
-            builder.Services.AddSingleton<EncMemberExecutor>();
-        }
-
-        if (settings.CataloguePublicationEnabled)
-            builder.Services.AddSingleton<EncPublicationWriter>();
-
-        using var host = builder.Build();
-        var logger = host.Services.GetRequiredService<ILoggerFactory>().CreateLogger("ProductCatalogue.Scheduler");
-        if (!settings.HasCapabilities)
-            logger.LogInformation("Scheduler is configured without an execution capability.");
-        await host.RunAsync();
     }
 
     private static HttpClientHandler CreateHandler() => new() {
