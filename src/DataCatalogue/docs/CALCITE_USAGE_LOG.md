@@ -5,6 +5,15 @@ owning feature's needs. The [Workspace popup header section](#dc-map-popup-05---
 documents the existing compatibility exception. Dated entries and the original
 Jobs/AOI inventory record decisions in their delivery context.
 
+## PAGE-01-FE-01 - Assignment information tabs
+
+Use native buttons for a compact ARIA tab strip in the existing information
+panel. Arrow keys and Home/End move focus. Enter or Space activates the
+focused tab to keep History reads explicit. The selected panel is identified
+by its tab. The History view reuses the public Calcite icon and continuation
+action with the heading suppressed in Assignment and one panel scrollbar.
+The existing native search field retains its form and keyboard semantics.
+
 ## DC-CREATOR-EDITOR-02 - Native form and sketch controls
 
 The compact Creator uses labelled native form controls, buttons and status

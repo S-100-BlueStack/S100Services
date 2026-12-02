@@ -1,4 +1,10 @@
-export function createPackageHistory({ snapshot, onRefresh, onLoadOlder, onRetry }) {
+export function createPackageHistory({
+  snapshot,
+  onRefresh,
+  onLoadOlder,
+  onRetry,
+  showTitle = true,
+}) {
   const element = document.createElement("section");
   element.className = "job-details__section package-history";
   element.setAttribute("aria-label", "Package history");
@@ -19,7 +25,8 @@ export function createPackageHistory({ snapshot, onRefresh, onLoadOlder, onRetry
   refresh.addEventListener("click", () => {
     if (!current.isLoading) onRefresh();
   });
-  header.append(createTextElement("h4", "job-details__section-title", "History"), refresh);
+  if (showTitle) header.append(createTextElement("h4", "job-details__section-title", "History"));
+  header.append(refresh);
 
   const status = createTextElement("p", "package-history__notice", "");
   status.setAttribute("role", "status");

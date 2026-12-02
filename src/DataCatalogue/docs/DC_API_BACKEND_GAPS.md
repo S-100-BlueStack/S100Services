@@ -4,7 +4,7 @@ Use the [tracker](PROJECT_TRACKER.md) for current priorities and acceptance,
 and [backend contracts](BACKEND_CONTRACTS.md) for source-verified resources.
 Current follow-ups include functional Compilation/QC, persistent contextual
 status and completion history, archived Package discovery, prospective
-Workspace matching, global Package search, broader binding concurrency and
+Workspace matching, deployed search verification, broader binding concurrency and
 Workspace ownership actions. The tracker records local acceptance of COMMENT-01.
 Earlier candidate notes preserve the gaps known at delivery. Later entries
 record the verified geometry and binding reads that superseded the original
@@ -17,12 +17,14 @@ proposals.
 
 ## PAGE-01 - Retained search and historical lifecycle (2026-12-01)
 
-PAGE-01-BE-01 supplies bounded literal text search for retained records through
-`GET /v1/packages` in the candidate. Local Windows acceptance and deployment
-remain pending. Global frontend search and selected-Package map preview remain
-follow-ups. Earlier PAGE-01 notes describing a missing text query and PAGE-02
-notes describing legacy Main Map fan-out are dated evidence. PAGE-02 is
-measurement-driven after the accepted Overview refresh and synchronization.
+PAGE-01-BE-01 was accepted locally at `968c7a95a9631659e095f522aec9b7c2bb954efb`.
+The revised FE-01 candidate uses the existing `GET /v1/packages` query and
+required acknowledgment in Package Assignment, with read-only individual
+History. Frontend/browser acceptance and deployed API/performance checks
+remain pending. Existing Assignment map inspection supersedes the proposed
+standalone FE-02 map preview. A category-specific Notice to Mariners viewer
+would require separate relation contract discovery. Older PAGE-01 and
+PAGE-02 notes below describe their original deliveries.
 
 DC-PACKAGE-HISTORY-01 is part of PAGE-01. Retained searches include discarded
 Packages and use canonical detail and individual History reads. Current

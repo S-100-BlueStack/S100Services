@@ -53,11 +53,16 @@ export function createCatalogueClient({
     throw new Error("Invalid API base path.");
   }
 
-  async function request(path, { query = {}, method = "GET", json, signal, onResponse } = {}) {
+  async function request(
+    path,
+    { query = {}, method = "GET", json, signal, onResponse, includeEmptyQuery = [] } = {}
+  ) {
     if (!path.startsWith("/v1/")) throw new Error("Only DataCatalogue v1 routes are supported.");
     const params = new URLSearchParams();
     for (const [key, value] of Object.entries(query)) {
-      if (value !== undefined && value !== null && value !== "") params.set(key, String(value));
+      if (value != null && (value !== "" || includeEmptyQuery.includes(key))) {
+        params.set(key, String(value));
+      }
     }
     const url = `${base}${path}${params.size ? `?${params}` : ""}`;
     let response;
@@ -120,8 +125,14 @@ export function createCatalogueClient({
   }
 
   return {
-    async request(path, { query, method, body, signal } = {}) {
-      return request(path, { query, method, signal, json: JSON.stringify(body) });
+    async request(path, { query, method, body, signal, includeEmptyQuery } = {}) {
+      return request(path, {
+        query,
+        method,
+        signal,
+        includeEmptyQuery,
+        json: JSON.stringify(body),
+      });
     },
     postManualPackage({ severity, ...body }, { signal, onResponse } = {}) {
       let json = JSON.stringify(body);

@@ -63,12 +63,20 @@ integration details.
   frontend commit. Exact output and deployment completion are unconfirmed.
   Creator sidebar and coordinate editor UI/UX review is deferred until the
   functional priorities are addressed.
-- PAGE-01 discovery is complete. PAGE-01-BE-01 extends the existing
-  `GET /v1/packages` with `q` and `appliedQuery` in a backend candidate
-  pending local acceptance and deployment. PAGE-01-FE-01 follows with
-  integrated search, details and individual History once the backend contract
-  is accepted and deployed. The Assignment selector still offers
-  `Search this page`. PAGE-01-FE-02 covers on-demand read-only map preview.
+- PAGE-01-BE-01 was locally accepted and committed on 2026-12-01 at
+  `968c7a95a9631659e095f522aec9b7c2bb954efb`, as reported by the user. Local
+  checks reported 28/28 focused tests, 438/438 complete backend tests, 6/6
+  invariant Danish tests and an API build with the WindowsBase MSB3277 warning.
+  Manual API checks covered omitted and explicit empty `q` (34 records each),
+  six `harbour` matches, a valid empty Discarded result and 400 for duplicate
+  `q`. Deployment and production-scale performance are unverified.
+- PAGE-01-FE-01 (revised) is an integrated Assignment search and History
+  candidate pending local acceptance on `c09b636fcd7a876270fb43b798240c38ab4733ef`.
+  It uses the existing search input, filters and list paging and adds compact
+  Details and History tabs. The user rejected the standalone navigation
+  proposal. Existing Assignment map inspection supersedes the proposed
+  PAGE-01-FE-02 standalone map preview. A possible future Notice to Mariners
+  tab needs separate relation contract discovery.
 - Dated candidate and demo entries retain the state at delivery. Read newer
   acceptance records above those entries for current status.
 
@@ -76,7 +84,7 @@ integration details.
 
 | Priority | Task                                     | Current planning status                                                                                                                             |
 | -------- | ---------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1        | PAGE-01 Global Package Search            | Includes DC-PACKAGE-HISTORY-01. Backend candidate pending acceptance. Durable historical lifecycle and retention remain open.                       |
+| 1        | PAGE-01 Integrated Assignment Search     | BE-01 accepted locally. Revised FE-01 candidate pending local acceptance. Durable historical lifecycle and retention remain open.                   |
 | 2        | Package Editor                           | Discover the supported metadata and Severity mutations and safe geometry replacement contract.                                                      |
 | 3        | DC-ASSIGN-MATCH-PREVIEW-01               | Prospective, read-only Workspace matching before Assignment Save requires a backend contract.                                                       |
 | 4        | JOB-01                                   | Define authoritative, durable contextual Job status, terminal outcomes and history.                                                                 |

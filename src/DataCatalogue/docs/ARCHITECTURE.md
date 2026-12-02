@@ -14,12 +14,13 @@
   Package History. The right overlay shows the selected Package's read-only
   metadata. The history loader owns independent read and profile lifecycles.
   The backend owns event identity, actor capture and retention.
-- PAGE-01-BE-01 adds metadata search to the existing Package list in the
-  backend candidate. The controller validates the actual query value and
-  acknowledges applied text. The repository filters the captured catalogue
-  projection and assignment snapshots before sorting and paging. Explicit AOI
-  filters use the existing spatial path. Global search results do not depend
-  on Main Map membership or frontend state.
+- Package Assignment owns the live search input and paginated list. The
+  shared catalogue client sends explicit `q` and the service validates the
+  acknowledged server page. Result changes retain the independently guarded
+  selected Package, map and binding draft. The information panel's compact
+  Details and History tabs share that committed selection. History has its
+  own lazy request lifecycle and reuses the established profile enrichment.
+  See [Assignment search and information](../src/features/assignmentPage/README.md).
 - The [tracker](PROJECT_TRACKER.md) records acceptance and current priorities.
   Dated notes below describe changes in their delivery context. The preserved
   mock workflow retains its separate Feature/Work stream domain.

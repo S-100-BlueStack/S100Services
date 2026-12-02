@@ -515,6 +515,48 @@ html[data-theme="dark"] .dc-assignment-page button.dc-assignment-map-retry:hover
   font-weight: 650;
 }
 
+.dc-information-tabs {
+  display: flex;
+  flex: 0 0 auto;
+  gap: 2px;
+  padding-inline: 5px;
+  border-bottom: 1px solid var(--dc-border);
+}
+.dc-information-tabs[hidden],
+.dc-information-panel [role="tabpanel"][hidden] {
+  display: none;
+}
+.dc-information-tabs button {
+  padding: 2px 6px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--dc-text-muted);
+  font-size: 0.76rem;
+}
+.dc-information-tabs button[aria-selected="true"] {
+  border-bottom-color: var(--dc-focus-ring);
+  color: var(--dc-text);
+  font-weight: 600;
+}
+.dc-information-tabs button:focus-visible,
+.dc-information-panel [role="tabpanel"]:focus-visible {
+  outline: 2px solid var(--dc-focus-ring);
+  outline-offset: -2px;
+}
+.dc-information-history .package-history__header {
+  justify-content: flex-end;
+}
+.dc-information-history .package-history__scroll {
+  max-block-size: none;
+  overflow: visible;
+}
+.dc-information-history .package-history {
+  margin: 0;
+  padding: 4px 0;
+  gap: 4px;
+}
+
 /* Live Package details: each term/value pair reads as one compact metadata row. */
 .dc-assignment-page--live .dc-information-panel [data-information] {
   padding-inline: 0;

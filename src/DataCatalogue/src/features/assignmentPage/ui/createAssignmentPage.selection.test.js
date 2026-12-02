@@ -89,8 +89,16 @@ function fakeDom() {
     focus() {
       globalThis.document.activeElement = this;
     }
-    closest() {
+    closest(selector) {
+      if (selector === "[data-feature-id]") return this.dataset.featureId ? this : null;
       return { hidden: false };
+    }
+    showModal() {
+      this.open = true;
+    }
+    close() {
+      this.open = false;
+      this.listeners?.get("close")?.();
     }
     querySelector(selector) {
       if (this === root) {
@@ -115,6 +123,8 @@ function fakeDom() {
       if (tagName === "main") {
         root = node;
         for (const key of REQUIRED_ASSIGNMENT_PAGE_TARGETS) targets.set(key, new Node("div"));
+        targets.set("information-tabs", new Node("div"));
+        targets.set("package-history", new Node("div"));
         targets.get("type").previousSibling = { textContent: "Type" };
         targets.get("status").previousSibling = { textContent: "Status" };
         targets.get("search").previousSibling = { textContent: "Feature name" };
@@ -233,7 +243,10 @@ test("Switching Package clears displayed details and bindings while retaining co
     assert.equal(dom.get("work-streams").children.length, 1);
     assert.equal(dom.get("work-streams").inert, false);
     assert.equal(dom.get("package-name").textContent, "B");
-    assert.equal(dom.get("selection-status").textContent, "");
+    assert.equal(
+      dom.get("selection-status").textContent,
+      "Selected Package is not on this results page."
+    );
     assert.equal(dom.get("map-empty").hidden, true);
     assert.doesNotMatch(dom.get("work-stream-status").textContent, /Select a Package/);
   } finally {
@@ -469,67 +482,118 @@ test("confirmed local discard clears uncertain Package without claiming rollback
   }
 });
 
-test("Live Package search filters only the loaded page without extra API reads", async () => {
+test("Live search submits the literal query, trusts server paging and retains selected draft and map", async () => {
   const dom = fakeDom();
-  let reads = 0;
+  const calls = [];
+  const mapSelections = [];
+  let selectionReads = 0;
+  let bindingReads = 0;
+  let historyReads = 0;
   const services = {
     source: "live",
-    categories: async () => [],
+    categories: async () => [{ id: "NM", name: "Notices" }],
+    readPackageHistory: async () => {
+      historyReads++;
+      return { items: [], nextBefore: null };
+    },
     features: {
-      search: async () => {
-        reads++;
+      search: async (query) => {
+        calls.push(query);
+        const items = query.search ? [packageData("later-original-page")] : [packageData("A")];
         return {
-          page: 0,
+          items,
+          page: query.page,
           pageSize: 25,
-          total: 45,
-          items: [
-            { ...packageData("A"), name: "NM260001", title: "Harbour closure", status: "Assigned" },
-            {
-              ...packageData("B"),
-              name: "KP260002",
-              title: "Dredging notice",
-              status: "Not assigned",
-            },
-          ],
+          total: query.search ? 26 : 45,
+          appliedQuery: query.search,
         };
       },
-      get: async (id) => packageData(id),
+      get: async (id) => {
+        selectionReads++;
+        return packageData(id);
+      },
     },
-    assignments: { load: async () => record(false) },
-    workStreams: { list: async () => ({ items: [], total: 0 }) },
+    assignments: {
+      load: async () => {
+        bindingReads++;
+        return record(false);
+      },
+    },
+    workStreams: { list: async () => ({ items: [{ id: "ENC", name: "ENC" }], total: 1 }) },
   };
   let page;
+  const submit = () => dom.get("filter-form").listeners.get("submit")({ preventDefault() {} });
   try {
     page = createAssignmentPage({
       services,
-      createMap: () => ({ view: null, selectContext() {}, destroy() {} }),
+      createMap: () => ({
+        view: null,
+        selectContext: (feature) => mapSelections.push(feature?.id),
+        destroy() {},
+      }),
     });
+    page.activate();
     await flush();
-    assert.equal(reads, 1);
-    assert.equal(dom.get("features").children.length, 2);
-    assert.equal(dom.get("feature-page").textContent, "Page 1 of 2");
-
-    dom.get("search").value = "harbour";
-    dom.get("search").listeners.get("input")();
-    assert.equal(reads, 1);
-    assert.deepEqual(
-      dom.get("features").children.map((item) => item.dataset.featureId),
-      ["A"]
-    );
-    assert.equal(dom.get("list-status").textContent, "1 matching on this page");
-
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].search, "");
     assert.equal(await page.selectPackage("A"), true);
     await flush();
-    dom.get("search").value = "dredging";
-    dom.get("search").listeners.get("input")();
-    assert.match(dom.get("selection-status").textContent, /Outside the current filter/);
-    assert.equal(reads, 1);
+    const checkbox = dom.get("work-streams").children[0].children[0].children[0].children[0];
+    checkbox.checked = true;
+    checkbox.listeners.get("change")();
+    assert.equal(page.hasUnsavedDraft(), true);
+    const previousMap = [...mapSelections];
+    const oldRow = dom.get("features").children[0];
 
-    dom.get("search").value = "not in this page";
+    dom.get("search").value = "Source/Ref  42";
     dom.get("search").listeners.get("input")();
-    assert.equal(dom.get("features").children.length, 0);
-    assert.match(dom.get("list-status").textContent, /try another page/);
-    assert.equal(reads, 1);
+    assert.equal(calls.length, 1);
+    assert.equal(dom.get("features").inert, true);
+    dom.get("features").listeners.get("click")({ target: oldRow });
+    submit();
+    submit();
+    await flush();
+    assert.equal(calls.length, 2);
+    assert.equal(dom.get("list-status").textContent, "26 matching Packages");
+    assert.equal(dom.get("features").children[0].dataset.featureId, "later-original-page");
+    assert.equal(
+      dom.get("selection-status").textContent,
+      "Selected Package is not on this results page."
+    );
+
+    dom.get("feature-next").click();
+    await flush();
+    assert.equal(dom.get("feature-page").textContent, "Page 2 of 2");
+    dom.get("feature-retry").click();
+    await flush();
+    dom.get("type").value = "NM";
+    dom.get("type").listeners.get("change")();
+    await flush();
+    dom.get("status").value = "Discarded";
+    dom.get("status").listeners.get("change")();
+    await flush();
+    dom.get("search").value = "";
+    dom.get("search").listeners.get("input")();
+    submit();
+    await flush();
+    assert.deepEqual(
+      calls.map(({ search, page, type, status }) => [search, page, type, status]),
+      [
+        ["", 0, "", ""],
+        ["Source/Ref  42", 0, "", ""],
+        ["Source/Ref  42", 1, "", ""],
+        ["Source/Ref  42", 1, "", ""],
+        ["Source/Ref  42", 0, "NM", ""],
+        ["Source/Ref  42", 0, "NM", "Discarded"],
+        ["", 0, "NM", "Discarded"],
+      ]
+    );
+    assert.deepEqual(mapSelections, previousMap);
+    assert.equal(selectionReads, 1);
+    assert.equal(bindingReads, 1);
+    assert.equal(historyReads, 0);
+    assert.equal(page.hasUnsavedDraft(), true);
+    assert.equal(page.getSelectedPackageShortId(), "A");
   } finally {
     page?.destroy();
     dom.restore();
@@ -815,10 +879,10 @@ test("Superseded Package page results cannot replace the latest page or cached b
     source: "live",
     categories: async () => [],
     features: {
-      search: async ({ page }) => {
-        if (page === 0 && ++firstPageReads > 1) return older.promise;
+      search: async ({ page, search }) => {
+        if (!search && ++firstPageReads === 2) return older.promise;
         return {
-          items: [packageData(page === 0 ? "A" : "B")],
+          items: [packageData(search ? "B" : "A")],
           total: 2,
           page,
           pageSize: 1,
@@ -837,7 +901,9 @@ test("Superseded Package page results cannot replace the latest page or cached b
     await flush();
     dom.get("feature-retry").click();
     await flush();
-    dom.get("feature-next").click();
+    dom.get("search").value = "B";
+    dom.get("search").listeners.get("input")();
+    dom.get("filter-form").listeners.get("submit")({ preventDefault() {} });
     await flush();
     const currentRow = dom.get("features").children[0];
     assert.equal(currentRow.dataset.featureId, "B");
@@ -845,7 +911,9 @@ test("Superseded Package page results cannot replace the latest page or cached b
     await flush();
     assert.equal(dom.get("features").children[0], currentRow);
     assert.equal(currentRow.dataset.featureId, "B");
-    dom.get("feature-prev").click();
+    dom.get("search").value = "";
+    dom.get("search").listeners.get("input")();
+    dom.get("filter-form").listeners.get("submit")({ preventDefault() {} });
     await flush();
     // A was already inspected; its saved summary survives superseded page requests.
     assert.equal(dom.get("features").children[0].children[0].children[1].textContent, "Assigned");
@@ -1249,6 +1317,348 @@ test("Creator invalidation refreshes a retained assignment page once and retries
     page.deactivate();
     page.activate();
     assert.equal(queries.length, 4);
+  } finally {
+    page?.destroy();
+    dom.restore();
+  }
+});
+
+test("Typing invalidates an ignored abort during debounce and leaving retires a pending list read", async () => {
+  const dom = fakeDom();
+  const calls = [];
+  let page;
+  const waitForDebounce = () => new Promise((resolve) => setTimeout(resolve, 210));
+  try {
+    page = createAssignmentPage({
+      services: {
+        source: "live",
+        categories: async () => [],
+        features: {
+          search(query) {
+            const response = deferred();
+            calls.push({ query, response });
+            return response.promise;
+          },
+        },
+      },
+      createMap: () => ({ view: null, selectContext() {}, destroy() {} }),
+    });
+    page.activate();
+    const search = dom.get("search");
+    const result = (id) => ({ items: [packageData(id)], total: 1, page: 0, pageSize: 25 });
+    assert.equal(calls.length, 1);
+    search.value = "new";
+    search.listeners.get("input")();
+    assert.equal(calls[0].query.signal.aborted, true);
+    calls[0].response.resolve(result("obsolete"));
+    await flush();
+    assert.equal(calls.length, 1);
+    assert.deepEqual(dom.get("features").children, []);
+    assert.match(dom.get("list-status").textContent, /Loading/);
+    assert.equal(dom.get("feature-last-refreshed").textContent, "Last refreshed: —");
+    await waitForDebounce();
+    assert.equal(calls.length, 2);
+    assert.equal(calls[1].query.search, "new");
+    page.deactivate();
+    assert.equal(calls[1].query.signal.aborted, true);
+    calls[1].response.reject(new Error("Obsolete error"));
+    await flush();
+    assert.match(dom.get("list-status").textContent, /Loading/);
+    page.activate();
+    page.activate();
+    assert.equal(calls.length, 3);
+    calls[2].response.resolve(result("newest"));
+    await flush();
+    assert.equal(dom.get("features").children[0].dataset.featureId, "newest");
+    search.value = "after exit";
+    search.listeners.get("input")();
+    page.destroy();
+    page = null;
+    await waitForDebounce();
+    assert.equal(calls.length, 3);
+  } finally {
+    page?.destroy();
+    dom.restore();
+  }
+});
+
+test("Empty and out-of-range search states are distinct and Previous makes one bounded read", async () => {
+  const dom = fakeDom();
+  const calls = [];
+  let page;
+  try {
+    page = createAssignmentPage({
+      services: {
+        source: "live",
+        categories: async () => [],
+        features: {
+          async search(query) {
+            calls.push(query);
+            if (query.search === "zero") return { page: 0, pageSize: 25, items: [], total: 0 };
+            if (query.search === "unsupported")
+              throw new Error("Package search requires an updated API.");
+            const items = query.search && query.page === 0 ? [packageData("one")] : [];
+            const total = query.search ? (query.page > 0 ? 1 : 26) : 0;
+            return { page: query.page, pageSize: 25, items, total };
+          },
+        },
+      },
+      createMap: () => ({ view: null, destroy() {} }),
+    });
+    const search = async (term) => {
+      dom.get("search").value = term;
+      dom.get("search").listeners.get("input")();
+      dom.get("filter-form").listeners.get("submit")({ preventDefault() {} });
+      await flush();
+    };
+    await flush();
+    assert.equal(dom.get("list-status").textContent, "No Packages are available.");
+    await search("zero");
+    assert.match(dom.get("list-status").textContent, /No Packages match/);
+    await search("range");
+    dom.get("feature-next").click();
+    await flush();
+    assert.match(dom.get("list-status").textContent, /This page is empty. Use Previous/);
+    assert.equal(dom.get("feature-prev").disabled, false);
+    assert.equal(calls.length, 4);
+    dom.get("feature-prev").click();
+    await flush();
+    assert.equal(calls.length, 5);
+    assert.equal(calls.at(-1).page, 0);
+    await search("unsupported");
+    assert.deepEqual(dom.get("features").children, []);
+    assert.match(dom.get("list-status").textContent, /requires an updated API/);
+    assert.equal(calls.length, 6);
+  } finally {
+    page?.destroy();
+    dom.restore();
+  }
+});
+
+test("Assignment History is lazy and canonical across categories, supports paging and cancels retired reads", async () => {
+  const dom = fakeDom();
+  const detailReads = [];
+  const historyReads = [];
+  const profileReads = [];
+  const failedSelection = deferred();
+  let listReads = 0;
+  let bindingReads = 0;
+  let page;
+  const event = (id, actor = "System") => ({
+    id,
+    actor,
+    eventType: "packageCreated",
+    occurredAtUtc: "2026-12-01T10:00:00Z",
+    severity: null,
+  });
+  const result = (items = [], nextBefore = null) => ({ items, nextBefore });
+  try {
+    page = createAssignmentPage({
+      services: {
+        source: "live",
+        categories: async () => [],
+        features: {
+          async search() {
+            listReads++;
+            return { items: [], total: 0, page: 0, pageSize: 25 };
+          },
+          async get(id) {
+            detailReads.push(id);
+            if (id === "failed") return failedSelection.promise;
+            return {
+              ...packageData(id),
+              shortId: "Same visible ID",
+              category: id === "canonical-a" ? "NM" : "GeneralSubmission",
+              assignmentStatus: id === "canonical-a" ? "discarded" : "notAssigned",
+            };
+          },
+        },
+        assignments: {
+          load: async () => {
+            bindingReads++;
+            return record(false);
+          },
+        },
+        workStreams: { list: async () => ({ items: [], total: 0 }) },
+        readPackageHistory(id, options) {
+          const response = deferred();
+          historyReads.push({ id, ...options, response });
+          return response.promise;
+        },
+        readPackageHistoryProfile(id, eventId, options) {
+          const response = deferred();
+          profileReads.push({ id, eventId, ...options, response });
+          return response.promise;
+        },
+      },
+      createMap: () => ({ view: null, selectContext() {}, destroy() {} }),
+    });
+    const list = dom.get("information-tabs");
+    const panel = dom.get("package-history");
+    const [detailsTab, historyTab] = list.children;
+    assert.equal(list.hidden, true);
+    assert.equal(await page.selectPackage("canonical-a"), true);
+    await flush();
+    assert.equal(historyReads.length, 0);
+    assert.deepEqual(
+      list.children.map(({ textContent }) => textContent),
+      ["Details", "History"]
+    );
+    assert.equal(list.getAttribute("role"), "tablist");
+    assert.equal(detailsTab.getAttribute("aria-selected"), "true");
+    assert.equal(historyTab.getAttribute("aria-controls"), panel.id);
+    assert.equal(panel.getAttribute("aria-labelledby"), historyTab.id);
+    assert.equal(panel.getAttribute("role"), "tabpanel");
+
+    detailsTab.listeners.get("keydown")({ key: "End", preventDefault() {} });
+    assert.equal(document.activeElement, historyTab);
+    assert.equal(historyReads.length, 0);
+    historyTab.click();
+    historyTab.click();
+    assert.equal(historyReads.length, 1);
+    assert.equal(historyReads[0].id, "canonical-a");
+    assert.equal(dom.get("information").hidden, true);
+    assert.equal(historyTab.getAttribute("aria-selected"), "true");
+    const historyContent = panel.children[1];
+    const [header, status, events, continuation] = historyContent.children;
+    assert.equal(header.children.length, 1);
+    assert.match(status.textContent, /Loading Package history/);
+
+    historyReads[0].response.resolve(result([event("event-a", "GST\\author")], "cursor-a"));
+    await flush();
+    assert.equal(profileReads.length, 1);
+    profileReads[0].response.reject(new Error("Optional directory unavailable"));
+    await flush();
+    assert.equal(events.hidden, false);
+    assert.equal(status.textContent, "");
+    continuation.click();
+    assert.equal(historyReads[1].before, "cursor-a");
+    historyReads[1].response.reject(new Error("History read failed"));
+    await flush();
+    assert.equal(continuation.textContent, "Retry");
+    continuation.click();
+    assert.equal(historyReads[2].before, "cursor-a");
+    const failed = page.selectPackage("failed");
+    await flush();
+    assert.equal(historyReads[2].signal.aborted, true);
+    assert.deepEqual(panel.children, []);
+    failedSelection.reject(new Error("Package unavailable"));
+    assert.equal(await failed, false);
+    assert.equal(detailsTab.getAttribute("aria-selected"), "true");
+    assert.equal(page.getSelectedPackageShortId("canonical-a"), "Same visible ID");
+
+    assert.equal(await page.selectPackage("canonical-b"), true);
+    historyTab.click();
+    assert.equal(historyReads.length, 4);
+    assert.equal(historyReads[3].id, "canonical-b");
+    historyReads[2].response.resolve(result([event("obsolete")]));
+    historyReads[3].response.resolve(result([event("event-b", "GST\\author")]));
+    await flush();
+    assert.equal(profileReads.length, 2);
+    assert.equal(profileReads[1].id, "canonical-b");
+    header.children[0].click();
+    assert.equal(historyReads.length, 4, "a retired view cannot fetch for another Package");
+    detailsTab.click();
+    assert.equal(profileReads[1].signal.aborted, true);
+    profileReads[1].response.resolve({ displayName: "Obsolete name" });
+    await flush();
+    assert.deepEqual(panel.children, []);
+    historyTab.click();
+    assert.equal(historyReads.length, 5);
+    page.deactivate();
+    assert.equal(historyReads[4].signal.aborted, true);
+    historyReads[4].response.resolve(result([event("after-leave")]));
+    await flush();
+    assert.deepEqual(panel.children, []);
+    assert.equal(list.hidden, true);
+    page.activate();
+    assert.equal(detailsTab.getAttribute("aria-selected"), "true");
+    assert.equal(historyReads.length, 5);
+    assert.equal(listReads, 1);
+    assert.equal(bindingReads, 3);
+    assert.deepEqual(detailReads, ["canonical-a", "failed", "canonical-b"]);
+  } finally {
+    page?.destroy();
+    dom.restore();
+  }
+});
+
+test("Cancel keeps the dirty Package and its History; confirmed Save marks History for explicit refresh", async () => {
+  const dom = fakeDom();
+  let historyReads = 0;
+  let listReads = 0;
+  let saves = 0;
+  const mapContexts = [];
+  let page;
+  try {
+    page = createAssignmentPage({
+      services: {
+        source: "live",
+        categories: async () => [],
+        features: {
+          async search() {
+            listReads++;
+            return { items: [], total: 0, page: 0, pageSize: 25 };
+          },
+          get: async (id) => packageData(id),
+        },
+        assignments: {
+          load: async () => record(false),
+          async save() {
+            saves++;
+            return record(true);
+          },
+        },
+        workStreams: { list: async () => ({ items: [{ id: "ENC", name: "ENC" }], total: 1 }) },
+        async readPackageHistory() {
+          historyReads++;
+          return { items: [], nextBefore: null };
+        },
+      },
+      createMap: () => ({
+        view: null,
+        selectContext: (feature) => mapContexts.push(feature?.id),
+        destroy() {},
+      }),
+    });
+    page.activate();
+    await page.selectPackage("A");
+    await flush();
+    const checkbox = dom.get("work-streams").children[0].children[0].children[0].children[0];
+    checkbox.checked = true;
+    checkbox.listeners.get("change")();
+    const beforeTabs = mapContexts.length;
+    const [detailsTab, historyTab] = dom.get("information-tabs").children;
+    historyTab.click();
+    await flush();
+    assert.equal(historyReads, 1);
+    assert.equal(page.hasUnsavedDraft(), true);
+    assert.equal(mapContexts.length, beforeTabs);
+    const cancelled = page.selectPackage("B");
+    const dialog = page.element.children.find(({ tagName }) => tagName === "DIALOG");
+    assert.equal(dialog.open, true);
+    dialog.returnValue = "cancel";
+    dialog.close();
+    assert.equal(await cancelled, false);
+    assert.equal(page.getSelectedPackageShortId(), "A");
+    assert.equal(historyTab.getAttribute("aria-selected"), "true");
+    assert.equal(historyReads, 1);
+    assert.equal(page.hasUnsavedDraft(), true);
+
+    dom.get("save").click();
+    await flush();
+    assert.equal(saves, 1);
+    assert.equal(listReads, 2);
+    assert.equal(historyReads, 1);
+    const [notice, content] = dom.get("package-history").children;
+    assert.match(notice.textContent, /History may have changed/);
+    content.children[0].children[0].click();
+    await flush();
+    assert.equal(historyReads, 2);
+    assert.equal(notice.textContent, "");
+    detailsTab.click();
+    assert.equal(historyReads, 2);
+    assert.equal(dom.get("information").hidden, false);
   } finally {
     page?.destroy();
     dom.restore();

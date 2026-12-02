@@ -15,7 +15,7 @@ discovery and prospective Workspace intersection remain separate
 [backend gaps](DC_API_BACKEND_GAPS.md). Dated integration and demo notes retain
 the semantics and limitations known at delivery.
 
-## PAGE-01-BE-01 - Retained Package search candidate (2026-12-01)
+## PAGE-01 - Retained Package search
 
 `GET /v1/packages` at the configured API base accepts optional `q`. One raw
 decoded value is allowed (including a bare or empty value). The API rejects
@@ -40,14 +40,17 @@ trimmed string, including `""` and empty result pages, and set
 `Cache-Control: no-store`. The no-`q` response omits the property. Geometry,
 Workspace and MCP reads retain their existing contract.
 
-PAGE-01-FE-01 must require a valid envelope and an exact string
-`appliedQuery` for every submitted `q`, including an explicit empty probe.
-Handle a missing, wrong-type or mismatched value as unsupported search or a
-contract error. Neither an unfiltered page, a browser page scan nor mock data
-can satisfy the request. Individual details and History keep their canonical
-ID paths. Deployment and Windows/native acceptance are pending for this
-candidate. The dated DC-UX-01 no-text statements below describe older API
-baselines. The current Assignment UI still offers page-local search.
+BE-01 was accepted locally on 2026-12-01 at
+`968c7a95a9631659e095f522aec9b7c2bb954efb` per the user. Deployment and
+production scale are unverified. The revised PAGE-01-FE-01 candidate uses
+this contract in the existing Package Assignment selector. Each browse,
+query, page, filter and refresh requests 25 items and explicit `q`, including
+`q=`. The shared service validates the acknowledged query, requested page,
+total and row count, canonical identities, filters and assignment summaries
+before publishing. An older API that omits acknowledgment is unavailable for
+search. Legacy no-`q` calls retain their contract. Individual Package History
+in Assignment uses the same canonical paths as Main Map History.
+Dated page-local search notes below describe their original deliveries.
 
 ## DC-CREATOR-EDITOR-02 - Manual Package creation
 
