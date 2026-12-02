@@ -5,7 +5,10 @@
   position: fixed;
   z-index: 1300;
   width: min(330px, calc(100vw - 24px));
-  overflow: hidden;
+  box-sizing: border-box;
+  max-height: calc(100dvh - 96px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
   color: var(--pc-text);
   background: var(--pc-surface);
   border: 1px solid var(--pc-border);
@@ -17,14 +20,23 @@
   display: none;
 }
 
+/* The inline top follows the trigger, including a wrapped navbar. */
+@supports (max-height: stretch) {
+  .pc-data-source-panel {
+    bottom: 12px;
+    height: max-content;
+    max-height: stretch;
+  }
+}
+
 .pc-data-source-panel__header {
-  padding: 11px 12px 9px;
+  padding: 10px 12px;
   border-bottom: 1px solid var(--pc-border);
 }
 
 .pc-data-source-panel__header h2 {
   margin: 0;
-  font-size: 14px;
+  font-size: var(--pc-type-body);
   font-weight: 600;
 }
 
@@ -45,8 +57,11 @@
   gap: 12px;
   align-items: center;
   min-height: 48px;
-  padding: 8px 12px;
-  border-bottom: 1px solid var(--pc-border);
+  padding: 6px 12px;
+}
+
+.pc-data-source-panel__row + .pc-data-source-panel__row {
+  border-top: 1px solid var(--pc-border);
 }
 
 .pc-data-source-panel__row:hover,
@@ -60,16 +75,14 @@
 }
 
 .pc-data-source-panel__label {
-  overflow: hidden;
+  overflow-wrap: anywhere;
   font-size: var(--pc-type-body);
   font-weight: 600;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .pc-data-source-panel__status {
   color: var(--pc-text-muted);
-  font-size: var(--pc-type-caption);
+  font-size: var(--pc-type-label);
   line-height: 1.25;
 }
 
@@ -78,11 +91,13 @@
 }
 
 .pc-data-source-panel__footer {
-  padding: 8px 12px;
+  padding: 6px 12px;
+  border-top: 1px solid var(--pc-border);
 }
 
 .pc-data-source-panel__footer button {
-  padding: 0;
+  min-height: 24px;
+  padding: 2px 4px;
   color: var(--calcite-color-brand, #0079c1);
   background: transparent;
   border: 0;

@@ -17,14 +17,23 @@ committed source export. The app uses shared text roles, higher-emphasis seconda
 navbar groups and common control feedback. The v2 correction keeps the Dashboard Activity status
 on one line at default settings and removes the leading utility separator on non-map routes.
 
-### PC-UX-POLISH-01B – Product popup and Collection (candidate)
+### PC-UX-POLISH-01B – Product popup and Collection (accepted)
 
-The Product popup keeps its status-tinted header and square workflow controls. A separate Package
+The developer accepted v2 at `fe608a1e78ebbcb23aae94ee7af93bdae704bd22`. The architect
+compared the committed export against v2: 15 byte matches and one test formatting-only
+difference. The Product popup keeps its status-tinted header and square workflow controls. A separate Package
 summary precedes the comparison table, and validation downloads use the same compact control
 treatment as the preview. The Main Map Collection presents a count in its heading, an explicit
 Clear action, and a locate marker on the existing Product name button. Main Map and Analyze
-continue to own their respective four- and three-slot action rows. Local acceptance in both themes
-at browser zoom and larger default text sizes is pending.
+continue to own their respective four- and three-slot action rows.
+
+### PC-UX-POLISH-01C – Main Map tool panels (candidate)
+
+Filters use a square panel, provider dividers and aligned contextual counts. Overlaps use a
+flat Product list with wrapping identity and status text. Product results share the input's
+surface, the native geographic Locator keeps the matching popover frame, and Sources use
+wrapping labels with readable status and independently aligned switches. Basemap and Zoom
+retain their native presentation. The local gate and native browser acceptance remain pending.
 
 ### Historical PC-UX-R04 – Analyze/Review information hierarchy (candidate record)
 

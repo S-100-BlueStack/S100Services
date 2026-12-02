@@ -185,3 +185,10 @@ overlay from appearing as soon as the panel is opened. Clear all remains the
 first available button through Tab, with normal help when the user actually
 focuses or hovers it. Escape and trigger focus restoration are unchanged.
 Local browser acceptance remains pending.
+
+## Main Map panel presentation
+
+The square Filters panel uses provider and field dividers, with contextual counts aligned at
+the end of each facet row. Facet labels wrap, zero counts remain visible, and the panel and
+long value lists remain independently scrollable. Checkbox, disclosure and range controls
+retain their native interaction and existing count, selection and persistence contracts.

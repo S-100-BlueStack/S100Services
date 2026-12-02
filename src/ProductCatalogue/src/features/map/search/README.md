@@ -140,3 +140,10 @@ keeps its own presentation and focus.
 
 A later backend/database search provider may implement the same source-aware result identity and
 selection boundary. FI-011B intentionally performs no Product catalog or backend search.
+
+## Main Map panel presentation
+
+Product suggestions use the search panel surface, with a scrollable list, wrapped result labels
+and a separate filtered count. The geographic Locator shares the panel frame and keeps its
+native input and results. The overlap picker uses dividing rules and wraps Product identity and
+status text within the ArcGIS popup content.

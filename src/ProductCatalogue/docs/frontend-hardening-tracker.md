@@ -117,10 +117,17 @@ byte-for-byte in this export. See the [validation viewer contract](../src/featur
 candidate's source blobs. This includes the shared type roles, navbar grouping, single-line
 Dashboard Activity status labels and the non-map navbar separator correction.
 
-**PC-UX-POLISH-01B — Product popup and Main Map Collection:** Candidate, pending local acceptance.
+**PC-UX-POLISH-01B — Product popup and Main Map Collection:** Developer accepted v2 at
+`fe608a1e78ebbcb23aae94ee7af93bdae704bd22`. The architect compared all 16 v2 replacement
+files against the committed export: 15 byte matches and one test formatting-only difference.
 The Product popup refines the distinction between Package and per-member states and aligns
 validation actions with their owning column. Collection uses an inline count, an explicit Clear
 label and a compact work list. See the [design backlog](ui-ux-design-backlog.md) for scope.
+
+**PC-UX-POLISH-01C — Main Map tool panels:** Candidate against
+`fe608a1e78ebbcb23aae94ee7af93bdae704bd22`, pending local gate and native browser acceptance.
+Filters and the overlap picker use flatter rows, and Search, Locator and Sources share the
+compact panel treatment. See the [design backlog](ui-ux-design-backlog.md) for scope.
 
 ### Demo stability audit follow-up
 
