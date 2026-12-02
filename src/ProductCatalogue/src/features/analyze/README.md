@@ -123,6 +123,14 @@ hover and through its accessible label, without hiding the existing Message row.
 The outer ENC Package heading includes a separate `Package status` indicator. Each verified
 S-101/S-57 member keeps its own ProductState chip and public message.
 
+## PC-UX-POLISH-01E sidebar presentation (candidate)
+
+The Products list, Package members and report disclosures use separators on a continuous
+surface. The desktop sidebar grows to 440 px where space permits. Product, member, artifact
+and History titles wrap, with the timestamp below its History title. The map, native
+disclosures and bounded report regions retain their existing owners. Developer acceptance
+of v2 is pending.
+
 ## Shared workspace Product picker
 
 Analyze uses the shared source-aware workspace catalog/resolver in:

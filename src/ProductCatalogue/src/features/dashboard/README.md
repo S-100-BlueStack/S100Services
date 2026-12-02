@@ -1,6 +1,6 @@
 # Dashboard
 
-PC-UX-POLISH-01D candidate baseline: `db14a692dd0a7330ca93797d96edc10e1c628903`.
+PC-UX-POLISH-01D was accepted by the developer at `5695be6db30a6f49e8858bfb9aed99daf8bbff5c`.
 
 FI-001 introduces a separate read-only Dashboard route at `/dashboard`. The Dashboard is intentionally isolated from the main map, Product Collection, Analyze and Review state. It summarizes operational activity for a selected range and links users onward to product-level Review or Analyze pages.
 
@@ -48,7 +48,7 @@ Implemented scope:
 - Backend activity classification maps raw product states into dashboard-oriented activity type, status, severity and title values.
 - Direct report URLs when supplied and on-demand artifact-history downloads for electronic Product report links.
 
-## PC-UX-POLISH-01D presentation (candidate)
+## PC-UX-POLISH-01D presentation (accepted)
 
 The Activity workspace contains responsive labeled filters, a sticky native table header,
 and a separate paging row. The table retains its own vertical and horizontal scroll viewport.
@@ -59,7 +59,8 @@ The reporting column uses dividers between sections and between independent insi
 Sparse trend plots show each recorded day's exact series values below the bars. Zero and
 unavailable values remain distinct. The latest-14-bucket display limit, proportional
 bar heights, date labels, totals, summary filter actions and distribution disclosure retain
-their existing contracts. Native browser acceptance on the configured deployment is pending.
+their existing contracts. The accepted commit includes the local Activity table minimum of
+925 type units and Product-column width of 170 type units. FI-010 manual verification remains open.
 
 ## Backend contract
 

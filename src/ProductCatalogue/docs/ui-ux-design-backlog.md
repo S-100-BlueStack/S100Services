@@ -37,13 +37,23 @@ retain their native presentation. The developer accepted 01C at
 `db14a692dd0a7330ca93797d96edc10e1c628903`. The architect confirmed all ten replacement
 files match the committed export byte for byte.
 
-### PC-UX-POLISH-01D – Dashboard visual refinement (candidate)
+### PC-UX-POLISH-01D – Dashboard visual refinement (accepted)
 
 The six KPIs share one compact surface. Responsive filters and a sticky native table header
 keep Activity first, with horizontal scrolling within the table. The reporting column uses
 section dividers, readable counters and a shorter sparse trend plot with exact daily values.
 The Dashboard-owned detail panels keep existing artifact actions and Activity scroll/focus
-retention. Local native browser acceptance is pending.
+retention. The developer accepted 01D at `5695be6db30a6f49e8858bfb9aed99daf8bbff5c`, including
+the local Activity Product-column width adjustment. FI-010 manual verification remains open.
+
+### PC-UX-POLISH-01E – Analyze and Review visual refinement (candidate)
+
+Analyze keeps the map and uses a wider responsive sidebar with clear separators and
+wrapping identities, statuses and file names. Review gives one to three columns more room
+when space permits and retains horizontal scrolling for larger comparisons. Text weights
+distinguish headings, History events and metadata at the established sizes. Review exposes
+Sync scrolling before Product loading completes. Developer acceptance of v2 is pending.
+Dialogs and report viewers remain scheduled for 01F.
 
 ### Historical PC-UX-R04 – Analyze/Review information hierarchy (candidate record)
 

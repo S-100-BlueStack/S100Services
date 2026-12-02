@@ -130,10 +130,15 @@ match the committed export byte for byte.
 Filters and the overlap picker use flatter rows, and Search, Locator and Sources share the
 compact panel treatment. See the [design backlog](ui-ux-design-backlog.md) for scope.
 
-**PC-UX-POLISH-01D — Dashboard visual refinement:** Candidate against
-`db14a692dd0a7330ca93797d96edc10e1c628903`. Groups Dashboard metrics, clarifies the Activity
-filters and table, and simplifies the reporting surface. Architect review, the local npm gate
-and native browser acceptance are pending. FI-010 manual verification remains open.
+**PC-UX-POLISH-01D — Dashboard visual refinement:** The developer accepted and committed
+01D at `5695be6db30a6f49e8858bfb9aed99daf8bbff5c`, including the local Activity Product-column
+width adjustment. FI-010 manual verification remains open.
+
+**PC-UX-POLISH-01E — Analyze and Review visual refinement:** Candidate against
+`5695be6db30a6f49e8858bfb9aed99daf8bbff5c`. Analyze uses flatter disclosures with wrapping
+Product, report and History titles in a wider responsive sidebar. Review gives one to three
+columns more room and exposes Sync scrolling during initial Product loading. Developer
+acceptance of v2 is pending.
 
 ### Demo stability audit follow-up
 

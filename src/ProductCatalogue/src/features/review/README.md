@@ -40,6 +40,13 @@ with a neutral information marker otherwise; they are no longer presented as Ref
 actions. This is presentation-only; the existing History, IC-ENC and Validation loaders,
 manual Refresh, source-aware Product resolution and incremental DOM reuse are preserved.
 
+## PC-UX-POLISH-01E comparison presentation (candidate)
+
+The sidebar uses fewer frames. Review gives one, two or three Products wider equal columns
+when space permits and keeps horizontal overflow in the comparison board. History timestamps
+sit below their wrapping titles. Product, member and artifact names can wrap, and bounded
+History/report scroll regions retain their existing owners. Developer acceptance is pending.
+
 ## Terminology
 
 User-facing Review UI should use `Product` and `Products`, not `Dataset` or `Datasets`.
@@ -403,6 +410,11 @@ that saved value, while keeping the current runtime value. Turning it on saves t
 Restore defaults turns synchronization off and removes its saved value without changing Auto-save.
 The setting is not shown on other routes and makes no API calls or changes to Product selection,
 metadata, content visibility, navigation or backend state.
+
+Review registers the session's Sync scrolling preference before the initial Product load.
+The comparison uses changes made during loading as soon as columns connect. The setting
+also remains available for an empty or failed Product list. Leaving Review retires the
+settings registration and the session subscriptions.
 
 ## PC-UX-R10 - SevenCs validation report viewer
 
