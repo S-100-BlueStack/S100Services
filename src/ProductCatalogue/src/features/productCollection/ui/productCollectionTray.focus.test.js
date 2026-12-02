@@ -254,6 +254,24 @@ test("Clear of a nonempty Collection focuses a visible control outside its hidde
   assert.equal(ui.tray.contains(ui.document.activeElement), false);
 });
 
+test("the Collection heading includes its count and the visible Clear label matches its action", (t) => {
+  const ui = installDocument(t);
+  const title = () => ui.tray.querySelector(".pc-product-collection-tray__title");
+  const count = () => title().querySelector(".pc-product-collection-tray__count");
+  assert.equal(ui.tray.hidden, true);
+  addProductCollectionProduct(product("s101", "A"));
+  assert.equal(title().tagName, "H2");
+  assert.equal(count().textContent, "1 product");
+
+  addProductCollectionProduct(product("s101", "B"));
+  assert.equal(count().textContent, "2 products");
+  const clear = ui.tray.querySelector(".pc-product-collection-tray__clear-button");
+  assert.equal(clear.textContent, "Clear");
+  assert.equal(clear.getAttribute("aria-label"), "Clear collection");
+  clear.click();
+  assert.equal(ui.tray.hidden, true);
+});
+
 test("Clear returns focus to the map without opening Product search when popup is unavailable", (t) => {
   const ui = installDocument(t);
   addProductCollectionProduct(product("s101", "A"));
@@ -316,7 +334,14 @@ test("source-qualified native name buttons locate exact items and retain semanti
   assert.equal(first.tagName, "BUTTON");
   assert.equal(first.type, "button");
   assert.equal(first.getAttribute("aria-label"), "Locate Same (s101) on map");
-  assert.equal(second.children[1].textContent, "s102");
+  assert.equal(
+    second.querySelector(".pc-product-collection-tray__item-source").textContent,
+    "s102"
+  );
+  const marker = second.querySelector(".pc-product-collection-tray__locate-icon");
+  assert.equal(marker.tagName, "CALCITE-ICON");
+  assert.equal(marker.getAttribute("aria-hidden"), "true");
+  assert.equal(marker.tabIndex, -1);
   assert.equal(ui.removeButtons()[1].getAttribute("aria-label"), "Remove Same (s102)");
   first.click();
   second.click();

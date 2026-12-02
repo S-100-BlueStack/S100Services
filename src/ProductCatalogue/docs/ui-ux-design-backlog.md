@@ -10,19 +10,21 @@ Do not infer new acceptance or reopen a task solely from those notes.
 
 For current task status see the [frontend tracker](frontend-hardening-tracker.md); for the actual demonstration test matrix see [demo readiness](demo-readiness-plan.md); for preserved technical contracts see [invariants](INVARIANTS.md), [module ownership](MODULE_MAP.md) and the relevant feature README.
 
-### PC-UX-POLISH-01A – Typography and shared controls (candidate)
+### PC-UX-POLISH-01A – Typography and shared controls (accepted)
 
-The candidate improves reading at 100% browser zoom through shared text roles, higher-emphasis
-secondary text, compact navbar groups and common control feedback. The existing native Calcite
-icon sizes and status palette carry through. Confirm readability and layout at normal/wide and
-narrow viewports, in both themes, and at browser zoom and larger default text sizes. Start with
-Main Map, Dashboard, Analyze, Review and the shared report and confirmation surfaces.
-The v2 correction resolves the reported split Activity status label without shrinking text and
-removes the leading utility separator on non-map routes; Main Map grouping is unchanged.
+The developer accepted v2 at `c09b636fcd7a876270fb43b798240c38ab4733ef`, corroborated by the
+committed source export. The app uses shared text roles, higher-emphasis secondary text, compact
+navbar groups and common control feedback. The v2 correction keeps the Dashboard Activity status
+on one line at default settings and removes the leading utility separator on non-map routes.
 
-**PC-UX-POLISH-01B (deferred):** Revisit the popup's information hierarchy and the Collection
-tray's structure after local acceptance of 01A. Workflow eligibility and status ownership belong
-to the existing feature contracts.
+### PC-UX-POLISH-01B – Product popup and Collection (candidate)
+
+The Product popup keeps its status-tinted header and square workflow controls. A separate Package
+summary precedes the comparison table, and validation downloads use the same compact control
+treatment as the preview. The Main Map Collection presents a count in its heading, an explicit
+Clear action, and a locate marker on the existing Product name button. Main Map and Analyze
+continue to own their respective four- and three-slot action rows. Local acceptance in both themes
+at browser zoom and larger default text sizes is pending.
 
 ### Historical PC-UX-R04 – Analyze/Review information hierarchy (candidate record)
 

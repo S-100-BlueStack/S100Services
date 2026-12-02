@@ -150,6 +150,39 @@ test("Main Map groups compact actions by exact artifact without repeating a sing
   assert.equal(unsupported.children[0].children[0].children[0].textContent, artifact.fileName);
 });
 
+test("Main Map retains one exact download per named ZIP or other file, with no preview", async () => {
+  const render = await loadRenderer(
+    "../../map/popups/createPopup.js",
+    "createValidationArtifactLinks"
+  );
+  const files = [
+    { fileName: "Latest validation shapes.zip", url: "/latest.zip" },
+    {
+      fileName: "Earlier validation revision with a long original filename.zip",
+      url: "/earlier.zip",
+    },
+    { fileName: "Summary.txt", url: "/summary.txt" },
+    { fileName: "Unavailable.zip" },
+  ];
+  assert.equal(render([], "Harbour").children.length, 0);
+  const links = descendants(render(files, "Harbour")).filter((node) => node.tagName === "a");
+  assert.deepEqual(
+    links.map((link) => [
+      link.textContent,
+      link.download,
+      link.href,
+      link.attributes["aria-label"],
+    ]),
+    files.slice(0, 3).map(({ fileName, url }) => [fileName, fileName, url, `Download ${fileName}`])
+  );
+  assert.equal(
+    descendants(render(files, "Harbour")).some(
+      (node) => node.className === "pc-validation-viewer-action"
+    ),
+    false
+  );
+});
+
 test("Dashboard places exact report actions in compact tiles and retains download-only files", async () => {
   const render = await loadRenderer(
     "../../dashboard/ui/dashboardPage.js",

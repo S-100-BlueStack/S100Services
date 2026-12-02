@@ -64,6 +64,11 @@ Locate leaves the Collection, search query, source selection, filters and scale 
 It uses loaded data up to the normal popup boundary. Removal, clear and source pruning retire
 pending navigation for an affected item, including removal followed by re-addition of the same identity.
 
+The tray heading includes the current Product count. **Clear** empties the Collection.
+The decorative map pin belongs to the existing Product name button, and Remove is a separate
+control. Same-name source labels appear below the name. The list scrolls within the tray, with
+equally weighted Review and Analyze controls below it.
+
 ## FI-032 manual acceptance
 
 FI-032 was manually accepted in the browser on 2026-09-17 and committed at `11491d15272b165b63da58dece83cb0c0776077b`. Main-map Product Collection Analyze/Review actions open the canonical workspace URL in a new tab, keep the Collection and Main-map state intact, and emit the blocked-popup notice only when the browser open actually fails. Successful action-based launches detach `window.opener`; workspace-to-workspace navigation remains same-tab through the shared navigation policy. The local frontend check passed and formatting was run before commit.

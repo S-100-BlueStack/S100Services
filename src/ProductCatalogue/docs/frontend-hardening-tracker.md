@@ -112,13 +112,15 @@ byte-for-byte in this export. See the [validation viewer contract](../src/featur
 | **BE-006**           | Historical plan; current approval must be re-established                            | Atomic job claims and ownership/recovery were previously discussed, but that experimental track was set aside. Do not treat the older tracker label as authorization to implement it.                                                                                                                       |
 | **BE-008 / BE-108A** | Batch 2 manual Export/recovery reported accepted at `0cab4e4f`; later smoke unknown | The 2026-10-15 backend acceptance does not verify current Product History UI, package/Discard event coverage or cross-system demo behavior. Check the current backend owner before any new implementation.                                                                                                  |
 
-**PC-UX-POLISH-01A — Typography and shared controls:** Candidate on
-`f9f76d3178c6af06ce45c0b4cc525da2752ace26`. App-owned typography, shared navbar grouping,
-control states and layout fit are ready for developer review. The v2 correction preserves the
-larger type scale, widens the Dashboard Activity status column for single-line labels and removes
-unused leading navbar separators on non-map routes. Local visual feedback on v1 was positive;
-the corrected candidate still requires the local frontend gate and native browser acceptance in
-both themes. PC-UX-POLISH-01B retains the structural Product popup and Collection follow-up.
+**PC-UX-POLISH-01A — Typography and shared controls:** Developer accepted v2 at
+`c09b636fcd7a876270fb43b798240c38ab4733ef`. The current committed export matches the accepted
+candidate's source blobs. This includes the shared type roles, navbar grouping, single-line
+Dashboard Activity status labels and the non-map navbar separator correction.
+
+**PC-UX-POLISH-01B — Product popup and Main Map Collection:** Candidate, pending local acceptance.
+The Product popup refines the distinction between Package and per-member states and aligns
+validation actions with their owning column. Collection uses an inline count, an explicit Clear
+label and a compact work list. See the [design backlog](ui-ux-design-backlog.md) for scope.
 
 ### Demo stability audit follow-up
 

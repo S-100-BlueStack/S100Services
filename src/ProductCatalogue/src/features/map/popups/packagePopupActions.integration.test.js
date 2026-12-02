@@ -307,6 +307,7 @@ function createHarness({ diagnosticLookup = [] } = {}) {
   };
   return {
     doc,
+    win,
     graphic,
     requests,
     intervals,
@@ -939,6 +940,35 @@ test("package sizing uses compact square surfaces and a non-wrapping row with lo
     css,
     /\.popup-action-bar__action\[data-popup-action-id="tools"\]\s*\{\s*margin-inline-start:\s*auto\s*;/
   );
+});
+
+test("Tools stays inside a short viewport and Escape restores the anchor without dispatching", async () => {
+  const h = createHarness();
+  try {
+    const popup = h.open();
+    await h.settle();
+    h.win.innerWidth = 240;
+    h.win.innerHeight = 330;
+    const tools = popup.querySelectorAll(".popup-action-bar__action").at(-1);
+    tools.getBoundingClientRect = () => ({ left: 200, top: 250, bottom: 290, width: 40 });
+    const requestCount = h.requests.length;
+
+    tools.emit("keydown", { key: "ArrowDown" });
+    h.frames();
+    const menu = h.doc.body.querySelector(".popup-action-dropdown");
+    const left = Number.parseFloat(menu.style.left);
+    const top = Number.parseFloat(menu.style.top);
+    assert.ok(left >= 8 && left + menu.offsetWidth <= h.win.innerWidth - 8);
+    assert.ok(top >= 8 && top + menu.offsetHeight < tools.getBoundingClientRect().top);
+    assert.equal(h.doc.activeElement.dataset.dropdownActionId, "analyze");
+    h.doc.emit("keydown", { key: "Escape", target: h.doc.activeElement });
+    await h.settle();
+    assert.equal(h.doc.body.querySelector(".popup-action-dropdown"), null);
+    assert.equal(h.doc.activeElement, tools);
+    assert.equal(h.requests.length, requestCount);
+  } finally {
+    h.destroy();
+  }
 });
 
 test("package controls remove obsolete native titles during unchanged and forced reconciliation without duplicating help", () => {
