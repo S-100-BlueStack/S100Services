@@ -1998,8 +1998,8 @@ namespace S100FC.ProductCatalogue
                         WhereClause = $"json LIKE '%{publication.PackageId:D}%'"
                     }, true)) {
                         while (existing.MoveNext()) {
-                            using var attachmentRow = existing.Current;
-                            using var document = JsonDocument.Parse(Convert.ToString(attachmentRow["json"])!);
+                            using var existingAttachmentRow = existing.Current;
+                            using var document = JsonDocument.Parse(Convert.ToString(existingAttachmentRow["json"])!);
                             if (document.RootElement.TryGetProperty("PackageId", out var id) && id.GetGuid() == publication.PackageId) {
                                 if (existingAttachment || !document.RootElement.TryGetProperty("SourceSha256", out var hash) ||
                                     !string.Equals(hash.GetString(), sourceSha256, StringComparison.Ordinal) ||
@@ -2013,9 +2013,9 @@ namespace S100FC.ProductCatalogue
                         }
                     }
 
-                    using (var cursor = surface.Search(CreateElectronicProductVersionQueryFilter(), true)) {
-                        while (cursor.MoveNext()) {
-                            using var row = cursor.Current;
+                    using (var versionCursor = surface.Search(CreateElectronicProductVersionQueryFilter(), true)) {
+                        while (versionCursor.MoveNext()) {
+                            using var row = versionCursor.Current;
                             if (row.IsNull("attributebindings")) continue;
                             var product = S100FC.AttributeFlattenExtensions.UnflattenFeatureType<ElectronicProduct>(Convert.ToString(row["attributebindings"])!);
                             var specification = NormalizeProductSpecification(product.productSpecification?.name);

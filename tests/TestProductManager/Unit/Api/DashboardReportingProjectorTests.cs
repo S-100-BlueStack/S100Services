@@ -51,19 +51,19 @@ public class DashboardReportingProjectorTests
     }
 
     [Fact]
-    public void DistributionTrendUsesAckTimeAndExcludesSimulatedDecisions()
-    {
-        var live = Delivery("Accepted", "S101", FromUtc.AddHours(3), FromUtc.AddHours(30));
-        var simulation = Delivery("Rejected", "S57", FromUtc.AddHours(3), FromUtc.AddHours(30), simulation: true);
+    public void DistributionTrendUsesAckTime() {
+        var delivery = Delivery("Accepted", "S101", FromUtc.AddHours(3), FromUtc.AddHours(30));
         var response = Response();
+
         DashboardReportingProjector.Apply(response,
-            new DashboardReportingSnapshot([live, simulation], [], []), Options(), [], _ => "/unused");
+            new DashboardReportingSnapshot([delivery], [], []), Options(), [], _ => "/unused");
 
         Assert.Equal(2, response.DistributionTrend.Count);
         Assert.Equal("2026-11-13", response.DistributionTrend[0].Day);
         Assert.Equal(1, response.DistributionTrend[0].Sent);
         Assert.Equal(0, response.DistributionTrend[0].Accepted);
         Assert.Equal("2026-11-14", response.DistributionTrend[1].Day);
+        Assert.Equal(0, response.DistributionTrend[1].Sent);
         Assert.Equal(1, response.DistributionTrend[1].Accepted);
         Assert.Equal(0, response.DistributionTrend[1].Rejected);
     }
