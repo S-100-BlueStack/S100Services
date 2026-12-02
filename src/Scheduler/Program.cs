@@ -11,6 +11,12 @@ internal static class Program
     /// <param name="args">Host configuration overrides.</param>
     /// <returns>A task that completes when the host stops.</returns>
     public static async Task Main(string[] args) {
+        // IIS and Windows Services may run without an interactive console.
+        if (OperatingSystem.IsWindows() && Environment.UserInteractive) {
+            try { Console.Title = "ProductCatalogue Scheduler"; }
+            catch (IOException) { }
+            catch (PlatformNotSupportedException) { }
+        }
         var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings {
             Args = args,
             ContentRootPath = AppContext.BaseDirectory
@@ -18,6 +24,8 @@ internal static class Program
         builder.Services.AddWindowsService(options => options.ServiceName = "ProductCatalogue Scheduler");
         var settings = SchedulerSettings.Read(builder.Configuration, builder.Environment.IsDevelopment());
         builder.Services.AddSingleton(settings);
+        // Let cooperative job cleanup and the bounded failure receipt finish during a normal service stop.
+        builder.Services.Configure<HostOptions>(options => options.ShutdownTimeout = TimeSpan.FromSeconds(settings.StopGraceSeconds + settings.RequestTimeoutSeconds * 3 + 10));
 
         if (settings.HasCapabilities) {
             var baseAddress = settings.GetApiBaseUri();

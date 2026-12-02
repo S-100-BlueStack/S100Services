@@ -6,10 +6,13 @@ using ProductCatalogueAPI.Catalogue;
 namespace ProductCatalogueAPI.Controllers;
 
 /// <summary>Starts exact API-owned export and candidate discard workflows.</summary>
+/// <param name="products">Authoritative catalogue used to resolve the requested source.</param>
+/// <param name="exports">API-owned export admission workflow.</param>
+/// <param name="logger">Reports accepted export requests with their queue identifier.</param>
 [Authorize("productmanager:manage")]
 [ApiController]
 [Route("export")]
-public sealed class ExportController(IS128Catalogue products, ScheduledEncWorkflow exports) : ControllerBase
+public sealed class ExportController(IS128Catalogue products, ScheduledEncWorkflow exports, ILogger<ExportController> logger) : ControllerBase
 {
     /// <summary>Reserves source snapshot construction for both currently mapped ENC members.</summary>
     /// <param name="datasetName">Canonical S-101 dataset name for the mapped pair.</param>
@@ -35,9 +38,10 @@ public sealed class ExportController(IS128Catalogue products, ScheduledEncWorkfl
         if (source?.datasetName is not { } sourceName)
             return Conflict("The selected S-57 product requires one exact S-101 source mapping.");
         var job = await exports.QueueManualAsync(sourceName.Trim(), token, idempotencyKey);
-        return job is Guid id
-            ? AcceptedAtRoute(JobsController.StatusRoute, new { id }, new { jobId = id })
-            : Conflict("The package or its mapped member is unavailable.");
+        if (job is not Guid id)
+            return Conflict("The package or its mapped member is unavailable.");
+        logger.LogInformation("API accepted export request. JobId: {JobId}. DatasetName: {DatasetName}. Specification: {Specification}.", id, sourceName.Trim(), specification);
+        return AcceptedAtRoute(JobsController.StatusRoute, new { id }, new { jobId = id });
     }
 
 }

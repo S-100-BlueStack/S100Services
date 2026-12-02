@@ -15,10 +15,14 @@ namespace ProductCatalogueAPI.Controllers;
 /// <summary>Exposes API-owned job inspection and a Windows-authenticated execution protocol.</summary>
 /// <param name="jobs">Repository for the ProductCatalogue System database.</param>
 /// <param name="catalogue">Authoritative S-128 version check for ENC executions.</param>
+/// <param name="publication">Distributor execution workflow.</param>
+/// <param name="source">ENC source workflow.</param>
+/// <param name="accepted">Accepted revision application workflow.</param>
+/// <param name="logger">Reports committed queue outcomes without logging payloads or credentials.</param>
 [ApiController]
 [Route("jobs")]
 public sealed class JobsController(ScheduledJobRepository jobs, EncCatalogueVersionFence catalogue, ScheduledPublication publication,
-    ScheduledEncWorkflow source, AcceptedEncPublicationWorkflow accepted) : ControllerBase
+    ScheduledEncWorkflow source, AcceptedEncPublicationWorkflow accepted, ILogger<JobsController> logger) : ControllerBase
 {
     /// <summary>Route name used for the Location of an accepted export.</summary>
     private const long MaximumRequestBytes = 512L * 1024 * 1024;
@@ -58,8 +62,11 @@ public sealed class JobsController(ScheduledJobRepository jobs, EncCatalogueVers
             return BadRequest();
 
         var job = await jobs.ClaimAsync(request, WorkerSid, token);
+        if (job is not null)
+            logger.LogInformation("API job lease assigned. JobId: {JobId}. JobType: {JobType}. Attempt: {Attempt}. InstanceId: {InstanceId}.", job.JobId, job.JobType, job.Attempt, request.InstanceId);
         if (job?.EncMember is { } member && !await catalogue.IsCurrentAsync(job.JobId, member, token)) {
             await jobs.SupersedeEncAsync(job.JobId, job.Lease, WorkerSid, token);
+            logger.LogWarning("API job claim superseded by catalogue version check. JobId: {JobId}.", job.JobId);
             return NoContent();
         }
         return job is null ? NoContent() : Ok(job);
@@ -77,6 +84,10 @@ public sealed class JobsController(ScheduledJobRepository jobs, EncCatalogueVers
             return BadRequest();
 
         var receipt = await jobs.FailAsync(id, request.Lease, WorkerSid, request.Code, token);
+        if (receipt is not null)
+            logger.LogWarning("API accepted job failure receipt. JobId: {JobId}. Failure: {Failure}. State: {State}.", id, request.Code, receipt.State);
+        else
+            logger.LogWarning("API rejected job failure receipt. JobId: {JobId}.", id);
         return receipt is null ? Conflict() : Ok(receipt);
     }
 
@@ -102,6 +113,8 @@ public sealed class JobsController(ScheduledJobRepository jobs, EncCatalogueVers
         if (!IsValid(lease))
             return BadRequest();
 
+        if (prepare)
+            logger.LogInformation("API preparing job execution plan. JobId: {JobId}.", id);
         var status = await jobs.CheckLeaseAsync(id, lease, WorkerSid, renew, token);
         if (!renew && status is not null && await jobs.ReadEncPlanAsync(id, token) is { } plan &&
             !await catalogue.IsCurrentAsync(id, plan, token)) {
@@ -205,6 +218,7 @@ public sealed class JobsController(ScheduledJobRepository jobs, EncCatalogueVers
             return BadRequest();
 
         var job = await jobs.GetAsync(id, token);
+        logger.LogInformation("API processing job result receipt. JobId: {JobId}. JobType: {JobType}.", id, job?.JobType);
         var receipt = job?.JobType switch {
             ScheduledJobType.DetectENCChanges when request is { Changes: { } changes, Snapshot: null, Transfers: null } =>
                 await source.AcceptScanAsync(id, WorkerSid, new(request.Lease, changes), token),
@@ -217,6 +231,7 @@ public sealed class JobsController(ScheduledJobRepository jobs, EncCatalogueVers
                 await accepted.CompleteAsync(id, request.Lease, WorkerSid, token),
             _ => null
         };
+        LogResultReceipt(id, receipt);
         return receipt is null ? Conflict() : Ok(receipt);
     }
 
@@ -234,6 +249,7 @@ public sealed class JobsController(ScheduledJobRepository jobs, EncCatalogueVers
             outputs.Where(file => file.Name != "ValidationDiagnostic").GroupBy(file => file.Name, StringComparer.Ordinal).Any(group => group.Count() > 1))
             return BadRequest("Invalid or oversized ENC result files.");
 
+        logger.LogInformation("API processing ENC artifact receipt. JobId: {JobId}. DatasetName: {DatasetName}. ArtifactCount: {ArtifactCount}. Bytes: {Bytes}.", id, plan.DatasetName, outputs.Count, outputs.Sum(file => file.Length));
         var parts = new List<ScheduledJobRepository.EncOutput>(outputs.Count);
         using var digest = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         digest.AppendData([(byte)(validationPassed == true ? 1 : validationPassed == false ? 2 : 0)]);
@@ -270,7 +286,18 @@ public sealed class JobsController(ScheduledJobRepository jobs, EncCatalogueVers
             validationPassed, parts, digest.GetHashAndReset(), token);
         if (receipt is null && !matches)
             await jobs.SupersedeEncAsync(id, lease, WorkerSid, token);
+        LogResultReceipt(id, receipt);
         return receipt is null ? Conflict() : Ok(receipt);
+    }
+
+    /// <summary>Reports whether the API committed the result of the exact attempt.</summary>
+    /// <param name="id">Stable job identifier.</param>
+    /// <param name="receipt">Committed receipt, or null when the attempt was rejected.</param>
+    private void LogResultReceipt(Guid id, JobReceipt? receipt) {
+        if (receipt is not null)
+            logger.LogInformation("API accepted job result receipt. JobId: {JobId}. State: {State}.", id, receipt.State);
+        else
+            logger.LogWarning("API rejected job result receipt. JobId: {JobId}.", id);
     }
 
     private static bool IsSafeFileName(string name) =>

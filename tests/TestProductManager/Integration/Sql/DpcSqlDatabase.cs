@@ -41,7 +41,8 @@ internal sealed class DpcSqlDatabase : IAsyncDisposable
         Packages = new(factory);
     }
     internal ProductCatalogueAPI.Services.Scheduling.ScheduledJobRepository CreateScheduledJobs() =>
-        new(ConnectionFactory, Microsoft.Extensions.Options.Options.Create(new ProductCatalogueAPI.Services.Scheduling.ScheduledJobOptions()));
+        new(ConnectionFactory, Microsoft.Extensions.Options.Options.Create(new ProductCatalogueAPI.Services.Scheduling.ScheduledJobOptions()),
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<ProductCatalogueAPI.Services.Scheduling.ScheduledJobRepository>.Instance);
 
     internal ProductCatalogueAPI.Services.Artifacts.ProductArtifactQuery CreateArtifactQuery() => new(new Factory(_connection));
 

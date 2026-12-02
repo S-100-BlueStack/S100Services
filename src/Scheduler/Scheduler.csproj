@@ -14,7 +14,7 @@
     <PackageReference Include="Microsoft.Extensions.Hosting.WindowsServices" Version="10.0.14" />
     <Compile Include="../ProductCatalogue.Shared/Workflow/EncSnapshotMembership.cs" Link="Protocol/EncSnapshotMembership.cs" />
     <ProjectReference Include="../ProductCatalogue.Contracts/ProductCatalogue.Contracts.csproj" />
-    <ProjectReference Include="..\ProductManagerCore\ProductCatalogue.Core.csproj" />
+    <ProjectReference Include="..\ProductManagerCore\Scheduler.Core.csproj" />
   </ItemGroup>
 
   <ItemGroup>

@@ -278,7 +278,22 @@ public class IsoIec8211ExportEngine(ILogger<IsoIec8211ExportEngine> logger, stri
 
         using var process = StartCompilerProcessSafely(startInfo, datasetName, isS100Compiler);
         var standardError = process.StandardError.ReadToEndAsync(cancellationToken);
-        await process.WaitForExitAsync(cancellationToken);
+        try {
+            await process.WaitForExitAsync(cancellationToken);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) {
+            // Cancelling WaitForExitAsync does not stop the compiler. Stop its process tree before deleting the private workspace or retrying.
+            try {
+                if (!process.HasExited)
+                    process.Kill(entireProcessTree: true);
+            }
+            catch (InvalidOperationException) when (process.HasExited) { }
+            await process.WaitForExitAsync(CancellationToken.None);
+            try { await standardError; }
+            catch (OperationCanceledException) { }
+            _logger.LogWarning("Export compiler stopped after cancellation. DatasetName: {DatasetName}. CompilerName: {CompilerName}.", datasetName, Path.GetFileName(executable));
+            throw;
+        }
         var error = await standardError;
 
         if (process.ExitCode != 0) {

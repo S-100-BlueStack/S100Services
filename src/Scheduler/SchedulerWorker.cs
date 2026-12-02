@@ -1,3 +1,5 @@
+using System.Diagnostics;
+using System.Net.Sockets;
 using ProductCatalogue.Contracts;
 using ArcGisHost = ArcGIS.Core.Hosting.Host;
 using ProductCatalogue.Scheduler.Jobs;
@@ -16,52 +18,89 @@ internal sealed class SchedulerWorker(ProductCatalogueClient client, IServicePro
 
     /// <inheritdoc/>
     protected override async Task ExecuteAsync(CancellationToken stoppingToken) {
+        logger.LogInformation("Scheduler started. InstanceId: {InstanceId}. ApiBaseUrl: {ApiBaseUrl}. PollSeconds: {PollSeconds}. HeartbeatSeconds: {HeartbeatSeconds}. ExecutionTimeoutSeconds: {ExecutionTimeoutSeconds}.",
+            _instanceId, settings.GetApiBaseUri(), settings.PollSeconds, settings.HeartbeatSeconds, settings.ExecutionTimeoutSeconds);
+        using var slotsLifetime = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
         var slots = new List<Task>();
         if (settings.EncSourceEnabled || settings.CataloguePublicationEnabled)
-            slots.Add(InitializeAndPollArcGisAsync(stoppingToken));
+            slots.Add(InitializeAndPollArcGisAsync(slotsLifetime.Token));
         if (settings.PublicationEnabled)
-            slots.Add(PollAsync(ScheduledJobType.PublishDataset, stoppingToken));
+            slots.Add(PollAsync(ScheduledJobType.PublishDataset, slotsLifetime.Token));
         if (settings.EncExecutionEnabled)
-            slots.Add(PollAsync(ScheduledJobType.ValidateDataset, stoppingToken));
-        await Task.WhenAll(slots);
+            slots.Add(PollAsync(ScheduledJobType.ValidateDataset, slotsLifetime.Token));
+        try {
+            if (slots.Count == 0)
+                return;
+            // A startup failure must not be hidden by another slot that polls indefinitely.
+            var first = await Task.WhenAny(slots);
+            await first;
+            if (!stoppingToken.IsCancellationRequested)
+                throw new InvalidOperationException("A Scheduler execution slot stopped unexpectedly.");
+        }
+        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { }
+        catch (Exception exception) {
+            logger.LogCritical("Scheduler execution slot stopped unexpectedly. Diagnostic: {Diagnostic}. StackTrace: {StackTrace}.", DescribeFailure(exception), exception.StackTrace);
+            throw;
+        }
+        finally {
+            await slotsLifetime.CancelAsync();
+            try { await Task.WhenAll(slots); }
+            catch (OperationCanceledException) when (slotsLifetime.IsCancellationRequested) { }
+            finally { logger.LogInformation("Scheduler stopped. InstanceId: {InstanceId}.", _instanceId); }
+        }
     }
 
     private async Task InitializeAndPollArcGisAsync(CancellationToken stoppingToken) {
         using var startup = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
         startup.CancelAfter(TimeSpan.FromSeconds(settings.NativeStartupTimeoutSeconds));
         var manager = services.GetRequiredService<IBathyDataManager>();
+        logger.LogInformation("Initializing ArcGIS CoreHost.");
         var initialization = manager.RunOnStaAsync(() => ArcGisHost.Initialize(ArcGisHost.LicenseProductCode.ArcGISPro), startup.Token);
         await AwaitOrTerminateAsync(initialization, null, startup.Token);
+        logger.LogInformation("ArcGIS CoreHost initialized.");
         var slots = new List<Task>();
         if (settings.EncSourceEnabled) {
             var source = services.GetRequiredService<EncSourceExecutor>();
+            logger.LogInformation("Initializing ENC source reader.");
             await AwaitOrTerminateAsync(source.InitializeAsync(), null, startup.Token);
-            if (settings.EncDetectionEnabled)
-                slots.Add(PollAsync(ScheduledJobType.DetectENCChanges, stoppingToken, settings.EncDetectionIntervalSeconds));
-            if (settings.EncExecutionEnabled)
-                slots.Add(PollAsync(ScheduledJobType.ExportDataset, stoppingToken));
+            logger.LogInformation("ENC source reader initialized.");
         }
         if (settings.CataloguePublicationEnabled) {
             var writer = services.GetRequiredService<EncPublicationWriter>();
+            logger.LogInformation("Initializing S-128 publication writer.");
             await AwaitOrTerminateAsync(writer.InitializeAsync(), null, startup.Token);
+            logger.LogInformation("S-128 publication writer initialized.");
+        }
+        if (settings.EncSourceEnabled && settings.EncDetectionEnabled)
+            slots.Add(PollAsync(ScheduledJobType.DetectENCChanges, stoppingToken, settings.EncDetectionIntervalSeconds));
+        if (settings.EncSourceEnabled && settings.EncExecutionEnabled)
+            slots.Add(PollAsync(ScheduledJobType.ExportDataset, stoppingToken));
+        if (settings.CataloguePublicationEnabled)
             slots.Add(PollAsync(ScheduledJobType.ApplyAcceptedDataset, stoppingToken));
+        if (slots.Count == 0) {
+            await Task.Delay(Timeout.InfiniteTimeSpan, stoppingToken);
+            return;
         }
         await Task.WhenAll(slots);
     }
 
     private async Task PollAsync(ScheduledJobType capability, CancellationToken stoppingToken, int? detectionInterval = null) {
         var failures = 0;
+        logger.LogInformation("Scheduler polling slot started. Capability: {Capability}. IntervalSeconds: {IntervalSeconds}.", capability, detectionInterval ?? settings.PollSeconds);
         while (!stoppingToken.IsCancellationRequested) {
             try {
                 if (detectionInterval.HasValue)
                     await client.EnqueueDetectionAsync(stoppingToken);
                 var job = await client.ClaimAsync(new ClaimJobRequest(_instanceId, Guid.NewGuid(), capability), stoppingToken);
+                if (failures > 0)
+                    logger.LogInformation("Scheduler API communication restored. Capability: {Capability}. PreviousFailures: {PreviousFailures}.", capability, failures);
+                failures = 0;
                 if (job is not null)
                     await ExecuteJobAsync(job, capability, stoppingToken);
+                else
+                    logger.LogDebug("No queued job available. Capability: {Capability}.", capability);
                 if (job is null || detectionInterval.HasValue)
                     await Task.Delay(TimeSpan.FromSeconds(detectionInterval ?? settings.PollSeconds), stoppingToken);
-
-                failures = 0;
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) {
                 return;
@@ -70,53 +109,124 @@ internal sealed class SchedulerWorker(ProductCatalogueClient client, IServicePro
                 failures = Math.Min(10, failures + 1);
                 var cap = Math.Min(settings.ConnectionBackoffSeconds, settings.PollSeconds * Math.Pow(2, failures - 1));
                 var delay = TimeSpan.FromSeconds(cap * (0.5 + 0.5 * Random.Shared.NextDouble()));
-                logger.LogWarning("Scheduler request cycle failed. Capability: {Capability}. FailureType: {FailureType}. HttpStatus: {HttpStatus}. RetryDelay: {RetryDelay}.",
-                    capability, exception.GetType().Name, (int?)(exception as HttpRequestException)?.StatusCode, delay);
-                await Task.Delay(delay, stoppingToken);
+                logger.LogWarning("Scheduler request cycle failed. Capability: {Capability}. RetryDelay: {RetryDelay}. Diagnostic: {Diagnostic}.",
+                    capability, delay, DescribeFailure(exception));
+                try { await Task.Delay(delay, stoppingToken); }
+                catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { return; }
             }
         }
     }
 
     private async Task ExecuteJobAsync(ClaimedJob job, ScheduledJobType capability, CancellationToken stoppingToken) {
-        if (job.LeaseLifetime <= TimeSpan.Zero)
-            return;
+        var started = Stopwatch.GetTimestamp();
         if (job.JobType != capability || job.Lease.InstanceId != _instanceId)
             throw new InvalidDataException("ProductCatalogue returned a claim that does not match the execution slot.");
 
+        logger.LogInformation("Job claimed. JobId: {JobId}. JobType: {JobType}. Attempt: {Attempt}. DatasetName: {DatasetName}. Specification: {Specification}. LeaseLifetime: {LeaseLifetime}.",
+            job.JobId, job.JobType, job.Attempt, job.EncMember?.DatasetName, job.EncMember?.Specification, job.LeaseLifetime);
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
         deadline.CancelAfter(TimeSpan.FromSeconds(settings.ExecutionTimeoutSeconds));
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(deadline.Token);
-        lifetime.CancelAfter(job.LeaseLifetime);
+        lifetime.CancelAfter(job.LeaseLifetime > TimeSpan.Zero ? job.LeaseLifetime : TimeSpan.Zero);
+        using var stopHeartbeat = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
+        Task heartbeat = Task.CompletedTask;
+        JobExecutionResult? result = null;
+        var failure = JobFailureCode.ExecutionFailed;
+        var stage = "Verify";
+        var terminate = false;
         try {
+            logger.LogInformation("Verifying job. JobId: {JobId}.", job.JobId);
             var verified = await client.CheckAsync(job, renew: false, lifetime.Token, prepare: true);
-            if (verified is null || verified.LeaseLifetime <= TimeSpan.Zero)
+            if (verified is null || verified.LeaseLifetime <= TimeSpan.Zero) {
+                logger.LogWarning("Job verification rejected or lease expired. JobId: {JobId}.", job.JobId);
                 return;
+            }
             lifetime.CancelAfter(verified.LeaseLifetime);
+            heartbeat = MaintainLeaseAsync(job, verified.LeaseLifetime, lifetime, stopHeartbeat.Token);
+            logger.LogInformation("Job verified. JobId: {JobId}. DatasetName: {DatasetName}. Edition: {Edition}. Update: {Update}. LeaseLifetime: {LeaseLifetime}.",
+                job.JobId, job.EncMember?.DatasetName ?? verified.Snapshot?.DatasetName, job.EncMember?.Edition ?? verified.Snapshot?.Edition, job.EncMember?.Update, verified.LeaseLifetime);
 
-            using var stopHeartbeat = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
-            var heartbeat = MaintainLeaseAsync(job, verified.LeaseLifetime, lifetime, stopHeartbeat.Token);
+            stage = "Execute";
+            logger.LogInformation("Job execution started. JobId: {JobId}. JobType: {JobType}. Attempt: {Attempt}.", job.JobId, job.JobType, job.Attempt);
+            var execution = Task.Run(() => ExecuteAsync(job, verified, lifetime.Token), lifetime.Token);
             try {
-                var receipt = await ExecuteWithDeadlineAsync(job, verified, lifetime.Token);
-
-                if (receipt is null)
-                    logger.LogWarning("The API rejected a stale execution receipt. JobId: {JobId}.", job.JobId);
-                else
-                    logger.LogInformation("The API accepted the execution receipt. JobId: {JobId}. State: {State}.", job.JobId, receipt.State);
+                result = await execution.WaitAsync(lifetime.Token);
+            }
+            catch (OperationCanceledException) when (lifetime.IsCancellationRequested) {
+                if (await Task.WhenAny(execution, Task.Delay(TimeSpan.FromSeconds(settings.StopGraceSeconds))) != execution) {
+                    // A native call may still be writing. Do not release its lease for another worker until this process has stopped.
+                    terminate = true;
+                    logger.LogCritical("Job did not stop after cancellation. JobId: {JobId}. Process will exit; API lease recovery is required.", job.JobId);
+                }
+                else {
+                    await execution;
+                }
+                throw;
+            }
+            if (result is not null)
+                logger.LogInformation("Job execution completed. JobId: {JobId}. Elapsed: {Elapsed}.", job.JobId, Stopwatch.GetElapsedTime(started));
+            else
+                logger.LogWarning("Job execution returned no result. JobId: {JobId}.", job.JobId);
+        }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) {
+            logger.LogWarning("Job cancelled. JobId: {JobId}. Stage: {Stage}. Reason: {Reason}. Elapsed: {Elapsed}.", job.JobId, stage,
+                stoppingToken.IsCancellationRequested ? "Shutdown" : deadline.IsCancellationRequested ? "Execution timeout" : "Lease lost or expired", Stopwatch.GetElapsedTime(started));
+        }
+        catch (Exception exception) {
+            failure = exception is NotImplementedException ? JobFailureCode.ExecutionNotImplemented : JobFailureCode.ExecutionFailed;
+            logger.LogError("Job execution failed. JobId: {JobId}. JobType: {JobType}. Attempt: {Attempt}. Stage: {Stage}. Diagnostic: {Diagnostic}. StackTrace: {StackTrace}.",
+                job.JobId, job.JobType, job.Attempt, stage, DescribeFailure(exception), exception.StackTrace);
+        }
+        finally {
+            try {
+                if (!terminate)
+                    await SubmitReceiptAsync(job, result, failure, lifetime.Token);
             }
             finally {
                 await stopHeartbeat.CancelAsync();
                 await heartbeat;
+                logger.LogInformation("Job attempt ended. JobId: {JobId}. JobType: {JobType}. Attempt: {Attempt}. Elapsed: {Elapsed}.",
+                    job.JobId, job.JobType, job.Attempt, Stopwatch.GetElapsedTime(started));
+                if (terminate)
+                    Environment.Exit(1);
             }
-        }
-        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) {
-            logger.LogInformation("Scheduler execution stopped after shutdown or lease loss. JobId: {JobId}.", job.JobId);
         }
     }
 
-    private async Task<JobReceipt?> ExecuteWithDeadlineAsync(ClaimedJob job, JobLeaseStatus plan, CancellationToken token) {
-        var execution = Task.Run(() => ExecuteAndReportAsync(job, plan, token), token);
-        await AwaitOrTerminateAsync(execution, job.JobId, token);
-        return await execution;
+    /// <summary>Finalizes the exact attempt even when execution failed or its cancellation token has expired.</summary>
+    /// <param name="job">The API-issued execution identity.</param>
+    /// <param name="result">Completed work, or null when no success receipt can be submitted.</param>
+    /// <param name="failure">Failure classification used if completion cannot be confirmed.</param>
+    /// <param name="token">The remaining execution and lease lifetime for result transfer.</param>
+    private async Task SubmitReceiptAsync(ClaimedJob job, JobExecutionResult? result, JobFailureCode failure, CancellationToken token) {
+        if (result is not null && !token.IsCancellationRequested) {
+            try {
+                logger.LogInformation("Submitting job result receipt. JobId: {JobId}.", job.JobId);
+                var receipt = await result.SubmitAsync(client, job, token);
+                if (receipt is not null) {
+                    logger.LogInformation("Job result receipt accepted. JobId: {JobId}. State: {State}.", job.JobId, receipt.State);
+                    return;
+                }
+                logger.LogWarning("Job result receipt rejected by API. JobId: {JobId}. Attempt may no longer be current.", job.JobId);
+            }
+            catch (Exception exception) {
+                logger.LogError("Job result receipt could not be confirmed. JobId: {JobId}. Diagnostic: {Diagnostic}.", job.JobId, DescribeFailure(exception));
+            }
+        }
+
+        // The execution token can already be cancelled. Bound the fallback independently; the API rejects stale leases and cannot overwrite a committed receipt.
+        using var receiptTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(settings.RequestTimeoutSeconds * 3 + 2));
+        try {
+            logger.LogInformation("Submitting job failure receipt. JobId: {JobId}. Failure: {Failure}.", job.JobId, failure);
+            var receipt = await client.FailAsync(job, failure, receiptTimeout.Token);
+            if (receipt is not null)
+                logger.LogWarning("Job failure receipt accepted. JobId: {JobId}. State: {State}.", job.JobId, receipt.State);
+            else
+                logger.LogWarning("Job failure receipt rejected. JobId: {JobId}. Attempt expired, cancelled or already finalized; API lease recovery applies if still running.", job.JobId);
+        }
+        catch (Exception exception) {
+            logger.LogError("Job failure receipt could not be confirmed. JobId: {JobId}. API lease recovery required. Diagnostic: {Diagnostic}.", job.JobId, DescribeFailure(exception));
+        }
     }
 
     private async Task AwaitOrTerminateAsync(Task execution, Guid? jobId, CancellationToken token) {
@@ -125,7 +235,6 @@ internal sealed class SchedulerWorker(ProductCatalogueClient client, IServicePro
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) {
             if (await Task.WhenAny(execution, Task.Delay(TimeSpan.FromSeconds(settings.StopGraceSeconds))) != execution) {
-                // A native call cannot be aborted on its STA thread. Exit rather than hold a slot or renew forever.
                 logger.LogCritical("A cancelled operation did not stop within the configured grace period. JobId: {JobId}.", jobId);
                 Environment.Exit(1);
             }
@@ -134,32 +243,31 @@ internal sealed class SchedulerWorker(ProductCatalogueClient client, IServicePro
         }
     }
 
-    private async Task<JobReceipt?> ExecuteAndReportAsync(ClaimedJob job, JobLeaseStatus plan, CancellationToken token) {
-        try {
-            return job.JobType switch {
-                ScheduledJobType.ApplyAcceptedDataset => await services.GetRequiredService<EncPublicationWriter>().RunAsync(job, token),
-                ScheduledJobType.DetectENCChanges => await services.GetRequiredService<EncSourceExecutor>().RunAsync(job, plan, token),
-                ScheduledJobType.ExportDataset when plan.Snapshot is not null =>
-                    await services.GetRequiredService<EncSourceExecutor>().RunAsync(job, plan, token),
-                ScheduledJobType.ExportDataset or ScheduledJobType.ValidateDataset =>
-                    await services.GetRequiredService<EncMemberExecutor>().RunAsync(job, token),
-                ScheduledJobType.PublishDataset => await services.GetRequiredService<PublicationExecutor>().RunAsync(job, plan, token),
-                _ => throw new NotImplementedException("The Scheduler does not advertise this job type.")
-            };
+    private async Task<JobExecutionResult?> ExecuteAsync(ClaimedJob job, JobLeaseStatus plan, CancellationToken token) => job.JobType switch {
+        ScheduledJobType.ApplyAcceptedDataset => await services.GetRequiredService<EncPublicationWriter>().RunAsync(job, token),
+        ScheduledJobType.DetectENCChanges => await services.GetRequiredService<EncSourceExecutor>().RunAsync(job, plan, token),
+        ScheduledJobType.ExportDataset when plan.Snapshot is not null => await services.GetRequiredService<EncSourceExecutor>().RunAsync(job, plan, token),
+        ScheduledJobType.ExportDataset or ScheduledJobType.ValidateDataset => await services.GetRequiredService<EncMemberExecutor>().RunAsync(job, token),
+        ScheduledJobType.PublishDataset => await services.GetRequiredService<PublicationExecutor>().RunAsync(job, plan, token),
+        _ => throw new NotImplementedException("The Scheduler does not advertise this job type.")
+    };
+
+    /// <summary>Reports transport and exception classifications without logging raw messages that may contain connection credentials.</summary>
+    private static string DescribeFailure(Exception exception) {
+        var details = new List<string>();
+        for (Exception? current = exception; current is not null; current = current.InnerException) {
+            details.Add(current switch {
+                HttpRequestException http => $"{http.GetType().Name} (HTTP {(int?)http.StatusCode}, {http.HttpRequestError})",
+                SocketException socket => $"{socket.GetType().Name} ({socket.SocketErrorCode})",
+                S100FC.ProductCatalogue.Archive.EncSourceArchiveDisabledException archive => archive.Message,
+                _ => current.GetType().Name
+            });
         }
-        catch (S100FC.ProductCatalogue.Archive.EncSourceArchiveDisabledException exception) when (!token.IsCancellationRequested) {
-            logger.LogWarning("ENC source archive unavailable. JobId: {JobId}. {Diagnostic}", job.JobId, exception.Message);
-            return await client.FailAsync(job, JobFailureCode.ExecutionFailed, token);
-        }
-        catch (Exception exception) when (!token.IsCancellationRequested) {
-            logger.LogWarning("Scheduler execution failed. JobId: {JobId}. JobType: {JobType}. Attempt: {Attempt}. FailureType: {FailureType}. HttpStatus: {HttpStatus}.",
-                job.JobId, job.JobType, job.Attempt, exception.GetType().Name, (int?)(exception as HttpRequestException)?.StatusCode);
-            return await client.FailAsync(job,
-                exception is NotImplementedException ? JobFailureCode.ExecutionNotImplemented : JobFailureCode.ExecutionFailed, token);
-        }
+        return string.Join(" -> ", details);
     }
 
     private async Task MaintainLeaseAsync(ClaimedJob job, TimeSpan remaining, CancellationTokenSource lifetime, CancellationToken stopToken) {
+        var started = Stopwatch.GetTimestamp();
         var heartbeat = TimeSpan.FromSeconds(settings.HeartbeatSeconds);
         var delay = Min(heartbeat, remaining / 3);
         while (!stopToken.IsCancellationRequested) {
@@ -167,19 +275,22 @@ internal sealed class SchedulerWorker(ProductCatalogueClient client, IServicePro
                 await Task.Delay(delay, stopToken);
                 var renewal = await client.CheckAsync(job, renew: true, stopToken);
                 if (renewal is null || renewal.LeaseLifetime <= TimeSpan.Zero) {
+                    logger.LogWarning("Job lease renewal rejected. JobId: {JobId}. Cancelling execution.", job.JobId);
                     await lifetime.CancelAsync();
                     return;
                 }
                 lifetime.CancelAfter(renewal.LeaseLifetime);
                 delay = Min(heartbeat, renewal.LeaseLifetime / 3);
+                logger.LogInformation("Job heartbeat renewed. JobId: {JobId}. JobType: {JobType}. Attempt: {Attempt}. Elapsed: {Elapsed}. LeaseLifetime: {LeaseLifetime}.",
+                    job.JobId, job.JobType, job.Attempt, Stopwatch.GetElapsedTime(started), renewal.LeaseLifetime);
             }
             catch (OperationCanceledException) when (stopToken.IsCancellationRequested) {
                 return;
             }
             catch (Exception exception) {
                 // A connectivity error is not proof of a lease loss. The independently enforced deadline still applies.
-                logger.LogWarning("Scheduler heartbeat could not be confirmed. JobId: {JobId}. FailureType: {FailureType}.",
-                    job.JobId, exception.GetType().Name);
+                logger.LogWarning("Scheduler heartbeat could not be confirmed. JobId: {JobId}. Diagnostic: {Diagnostic}.",
+                    job.JobId, DescribeFailure(exception));
                 delay = Min(heartbeat, TimeSpan.FromSeconds(2));
             }
         }

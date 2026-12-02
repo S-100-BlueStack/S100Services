@@ -19,7 +19,7 @@
 
   <ItemGroup Condition="'$(PortableTests)' != 'true'">
     <ProjectReference Include="../../src/Scheduler/Scheduler.csproj" />
-    <ProjectReference Include="../../src/ProductManagerCore/ProductCatalogue.Core.csproj" />
+    <ProjectReference Include="../../src/ProductManagerCore/Scheduler.Core.csproj" />
     <Compile Include="Integration/**/*.cs;Manual/**/*.cs;Unit/**/*.cs" />
     <Using Include="ProductCatalogue.Scheduler.Execution" />
     <Using Include="S100FC.ProductCatalogue.Archive" />

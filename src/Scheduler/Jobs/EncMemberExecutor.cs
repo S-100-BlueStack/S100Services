@@ -10,11 +10,11 @@ namespace ProductCatalogue.Scheduler.Jobs;
 /// <summary>Runs compiler or validation for the exact artifact and versions issued by ProductCatalogue.</summary>
 internal sealed class EncMemberExecutor(ProductCatalogueClient client, IsoIec8211ExportEngine compiler, ISevenCsService validator, ILogger<EncMemberExecutor> logger)
 {
-    /// <summary>Executes a leased member operation and submits its exact artifacts to ProductCatalogue.</summary>
+    /// <summary>Executes a leased member operation and prepares its exact artifacts for the worker receipt.</summary>
     /// <param name="job">The fixed compiler reservation or validation input.</param>
     /// <param name="token">Cancels work when the lease or execution deadline expires.</param>
-    /// <returns>The API receipt, or null when the operation is no longer current.</returns>
-    internal async Task<JobReceipt?> RunAsync(ClaimedJob job, CancellationToken token) {
+    /// <returns>The execution result, or null when the operation is no longer current.</returns>
+    internal async Task<JobExecutionResult?> RunAsync(ClaimedJob job, CancellationToken token) {
         var plan = job.EncMember ?? throw new InvalidDataException("A versioned ENC member is required.");
         if (!IsDatasetName(plan.DatasetName) || !IsDatasetName(plan.SourceDatasetName) || plan.Edition <= plan.PublishedEdition ||
             plan.Update != 0 || plan.RevisionId == Guid.Empty || plan.PackageId == Guid.Empty ||
@@ -25,31 +25,38 @@ internal sealed class EncMemberExecutor(ProductCatalogueClient client, IsoIec821
         Directory.CreateDirectory(root);
         try {
             var input = Path.Combine(root, "input");
+            logger.LogInformation("Downloading job input. JobId: {JobId}. DatasetName: {DatasetName}. Specification: {Specification}.", job.JobId, plan.DatasetName, plan.Specification);
             await client.DownloadInputAsync(job, input, token);
+            logger.LogInformation("Job input downloaded. JobId: {JobId}. Bytes: {Bytes}.", job.JobId, new FileInfo(input).Length);
             if (job.JobType == ScheduledJobType.ExportDataset) {
                 var yaml = await File.ReadAllTextAsync(input, Encoding.Unicode, token);
                 if (string.IsNullOrWhiteSpace(yaml) || plan.ExchangeSetId.HasValue)
                     throw new InvalidDataException("Compiler input must identify only the verified ENC snapshot.");
 
+                logger.LogInformation("Compiler execution started. JobId: {JobId}. DatasetName: {DatasetName}. Edition: {Edition}. Update: {Update}.", job.JobId, plan.DatasetName, plan.Edition, plan.Update);
                 var result = await compiler.ExportAsync(new(plan.DatasetName, Enum.Parse<ProductSpecification>(plan.Specification),
                     plan.Edition, plan.Update, root, yaml, SourceDatasetName: plan.SourceDatasetName), token);
-                return await client.CompleteEncAsync(job, null,
-                    result.Artifacts.Select(a => new ProductCatalogueClient.EncPart(a.Kind.ToString(), a.FileName, a.Content)).ToArray(), token);
+                var parts = result.Artifacts.Select(a => new ProductCatalogueClient.EncPart(a.Kind.ToString(), a.FileName, a.Content)).ToArray();
+                logger.LogInformation("Compiler execution completed. JobId: {JobId}. ArtifactCount: {ArtifactCount}.", job.JobId, parts.Length);
+                return new(Parts: parts);
             }
 
             if (job.JobType != ScheduledJobType.ValidateDataset || plan.Specification != "S101" || !plan.ExchangeSetId.HasValue)
                 throw new InvalidDataException("Validation requires an exact S-101 exchange set.");
 
+            logger.LogInformation("Restoring validation input. JobId: {JobId}. DatasetName: {DatasetName}.", job.JobId, plan.DatasetName);
             await RestoreValidationDatasetAsync(plan, root, input, token);
             // The input route rechecks S-128. Confirm the local lease again before transferring bytes to the provider.
             if (await client.CheckAsync(job, renew: false, token) is not { LeaseLifetime.Ticks: > 0 })
                 return null;
+            logger.LogInformation("SevenCs validation started. JobId: {JobId}. DatasetName: {DatasetName}.", job.JobId, plan.DatasetName);
             var validation = await validator.ValidateDatasetAsync(plan.DatasetName, ProductSpecification.S101, plan.Edition, plan.Update, root, token);
             var diagnostics = validation.Diagnostics.Where(a => a.Content.Length > 0)
                 .Select(a => new ProductCatalogueClient.EncPart("ValidationDiagnostic", a.FileName, a.Content)).ToList();
             var passed = validation.Summary.Critical == 0;
             diagnostics.Add(new("ValidationDiagnostic", $"{plan.DatasetName}-validation-summary.json", JsonSerializer.SerializeToUtf8Bytes(validation.Summary)));
-            return await client.CompleteEncAsync(job, passed, diagnostics, token);
+            logger.LogInformation("SevenCs validation completed. JobId: {JobId}. CriticalErrors: {CriticalErrors}. Passed: {Passed}. DiagnosticCount: {DiagnosticCount}.", job.JobId, validation.Summary.Critical, passed, diagnostics.Count);
+            return new(Parts: diagnostics, ValidationPassed: passed);
         }
         finally {
             try { Directory.Delete(root, recursive: true); }

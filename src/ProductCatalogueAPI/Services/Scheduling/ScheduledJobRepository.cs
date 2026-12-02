@@ -10,7 +10,8 @@ namespace ProductCatalogueAPI.Services.Scheduling;
 /// <summary>Commits queue ownership, attempt receipts and bathymetric scan progress in the System database.</summary>
 /// <param name="connections">Factory for connections to the API-owned System database.</param>
 /// <param name="options">Lease, recurrence and retry policy.</param>
-public sealed partial class ScheduledJobRepository(DbConnectionFactory connections, IOptions<ScheduledJobOptions> options)
+/// <param name="logger">Reports recovery of expired execution attempts.</param>
+public sealed partial class ScheduledJobRepository(DbConnectionFactory connections, IOptions<ScheduledJobOptions> options, ILogger<ScheduledJobRepository> logger)
 {
     private const int CompletedReceipt = 1;
     private const int FailedReceipt = 2;
@@ -104,6 +105,7 @@ public sealed partial class ScheduledJobRepository(DbConnectionFactory connectio
                 : job.Attempt >= job.MaxAttempts ? ScheduledJobState.Failed : ScheduledJobState.Pending;
             await ResolveAttemptAsync(db, tx, job, now, nextState, ExpiredReceipt, JobFailureCode.LeaseExpired, token);
             await tx.CommitAsync(CancellationToken.None);
+            logger.LogWarning("API recovered expired job lease. JobId: {JobId}. JobType: {JobType}. Attempt: {Attempt}. State: {State}.", job.JobId, job.JobType, job.Attempt, nextState);
             return null;
         }
 

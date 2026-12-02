@@ -24,6 +24,12 @@ namespace ProductCatalogueAPI
         /// <param name="args">Command-line configuration forwarded to the selected host.</param>
         [STAThread]
         public static async Task Main(string[] args) {
+            // IIS and Windows Services may run without an interactive console.
+            if (OperatingSystem.IsWindows() && Environment.UserInteractive) {
+                try { Console.Title = "ProductCatalogue API"; }
+                catch (IOException) { }
+                catch (PlatformNotSupportedException) { }
+            }
             var central_logpath = Environment.GetEnvironmentVariable("log_path");
             // Bootstrap logging
             Log.Logger = new LoggerConfiguration()

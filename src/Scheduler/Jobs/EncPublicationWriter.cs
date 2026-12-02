@@ -24,10 +24,11 @@ internal sealed class EncPublicationWriter(ProductCatalogueClient client, IConfi
     }
 
     /// <summary>Applies exactly the accepted revisions supplied by the leased job.</summary>
-    internal async Task<JobReceipt?> RunAsync(ClaimedJob job, CancellationToken token) {
+    internal async Task<JobExecutionResult?> RunAsync(ClaimedJob job, CancellationToken token) {
         var writer = _manager?.ElectronicProductManager ?? throw new InvalidOperationException("The S-128 publication writer is unavailable.");
         var path = Path.Combine(Path.GetTempPath(), $"catalogue-apply-{job.Lease.LeaseId:N}.zip");
         try {
+            logger.LogInformation("Downloading accepted publication input. JobId: {JobId}.", job.JobId);
             await client.DownloadInputAsync(job, path, token);
             using var zip = ZipFile.OpenRead(path);
             AcceptedEncPublication plan;
@@ -41,12 +42,14 @@ internal sealed class EncPublicationWriter(ProductCatalogueClient client, IConfi
 
             if (await client.CheckAsync(job, renew: false, token) is not { LeaseLifetime.Ticks: > 0 })
                 return null;
+            logger.LogInformation("Applying accepted revisions to S-128. JobId: {JobId}. PackageId: {PackageId}. S101DatasetName: {S101DatasetName}.", job.JobId, plan.PackageId, plan.S101DatasetName);
             await writer.PublishAcceptedEncPackageAsync(new(plan.PackageId, plan.S57DatasetName, plan.S57Edition, plan.S57Update,
                 plan.S101DatasetName, plan.S101Edition, plan.S101Update, plan.DetectedAtUtc, datasetYaml, index, signature,
                 (plan.S57BaseEdition, plan.S57BaseUpdate, plan.S101BaseEdition, plan.S101BaseUpdate)) {
                 S57DetectedAtUtc = plan.S57DetectedAtUtc
             }, token);
-            return await client.CompleteAsync(job, new(job.Lease), token);
+            logger.LogInformation("S-128 application completed. JobId: {JobId}.", job.JobId);
+            return new(Request: new(job.Lease));
         }
         finally {
             try { File.Delete(path); }

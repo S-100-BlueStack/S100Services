@@ -6,7 +6,7 @@ using S100FC.YAML;
 namespace ProductCatalogue.Scheduler.Jobs;
 
 /// <summary>Reads the ENC archive and builds source snapshots on the process-owned ArcGIS lane.</summary>
-internal sealed class EncSourceExecutor(ProductCatalogueClient client, IConfiguration configuration) : IDisposable
+internal sealed class EncSourceExecutor(IConfiguration configuration, ILogger<EncSourceExecutor> logger) : IDisposable
 {
     private IProductManager? _manager;
 
@@ -24,20 +24,24 @@ internal sealed class EncSourceExecutor(ProductCatalogueClient client, IConfigur
     }
 
     /// <summary>Executes only a source scan or a versioned snapshot issued by ProductCatalogue.</summary>
-    internal async Task<JobReceipt?> RunAsync(ClaimedJob job, JobLeaseStatus plan, CancellationToken token) {
+    internal async Task<JobExecutionResult?> RunAsync(ClaimedJob job, JobLeaseStatus plan, CancellationToken token) {
         var catalogue = _manager?.ElectronicProductManager ?? throw new InvalidOperationException("The ENC source reader is unavailable.");
         if (plan.Snapshot is { } snapshotPlan) {
+            logger.LogInformation("Building source snapshot. JobId: {JobId}. DatasetName: {DatasetName}. Edition: {Edition}. ThroughUtc: {ThroughUtc}.", job.JobId, snapshotPlan.DatasetName, snapshotPlan.Edition, snapshotPlan.ThroughUtc);
             EncFeatureChange[] manualChanges = [];
             if (snapshotPlan.ManualWindow is { } window && window.AfterUtc < snapshotPlan.ThroughUtc) {
                 if (catalogue is not IArchiveScanSource manualArchive)
                     throw new InvalidOperationException("The catalogue does not implement exact UTC archive comparisons.");
                 await using var scanHistory = manualArchive.OpenArchiveScan(window.AfterUtc, snapshotPlan.ThroughUtc, [window.AfterUtc]);
+                logger.LogInformation("Reading manual export archive window. JobId: {JobId}. DatasetName: {DatasetName}.", job.JobId, window.DatasetName);
                 manualChanges = ReadChanges(await scanHistory.ReadAsync(window.AfterUtc, window.DatasetName, token));
             }
             var required = snapshotPlan.RequiredFeatures.Concat(manualChanges.Where(c => c.CurrentInProduct && !c.Deleted).Select(c => c.FeatureId))
                 .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+            logger.LogInformation("Reading verified ENC source geometry and attributes. JobId: {JobId}. RequiredFeatureCount: {RequiredFeatureCount}.", job.JobId, required.Length);
             var snapshot = await catalogue.CreateVerifiedExportSnapshotAsync(snapshotPlan.DatasetName,
                 snapshotPlan.InitialDataset ? ExportTypes.NewDataset : ExportTypes.NewEdition, snapshotPlan.Edition, 0, required, token);
+            logger.LogInformation("Serializing ENC source snapshot. JobId: {JobId}.", job.JobId);
             var yaml = snapshot.Dataset.Serialize();
             if (snapshot.SuppressedMetadataSurfaces.Count > 0)
                 yaml = EncMetadataSurfaceYamlCleanup.RemoveSuppressedSurfaces(yaml, snapshot.SuppressedMetadataSurfaces);
@@ -58,9 +62,8 @@ internal sealed class EncSourceExecutor(ProductCatalogueClient client, IConfigur
                     priorMembers = EncSnapshotMembership.FindSourceMembers(prior.yaml, removed).ToArray();
                 }
             }
-            return await client.CompleteAsync(job, new(job.Lease, Snapshot: new(job.Lease, yaml, included, manualChanges) {
-                PriorPublishedMembers = priorMembers
-            }), token);
+            logger.LogInformation("Source snapshot ready. JobId: {JobId}. IncludedFeatureCount: {IncludedFeatureCount}. ManualChangeCount: {ManualChangeCount}.", job.JobId, included.Length, manualChanges.Length);
+            return new(Request: new(job.Lease, Snapshot: new(job.Lease, yaml, included, manualChanges) { PriorPublishedMembers = priorMembers }));
         }
 
         var scan = plan.Scan;
@@ -69,6 +72,7 @@ internal sealed class EncSourceExecutor(ProductCatalogueClient client, IConfigur
         if (catalogue is not IArchiveScanSource archive)
             throw new InvalidOperationException("The catalogue does not implement exact UTC archive comparisons.");
 
+        logger.LogInformation("Reading ENC archive changes. JobId: {JobId}. AfterUtc: {AfterUtc}. ThroughUtc: {ThroughUtc}.", job.JobId, scan.AfterUtc, scan.ThroughUtc);
         var initial = scan.AfterUtc < scan.ThroughUtc
             ? await archive.ReadPendingEditsAsync(scan.AfterUtc, scan.ThroughUtc, token) : [];
         var replay = scan.Replay.ToDictionary(w => w.DatasetName, StringComparer.OrdinalIgnoreCase);
@@ -87,7 +91,8 @@ internal sealed class EncSourceExecutor(ProductCatalogueClient client, IConfigur
                 ? ReadChanges(await history!.ReadAsync(previous, name, token)) : [];
             changes.Add(new(name, lower, changesSinceSnapshot, observed));
         }
-        return await client.CompleteAsync(job, new(job.Lease, Changes: changes.ToArray()), token);
+        logger.LogInformation("ENC archive scan completed. JobId: {JobId}. DatasetCount: {DatasetCount}.", job.JobId, changes.Count);
+        return new(Request: new(job.Lease, Changes: changes.ToArray()));
     }
 
     private static EncFeatureChange[] ReadChanges(Dictionary<string, ArchiveRow> rows) =>
