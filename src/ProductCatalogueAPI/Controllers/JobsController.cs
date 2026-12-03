@@ -80,7 +80,7 @@ public sealed class JobsController(ScheduledJobRepository jobs, EncCatalogueVers
     [Authorize("productmanager:execute")]
     [HttpPut("{id:guid}/fail")]
     public async Task<ActionResult<JobReceipt>> FailAsync(Guid id, FailJobRequest request, CancellationToken token) {
-        if (!IsValid(request.Lease) || request.Code is not (JobFailureCode.ExecutionFailed or JobFailureCode.ExecutionNotImplemented))
+        if (!IsValid(request.Lease) || request.Code is not (JobFailureCode.ExecutionFailed or JobFailureCode.ExecutionNotImplemented or JobFailureCode.ResultRejected))
             return BadRequest();
 
         var receipt = await jobs.FailAsync(id, request.Lease, WorkerSid, request.Code, token);
@@ -192,14 +192,20 @@ public sealed class JobsController(ScheduledJobRepository jobs, EncCatalogueVers
     [ProducesResponseType<JobReceipt>(StatusCodes.Status200OK)]
     public async Task<ActionResult<JobReceipt>> ReceiptAsync(Guid id, CancellationToken token) {
         if (Request.HasFormContentType) {
-            var form = await Request.ReadFormAsync(token);
+            IFormCollection form;
+            try {
+                form = await Request.ReadFormAsync(token);
+            }
+            catch (Exception exception) when (exception is InvalidDataException or BadHttpRequestException { StatusCode: StatusCodes.Status400BadRequest }) {
+                return RejectArtifactReceipt(id, EncReceiptRejection.InvalidForm, "Invalid multipart receipt.");
+            }
             if (!Guid.TryParse(form["instanceId"], out var instanceId) || !Guid.TryParse(form["operationId"], out var operationId) ||
                 !Guid.TryParse(form["leaseId"], out var leaseId))
-                return BadRequest();
+                return RejectArtifactReceipt(id, EncReceiptRejection.InvalidForm, "Invalid receipt identity fields.");
             bool? passed = null;
             if (form.TryGetValue("validationPassed", out var value)) {
                 if (value.Count != 1 || !bool.TryParse(value, out var validationPassed))
-                    return BadRequest();
+                    return RejectArtifactReceipt(id, EncReceiptRejection.InvalidForm, "Invalid validationPassed field.");
                 passed = validationPassed;
             }
             return await AcceptArtifactsAsync(id, new(instanceId, operationId, leaseId), passed, form.Files, token);
@@ -237,17 +243,15 @@ public sealed class JobsController(ScheduledJobRepository jobs, EncCatalogueVers
 
     private async Task<ActionResult<JobReceipt>> AcceptArtifactsAsync(Guid id, JobLease lease, bool? validationPassed, IFormFileCollection outputs, CancellationToken token) {
         if (id == Guid.Empty || !IsValid(lease))
-            return BadRequest();
+            return RejectArtifactReceipt(id, EncReceiptRejection.InvalidForm, "Invalid receipt identity.");
 
         var plan = await jobs.ReadEncPlanAsync(id, token);
         if (plan is null)
             return Conflict();
 
-        if (outputs.Count > 10 || outputs.Sum(file => file.Length) > MaximumRequestBytes ||
-            outputs.Any(file => file.Length <= 0 || !IsSafeFileName(file.FileName) || !IsKnownKind(file.Name)) ||
-            outputs.Select(file => $"{file.Name}/{file.FileName}").Distinct(StringComparer.OrdinalIgnoreCase).Count() != outputs.Count ||
-            outputs.Where(file => file.Name != "ValidationDiagnostic").GroupBy(file => file.Name, StringComparer.Ordinal).Any(group => group.Count() > 1))
-            return BadRequest("Invalid or oversized ENC result files.");
+        var metadataFailure = GetArtifactMetadataFailure(outputs);
+        if (metadataFailure is not null)
+            return RejectArtifactReceipt(id, EncReceiptRejection.InvalidArtifactMetadata, metadataFailure, plan);
 
         logger.LogInformation("API processing ENC artifact receipt. JobId: {JobId}. DatasetName: {DatasetName}. ArtifactCount: {ArtifactCount}. Bytes: {Bytes}.", id, plan.DatasetName, outputs.Count, outputs.Sum(file => file.Length));
         var parts = new List<ScheduledJobRepository.EncOutput>(outputs.Count);
@@ -258,11 +262,22 @@ public sealed class JobsController(ScheduledJobRepository jobs, EncCatalogueVers
             if (file.Name == "ExchangeSet") {
                 try {
                     _ = ValidationOutgoingManifest.Read(stream, plan.Specification, plan.DatasetName, plan.Update);
-                    stream.Position = 0;
-                    await EncExchangeSetVersion.VerifyAsync(stream, plan, token);
                 }
-                catch (Exception exception) when (exception is InvalidDataException or IOException or ArgumentException or System.Xml.XmlException) {
-                    return BadRequest("The compiled exchange set does not match the reserved dataset.");
+                catch (Exception exception) when (exception is InvalidDataException or EndOfStreamException or ArgumentException) {
+                    return RejectArtifactReceipt(id, EncReceiptRejection.InvalidExchangeSetManifest, $"Exchange set manifest rejected ({exception.GetType().Name}).", plan);
+                }
+                catch (IOException) {
+                    return RejectArtifactReceipt(id, EncReceiptRejection.ArtifactReadError, "Unable to read exchange set manifest.", plan);
+                }
+                stream.Position = 0;
+                try {
+                    await EncExchangeSetVersion.VerifyAsync(stream, plan, token, logger, id);
+                }
+                catch (Exception exception) when (exception is EncExchangeSetVersion.VersionVerificationException or InvalidDataException or EndOfStreamException or ArgumentException or System.Xml.XmlException) {
+                    return RejectArtifactReceipt(id, EncReceiptRejection.InvalidExchangeSetVersion, EncExchangeSetVersion.SafeFailureDetail(exception), plan);
+                }
+                catch (IOException) {
+                    return RejectArtifactReceipt(id, EncReceiptRejection.ArtifactReadError, "Unable to read compiled version metadata.", plan);
                 }
                 stream.Position = 0;
             }
@@ -278,7 +293,7 @@ public sealed class JobsController(ScheduledJobRepository jobs, EncCatalogueVers
             parts.SingleOrDefault(part => part.Kind == "ExchangeSet") is { } exchangeSet) {
             await using var stream = exchangeSet.File.OpenReadStream();
             if (!await EncExchangeSetVersion.HasSignatureAsync(stream, signature.Sha256, token))
-                return BadRequest("The catalogue signature does not match the compiled exchange set.");
+                return RejectArtifactReceipt(id, EncReceiptRejection.CatalogueSignatureMismatch, "The catalogue signature does not match the compiled exchange set.", plan);
         }
 
         var matches = await catalogue.IsCurrentAsync(id, plan, token);
@@ -288,6 +303,45 @@ public sealed class JobsController(ScheduledJobRepository jobs, EncCatalogueVers
             await jobs.SupersedeEncAsync(id, lease, WorkerSid, token);
         LogResultReceipt(id, receipt);
         return receipt is null ? Conflict() : Ok(receipt);
+    }
+
+    /// <summary>Identifies the first invalid artifact metadata rule without logging untrusted filenames or form values.</summary>
+    /// <param name="outputs">Submitted form files.</param>
+    /// <returns>A fixed safe explanation, or null when the original metadata checks pass.</returns>
+    private static string? GetArtifactMetadataFailure(IFormFileCollection outputs) {
+        if (outputs.Count > 10)
+            return "More than ten ENC result files.";
+        if (outputs.Sum(file => file.Length) > MaximumRequestBytes)
+            return "Combined artifact size exceeds the receipt limit.";
+        if (outputs.Any(file => file.Length <= 0))
+            return "An ENC result file is empty.";
+        if (outputs.Any(file => !IsSafeFileName(file.FileName)))
+            return "An ENC result filename is invalid.";
+        if (outputs.Any(file => !IsKnownKind(file.Name)))
+            return "An ENC result artifact kind is unsupported.";
+        if (outputs.Select(file => $"{file.Name}/{file.FileName}").Distinct(StringComparer.OrdinalIgnoreCase).Count() != outputs.Count)
+            return "Duplicate ENC result file identity.";
+        if (outputs.Where(file => file.Name != "ValidationDiagnostic").GroupBy(file => file.Name, StringComparer.Ordinal).Any(group => group.Count() > 1))
+            return "Duplicate non-diagnostic ENC artifact kind.";
+        return null;
+    }
+
+    /// <summary>Returns a stable rejection code and records safe context without logging multipart values or raw parser messages.</summary>
+    /// <param name="id">Job identifier.</param>
+    /// <param name="reason">Protocol-defined rejection code.</param>
+    /// <param name="detail">Server-generated diagnostic, never raw request content.</param>
+    /// <param name="plan">Reserved member when the identity could be resolved.</param>
+    /// <returns>HTTP 400 with a safe rejection code and the existing public error message.</returns>
+    private BadRequestObjectResult RejectArtifactReceipt(Guid id, string reason, string detail, EncMemberPlan? plan = null) {
+        logger.LogWarning("API rejected ENC artifact receipt. JobId: {JobId}. Reason: {Reason}. Detail: {Detail}. DatasetName: {DatasetName}. Specification: {Specification}. ExpectedEdition: {ExpectedEdition}. ExpectedUpdate: {ExpectedUpdate}.",
+            id, reason, detail, plan?.DatasetName, plan?.Specification, plan?.Edition, plan?.Update);
+        Response.Headers[EncReceiptRejection.HeaderName] = reason;
+        return BadRequest(reason switch {
+            EncReceiptRejection.InvalidExchangeSetManifest or EncReceiptRejection.InvalidExchangeSetVersion or EncReceiptRejection.ArtifactReadError => "The compiled exchange set does not match the reserved dataset.",
+            EncReceiptRejection.CatalogueSignatureMismatch => "The catalogue signature does not match the compiled exchange set.",
+            EncReceiptRejection.InvalidArtifactMetadata => "Invalid or oversized ENC result files.",
+            _ => "Invalid job receipt."
+        });
     }
 
     /// <summary>Reports whether the API committed the result of the exact attempt.</summary>

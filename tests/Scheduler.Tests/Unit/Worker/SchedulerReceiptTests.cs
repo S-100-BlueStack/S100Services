@@ -100,9 +100,12 @@ public sealed class SchedulerReceiptTests
         Assert.Equal(ScheduledJobState.Succeeded, (await result.SubmitAsync(new ProductCatalogueClient(http), job, default))!.State);
     }
 
-    /// <summary>A committed receipt can invalidate its lease before the response arrives; that must not cancel the successful transfer.</summary>
-    [Fact]
-    public async Task RejectedHeartbeatDuringReceiptDoesNotCancelTransfer() {
+    /// <summary>A racing heartbeat cannot cancel receipt finalization; confirmed content rejection is terminal and keeps the workspace.</summary>
+    /// <param name="rejectReceipt">Whether the fake API rejects the artifact rather than committing it.</param>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RejectedHeartbeatDuringReceiptDoesNotCancelTransfer(bool rejectReceipt) {
         const string dataset = "101DK001";
         var jobId = Guid.NewGuid();
         var leaseId = Guid.NewGuid();
@@ -111,6 +114,7 @@ public sealed class SchedulerReceiptTests
         var claimed = false;
         var submitting = 0;
         var failureRequests = 0;
+        FailJobRequest? failureReceipt = null;
         using var buffer = new MemoryStream();
         using (var zip = new ZipArchive(buffer, ZipArchiveMode.Create, leaveOpen: true)) {
             using var entry = zip.CreateEntry($"S100_ROOT/S-101/DATASET_FILES/{dataset}.000").Open();
@@ -142,11 +146,17 @@ public sealed class SchedulerReceiptTests
                 await log.RenewalRejected.Task.WaitAsync(token);
                 token.ThrowIfCancellationRequested();
                 Assert.True(File.Exists(Path.Combine(root, "exchange-set.zip")));
+                if (rejectReceipt) {
+                    var rejection = new HttpResponseMessage(HttpStatusCode.BadRequest);
+                    rejection.Headers.Add(EncReceiptRejection.HeaderName, EncReceiptRejection.InvalidArtifactMetadata);
+                    return rejection;
+                }
                 return new(HttpStatusCode.OK) { Content = JsonContent.Create(new JobReceipt(ScheduledJobState.Succeeded)) };
             }
             Assert.Equal($"/jobs/{jobId:D}/fail", path);
+            failureReceipt = await message.Content!.ReadFromJsonAsync<FailJobRequest>(cancellationToken: token);
             Interlocked.Increment(ref failureRequests);
-            return new(HttpStatusCode.OK) { Content = JsonContent.Create(new JobReceipt(ScheduledJobState.Pending)) };
+            return new(HttpStatusCode.OK) { Content = JsonContent.Create(new JobReceipt(rejectReceipt ? ScheduledJobState.Failed : ScheduledJobState.Pending)) };
         });
         var client = new ProductCatalogueClient(http);
         using var services = new ServiceCollection().AddSingleton(new EncMemberExecutor(client,
@@ -158,9 +168,13 @@ public sealed class SchedulerReceiptTests
         await worker.StartAsync(timeout.Token);
         try {
             await log.AttemptEnded.Task.WaitAsync(timeout.Token);
-            Assert.True(log.ReceiptAccepted);
-            Assert.Equal(0, Volatile.Read(ref failureRequests));
-            Assert.False(Directory.Exists(root));
+            Assert.Equal(!rejectReceipt, log.ReceiptAccepted);
+            Assert.Equal(rejectReceipt ? 1 : 0, Volatile.Read(ref failureRequests));
+            Assert.Equal(rejectReceipt, Directory.Exists(root));
+            if (rejectReceipt)
+                Assert.Equal(JobFailureCode.ResultRejected, failureReceipt!.Code);
+            else
+                Assert.Null(failureReceipt);
         }
         finally {
             await worker.StopAsync(CancellationToken.None);

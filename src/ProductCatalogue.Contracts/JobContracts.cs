@@ -49,7 +49,9 @@ public enum JobFailureCode
     /// <summary>The execution operation has no implementation on this worker.</summary>
     ExecutionNotImplemented = 2,
     /// <summary>The worker lost its lease before the API accepted a result.</summary>
-    LeaseExpired = 3
+    LeaseExpired = 3,
+    /// <summary>The API explicitly rejected the submitted ENC artifact; recompiling the same reservation is not retried automatically.</summary>
+    ResultRejected = 4
 }
 
 /// <summary>Requests one job against a free execution slot.</summary>

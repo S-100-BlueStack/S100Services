@@ -83,8 +83,14 @@ internal sealed class ProductCatalogueClient(HttpClient http, HttpClient? transf
                 using var response = await (transfer ?? http).PutAsync($"jobs/{job.JobId:D}/receipt", form, token);
                 if (response.StatusCode == HttpStatusCode.Conflict)
                     return null;
-                if (!response.IsSuccessStatusCode)
+                if (!response.IsSuccessStatusCode) {
+                    // Do not log arbitrary response bodies; recognize only explicit protocol codes.
+                    if (response.StatusCode == HttpStatusCode.BadRequest &&
+                        response.Headers.TryGetValues(EncReceiptRejection.HeaderName, out var values) &&
+                        values.Take(2).ToArray() is [var reason] && EncReceiptRejection.IsKnown(reason))
+                        throw new EncReceiptRejectedException(reason);
                     throw new HttpRequestException($"ProductCatalogue result returned HTTP {(int)response.StatusCode}.", null, response.StatusCode);
+                }
                 return await response.Content.ReadFromJsonAsync<JobReceipt>(token)
                     ?? throw new InvalidDataException("ProductCatalogue returned an empty execution receipt.");
             }
@@ -92,6 +98,14 @@ internal sealed class ProductCatalogueClient(HttpClient http, HttpClient? transf
                 await Task.Delay(TimeSpan.FromMilliseconds(250 * attempt + Random.Shared.Next(250)), token);
             }
         }
+    }
+
+    /// <summary>A protocol-defined API rejection of an ENC artifact receipt.</summary>
+    /// <param name="reason">A recognized, non-sensitive rejection code.</param>
+    internal sealed class EncReceiptRejectedException(string reason) : HttpRequestException("ProductCatalogue rejected the ENC artifact receipt.", null, HttpStatusCode.BadRequest)
+    {
+        /// <summary>Recognized rejection code supplied by the API.</summary>
+        internal string Reason { get; } = reason;
     }
 
     internal sealed record EncPart(string Kind, string Name, byte[] Content);

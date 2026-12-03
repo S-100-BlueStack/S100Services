@@ -223,6 +223,18 @@ internal sealed class SchedulerWorker(ProductCatalogueClient client, IServicePro
                 }
                 logger.LogWarning("Job result receipt rejected by API. JobId: {JobId}. Attempt may no longer be current.", job.JobId);
             }
+            catch (ProductCatalogueClient.EncReceiptRejectedException exception) {
+                // Only a confirmed content rejection is terminal. Transport and read failures still use the configured retry policy.
+                var permanent = EncReceiptRejection.IsPermanent(exception.Reason);
+                if (permanent)
+                    failure = JobFailureCode.ResultRejected;
+                logger.LogError("API rejected ENC result. JobId: {JobId}. DatasetName: {DatasetName}. Specification: {Specification}. Edition: {Edition}. Update: {Update}. Reason: {Reason}. Inspect the API verification log. RetryPolicy: {RetryPolicy}.",
+                    job.JobId, job.EncMember?.DatasetName, job.EncMember?.Specification, job.EncMember?.Edition, job.EncMember?.Update, exception.Reason,
+                    permanent ? "No automatic retry" : "Configured retry policy");
+            }
+            catch (HttpRequestException exception) when (exception.StatusCode == System.Net.HttpStatusCode.BadRequest) {
+                logger.LogError("API returned HTTP 400 for job result without a recognized rejection code. JobId: {JobId}. Inspect API request logs. Existing retry policy applies.", job.JobId);
+            }
             catch (Exception exception) {
                 logger.LogError("Job result receipt could not be confirmed. JobId: {JobId}. Diagnostic: {Diagnostic}.", job.JobId, DescribeFailure(exception));
             }

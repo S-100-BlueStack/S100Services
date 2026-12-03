@@ -183,7 +183,7 @@ public sealed partial class ScheduledJobRepository(DbConnectionFactory connectio
         await using var tx = (SqlTransaction)await db.BeginTransactionAsync(token);
 
         var job = await LockJobAsync(db, tx, jobId, token);
-        if (job is null || job.OperationId != lease.OperationId)
+        if (job is null || job.OperationId != lease.OperationId || (failure == JobFailureCode.ResultRejected && !IsEncMember(job)))
             return null;
 
         var attempt = await db.QuerySingleOrDefaultAsync<AttemptRow>(new CommandDefinition("""
@@ -200,12 +200,20 @@ public sealed partial class ScheduledJobRepository(DbConnectionFactory connectio
         if (!job.CanUse(lease, now))
             return null;
 
-        var next = job.Attempt >= job.MaxAttempts || failure == JobFailureCode.ExecutionNotImplemented
-            ? ScheduledJobState.Failed : ScheduledJobState.Pending;
+        var next = GetFailureState(job.Attempt, job.MaxAttempts, failure);
         await ResolveAttemptAsync(db, tx, job, now, next, FailedReceipt, failure, token);
         await tx.CommitAsync(CancellationToken.None);
         return new JobReceipt(next);
     }
+
+    /// <summary>Determines retry eligibility for an exact failure receipt.</summary>
+    /// <param name="attempt">Current attempt number.</param>
+    /// <param name="maxAttempts">Configured attempt budget.</param>
+    /// <param name="failure">Worker-reported failure classification.</param>
+    /// <returns>Failed for deterministic rejection or exhausted attempts, otherwise Pending.</returns>
+    internal static ScheduledJobState GetFailureState(int attempt, int maxAttempts, JobFailureCode failure) =>
+        attempt >= maxAttempts || failure is JobFailureCode.ExecutionNotImplemented or JobFailureCode.ResultRejected
+            ? ScheduledJobState.Failed : ScheduledJobState.Pending;
 
     /// <summary>Stops a job from accepting further claims or results.</summary>
     /// <param name="jobId">Job to cancel.</param>
