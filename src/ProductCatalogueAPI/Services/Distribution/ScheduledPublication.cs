@@ -30,10 +30,10 @@ public sealed class ScheduledPublication(ScheduledJobRepository jobs, IOptionsMo
         }, token);
 
     /// <summary>Revalidates the live publication observation after bytes have been staged locally.</summary>
-    internal async Task<bool> IsTransferCurrentAsync(Guid id, JobLease lease, string sid, CancellationToken token) {
+    internal async Task<bool> IsTransferCurrentAsync(Guid id, JobLease lease, string sid, CancellationToken token, bool refreshCatalogue = false) {
         var work = await jobs.ReadWorkflowAsync<PublicationWork>(id, lease, sid, ScheduledJobType.PublishDataset, token);
         return work is not null && ModeMatches(work) &&
-            await IsCurrentAsync(work, token);
+            await IsCurrentAsync(work, token, refreshCatalogue);
     }
 
     /// <summary>Records all reserved outcomes together, including uncertain or interrupted transfers.</summary>
@@ -85,7 +85,9 @@ public sealed class ScheduledPublication(ScheduledJobRepository jobs, IOptionsMo
             SELECT COUNT(*) FROM dbo.ProductDelivery WITH (UPDLOCK, HOLDLOCK) WHERE job_id = @Job;
             """, new { Job = jobKey }, tx, cancellationToken: token)) != 0)
             return null;
-        if (!await IsCurrentAsync(work, token))
+        // Do not create one-time provider reservations from a stale observation. The final handoff
+        // verifies again after the bytes are staged, because the authoritative catalogue may have changed.
+        if (!await IsCurrentAsync(work, token, refreshCatalogue: true))
             return null;
 
         var deliveries = new List<PublicationInput>(2);
@@ -119,12 +121,14 @@ public sealed class ScheduledPublication(ScheduledJobRepository jobs, IOptionsMo
     private bool ModeMatches(PublicationWork work) =>
         work.Mode == SendToIcEncMode.Live && enc.CurrentValue.Mode == SendToIcEncMode.Live;
 
-    private async Task<bool> IsCurrentAsync(PublicationWork work, CancellationToken token) {
+    private async Task<bool> IsCurrentAsync(PublicationWork work, CancellationToken token, bool refreshCatalogue = false) {
         foreach (var member in work.Members) {
             var export = await jobs.FindEncExportAsync(member.RevisionId, token);
             if (export is not Guid exportId || await jobs.ReadEncPlanAsync(exportId, token) is not { } plan ||
-                plan.PackageId != work.PackageId || !await versions.IsCurrentAsync(exportId, plan, token))
+                plan.PackageId != work.PackageId || !await versions.IsCurrentAsync(exportId, plan, token, refreshCatalogue))
                 return false;
+            // Each member fence checks both published versions, so one live observation is sufficient for the pair.
+            refreshCatalogue = false;
         }
         return true;
     }

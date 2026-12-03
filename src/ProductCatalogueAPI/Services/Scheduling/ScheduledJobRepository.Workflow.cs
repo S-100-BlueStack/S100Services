@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text.Json;
 using System.Security.Cryptography;
 using System.Data;
@@ -100,29 +101,45 @@ public sealed partial class ScheduledJobRepository
     /// <returns>The exact job ID, or null if the package is unavailable or another trigger is active.</returns>
     internal async Task<Guid?> QueueEncSnapshotAsync(string source, CancellationToken token,
         Func<SqlConnection, SqlTransaction, Task<ScheduledEncWorkflow.SnapshotWork?>> prepare, Guid? requestId = null) {
-        await using var db = (SqlConnection)connections.Create();
-        await db.OpenAsync(token);
-        await using var tx = (SqlTransaction)await db.BeginTransactionAsync(token);
-        const ScheduledJobType type = ScheduledJobType.ExportDataset;
-        if (requestId.HasValue) {
-            var previous = await db.QuerySingleOrDefaultAsync<Guid?>(new CommandDefinition("""
-                SELECT job_id FROM dbo.Job WITH (UPDLOCK, HOLDLOCK)
-                WHERE job_type = @Type AND work_key = @Source AND enqueue_request_id = @RequestId;
-                """, new { Type = (int)type, Source = source, RequestId = requestId.Value }, tx, cancellationToken: token));
-            if (previous.HasValue)
-                return previous.Value;
-        }
+        var started = Stopwatch.GetTimestamp();
+        var stage = "OpenSystemDatabase";
+        try {
+            await using var db = (SqlConnection)connections.Create();
+            await db.OpenAsync(token);
+            await using var tx = (SqlTransaction)await db.BeginTransactionAsync(token);
+            const ScheduledJobType type = ScheduledJobType.ExportDataset;
+            stage = "CheckIdempotency";
+            if (requestId.HasValue) {
+                var previous = await db.QuerySingleOrDefaultAsync<Guid?>(new CommandDefinition("""
+                    SELECT job_id FROM dbo.Job WITH (UPDLOCK, HOLDLOCK)
+                    WHERE job_type = @Type AND work_key = @Source AND enqueue_request_id = @RequestId;
+                    """, new { Type = (int)type, Source = source, RequestId = requestId.Value }, tx, cancellationToken: token));
+                if (previous.HasValue)
+                    return previous.Value;
+            }
 
-        var work = await prepare(db, tx);
-        if (work is null)
-            return null;
-        var active = await FindActiveWorkflowAsync(db, tx, type, source, token);
-        // A distinct source event may be newer than the active snapshot's fixed archive cutoff.
-        if (active.HasValue)
-            return requestId.HasValue ? null : active.Value;
-        var id = await InsertWorkflowAsync(db, tx, type, source, work, requestId, token);
-        await tx.CommitAsync(CancellationToken.None);
-        return id;
+            stage = "PrepareCatalogueAndWorkflow";
+            var prepareStarted = Stopwatch.GetTimestamp();
+            var work = await prepare(db, tx);
+            logger.LogInformation("ENC export admission preparation ended. DatasetName: {DatasetName}. PrepareMs: {PrepareMs:F1}.", source, Stopwatch.GetElapsedTime(prepareStarted).TotalMilliseconds);
+            if (work is null)
+                return null;
+            stage = "CheckActiveWork";
+            var active = await FindActiveWorkflowAsync(db, tx, type, source, token);
+            // A distinct source event may be newer than the active snapshot's fixed archive cutoff.
+            if (active.HasValue)
+                return requestId.HasValue ? null : active.Value;
+            stage = "InsertJob";
+            var id = await InsertWorkflowAsync(db, tx, type, source, work, requestId, token);
+            stage = "Commit";
+            await tx.CommitAsync(CancellationToken.None);
+            stage = "Committed";
+            return id;
+        }
+        finally {
+            logger.LogInformation("ENC export admission ended. DatasetName: {DatasetName}. Stage: {Stage}. TotalMs: {TotalMs:F1}. RequestCancelled: {RequestCancelled}.",
+                source, stage, Stopwatch.GetElapsedTime(started).TotalMilliseconds, token.IsCancellationRequested);
+        }
     }
 
     /// <summary>Coalesces Scheduler scan ticks and allows a timed-out enqueue to be replayed.</summary>

@@ -37,7 +37,7 @@ public sealed class ExportController(IS128Catalogue products, ScheduledEncWorkfl
             products.GetMappedElectronicProducts(name, "S101") is [var mapped] ? mapped : null;
         if (source?.datasetName is not { } sourceName)
             return Conflict("The selected S-57 product requires one exact S-101 source mapping.");
-        var job = await exports.QueueManualAsync(sourceName.Trim(), token, idempotencyKey);
+        var job = await exports.QueueManualAsync(sourceName.Trim(), token, idempotencyKey, specification == "S57" ? name.Trim() : null);
         if (job is not Guid id)
             return Conflict("The package or its mapped member is unavailable.");
         logger.LogInformation("API accepted export request. JobId: {JobId}. DatasetName: {DatasetName}. Specification: {Specification}.", id, sourceName.Trim(), specification);

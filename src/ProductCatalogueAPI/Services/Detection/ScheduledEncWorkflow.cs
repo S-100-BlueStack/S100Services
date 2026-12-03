@@ -21,8 +21,9 @@ public sealed class ScheduledEncWorkflow(ScheduledJobRepository jobs, IS128Catal
     /// <param name="name">Canonical source dataset name.</param>
     /// <param name="token">Cancels admission before commit.</param>
     /// <param name="requestId">Durable identity of a retried trigger for this dataset, if supplied.</param>
+    /// <param name="requestedS57">Exact S-57 member requested by the caller, when resolving a mapped export.</param>
     /// <returns>The admitted job ID, or null when new work is ineligible.</returns>
-    internal Task<Guid?> QueueManualAsync(string name, CancellationToken token, Guid? requestId = null) =>
+    internal Task<Guid?> QueueManualAsync(string name, CancellationToken token, Guid? requestId = null, string? requestedS57 = null) =>
         jobs.QueueEncSnapshotAsync(name, token, async (db, tx) => {
             var through = clock.GetUtcNow().UtcDateTime;
             var baseline = DpcArchiveBaseline.ReadConfigured(configuration, through);
@@ -31,7 +32,9 @@ public sealed class ScheduledEncWorkflow(ScheduledJobRepository jobs, IS128Catal
             var effectiveBaseline = DpcArchiveBaseline.Resolve(baseline, await CheckpointAsync(db, tx, DpcArchiveBaseline.StateKey, token));
             var after = replay ?? stored ?? effectiveBaseline ?? EncChangeSummary.GetCopenhagenDayStartUtc(through);
             after = DpcArchiveBaseline.Clamp(after, effectiveBaseline);
-            return await PrepareAsync(db, tx, name, after, through, [], [], true, token);
+            var work = await PrepareAsync(db, tx, name, after, through, [], [], true, token);
+            // A new catalogue generation may replace a mapping after the HTTP route resolved it.
+            return requestedS57 is null || string.Equals(work?.Mapped, requestedS57, StringComparison.OrdinalIgnoreCase) ? work : null;
         }, requestId);
 
     internal async Task<EncScanPlan?> PlanScanAsync(Guid id, JobLease lease, string sid, CancellationToken token) {

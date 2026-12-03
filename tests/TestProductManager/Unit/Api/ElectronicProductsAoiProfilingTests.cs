@@ -536,6 +536,10 @@ namespace TestProductCatalogueAPI.Unit.Api
                 return Task.FromResult(new Dictionary<string, string>(aois, StringComparer.OrdinalIgnoreCase));
             }
 
+            public bool IsAvailable => true;
+            public Task<(ElectronicProductVersion? S101, ElectronicProductVersion? S57)> ReadFreshMappedEncVersionsAsync(string source, CancellationToken token) =>
+                ReadMappedEncVersionsAsync(source, token);
+
             public Task<(ElectronicProductVersion? S101, ElectronicProductVersion? S57)> ReadMappedEncVersionsAsync(string source, CancellationToken token) =>
                 throw new NotSupportedException();
 

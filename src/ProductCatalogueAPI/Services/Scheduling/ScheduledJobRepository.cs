@@ -149,7 +149,17 @@ public sealed partial class ScheduledJobRepository(DbConnectionFactory connectio
     /// <param name="renew">Whether to extend the lease from SQL Server's current UTC time.</param>
     /// <param name="token">Cancels the database operation.</param>
     /// <returns>Lease status, or null for a cancelled, expired or unowned attempt.</returns>
-    public async Task<JobLeaseStatus?> CheckLeaseAsync(Guid jobId, JobLease lease, string workerSid, bool renew, CancellationToken token) {
+    public async Task<JobLeaseStatus?> CheckLeaseAsync(Guid jobId, JobLease lease, string workerSid, bool renew, CancellationToken token) =>
+        (await CheckLeaseDetailsAsync(jobId, lease, workerSid, renew, token))?.Status;
+
+    /// <summary>Returns the verified lease, job type and current member plan from the same SQL transaction.</summary>
+    /// <param name="jobId">Queue job being executed.</param>
+    /// <param name="lease">Operation and attempt issued to this worker.</param>
+    /// <param name="workerSid">Authenticated Windows SID.</param>
+    /// <param name="renew">Whether to extend the lease.</param>
+    /// <param name="token">Cancels the SQL operation.</param>
+    /// <returns>Verified SQL context, or null when the attempt is no longer eligible.</returns>
+    internal async Task<CheckedLease?> CheckLeaseDetailsAsync(Guid jobId, JobLease lease, string workerSid, bool renew, CancellationToken token) {
         await using var db = (SqlConnection)connections.Create();
         await db.OpenAsync(token);
         await using var tx = (SqlTransaction)await db.BeginTransactionAsync(token);
@@ -158,8 +168,10 @@ public sealed partial class ScheduledJobRepository(DbConnectionFactory connectio
         if (job is null || !await OwnsAttemptAsync(db, tx, job, lease, workerSid, token))
             return null;
         var now = await UtcNowAsync(db, tx, token);
-        if (!job.CanUse(lease, now) || IsEncMember(job) &&
-            await ReadEncRowAsync(db, tx, jobId, requireCurrent: true, token) is null)
+        if (!job.CanUse(lease, now))
+            return null;
+        var member = IsEncMember(job) ? await ReadEncRowAsync(db, tx, jobId, requireCurrent: true, token) : null;
+        if (IsEncMember(job) && member is null)
             return null;
 
         var expires = job.LeaseExpiresAtUtc!.Value;
@@ -173,8 +185,14 @@ public sealed partial class ScheduledJobRepository(DbConnectionFactory connectio
             }
         }
         await tx.CommitAsync(CancellationToken.None);
-        return new JobLeaseStatus(expires - now);
+        return new(new JobLeaseStatus(expires - now), job.JobType, member?.Plan());
     }
+
+    /// <summary>Internal SQL verification context; not part of the HTTP contract.</summary>
+    /// <param name="Status">Remaining lease lifetime.</param>
+    /// <param name="JobType">Verified job type.</param>
+    /// <param name="EncMember">Current member reservation, if this job operates on a revision.</param>
+    internal sealed record CheckedLease(JobLeaseStatus Status, ScheduledJobType JobType, EncMemberPlan? EncMember);
 
     /// <summary>Records an exact failure or returns the original receipt for a matching replay.</summary>
     internal async Task<JobReceipt?> FailAsync(Guid jobId, JobLease lease, string workerSid, JobFailureCode failure, CancellationToken token) {

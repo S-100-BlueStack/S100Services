@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Diagnostics;
 using Microsoft.AspNetCore.Mvc;
 using ProductCatalogueAPI.Services.Locking;
+using ProductCatalogueAPI.Catalogue;
 
 namespace ProductCatalogueAPI
 {
@@ -14,13 +15,17 @@ namespace ProductCatalogueAPI
                 BadHttpRequestException => StatusCodes.Status400BadRequest,
                 UnauthorizedAccessException => StatusCodes.Status401Unauthorized,
                 DatasetLockedException => StatusCodes.Status409Conflict,
+                CatalogueUnavailableException => StatusCodes.Status503ServiceUnavailable,
 
                 _ => StatusCodes.Status500InternalServerError
             };
-            this._logger.LogError(exception, "An exception occurred. Message: {Message}", exception.Message);
+            if (exception is CatalogueUnavailableException)
+                _logger.LogWarning("S-128 catalogue is temporarily unavailable.");
+            else
+                this._logger.LogError(exception, "An exception occurred. Message: {Message}", exception.Message);
 
             var problemDetails = new ProblemDetails {
-                Title = "An error occurred while processing your request.",
+                Title = exception is CatalogueUnavailableException ? "The S-128 catalogue snapshot is temporarily unavailable." : "An error occurred while processing your request.",
                 Status = statusCode,
                 Instance = httpContext.Request.Path,
             };

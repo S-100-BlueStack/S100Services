@@ -48,7 +48,7 @@ public sealed class AcceptedEncPublicationWorkflow(ScheduledJobRepository jobs, 
             if (plan is null)
                 return false;
 
-            var (s101, s57) = await catalogue.ReadMappedEncVersionsAsync(plan.S101DatasetName, token);
+            var (s101, s57) = await catalogue.ReadFreshMappedEncVersionsAsync(plan.S101DatasetName, token);
             if (s101?.Edition != plan.S101Edition || s101.Update != plan.S101Update ||
                 (plan.S57DatasetName is null ? s57 is not null :
                     !string.Equals(s57?.DatasetName, plan.S57DatasetName, StringComparison.OrdinalIgnoreCase) ||

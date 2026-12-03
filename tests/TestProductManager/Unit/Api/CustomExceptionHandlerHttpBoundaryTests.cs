@@ -7,6 +7,7 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using ProductCatalogueAPI.Services.Locking;
 using ProductCatalogueAPI;
+using ProductCatalogueAPI.Catalogue;
 
 namespace TestProductCatalogueAPI.Unit.Api
 {
@@ -22,6 +23,7 @@ namespace TestProductCatalogueAPI.Unit.Api
         [InlineData(nameof(UnauthorizedAccessException), StatusCodes.Status401Unauthorized)]
         [InlineData(nameof(DatasetLockedException), StatusCodes.Status409Conflict)]
         [InlineData("GenericException", StatusCodes.Status500InternalServerError)]
+        [InlineData(nameof(CatalogueUnavailableException), StatusCodes.Status503ServiceUnavailable)]
         public async Task ExceptionMiddlewareWritesMatchingHttpAndProblemDetailsStatus(
             string exceptionType,
             int expectedStatusCode
@@ -38,7 +40,7 @@ namespace TestProductCatalogueAPI.Unit.Api
             var root = document.RootElement;
 
             Assert.Equal(response.StatusCode, root.GetProperty("status").GetInt32());
-            Assert.Equal(ExpectedTitle, root.GetProperty("title").GetString());
+            Assert.Equal(exception is CatalogueUnavailableException ? "The S-128 catalogue snapshot is temporarily unavailable." : ExpectedTitle, root.GetProperty("title").GetString());
             Assert.Equal(RequestPath, root.GetProperty("instance").GetString());
 
             if (root.TryGetProperty("detail", out var detail))
@@ -63,6 +65,7 @@ namespace TestProductCatalogueAPI.Unit.Api
                 nameof(UnauthorizedAccessException) => new UnauthorizedAccessException(sensitiveMessage),
                 nameof(DatasetLockedException) => new DatasetLockedException($"{SensitiveMarker}_DATASET"),
                 "GenericException" => new InvalidOperationException(sensitiveMessage),
+                nameof(CatalogueUnavailableException) => new CatalogueUnavailableException(),
                 _ => throw new ArgumentOutOfRangeException(nameof(exceptionType), exceptionType, null),
             };
         }

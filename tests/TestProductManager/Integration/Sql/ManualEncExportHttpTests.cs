@@ -12,6 +12,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using ProductCatalogue.Contracts;
 using ProductCatalogueAPI.Catalogue;
+using ProductCatalogueAPI;
 using ProductCatalogueAPI.Controllers;
 using ProductCatalogueAPI.Data.Models;
 using ProductCatalogueAPI.Data.Repositories;
@@ -116,6 +117,63 @@ public sealed class ManualEncExportHttpTests
         Assert.Equal(diagnostic, await http.GetByteArrayAsync($"artifact/{storedDiagnostic.ArtifactId}/download"));
     }
 
+    /// <summary>Claims only inspect readiness and SQL; verification uses cached versions and rejects stale reservations.</summary>
+    [DpcSqlFact]
+    public async Task MemberClaimDoesNotReadCatalogueAndVerificationRejectsChangedVersion() {
+        await using var db = await DpcSqlDatabase.CreateAsync();
+        var catalogue = DispatchProxy.Create<IS128Catalogue, Catalogue>();
+        var observed = (Catalogue)catalogue;
+        await using var api = await StartApiAsync(db, catalogue);
+        using var http = OpenClient(api);
+        using var accepted = await http.PostAsync(Export, null);
+        await ReadAcceptedJobAsync(accepted);
+        var snapshot = await ClaimAsync(http, ScheduledJobType.ExportDataset);
+        Assert.Equal(ScheduledJobState.Succeeded, await CompleteSnapshotAsync(http, snapshot));
+
+        var before = observed.VersionReads;
+        observed.Available = false;
+        using var unavailableClaim = await http.PutAsJsonAsync("jobs/claim", new ClaimJobRequest(_instance, Guid.NewGuid(), ScheduledJobType.ExportDataset));
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, unavailableClaim.StatusCode);
+        Assert.Equal(before, observed.VersionReads);
+        observed.Available = true;
+        var member = await ClaimAsync(http, ScheduledJobType.ExportDataset);
+        Assert.NotNull(member.EncMember);
+        Assert.Equal(1, member.Attempt);
+        Assert.Equal(before, observed.VersionReads);
+
+        using var verified = await http.PutAsJsonAsync($"jobs/{member.JobId}/verify", new VerifyJobRequest(member.Lease, Prepare: true));
+        Assert.Equal(HttpStatusCode.OK, verified.StatusCode);
+        Assert.Equal(before + 1, observed.VersionReads);
+        using var renewal = await http.PutAsJsonAsync($"jobs/{member.JobId}/verify", new VerifyJobRequest(member.Lease, Renew: true));
+        Assert.Equal(HttpStatusCode.OK, renewal.StatusCode);
+        Assert.Equal(before + 1, observed.VersionReads);
+
+        observed.Available = false;
+        using var unavailableVerify = await http.PutAsJsonAsync($"jobs/{member.JobId}/verify", new VerifyJobRequest(member.Lease, Prepare: true));
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, unavailableVerify.StatusCode);
+        Assert.Equal(ScheduledJobState.Running, (await http.GetFromJsonAsync<ScheduledJobStatus>($"jobs/{member.JobId}"))!.State);
+        observed.Available = true;
+        observed.SourceEdition = 4;
+        using var stale = await http.PutAsJsonAsync($"jobs/{member.JobId}/verify", new VerifyJobRequest(member.Lease, Prepare: true));
+        Assert.Equal(HttpStatusCode.Conflict, stale.StatusCode);
+        Assert.Equal(before + 2, observed.VersionReads);
+        Assert.Equal(0, observed.FreshReads);
+        Assert.Equal(ScheduledJobState.Superseded, (await http.GetFromJsonAsync<ScheduledJobStatus>($"jobs/{member.JobId}"))!.State);
+    }
+
+    /// <summary>A mapped export cannot silently reserve a different member if the catalogue refreshes during admission.</summary>
+    [DpcSqlFact]
+    public async Task ChangedMappingDoesNotAdmitDifferentS57Dataset() {
+        await using var db = await DpcSqlDatabase.CreateAsync();
+        var catalogue = DispatchProxy.Create<IS128Catalogue, Catalogue>();
+        ((Catalogue)catalogue).MappedName = "DKOTHER";
+        await using var api = await StartApiAsync(db, catalogue);
+        using var http = OpenClient(api);
+        using var response = await http.PostAsync($"export/{Mapped}?productSpecification=S57", null);
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        Assert.Equal(0, await db.QueryAsync<int>("SELECT COUNT(*) FROM dbo.Job;"));
+    }
+
     /// <summary>Retries a lost response after completion and keeps a distinct edit pending when its enqueue is blocked.</summary>
     [DpcSqlFact]
     public async Task DpcCanRetryTheSameTriggerAndWaitToEnqueueTheNextEdit() {
@@ -160,17 +218,19 @@ public sealed class ManualEncExportHttpTests
         Assert.Equal(0, await db.QueryAsync<int>("SELECT COUNT(*) FROM dbo.JobRunState;"));
     }
 
-    private static async Task<WebApplication> StartApiAsync(DpcSqlDatabase db) {
+    private static async Task<WebApplication> StartApiAsync(DpcSqlDatabase db, IS128Catalogue? catalogue = null) {
         var builder = WebApplication.CreateSlimBuilder();
         builder.WebHost.ConfigureKestrel(server => server.Listen(IPAddress.Loopback, 0));
         builder.Services.AddControllers().AddApplicationPart(typeof(ExportController).Assembly);
+        builder.Services.AddProblemDetails();
+        builder.Services.AddExceptionHandler<CustomExceptionHandler>();
         builder.Services.AddAuthentication("test").AddScheme<AuthenticationSchemeOptions, Credentials>("test", _ => { });
         builder.Services.AddAuthorization(policies => {
             foreach (var policy in new[] { "manage", "access", "execute" })
                 policies.AddPolicy($"productmanager:{policy}", p => p.RequireClaim(ClaimTypes.Role, policy));
         });
         builder.Services.AddSingleton(TimeProvider.System);
-        builder.Services.AddSingleton(DispatchProxy.Create<IS128Catalogue, Catalogue>());
+        builder.Services.AddSingleton(catalogue ?? DispatchProxy.Create<IS128Catalogue, Catalogue>());
         builder.Services.AddSingleton(db.CreateScheduledJobs());
         builder.Services.AddSingleton(db.ConnectionFactory);
         builder.Services.AddSingleton<IProductWorkflowRepository>(db.Workflows);
@@ -183,6 +243,7 @@ public sealed class ManualEncExportHttpTests
         builder.Services.AddSingleton<AcceptedEncPublicationWorkflow>();
         var api = builder.Build();
         api.UsePathBase("/pc");
+        api.UseExceptionHandler();
         api.UseAuthentication();
         api.UseAuthorization();
         api.MapControllers();
@@ -282,15 +343,45 @@ public sealed class ManualEncExportHttpTests
     /// <summary>Provides one synthetic mapping with different published editions for the two members.</summary>
     public class Catalogue : DispatchProxy
     {
+        private int _versionReads;
+        internal bool Available { get; set; } = true;
+        internal int FreshReads { get; private set; }
+        internal string MappedName { get; set; } = Mapped;
+        /// <summary>Number of cached paired version lookups.</summary>
+        public int VersionReads => Volatile.Read(ref _versionReads);
+        /// <summary>Published source edition returned by the fake catalogue.</summary>
+        public int SourceEdition { get; set; } = 3;
+
         /// <inheritdoc/>
         protected override object? Invoke(MethodInfo? targetMethod, object?[]? args) => targetMethod?.Name switch {
+            "get_IsAvailable" => Available,
+            nameof(IS128Catalogue.ElectronicProduct) when Equals(args![0], Mapped) => new ElectronicProduct {
+                datasetName = Mapped, productSpecification = new S100FC.S128.ComplexAttributes.productSpecification { name = "S-57" }
+            },
+            nameof(IS128Catalogue.GetMappedElectronicProducts) when Equals(args![0], Mapped) => new[] { new ElectronicProduct {
+                datasetName = Source, productSpecification = new S100FC.S128.ComplexAttributes.productSpecification { name = "S-101" }
+            } },
             nameof(IS128Catalogue.ElectronicProduct) when Equals(args![0], Source) => new ElectronicProduct {
                 datasetName = Source, productSpecification = new S100FC.S128.ComplexAttributes.productSpecification { name = "S-101" }
             },
-            nameof(IS128Catalogue.ReadMappedEncVersionsAsync) => Task.FromResult<(ElectronicProductVersion?, ElectronicProductVersion?)>(
-                (new(Source, 3, 5), new(Mapped, 6, 2))),
+            nameof(IS128Catalogue.ReadMappedEncVersionsAsync) => ReadVersions(),
+            nameof(IS128Catalogue.ReadFreshMappedEncVersionsAsync) => ReadFreshVersions(),
             _ => throw new NotSupportedException(targetMethod?.Name)
         };
+
+        /// <summary>Records a version read so the HTTP test can detect redundant catalogue access.</summary>
+        /// <returns>Current synthetic source and mapped target versions.</returns>
+        private Task<(ElectronicProductVersion?, ElectronicProductVersion?)> ReadVersions() {
+            if (!Available)
+                throw new CatalogueUnavailableException();
+            Interlocked.Increment(ref _versionReads);
+            return Task.FromResult<(ElectronicProductVersion?, ElectronicProductVersion?)>((new(Source, SourceEdition, 5), new(MappedName, 6, 2)));
+        }
+
+        private Task<(ElectronicProductVersion?, ElectronicProductVersion?)> ReadFreshVersions() {
+            FreshReads++;
+            return ReadVersions();
+        }
     }
 
     private sealed record Admission(Guid JobId);

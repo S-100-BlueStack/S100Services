@@ -110,6 +110,10 @@ public sealed class ScheduledJobSqlTests
         public ElectronicProduct? ResolveExportProduct(string name) => throw new NotSupportedException();
         public IReadOnlyList<ElectronicProduct> GetMappedElectronicProducts(string name, string specification) => throw new NotSupportedException();
         public Task<ElectronicProductVersion?> ReadElectronicProductVersionAsync(string datasetName, string specification, CancellationToken token) => throw new NotSupportedException();
+        public bool IsAvailable => true;
+        public Task<(ElectronicProductVersion? S101, ElectronicProductVersion? S57)> ReadFreshMappedEncVersionsAsync(string source, CancellationToken token) =>
+            ReadMappedEncVersionsAsync(source, token);
+
         public Task<(ElectronicProductVersion? S101, ElectronicProductVersion? S57)> ReadMappedEncVersionsAsync(string source, CancellationToken token) =>
             Task.FromResult<(ElectronicProductVersion?, ElectronicProductVersion?)>((sourceName == source ? new(source, 0, 0) : null, null));
         public Task<Dictionary<string, string>> GetDatasetAOIs(string specification, CancellationToken token) => throw new NotSupportedException();

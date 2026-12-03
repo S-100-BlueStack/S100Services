@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text.Json;
 using Microsoft.AspNetCore.Http.Features;
 using System.Security.Cryptography;
@@ -61,14 +62,15 @@ public sealed class JobsController(ScheduledJobRepository jobs, EncCatalogueVers
             !Enum.IsDefined(request.Capability) || request.Capability is ScheduledJobType.DetectBathymetricSurfaceChanges or ScheduledJobType.PollDeliveryDecisionEmails)
             return BadRequest();
 
+        // Avoid spending attempts while the catalogue cannot establish eligibility. This check is memory-only.
+        if (!catalogue.IsAvailable)
+            return StatusCode(StatusCodes.Status503ServiceUnavailable, new ProblemDetails {
+                Status = StatusCodes.Status503ServiceUnavailable, Title = "The S-128 catalogue snapshot is temporarily unavailable."
+            });
         var job = await jobs.ClaimAsync(request, WorkerSid, token);
         if (job is not null)
             logger.LogInformation("API job lease assigned. JobId: {JobId}. JobType: {JobType}. Attempt: {Attempt}. InstanceId: {InstanceId}.", job.JobId, job.JobType, job.Attempt, request.InstanceId);
-        if (job?.EncMember is { } member && !await catalogue.IsCurrentAsync(job.JobId, member, token)) {
-            await jobs.SupersedeEncAsync(job.JobId, job.Lease, WorkerSid, token);
-            logger.LogWarning("API job claim superseded by catalogue version check. JobId: {JobId}.", job.JobId);
-            return NoContent();
-        }
+        // Claim only reserves the SQL attempt. Verify, input and receipt each check the current cached observation.
         return job is null ? NoContent() : Ok(job);
     }
 
@@ -113,30 +115,54 @@ public sealed class JobsController(ScheduledJobRepository jobs, EncCatalogueVers
         if (!IsValid(lease))
             return BadRequest();
 
-        if (prepare)
-            logger.LogInformation("API preparing job execution plan. JobId: {JobId}.", id);
-        var status = await jobs.CheckLeaseAsync(id, lease, WorkerSid, renew, token);
-        if (!renew && status is not null && await jobs.ReadEncPlanAsync(id, token) is { } plan &&
-            !await catalogue.IsCurrentAsync(id, plan, token)) {
-            await jobs.SupersedeEncAsync(id, lease, WorkerSid, token);
-            return Conflict();
+        var started = Stopwatch.GetTimestamp();
+        var stage = "CheckSqlLease";
+        ActionResult<JobLeaseStatus> Verified(JobLeaseStatus plan) {
+            // Be conservative about the remaining lease when preparing work or taking a live publication observation.
+            var remaining = plan.LeaseLifetime - Stopwatch.GetElapsedTime(started);
+            return remaining > TimeSpan.Zero ? Ok(plan with { LeaseLifetime = remaining }) : Conflict();
         }
-        if (!renew && status is not null && await jobs.GetAsync(id, token) is { JobType: ScheduledJobType.PublishDataset } &&
-            !await publication.IsTransferCurrentAsync(id, lease, WorkerSid, token))
-            return Conflict();
-        if (status is null)
-            return Conflict();
-        if (!prepare)
-            return Ok(status);
+        try {
+            if (prepare)
+                logger.LogInformation("API preparing job execution plan. JobId: {JobId}.", id);
+            var checkedLease = await jobs.CheckLeaseDetailsAsync(id, lease, WorkerSid, renew, token);
+            if (checkedLease is null)
+                return Conflict();
+            var status = checkedLease.Status;
+            if (renew)
+                return Verified(status);
 
-        var job = await jobs.GetAsync(id, token);
-        if (job?.JobType == ScheduledJobType.DetectENCChanges)
-            return await source.PlanScanAsync(id, lease, WorkerSid, token) is { } scan ? Ok(status with { Scan = scan }) : Conflict();
-        if (job?.JobType == ScheduledJobType.ExportDataset && await jobs.ReadEncPlanAsync(id, token) is null)
-            return await source.ReadSnapshotAsync(id, lease, WorkerSid, token) is { } snapshot ? Ok(status with { Snapshot = snapshot }) : Conflict();
-        if (job?.JobType == ScheduledJobType.PublishDataset)
-            return await publication.PrepareAsync(id, lease, WorkerSid, token) is { } transfers ? Ok(status with { Publication = transfers }) : Conflict();
-        return Ok(status);
+            logger.LogInformation("API job SQL lease verified. JobId: {JobId}. JobType: {JobType}. ElapsedMs: {ElapsedMs:F1}.", id, checkedLease.JobType, Stopwatch.GetElapsedTime(started).TotalMilliseconds);
+            if (checkedLease.EncMember is { } plan) {
+                stage = "CheckS128Catalogue";
+                if (!await catalogue.IsCurrentAsync(id, plan, token)) {
+                    stage = "Supersede";
+                    await jobs.SupersedeEncAsync(id, lease, WorkerSid, token);
+                    return Conflict();
+                }
+            }
+            if (checkedLease.JobType == ScheduledJobType.PublishDataset) {
+                stage = "CheckPublication";
+                if (!await publication.IsTransferCurrentAsync(id, lease, WorkerSid, token, refreshCatalogue: !prepare))
+                    return Conflict();
+            }
+            if (!prepare)
+                return Verified(status);
+
+            stage = "PrepareExecutionPlan";
+            if (checkedLease.JobType == ScheduledJobType.DetectENCChanges)
+                return await source.PlanScanAsync(id, lease, WorkerSid, token) is { } scan ? Verified(status with { Scan = scan }) : Conflict();
+            if (checkedLease.JobType == ScheduledJobType.ExportDataset && checkedLease.EncMember is null)
+                return await source.ReadSnapshotAsync(id, lease, WorkerSid, token) is { } snapshot ? Verified(status with { Snapshot = snapshot }) : Conflict();
+            if (checkedLease.JobType == ScheduledJobType.PublishDataset)
+                return await publication.PrepareAsync(id, lease, WorkerSid, token) is { } transfers ? Verified(status with { Publication = transfers }) : Conflict();
+            return Verified(status);
+        }
+        finally {
+            if (!renew)
+                logger.LogInformation("API job verification ended. JobId: {JobId}. Stage: {Stage}. ElapsedMs: {ElapsedMs:F1}. RequestCancelled: {RequestCancelled}.", id, stage, Stopwatch.GetElapsedTime(started).TotalMilliseconds, token.IsCancellationRequested);
+        }
+
     }
 
     private static bool IsValid(JobLease? lease) =>
@@ -156,7 +182,7 @@ public sealed class JobsController(ScheduledJobRepository jobs, EncCatalogueVers
     [Authorize("productmanager:execute")]
     [HttpPost("{id:guid}/input")]
     public async Task<IActionResult> InputAsync(Guid id, JobInputRequest request, CancellationToken token) {
-        if (!IsValid(request.Lease) || await jobs.CheckLeaseAsync(id, request.Lease, WorkerSid, false, token) is null)
+        if (!IsValid(request.Lease) || await jobs.CheckLeaseDetailsAsync(id, request.Lease, WorkerSid, false, token) is not { } checkedLease)
             return Conflict();
         if (request.DeliveryId is Guid deliveryId)
             return await publication.IsTransferCurrentAsync(id, request.Lease, WorkerSid, token) &&
@@ -167,12 +193,12 @@ public sealed class JobsController(ScheduledJobRepository jobs, EncCatalogueVers
                     await stream.CopyToAsync(Response.Body, ct);
                 }, token) ? new EmptyResult() : Conflict();
 
-        if (await jobs.GetAsync(id, token) is { JobType: ScheduledJobType.ApplyAcceptedDataset }) {
+        if (checkedLease.JobType == ScheduledJobType.ApplyAcceptedDataset) {
             var apply = await accepted.PrepareAsync(id, request.Lease, WorkerSid, token);
             return apply is null ? Conflict() : File(apply, "application/zip");
         }
 
-        if (await jobs.ReadEncPlanAsync(id, token) is not { } member ||
+        if (checkedLease.EncMember is not { } member ||
             !await catalogue.IsCurrentAsync(id, member, token))
             return Conflict();
 

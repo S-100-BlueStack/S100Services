@@ -31,8 +31,8 @@ internal sealed class SchedulerSettings
     public int PollSeconds { get; set; } = 5;
     /// <summary>Preferred renewal delay. Short leases can trigger an earlier heartbeat.</summary>
     public int HeartbeatSeconds { get; set; } = 30;
-    /// <summary>Timeout per job-protocol HTTP request.</summary>
-    public int RequestTimeoutSeconds { get; set; } = 10;
+    /// <summary>Timeout per job-protocol HTTP request, including queued authoritative catalogue reads.</summary>
+    public int RequestTimeoutSeconds { get; set; } = 30;
     /// <summary>Maximum connection failure backoff between claim cycles.</summary>
     public int ConnectionBackoffSeconds { get; set; } = 60;
 

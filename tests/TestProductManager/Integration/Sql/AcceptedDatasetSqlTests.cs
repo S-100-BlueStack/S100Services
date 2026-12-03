@@ -63,6 +63,9 @@ public sealed class AcceptedDatasetSqlTests
         Assert.NotNull(transfers);
         Assert.Equal(paired ? 2 : 1, transfers.Length);
         Assert.Null(await publication.PrepareAsync(jobId, delivery.Lease, Sid, default));
+        Assert.Equal(1, catalogue.FreshReads); // Preparation reads the pair once.
+        Assert.True(await publication.IsTransferCurrentAsync(jobId, delivery.Lease, Sid, default, refreshCatalogue: true));
+        Assert.Equal(2, catalogue.FreshReads); // One additional live observation for the entire pair.
 
         var outcomes = transfers.Select(input => new PublicationOutcome(input.DeliveryId, true)).ToArray();
         Assert.Equal(ScheduledJobState.Succeeded, (await publication.SubmitAsync(jobId, Sid, delivery.Lease, outcomes, default))?.State);
@@ -93,9 +96,11 @@ public sealed class AcceptedDatasetSqlTests
         var application = await ClaimAsync(queue, ScheduledJobType.ApplyAcceptedDataset);
         Assert.Equal(applicationId, application.JobId);
         Assert.Null(await apply.CompleteAsync(application.JobId, application.Lease, Sid, default));
+        Assert.Equal(3, catalogue.FreshReads);
         await using var bytes = await apply.PrepareAsync(application.JobId, application.Lease, Sid, default);
         Assert.NotNull(bytes);
         catalogue.Written = true;
+        Assert.Equal(3, (await catalogue.ReadMappedEncVersionsAsync(Source, default)).S101!.Edition);
         await db.ExecuteAsync("""
             UPDATE dbo.Job SET lease_expires_at_utc = DATEADD(second, -1, SYSUTCDATETIME()) WHERE job_id = @JobId;
             """, application);
@@ -110,6 +115,8 @@ public sealed class AcceptedDatasetSqlTests
         var receipt = await apply.CompleteAsync(retry.JobId, retry.Lease, Sid, default);
         Assert.Equal(ScheduledJobState.Succeeded, receipt?.State);
         Assert.Equal(receipt, await apply.CompleteAsync(retry.JobId, retry.Lease, Sid, default));
+        Assert.Equal(4, catalogue.FreshReads); // Replay does not scan again.
+        Assert.Equal(4, (await catalogue.ReadMappedEncVersionsAsync(Source, default)).S101!.Edition);
         Assert.Equal(ProductState.Idle, (await db.Workflows.GetTrackAsync(Source, ProductSpecification.S101))!.State);
         if (paired)
             Assert.Equal(ProductState.Idle, (await db.Workflows.GetTrackAsync(Mapped, ProductSpecification.S57))!.State);
@@ -124,9 +131,18 @@ public sealed class AcceptedDatasetSqlTests
     private sealed class Catalogue(bool paired) : IS128Catalogue
     {
         internal bool Written { get; set; }
+        internal int FreshReads { get; private set; }
+        private bool _observedWrite;
+        public bool IsAvailable => true;
         public Task<(ElectronicProductVersion? S101, ElectronicProductVersion? S57)> ReadMappedEncVersionsAsync(string source, CancellationToken token) =>
-            Task.FromResult<(ElectronicProductVersion?, ElectronicProductVersion?)>((new(Source, Written ? 4 : 3, 0),
-                paired ? new(Mapped, Written ? 7 : 6, 0) : null));
+            Task.FromResult<(ElectronicProductVersion?, ElectronicProductVersion?)>((new(Source, _observedWrite ? 4 : 3, 0),
+                paired ? new(Mapped, _observedWrite ? 7 : 6, 0) : null));
+
+        public Task<(ElectronicProductVersion? S101, ElectronicProductVersion? S57)> ReadFreshMappedEncVersionsAsync(string source, CancellationToken token) {
+            FreshReads++;
+            _observedWrite = Written;
+            return ReadMappedEncVersionsAsync(source, token);
+        }
 
         public ElectronicProduct? ElectronicProduct(string name, string? specification = null) => throw new NotSupportedException();
         public ElectronicProduct? ResolveExportProduct(string name) => throw new NotSupportedException();

@@ -1,14 +1,21 @@
+using System.Diagnostics;
 using ProductCatalogue.Contracts;
 using ProductCatalogueAPI.Catalogue;
 using S100FC.ProductCatalogue;
 
 namespace ProductCatalogueAPI.Services.Scheduling;
 
-/// <summary>Checks both independently published members against the current authoritative S-128 catalogue.</summary>
+/// <summary>Checks independently published members against a bounded-age observation of the authoritative S-128 catalogue.</summary>
 public sealed class EncCatalogueVersionFence(ScheduledJobRepository jobs, IS128Catalogue products)
 {
-    internal async Task<bool> IsCurrentAsync(Guid jobId, EncMemberPlan plan, CancellationToken token) {
+    /// <summary>Prevents new claims while the catalogue is unavailable without taking a native read.</summary>
+    internal bool IsAvailable => products.IsAvailable;
+
+    /// <summary>Checks the SQL reservation against one catalogue observation, with a live read at distributor reservation and irreversible handoff.</summary>
+    internal async Task<bool> IsCurrentAsync(Guid jobId, EncMemberPlan plan, CancellationToken token, bool refreshCatalogue = false) {
+        var started = Stopwatch.GetTimestamp();
         var pair = await jobs.ReadEncPairAsync(jobId, token);
+        var sqlElapsed = Stopwatch.GetElapsedTime(started);
         var source = pair.SingleOrDefault(member => member.Specification == "S101");
         var mappedMember = pair.SingleOrDefault(member => member.Specification == "S57");
         if (source is null || source.PackageId != plan.PackageId ||
@@ -16,8 +23,15 @@ public sealed class EncCatalogueVersionFence(ScheduledJobRepository jobs, IS128C
             !string.Equals(source.DatasetName, plan.SourceDatasetName, StringComparison.OrdinalIgnoreCase))
             return false;
 
-        var (s101, s57) = await products.ReadMappedEncVersionsAsync(source.DatasetName, token);
-        return Matches(s101, source) && (mappedMember is null ? s57 is null : Matches(s57, mappedMember));
+        var catalogueStarted = Stopwatch.GetTimestamp();
+        try {
+            var (s101, s57) = refreshCatalogue ? await products.ReadFreshMappedEncVersionsAsync(source.DatasetName, token)
+                : await products.ReadMappedEncVersionsAsync(source.DatasetName, token);
+            return Matches(s101, source) && (mappedMember is null ? s57 is null : Matches(s57, mappedMember));
+        }
+        finally {
+            Serilog.Log.ForContext<EncCatalogueVersionFence>().Information("ENC catalogue version check ended. JobId: {JobId}. DatasetName: {DatasetName}. SqlMs: {SqlMs:F1}. CatalogueMs: {CatalogueMs:F1}. FreshRead: {FreshRead}. RequestCancelled: {RequestCancelled}.", jobId, source.DatasetName, sqlElapsed.TotalMilliseconds, Stopwatch.GetElapsedTime(catalogueStarted).TotalMilliseconds, refreshCatalogue, token.IsCancellationRequested);
+        }
     }
 
     private static bool Matches(ElectronicProductVersion? observed, EncMemberPlan expected) =>

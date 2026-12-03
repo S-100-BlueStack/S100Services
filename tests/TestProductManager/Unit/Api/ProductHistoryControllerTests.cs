@@ -330,6 +330,10 @@ public class ProductHistoryControllerTests
 
             public ElectronicProduct? ResolveExportProduct(string name) => ElectronicProduct(name);
 
+            public bool IsAvailable => true;
+            public Task<(ElectronicProductVersion? S101, ElectronicProductVersion? S57)> ReadFreshMappedEncVersionsAsync(string source, CancellationToken token) =>
+                ReadMappedEncVersionsAsync(source, token);
+
             public Task<(ElectronicProductVersion? S101, ElectronicProductVersion? S57)> ReadMappedEncVersionsAsync(string source, CancellationToken token) =>
                 throw new NotSupportedException();
 

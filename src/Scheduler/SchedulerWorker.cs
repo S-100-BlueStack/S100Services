@@ -18,8 +18,8 @@ internal sealed class SchedulerWorker(ProductCatalogueClient client, IServicePro
 
     /// <inheritdoc/>
     protected override async Task ExecuteAsync(CancellationToken stoppingToken) {
-        logger.LogInformation("Scheduler started. InstanceId: {InstanceId}. ApiBaseUrl: {ApiBaseUrl}. PollSeconds: {PollSeconds}. HeartbeatSeconds: {HeartbeatSeconds}. ExecutionTimeoutSeconds: {ExecutionTimeoutSeconds}.",
-            _instanceId, settings.GetApiBaseUri(), settings.PollSeconds, settings.HeartbeatSeconds, settings.ExecutionTimeoutSeconds);
+        logger.LogInformation("Scheduler started. InstanceId: {InstanceId}. ApiBaseUrl: {ApiBaseUrl}. PollSeconds: {PollSeconds}. HeartbeatSeconds: {HeartbeatSeconds}. RequestTimeoutSeconds: {RequestTimeoutSeconds}. ExecutionTimeoutSeconds: {ExecutionTimeoutSeconds}.",
+            _instanceId, settings.GetApiBaseUri(), settings.PollSeconds, settings.HeartbeatSeconds, settings.RequestTimeoutSeconds, settings.ExecutionTimeoutSeconds);
         using var slotsLifetime = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
         var slots = new List<Task>();
         if (settings.EncSourceEnabled || settings.CataloguePublicationEnabled)
