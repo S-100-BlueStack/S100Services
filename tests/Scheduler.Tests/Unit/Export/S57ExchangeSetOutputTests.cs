@@ -13,15 +13,46 @@ public sealed class S57ExchangeSetOutputTests : IDisposable
     private const string SourceName = "101DK0041335E";
     private readonly string _root = Path.Combine(Path.GetTempPath(), $"pc-s57-output-{Guid.NewGuid():N}");
 
-    /// <summary>Maps the independently reserved edition while retaining the source cell and feature data.</summary>
+    /// <summary>The target metadata replaces a mapper default, without changing its cell identity or nested feature data.</summary>
     [Fact]
-    public void MapperReceivesTheS57EditionForTheSharedSource() {
-        const string snapshot = "CellName: 101DK0041335E.000\nEdition: 4\nFeatures:\n- Name: DepthArea\n  Edition: 11\n";
-        var mapperInput = IsoIec8211ExportEngine.SetMapperEdition(snapshot, 7);
-        Assert.StartsWith("CellName: 101DK0041335E.000", mapperInput);
-        Assert.Contains("\nEdition: 7", mapperInput);
-        Assert.Contains("  Edition: 11", mapperInput);
-        Assert.Equal(snapshot, IsoIec8211ExportEngine.SetMapperEdition(snapshot, 4));
+    public void CompilerReceivesTheReservedS57EditionForTheMappedTarget() {
+        const string mapped = "CellName: DK41335E.000\nEdition: 1.0\nFeatures:\n- Name: DEPARE\n  Edition: 11\n";
+        var compilerInput = IsoIec8211ExportEngine.SetS57CompilerEdition(mapped, 7);
+        Assert.StartsWith("CellName: DK41335E.000", compilerInput);
+        Assert.Contains("\nEdition: 7.0", compilerInput);
+        Assert.Contains("  Edition: 11", compilerInput);
+        Assert.Equal(mapped, IsoIec8211ExportEngine.SetS57CompilerEdition(mapped, 1));
+    }
+
+    /// <summary>Missing or ambiguous target metadata cannot silently substitute a different version.</summary>
+    [Theory]
+    [InlineData("CellName: DK41335E.000\n")]
+    [InlineData("Edition: [1, 0]\n")]
+    public void MissingScalarEditionCannotBecomeCompilerInput(string mapped) =>
+        Assert.Throws<InvalidDataException>(() => IsoIec8211ExportEngine.SetS57CompilerEdition(mapped, 2));
+
+    /// <summary>Retains the mapper bytes outside the candidate directory while preparing the compiler's input.</summary>
+    /// <param name="mapperEdition">Edition emitted by the mapper, before the independently reserved edition is applied.</param>
+    /// <param name="changed">Whether the target edition requires a change.</param>
+    [Theory]
+    [InlineData("1.0", true)]
+    [InlineData("2.0", false)]
+    public async Task CompilerPreparationPreservesRawMapperOutput(string mapperEdition, bool changed) {
+        var request = Request();
+        var output = Output(request);
+        Directory.CreateDirectory(output);
+        var mappedPath = Path.Combine(output, DatasetName + ".yaml");
+        var original = Encoding.UTF8.GetBytes($"CellName: {DatasetName}.000\nEdition: {mapperEdition}\nFeatures: []\n");
+        await File.WriteAllBytesAsync(mappedPath, original);
+
+        var result = await IsoIec8211ExportEngine.PrepareS57CompilerInputAsync(request, mappedPath, CancellationToken.None);
+
+        Assert.Equal(Path.Combine(_root, "mapper-output", DatasetName + ".yaml"), result.RawMapperOutput);
+        Assert.Equal(original, await File.ReadAllBytesAsync(result.RawMapperOutput));
+        Assert.Equal(changed, result.EditionChanged);
+        Assert.Contains("\nEdition: 2.0", await File.ReadAllTextAsync(mappedPath));
+        if (!changed)
+            Assert.Equal(original, await File.ReadAllBytesAsync(mappedPath));
     }
 
     /// <summary>Every compiler layout accepted by validation must produce a transport-rooted archive with unchanged data and catalogue bytes.</summary>

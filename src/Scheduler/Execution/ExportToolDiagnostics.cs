@@ -10,7 +10,7 @@ internal static class ExportToolDiagnostics
     /// <summary>Maximum retained characters per compiler stream before truncation markers.</summary>
     internal const int MaximumOutputCharacters = 16_384;
     private const int MaximumInventoryFiles = 100;
-    private static readonly Regex SensitiveText = new(@"(?i)\b(?:password|passwd|pwd|username|user\s*id|client[_ -]?secret|secret|access[_ -]?token|refresh[_ -]?token|api[_ -]?key|authorization|connection\s*string|java_tool_options)\s*[:=]|\bbearer\s+|://[^\s/@]+@|-----BEGIN [^-\r\n]*PRIVATE KEY-----", RegexOptions.CultureInvariant);
+    private static readonly Regex SensitiveText = new(@"(?i)\b(?:password|passwd|pwd|username|user\s*id|client[_ -]?secret|secret|private[_ -]?key|certificate|access[_ -]?token|refresh[_ -]?token|api[_ -]?key|authorization|connection\s*string|java_tool_options)\s*[:=]|\bbearer\s+|://[^\s/@]+@|-----BEGIN [^-\r\n]*PRIVATE KEY-----", RegexOptions.CultureInvariant);
 
     /// <summary>Captures the bounded tail and original character count of a redirected process stream.</summary>
     /// <param name="Text">Bounded, filtered diagnostic text.</param>

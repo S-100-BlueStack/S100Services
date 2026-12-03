@@ -110,6 +110,17 @@ public sealed class ExportToolDiagnosticsTests
         Assert.EndsWith("compiler error", output.Text);
     }
 
+    /// <summary>Inline signing metadata must not be copied from compiler diagnostics into the shared developer log.</summary>
+    [Theory]
+    [InlineData("PrivateKey: test-key-material")]
+    [InlineData("Certificate: test-key-material")]
+    public async Task SigningMetadataIsRedacted(string line) {
+        using var reader = new StringReader(line + "\ncompiler error");
+        var output = await ExportToolDiagnostics.CaptureOutputAsync(reader, CancellationToken.None);
+        Assert.DoesNotContain("test-key-material", output.Text);
+        Assert.EndsWith("compiler error", output.Text);
+    }
+
     /// <summary>Failure inventory identifies unexpected output layouts without inspecting generated contents.</summary>
     [Fact]
     public void FailureLogsMessageAndGeneratedFileNamesBeforeCleanup() {

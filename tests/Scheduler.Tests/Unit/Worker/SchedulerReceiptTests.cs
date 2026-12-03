@@ -189,7 +189,7 @@ public sealed class SchedulerReceiptTests
             ValidateDatasetAsync(datasetName, ProductSpecification.S101, edition, update, outputPath, cancellationToken);
 
         public Task<SevenCsValidationResult> ValidateDatasetAsync(string datasetName, ProductSpecification productSpecification, int edition, int update, string outputPath, CancellationToken cancellationToken = default) =>
-            Task.FromResult(new SevenCsValidationResult(new SevenCsService.SummaryResponse { Critical = 0, DSNM = datasetName }, []));
+            Task.FromResult(new SevenCsValidationResult(new SummaryResponse { Critical = 0, DSNM = datasetName }, []));
     }
 
     private sealed class ReceiptRaceLogger : ILogger<SchedulerWorker>

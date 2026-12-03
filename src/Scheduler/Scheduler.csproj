@@ -14,6 +14,8 @@
     <PackageReference Include="Microsoft.Extensions.Hosting.WindowsServices" Version="10.0.14" />
     <PackageReference Include="Serilog.Extensions.Hosting" Version="10.0.0" />
     <PackageReference Include="Serilog.Sinks.Console" Version="6.1.1" />
+    <PackageReference Include="Serilog.Sinks.File" Version="7.0.0" />
+    <Compile Include="../ProductCatalogue.Shared/Logging/DeveloperLog.cs" Link="Logging/DeveloperLog.cs" />
     <Compile Include="../ProductCatalogue.Shared/Workflow/EncSnapshotMembership.cs" Link="Protocol/EncSnapshotMembership.cs" />
     <ProjectReference Include="../ProductCatalogue.Contracts/ProductCatalogue.Contracts.csproj" />
     <ProjectReference Include="..\ProductManagerCore\Scheduler.Core.csproj" />

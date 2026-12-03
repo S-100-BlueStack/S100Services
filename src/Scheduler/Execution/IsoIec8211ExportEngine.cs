@@ -133,6 +133,9 @@ public class IsoIec8211ExportEngine(ILogger<IsoIec8211ExportEngine> logger, stri
 
     private async Task<ExportEngineResult> ExportS57Async(ExportEngineRequest request, CancellationToken cancellationToken) {
         ValidateRequest(request);
+        // The current ENC workflow reserves complete new editions, not incremental S-57 updates.
+        if (request.Update != 0)
+            throw new NotSupportedException("The S-57 mapper pipeline supports complete base editions only.");
         var outputDirectory = Path.GetFullPath(ExportOutputPath.GetCandidateDirectory(request.OutputRoot, request.DatasetName, request.ProductSpecification, request.Edition, request.Update));
         var toolOutput = new List<ExportToolDiagnostics.ToolOutput>();
         try {
@@ -150,8 +153,8 @@ public class IsoIec8211ExportEngine(ILogger<IsoIec8211ExportEngine> logger, stri
             // output directory so an unchanged input cannot stand in for mapped output.
             var s101Yaml = Path.Combine(request.OutputRoot, $"{request.SourceDatasetName}.yaml");
             var s57Yaml = Path.Combine(outputDirectory, $"{request.DatasetName}.yaml");
-            var mapperInput = SetMapperEdition(request.DatasetYaml, request.Edition);
-            await File.WriteAllTextAsync(s101Yaml, mapperInput, Encoding.UTF8, cancellationToken);
+            // The shared source retains its own S-101 edition; target version metadata belongs to the S-57 result.
+            await File.WriteAllTextAsync(s101Yaml, request.DatasetYaml, Encoding.UTF8, cancellationToken);
 
             var mapperArguments = $"\"{s101Yaml}\" \"{s57Yaml}\" --fc \"{Path.GetFullPath(featureCatalogue)}\" --pipeline \"{pipeline}\"";
             // The pipeline includes relative rule files, so the mapper must start beside it.
@@ -160,7 +163,11 @@ public class IsoIec8211ExportEngine(ILogger<IsoIec8211ExportEngine> logger, stri
             if (!File.Exists(s57Yaml) || new FileInfo(s57Yaml).Length == 0)
                 throw new InvalidOperationException($"The S-57 mapper did not create a non-empty YAML file for '{request.DatasetName}'.");
 
-            // The compiler takes the mapped S-57 YAML path and the output directory.
+            var (rawMapperOutput, editionChanged) = await PrepareS57CompilerInputAsync(request, s57Yaml, cancellationToken);
+            _logger.LogInformation("S-57 target edition assigned. DatasetName: {DatasetName}. Edition: {Edition}. Update: {Update}. MapperOutputPath: {MapperOutputPath}. CompilerInputPath: {CompilerInputPath}. EditionChanged: {EditionChanged}.",
+                request.DatasetName, request.Edition, request.Update, rawMapperOutput, s57Yaml, editionChanged);
+
+            // The compiler takes the versioned S-57 YAML path and the output directory.
             await RunProcessAsync(_s57CompilerExecutablePath, $"\"{s57Yaml}\" \"{outputDirectory}\"", outputDirectory, request.DatasetName, toolOutput, cancellationToken);
             _logger.LogInformation("Verifying S-57 compiler output. DatasetName: {DatasetName}. OutputDirectory: {OutputDirectory}. ExpectedBaseFile: {ExpectedBaseFile}. ExpectedDatasetFile: {ExpectedDatasetFile}.",
                 request.DatasetName, outputDirectory, $"{request.DatasetName}.000", $"{request.DatasetName}.{request.Update:000}");
@@ -174,23 +181,59 @@ public class IsoIec8211ExportEngine(ILogger<IsoIec8211ExportEngine> logger, stri
         }
     }
 
-    /// <summary>Projects the reserved S-57 edition into the S-101 YAML consumed by the mapper.</summary>
-    /// <param name="sourceYaml">The immutable shared snapshot, whose Edition represents the S-101 candidate.</param>
-    /// <param name="edition">Independently reserved S-57 edition.</param>
-    /// <returns>Mapper input with the source cell identity and S-57 edition.</returns>
-    /// <exception cref="InvalidDataException">The snapshot lacks its top-level scalar Edition.</exception>
-    internal static string SetMapperEdition(string sourceYaml, int edition) {
-        using var reader = new StringReader(sourceYaml);
+    /// <summary>Preserves the original mapped YAML and prepares the exact file consumed by the S-57 compiler.</summary>
+    /// <param name="request">Reserved S-57 base edition and isolated lease workspace.</param>
+    /// <param name="mappedPath">Mapper output path, which becomes the compiler input path.</param>
+    /// <param name="cancellationToken">Cancels the preparation before the compiler starts.</param>
+    /// <returns>Raw mapper output path and whether the compiler edition required a change.</returns>
+    internal static async Task<(string RawMapperOutput, bool EditionChanged)> PrepareS57CompilerInputAsync(ExportEngineRequest request, string mappedPath, CancellationToken cancellationToken) {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (request.ProductSpecification != ProductSpecification.S57 || request.Update != 0)
+            throw new ArgumentException("S-57 compiler input requires a complete base edition.", nameof(request));
+
+        // The raw YAML stays outside the candidate directory, so it can never enter the delivered ZIP.
+        var rawDirectory = Path.Combine(request.OutputRoot, "mapper-output");
+        Directory.CreateDirectory(rawDirectory);
+        var rawMapperOutput = Path.Combine(rawDirectory, $"{request.DatasetName}.yaml");
+        File.Move(mappedPath, rawMapperOutput);
+        var mappedYaml = await File.ReadAllTextAsync(rawMapperOutput, Encoding.UTF8, cancellationToken);
+        var compilerYaml = SetS57CompilerEdition(mappedYaml, request.Edition);
+        var changed = !string.Equals(mappedYaml, compilerYaml, StringComparison.Ordinal);
+        cancellationToken.ThrowIfCancellationRequested();
+        if (changed)
+            await File.WriteAllTextAsync(mappedPath, compilerYaml, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false), cancellationToken);
+        else
+            File.Copy(rawMapperOutput, mappedPath); // Preserve the mapper's exact bytes when its edition already matches.
+        return (rawMapperOutput, changed);
+    }
+
+    /// <summary>Assigns the independently reserved S-57 base edition to the mapper's target metadata.</summary>
+    /// <param name="mappedYaml">Original S-57 mapper output, retained separately for inspection.</param>
+    /// <param name="edition">Reserved positive S-57 edition number.</param>
+    /// <returns>Compiler input with the target edition; source identity and feature data are not changed.</returns>
+    /// <exception cref="InvalidDataException">The mapper output lacks its top-level scalar Edition or cannot be read.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">The target edition is not positive.</exception>
+    internal static string SetS57CompilerEdition(string mappedYaml, int edition) {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(edition);
+        using var reader = new StringReader(mappedYaml);
         var yaml = new YamlStream();
-        yaml.Load(reader);
+        try {
+            // Use the existing structured metadata editor rather than replacing arbitrary YAML text.
+            yaml.Load(reader);
+        }
+        catch (YamlDotNet.Core.YamlException) {
+            // Parser exceptions may include source text containing signing metadata.
+            throw new InvalidDataException("Unable to read the S-57 mapper output metadata.");
+        }
         var key = new YamlScalarNode("Edition");
         if (yaml.Documents.Count != 1 || yaml.Documents[0].RootNode is not YamlMappingNode root ||
             !root.Children.TryGetValue(key, out var value) || value is not YamlScalarNode current)
-            throw new InvalidDataException("The shared ENC snapshot must supply its source edition.");
+            throw new InvalidDataException("The S-57 mapper output must supply its top-level scalar Edition.");
 
-        var reserved = edition.ToString(CultureInfo.InvariantCulture);
+        // The mapper's base-edition header uses the decimal form (for example 1.0).
+        var reserved = edition.ToString(CultureInfo.InvariantCulture) + ".0";
         if (current.Value == reserved)
-            return sourceYaml;
+            return mappedYaml;
 
         current.Value = reserved;
         using var writer = new StringWriter(CultureInfo.InvariantCulture);

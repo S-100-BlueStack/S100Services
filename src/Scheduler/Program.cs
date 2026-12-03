@@ -6,6 +6,7 @@ using Serilog.Extensions.Logging;
 using ProductCatalogueAPI.Options;
 using ProductCatalogue.Scheduler.Jobs;
 using ProductCatalogue.Scheduler.Execution;
+using ProductCatalogue.Shared.Logging;
 
 namespace ProductCatalogue.Scheduler;
 
@@ -21,23 +22,26 @@ internal static class Program
             catch (IOException) { }
             catch (PlatformNotSupportedException) { }
         }
-        // Initialize the process-wide logger before the host or any ArcGIS services are created.
+        // Resolve the actual hosting environment before creating the shared development sink.
+        var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings {
+            Args = args,
+            ContentRootPath = AppContext.BaseDirectory
+        });
+        // Initialize the process-wide logger before registering or creating any ArcGIS services.
         var providers = new LoggerProviderCollection();
-        Log.Logger = new LoggerConfiguration()
+        var loggerConfiguration = new LoggerConfiguration()
             .MinimumLevel.Information()
             .MinimumLevel.Override("Microsoft", LogEventLevel.Warning)
             .MinimumLevel.Override("Microsoft.Hosting.Lifetime", LogEventLevel.Information)
             .Enrich.FromLogContext()
             .WriteTo.Console(outputTemplate: "[{Timestamp:yyyy-MM-dd HH:mm:ss.fff zzz} {Level:u3}] {SourceContext} {Message:lj}{NewLine}{Exception}")
-            .WriteTo.Providers(providers, restrictedToMinimumLevel: LogEventLevel.Warning)
-            .CreateLogger();
+            .WriteTo.Providers(providers, restrictedToMinimumLevel: LogEventLevel.Warning);
+        Log.Logger = DeveloperLog.Configure(loggerConfiguration, builder.Environment.IsDevelopment(), "Scheduler").CreateLogger();
 
         try {
             Log.Information("Scheduler Serilog logging initialized.");
-            var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings {
-                Args = args,
-                ContentRootPath = AppContext.BaseDirectory
-            });
+            if (builder.Environment.IsDevelopment())
+                Log.Information("Shared development log enabled. RollingPath: {RollingPath}.", DeveloperLog.GetPath());
             builder.Services.AddWindowsService(options => options.ServiceName = "ProductCatalogue Scheduler");
             builder.Logging.ClearProviders();
             // Retain Windows Service warning/error diagnostics without duplicating console output.
@@ -92,6 +96,11 @@ internal static class Program
             if (!settings.HasCapabilities)
                 logger.LogInformation("Scheduler is configured without an execution capability.");
             await host.RunAsync();
+        }
+        catch (Exception exception) {
+            // Startup failures can include configuration or native connection details in their messages.
+            Log.Fatal("Scheduler terminated. FailureType: {FailureType}. StackTrace: {StackTrace}.", exception.GetType().Name, exception.StackTrace);
+            throw;
         }
         finally {
             // The host does not own the static logger; flush it after hosted services have stopped.

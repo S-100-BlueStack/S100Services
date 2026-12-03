@@ -68,6 +68,7 @@
 
   <ItemGroup>
     <Compile Include="../ProductCatalogue.Shared/Workflow/EncSnapshotMembership.cs" Link="Catalogue/EncSnapshotMembership.cs" />
+    <Compile Include="../ProductCatalogue.Shared/Logging/DeveloperLog.cs" Link="Logging/DeveloperLog.cs" />
     <Compile Include="../ProductCatalogue.Shared/*.cs" Link="Catalogue/%(Filename)%(Extension)" />
   </ItemGroup>
 </Project>

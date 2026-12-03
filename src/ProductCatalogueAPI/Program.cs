@@ -12,6 +12,7 @@ using ProductCatalogueAPI.OpenApi;
 using S100FC.S128;
 using Serilog.Events;
 using Serilog;
+using ProductCatalogue.Shared.Logging;
 
 namespace ProductCatalogueAPI
 {
@@ -31,8 +32,9 @@ namespace ProductCatalogueAPI
                 catch (PlatformNotSupportedException) { }
             }
             var central_logpath = Environment.GetEnvironmentVariable("log_path");
-            // Bootstrap logging
-            Log.Logger = new LoggerConfiguration()
+            var builder = CreateApplicationBuilder(args);
+            // Resolve Development from the actual host, rather than a separate environment-variable check.
+            var bootstrap = new LoggerConfiguration()
                 .Enrich.WithProperty("SourceContext", "ProductCatalogue")
                 .MinimumLevel.Information()
                 .WriteTo.Console()
@@ -40,11 +42,29 @@ namespace ProductCatalogueAPI
                     path: "logs/bootstrap.log",    // Log in project root
                     rollingInterval: RollingInterval.Infinite,
                     retainedFileCountLimit: 1,
-                    shared: true)
-                .CreateBootstrapLogger();
-            Log.Information("Bootstrap logger started");
+                    shared: true);
+            Log.Logger = DeveloperLog.Configure(bootstrap, builder.Environment.IsDevelopment(), "API").CreateBootstrapLogger();
+            try {
+                Log.Information("Bootstrap logger started");
+                if (builder.Environment.IsDevelopment())
+                    Log.Information("Shared development log enabled. RollingPath: {RollingPath}.", DeveloperLog.GetPath());
+                await RunAsync(builder, central_logpath);
+            }
+            catch (Exception exception) {
+                // Avoid exposing connection configuration embedded in startup exception messages.
+                Log.Fatal("ProductCatalogue API terminated. FailureType: {FailureType}. StackTrace: {StackTrace}.", exception.GetType().Name, exception.StackTrace);
+                throw;
+            }
+            finally {
+                await Log.CloseAndFlushAsync();
+            }
+        }
 
-            var builder = CreateApplicationBuilder(args);
+        /// <summary>Configures the full host and replaces bootstrap logging with the runtime logger.</summary>
+        /// <param name="builder">The configured API host builder.</param>
+        /// <param name="central_logpath">Existing optional central log directory.</param>
+        /// <returns>A task that completes when the API host stops.</returns>
+        private static async Task RunAsync(WebApplicationBuilder builder, string? central_logpath) {
             // logging
             builder.Host.UseSerilog((context, loggerConfiguration) => {
                 loggerConfiguration.MinimumLevel.Information()
@@ -60,6 +80,7 @@ namespace ProductCatalogueAPI
                         retainedFileCountLimit: 1,
                         shared: true,
                         outputTemplate: outputTemplate);
+                DeveloperLog.Configure(loggerConfiguration, context.HostingEnvironment.IsDevelopment(), "API");
                 if (!string.IsNullOrWhiteSpace(central_logpath)) {
                     if (!Path.Exists(central_logpath))
                         Log.Warning("The specified log_path '{log_path}' does not exist or the system cannot access the folder.", central_logpath);
@@ -146,6 +167,9 @@ namespace ProductCatalogueAPI
             builder.Services.AddProductCatalogueBackend(builder.Configuration);
             var app = builder.Build();
 
+            // Development request timings are needed for the polling, verification and receipt routes too.
+            if (app.Environment.IsDevelopment())
+                app.UseSerilogRequestLogging();
             app.UseExceptionHandler();
             // Configure the HTTP request pipeline.
             app.UseHttpsRedirection();
