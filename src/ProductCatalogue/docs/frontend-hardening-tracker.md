@@ -1,7 +1,7 @@
 # Frontend hardening tracker
 
 **Original documentation baseline:** `b52a4ac0833edac94b466176f3f7c6154090f502` (2026-10-26).
-**Current documentation-audit snapshot:** `ff807a4923fcef01dccae85d2e8db5c594eb612a` (2026-11-25; verified committed documentation and scoped R10 source, developer-reported acceptance).
+**Current documentation-audit snapshot:** `7898a0b110e9e7ff7d67d9127bec82ed849979f1` (2026-12-03; verified committed documentation, SevenCs stylesheet and path inventory; developer-reported acceptance).
 **Purpose:** Current frontend status, outstanding decisions and links to the authoritative feature contracts. This is a planning record, **not** evidence that the current build or demo environment passed a new smoke test.
 
 This compact tracker replaces the accumulated implementation diary. For historical status descriptions and commit-by-commit acceptance notes, consult the Git history of this file before this consolidation. A completed task is not reopened merely because its earlier implementation report was removed from the active branch.
@@ -21,8 +21,8 @@ This compact tracker replaces the accumulated implementation diary. For historic
 | ---------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | FI-027 / FI-012 search and Locator | FI-027 accepted at `a0fde73c`; light-theme hover correction at `c4b0f7e1`. R03B (`540141e0`) supersedes the persistent input with separate Search/Locator actions.                 | Product search and geographic Locator are separate workflows. Verify hover, keyboard/focus, Escape, light/dark and geographic navigation.                                                                                                 |
 | FI-029 popup presentation          | Shared Pause/Resume, Discard, Send/Accept and Tools icon row committed at `dbc1466400d18b92d5589d8d7392bd27ae6be86c`; owner reported the ENC-package UI regression looked correct. | **Presentation is accepted, not universal mutation dispatch.** Ordinary non-package Product mutations remain disabled absent a verified source-owned backend eligibility/dispatcher contract. No legacy Freeze/Export route substitution. |
-| FI-043 Introduction                | Route onboarding accepted at `9280c650`; Back/Forward replay correction accepted at `69b0d329` (developer-reported).                                                               | Previously accepted tour interactions remain intact. Full-system demo browser/deployment smoke is still pending.                                                                                                                          |
-| Existing routes / workspaces       | Dashboard, Analyze, Review, Product Collection and History features have accepted implementations with independent refresh and source-aware ownership.                             | Run a representative end-to-end browser/deployment smoke pass and document real results; Node checks alone do not establish demo readiness.                                                                                               |
+| FI-043 Introduction                | Route onboarding accepted at `9280c650`; Back/Forward replay correction accepted at `69b0d329` (developer-reported).                                                               | Previously accepted tour interactions remain intact. A focused guidance review follows the completed design work; full-system demo smoke is not documented.                                                                               |
+| Existing routes / workspaces       | Dashboard, Analyze, Review, Product Collection and History features have accepted implementations with independent refresh and source-aware ownership.                             | Retain the regression matrix for future use; no separate full-system demo-verification task is scheduled. Node checks alone do not establish demo readiness.                                                                              |
 | Deployment and branding            | FI-017 environment-configurable logo/favicon is accepted; neutral repository fallback remains.                                                                                     | Local ignored `public/branding/` asset or reachable deployment URL may serve development branding. Never commit organization-specific assets or secrets inadvertently.                                                                    |
 | Demo-only scope                    | Stable existing functionality; **no new SDK, labels, Linked Annotations, Sonda, Vitest, FeatureEffect, React or broad refactoring**.                                               | Explore separately after freezing an accepted demonstration baseline.                                                                                                                                                                     |
 
@@ -88,6 +88,8 @@ byte-for-byte in this export. See the [validation viewer contract](../src/featur
   verified committed source and documentation, not a new browser test or deployed
   artifact read. Full demo smoke, real-data downloads and exact report-to-activity
   attribution remain separate verification/contract boundaries.
+- The later PC-ICENC-03 integration adds a separate structured viewer for verified IC-ENC
+  artifacts. The R10 download-only boundary above describes its original scope.
 - Geographic findings, shapes ZIP processing/map integration, AI interpretation and
   Encoding Guide integration are possible follow-ups. No implementation is approved
   or scheduled by this record.
@@ -96,7 +98,7 @@ byte-for-byte in this export. See the [validation viewer contract](../src/featur
 
 | ID                   | Status                                                                              | Next action or blocker                                                                                                                                                                                                                                                                                      |
 | -------------------- | ----------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **FI-043**           | Accepted at `9280c650`; DSA-04 accepted at `69b0d329`                               | Preserve accepted route onboarding; include it in the separate full demo-regression check. See [FI-043 contract](fi-043-onboarding-refresh.md).                                                                                                                                                             |
+| **FI-043**           | Accepted at `9280c650`; DSA-04 accepted at `69b0d329`                               | Preserve accepted route onboarding; review current step copy and targets after the tooltip review. See [FI-043 contract](fi-043-onboarding-refresh.md).                                                                                                                                                     |
 | **FI-029**           | UI complete; non-package dispatch unverified                                        | Obtain authoritative source-owned mutation eligibility/dispatch and test non-package Products before claiming identical functionality. Popup controls must fail closed.                                                                                                                                     |
 | **FI-010**           | Implemented; local verification pending in the recorded tracker                     | Confirm Dashboard Time/Product/Activity/Status server-side sorting, stable cursor/paging and the actual local acceptance record before marking fully accepted.                                                                                                                                              |
 | **FI-011**           | Source-aware foundation and production transport integrated; dependent parts open   | Keep independently scoped S-57 and S-101 sources, stable `{ sourceId, productKey }`, central context, source lifecycle and mock-source fail-closed boundaries. Do not revive historical combined-AOI assumptions. Final error classification/related-Product and mutation contracts are separately blocked. |
@@ -141,8 +143,9 @@ Analyze uses flatter disclosures with wrapping Product, report and History title
 responsive sidebar. Review gives one to three columns more room and exposes Sync scrolling
 during initial Product loading.
 
-**PC-UX-POLISH-01F — Report viewers and confirmation popover:** Candidate awaiting developer
-acceptance. The [SevenCs viewer](../src/features/validationViewer/README.md) keeps the checks
+**PC-UX-POLISH-01F — Report viewers and confirmation popover:** Developer-accepted and
+committed at `7898a0b110e9e7ff7d67d9127bec82ed849979f1`. The committed
+SevenCs stylesheet includes the local `contain: size;` correction on `.pc-vld-split`. The [SevenCs viewer](../src/features/validationViewer/README.md) keeps the checks
 and detail panes with responsive scrolling. The [IC-ENC viewer](../src/features/icEncReportViewer/README.md)
 uses the same report header and a narrower reading surface. The anchored confirmation popover
 fits long messages within the viewport and keeps its existing actions.
@@ -151,9 +154,24 @@ fits long messages within the viewport and keeps its existing actions.
 
 Developer-reported commits after FI-043: DSA-01/02 `914c57a9`, DSA-03 `20cb5c60`, DSA-04 `69b0d329`, DSA-05/06 `12a6e084`, DSA-07 v2 `bfcb5ecc`, and DSA-08 `2d8c1637`. These focused API, search, status, onboarding, Dashboard, Collection and workspace-loading corrections are accepted, but **the complete browser/deployment demo smoke and freeze decision remain outstanding**. DSA-09/10 is a separate test/documentation cleanup task, not evidence of a runtime smoke pass.
 
-### Next technical verification
+### Current priorities (2026-12-03)
 
-No further general UI redesign is scheduled by this snapshot. The independent
+PC-UX-POLISH-01A–01F are complete. No further general UI redesign or standalone
+full-system demo-verification task is scheduled. The developer requested a focused
+review of excessive hover help, followed by a review of the Introduction tutorials
+against the accepted design. Review the current source, including accessible names,
+explicit contextual help, disabled reasons, route-specific tour targets and session
+ownership. Approve only evidence-supported changes; do not reopen accepted behavior
+or introduce a new guidance framework.
+
+ProductCatalogue backend development is parked because job execution is moving to a
+separate project. PC-BACKEND-READINESS-01 is a completed read-only investigation;
+its findings are migration reference material. BE-109 is closed. FI-030, S-102 D1/D8,
+production activation of S-102, and owner-dependent contracts remain parked.
+
+### Retained verification gaps (not scheduled tasks)
+
+The independent
 Main-map startup performance investigation identified after the R06 merge remains
 open and requires a built/deployed frontend. The previous read-only
 November investigation measured 1,878 requests in Vite development mode, including
@@ -163,12 +181,11 @@ startup time or identify a production bottleneck. The production-style capture r
 outstanding. Use sanitized timing CSVs and real first-basemap, first-Product-geometry
 and first-successful-interaction milestones before proposing an optimization.
 
-Run a representative browser/deployment smoke in parallel with normal demo use, including
-the accepted R10 viewer on all four surfaces. Keep the outstanding live IC-ENC
-retrieval/attribution checks separate until suitable data is available. See
-[demo readiness](demo-readiness-plan.md) for the verification procedure. The production
-performance investigation remains open; this tracker does not select it over a newly
-prioritized user task.
+The full-system browser/deployment smoke remains unverified, not a new task. Keep
+[demo readiness](demo-readiness-plan.md) as a regression reference. Keep live IC-ENC
+retrieval/attribution checks separate until suitable data is available. Production
+performance capture remains an unscheduled verification gap; optimize only after
+measuring a reproducible bottleneck.
 
 ## Accepted feature index
 
@@ -256,7 +273,7 @@ separate provenance and content decisions.
 ## Historical provenance
 
 - The accepted normalized frontend workflow is recorded in `345b79eef2a9225473d57db80243e731739cbc3a` and integration commit `aaf635571503c780517cfc3a76a4fa5e4894f447`; see [workflow adaptation](normalized-workflow-frontend-adaptation.md).
-- The latest accepted UI-specific commits documented here are FI-027 `a0fde73c58a554c58028c2220399e3ae1691121b`, FI-029 `dbc1466400d18b92d5589d8d7392bd27ae6be86c`, and Locator correction `c4b0f7e1108b40b2cb4f4b40f0ac95e2280d906c`.
+- Earlier accepted UI-specific commits documented here include FI-027 `a0fde73c58a554c58028c2220399e3ae1691121b`, FI-029 `dbc1466400d18b92d5589d8d7392bd27ae6be86c`, and Locator correction `c4b0f7e1108b40b2cb4f4b40f0ac95e2280d906c`.
 - The AI contract/demo planning documentation was added at `0feba3a0a75d1617d6b7f778b0588088c17387a8`; historical implementation/correction reports were consolidated by `b52a4ac0833edac94b466176f3f7c6154090f502`.
 - See Git history for the full 2026-era FI/FH acceptance log; its omission from the active tracker is intentional to avoid competing status descriptions and unmaintainable duplication.
 
@@ -270,8 +287,8 @@ report and exact npm audit output remain open evidence.
 
 ### PC-S102-01 — read-only S-102 Main Map source
 
-Implementation candidate on `13c3098026ac0d0054604bb1b6221c71f876511a`, pending local
-acceptance. The [source contract](../src/features/dataSources/README.md) covers explicit
+The read-only integration is part of the accepted frontend baseline. The documented
+[source contract](../src/features/dataSources/README.md) covers explicit
 deployment opt-in, source-qualified map/search/Collection identity, the external status filter
 and a single bulk AOI GET per source load or refresh. Production activation awaits owner
-verification of nonempty AOI data, identity and geometry integrity, and delivery mode isolation.
+verification of nonempty AOI data, identity and geometry integrity, and delivery mode isolation. Keep S-102 default-off; D1/D8 and production activation remain parked.

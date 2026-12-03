@@ -56,8 +56,11 @@ map/popup presentation (`54436f7`), Basemap Gallery (`d09a1db`), initial map rea
 (`d400be0`), Analyze route loading (`1065291`), focus and reduced motion (`6f38fdb`),
 Preferences simplification (`1ac36e4`), responsive navbar and Dashboard calendar accessibility
 (`dfd38de`), and confirmation/Notice Center accessibility (`63c89ff0`). These commit
-records are **not evidence of a new full-system demo smoke**. Verify browser behavior,
-source permissions and server integrations independently.
+records are **not evidence of a new full-system demo smoke**. PC-UX-POLISH-01A–01F are
+accepted, ending at `7898a0b110e9e7ff7d67d9127bec82ed849979f1`. Retain the regression matrix
+as reference; focused tooltip and Introduction reviews take priority over a standalone
+demo-verification task. Existing source permissions and server integration boundaries
+remain unchanged; no additional runtime verification is asserted.
 
 Keep Product/package aggregate status distinct from S-101/S-57 Export Candidate status.
 The shared Pause/Resume, Discard, Send/Accept and Tools action row is not universal backend
@@ -380,7 +383,9 @@ The backend active-job endpoint is the source of truth for shared visibility. Fr
 
 ## Backend-dependent work
 
-Do not implement the following fully until backend/database contracts are ready:
+ProductCatalogue backend development is parked while job execution is moved to a separate
+project. The following items are retained contract boundaries and historical follow-ups,
+not approved implementation tasks:
 
 - atomic Product operation claim before enqueue
 - external shared Hangfire worker migration
@@ -395,7 +400,7 @@ Controlled user testing showed that users need concise explanations of what acti
 
 The frontend provides hover help/tooltips for common clickable controls and icon-only actions. Tooltip text should explain consequence or context, not just duplicate the visible label. New clickable controls should include explicit text, an `aria-label`, or a tooltip entry in the global hover-help registry.
 
-FI-043 status: **Developer-accepted** at `9280c650`, with Back/Forward replay correction accepted at `69b0d329`. A new full-system demo smoke is still pending.
+FI-043 status: **Developer-accepted** at `9280c650`, with Back/Forward replay correction accepted at `69b0d329`. Full-system demo acceptance is not documented, and a separate verification task is not scheduled. Review the current Introduction targets and wording after the accepted design refinements without reopening its accepted lifecycle.
 
 One shared Introduction owner provides route-specific guidance on Main map, Dashboard, Analyze
 and Review. Start introduction at the bottom of Preferences replays the current route. Existing
@@ -554,15 +559,17 @@ When adding a new logical map layer:
 
 ## Synthetic source fixtures
 
-Paper Charts and S-102 synthetic fixtures are no longer exposed by the application runtime. The
-zero-argument source registry used by the Main map and workspace services exposes only authoritative
-backend sources, currently S-57 and S-101. `VITE_ENABLE_MOCK_DATA_SOURCES` is no longer a frontend
-runtime/deployment switch.
+Paper Charts and S-102 synthetic fixtures are not exposed by the application runtime.
+`VITE_ENABLE_MOCK_DATA_SOURCES` is no longer a frontend runtime/deployment switch.
+The retained synthetic registry definitions exist only for explicit unit-test construction.
+Backend `/mock/paper-charts` and `/mock/s102` endpoints are not called by the frontend runtime.
 
-The retained Paper Charts/S-102 registry definitions exist only for explicit unit-test construction.
-Backend `/mock/paper-charts` and `/mock/s102` endpoints are not called by the frontend runtime. Future
-production Paper Charts or S-102 support requires authoritative source contracts and a separate
-integration change.
+The separate authoritative S-102 source is a read-only Main Map integration with Product search
+and Product Collection support. It is deployment-opt-in (`VITE_ENABLE_S102=true`), default-off,
+and has no workspace, report or workflow mutation capabilities. Production activation remains
+parked pending owner verification. The default Main Map source is ENC-package; S-57 retains its
+workspace compatibility role. See the [data-source contract](src/features/dataSources/README.md).
+Paper Charts production support remains separate work.
 
 ## ArcGIS portal configuration
 
@@ -800,8 +807,9 @@ Changes update controls in place, preserving focus. Context replacement uses app
 focus identity. Escape and click-away preserve route lifecycle priorities and focus restoration.
 Theme uses one compact public `calcite-switch`, visually framed by the public `brightness` (Light) and `moon` (Dark) icons while `themeService.js` remains the state owner.
 The active route, pointer hover and keyboard `:focus-visible` use the compact underline affordance; the previous full-link highlight/outline remains removed. Plain pointer focus does not retain an underline, so route state still settles immediately after navigation.
-The FI-044 Introduction callback is preserved. FI-043 updates its shared content and lifecycle;
-manual verification is pending. See `docs/fi-043-onboarding-refresh.md`.
+The FI-044 Introduction callback is preserved. FI-043 updated its shared content and lifecycle
+and was developer-accepted at `9280c650`, with the Back/Forward correction at `69b0d329`.
+See `docs/fi-043-onboarding-refresh.md`.
 
 FI-044 was manually accepted on 2026-09-21. Browser verification confirmed the final compact Theme switch with Light/sun and Dark/moon endpoints, the secondary Introduction button, restored navbar hover/current-route underline behavior, and Filters Reset restoring the conservative Idle default. The implementation was committed at `79616f8af0cda91db8e4b1fa90c0248aef4fef41` and is preserved in merged baseline `82f69c1d082773c110b48404d716d99cdc32de02`. Local frontend check passed and formatting was run before commit.
 

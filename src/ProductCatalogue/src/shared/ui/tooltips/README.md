@@ -14,7 +14,7 @@ Do not attach custom tooltips to ArcGIS-owned map chrome or reach into ArcGIS/Ca
 
 The separate popup Product-error overlay remains selectable and copyable; it is not a short action tooltip.
 
-## R05 onboarding isolation and self-describing controls (candidate)
+## Historical R05 onboarding isolation and self-describing controls (candidate record)
 
 During an active Introduction tour, `onboardingUi` marks `document.body` with
 `data-pc-onboarding-active` and publishes the application-owned `pc-onboarding-start`
@@ -35,7 +35,10 @@ candidate: navbar, search, Filters, Dashboard activity/reports, Analyze/Review,
 Preferences and ordinary popup action help use shorter labels. Visible Product
 option names do not produce redundant hover titles. This change does not
 override backend-supplied disabled reasons, remove accessible names or suppress
-selectable Product-error details. Local browser acceptance remains pending.
+selectable Product-error details. Local browser acceptance was pending at the time of this
+candidate. FI-043 and the DSA-04 correction were subsequently accepted; review the
+current tooltip and Introduction implementation before changing behavior. This record
+does not establish separate R05 browser acceptance.
 
 ## Explicit metric help
 

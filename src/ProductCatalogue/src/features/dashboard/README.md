@@ -508,7 +508,7 @@ The following work remains intentionally outside phase 1:
 - Improve important-change classification only if it becomes useful as a filterable activity concept.
 - Consider explicit daily zero buckets and a longer-term trend zoom if reporting ranges become substantially longer; the current chart uses backend-owned event-day buckets.
 
-## PC-UX-R05 tooltip follow-up (candidate)
+## Historical PC-UX-R05 tooltip follow-up (candidate record)
 
 The visible Product cell, Search/Type/Status/Importance/Reports/Product filter
 controls and Rows per page selector use their existing visible labels and native
