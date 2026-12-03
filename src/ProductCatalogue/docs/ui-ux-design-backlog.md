@@ -46,14 +46,22 @@ The Dashboard-owned detail panels keep existing artifact actions and Activity sc
 retention. The developer accepted 01D at `5695be6db30a6f49e8858bfb9aed99daf8bbff5c`, including
 the local Activity Product-column width adjustment. FI-010 manual verification remains open.
 
-### PC-UX-POLISH-01E – Analyze and Review visual refinement (candidate)
+### PC-UX-POLISH-01E – Analyze and Review visual refinement (accepted)
 
 Analyze keeps the map and uses a wider responsive sidebar with clear separators and
 wrapping identities, statuses and file names. Review gives one to three columns more room
 when space permits and retains horizontal scrolling for larger comparisons. Text weights
 distinguish headings, History events and metadata at the established sizes. Review exposes
-Sync scrolling before Product loading completes. Developer acceptance of v2 is pending.
-Dialogs and report viewers remain scheduled for 01F.
+Sync scrolling before Product loading completes. The developer accepted v2 and committed it
+at `31ac28d0e3424394b81a6f35075d591c90504a3b`.
+
+### PC-UX-POLISH-01F – Report viewers and confirmation popover (candidate)
+
+The shared report header keeps the full artifact and Product identity with Download and Close.
+SevenCs uses a compact severity overview and keeps the checks list and detail independently
+scrollable. IC-ENC uses a narrower reading width and lighter metadata and table separators.
+The existing confirmation popover wraps long Product names and can scroll its message on small
+screens while keeping the actions visible. Developer acceptance is pending.
 
 ### Historical PC-UX-R04 – Analyze/Review information hierarchy (candidate record)
 

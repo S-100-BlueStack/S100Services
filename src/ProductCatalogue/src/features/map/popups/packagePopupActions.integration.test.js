@@ -31,7 +31,7 @@ function mountConfirmDialog(document) {
   card.append(title, message, cancelButton, confirmButton);
   popover.appendChild(card);
   document.body.appendChild(popover);
-  return { popover, title, message, cancelButton, confirmButton };
+  return { popover, card, title, message, cancelButton, confirmButton };
 }
 
 function createHarness({ diagnosticLookup = [] } = {}) {
@@ -402,11 +402,28 @@ test("completed Discard updates current popup attributes without closing the pop
     const discardButton = popup.querySelectorAll(".popup-action-bar__action")[1];
     assert.equal(discardButton.getAttribute("aria-disabled"), "false");
     const confirmation = mountConfirmDialog(h.doc);
+    h.win.innerHeight = 330;
+    confirmation.card.getBoundingClientRect = () => ({ width: 296, height: 290 });
+    confirmation.message.scrollHeight = 350;
+    confirmation.message.clientHeight = 214;
     registerConfirmDialog();
     discardButton.click();
     await h.settle();
     assert.equal(confirmation.popover.hidden, false);
     assert.equal(confirmation.title.textContent, "Discard package?");
+    assert.equal(confirmation.card.style.top, "28px");
+    assert.equal(confirmation.card.dataset.placement, "floating");
+    assert.equal(confirmation.message.tabIndex, 0);
+    h.win.emit("scroll", { target: confirmation.message });
+    assert.equal(confirmation.popover.hidden, false, "reading the message keeps the prompt open");
+    h.win.emit("scroll", { target: popup });
+    await h.settle();
+    assert.equal(confirmation.popover.hidden, true, "scrolling outside the prompt still cancels");
+    assert.equal(discarded, false);
+    h.frames();
+    h.frames();
+    discardButton.click();
+    await h.settle();
     assert.equal(discarded, false);
     assert.equal(
       h.requests.filter((item) => item.url === "/electronicproducts/packages/PRIMARY/discard")

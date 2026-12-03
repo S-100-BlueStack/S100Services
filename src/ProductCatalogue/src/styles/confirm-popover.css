@@ -15,9 +15,14 @@
 
 .confirm-popover__card {
   position: absolute;
-  min-width: 260px;
-  max-width: 320px;
-  padding: 12px;
+  box-sizing: border-box;
+  width: min(23rem, calc(100vw - 24px));
+  max-height: calc(100dvh - 24px);
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding: 0.75rem;
+  overflow-wrap: anywhere;
   pointer-events: auto;
   background: var(--pc-surface);
   color: var(--pc-text);
@@ -29,7 +34,8 @@
   outline: none;
 }
 
-.confirm-popover__card::before {
+.confirm-popover__card[data-placement="bottom"]::before,
+.confirm-popover__card[data-placement="top"]::before {
   content: "";
   position: absolute;
   left: var(--confirm-popover-arrow-left, 50%);
@@ -52,31 +58,32 @@
 }
 
 .confirm-popover__title {
-  margin-bottom: 6px;
   font-size: var(--pc-type-subheading);
   font-weight: 600;
-  color: var(--pc-text);
-}
-
-.confirm-popover__divider {
-  height: 3px;
-  margin: 8px 0;
-  border: 0;
-  background: var(--pc-border);
+  line-height: var(--pc-leading-ui);
 }
 
 .confirm-popover__message {
-  margin-bottom: 12px;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
   font-size: var(--pc-type-body);
-  line-height: 1.4;
-  color: var(--pc-text);
+  line-height: 1.45;
+}
+
+.confirm-popover__message:focus-visible {
+  outline: 2px solid var(--pc-focus-ring);
+  outline-offset: -2px;
 }
 
 .confirm-popover__actions {
   display: flex;
   justify-content: flex-end;
+  flex: none;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 0.375rem;
+  padding-top: 0.5rem;
+  border-top: 1px solid var(--pc-border);
 }
 
 .confirm-popover__button {
@@ -84,7 +91,8 @@
   border: 1px solid transparent;
   border-radius: 0;
   font-size: var(--pc-type-body);
-  font-weight: 500;
+  max-width: 100%;
+  overflow-wrap: anywhere;
   cursor: pointer;
 }
 

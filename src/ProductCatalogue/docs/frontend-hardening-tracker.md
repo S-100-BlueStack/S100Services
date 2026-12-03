@@ -134,11 +134,18 @@ compact panel treatment. See the [design backlog](ui-ux-design-backlog.md) for s
 01D at `5695be6db30a6f49e8858bfb9aed99daf8bbff5c`, including the local Activity Product-column
 width adjustment. FI-010 manual verification remains open.
 
-**PC-UX-POLISH-01E — Analyze and Review visual refinement:** Candidate against
-`5695be6db30a6f49e8858bfb9aed99daf8bbff5c`. Analyze uses flatter disclosures with wrapping
-Product, report and History titles in a wider responsive sidebar. Review gives one to three
-columns more room and exposes Sync scrolling during initial Product loading. Developer
-acceptance of v2 is pending.
+**PC-UX-POLISH-01E — Analyze and Review visual refinement:** The developer accepted v2 and
+committed it at `31ac28d0e3424394b81a6f35075d591c90504a3b`. The architect compared all 12 v2 replacement
+files against the committed export: 11 byte matches and one test formatting-only difference.
+Analyze uses flatter disclosures with wrapping Product, report and History titles in a wider
+responsive sidebar. Review gives one to three columns more room and exposes Sync scrolling
+during initial Product loading.
+
+**PC-UX-POLISH-01F — Report viewers and confirmation popover:** Candidate awaiting developer
+acceptance. The [SevenCs viewer](../src/features/validationViewer/README.md) keeps the checks
+and detail panes with responsive scrolling. The [IC-ENC viewer](../src/features/icEncReportViewer/README.md)
+uses the same report header and a narrower reading surface. The anchored confirmation popover
+fits long messages within the viewport and keeps its existing actions.
 
 ### Demo stability audit follow-up
 

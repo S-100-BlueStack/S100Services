@@ -40,12 +40,13 @@ with a neutral information marker otherwise; they are no longer presented as Ref
 actions. This is presentation-only; the existing History, IC-ENC and Validation loaders,
 manual Refresh, source-aware Product resolution and incremental DOM reuse are preserved.
 
-## PC-UX-POLISH-01E comparison presentation (candidate)
+## PC-UX-POLISH-01E comparison presentation (accepted)
 
 The sidebar uses fewer frames. Review gives one, two or three Products wider equal columns
 when space permits and keeps horizontal overflow in the comparison board. History timestamps
 sit below their wrapping titles. Product, member and artifact names can wrap, and bounded
-History/report scroll regions retain their existing owners. Developer acceptance is pending.
+History/report scroll regions retain their existing owners. The developer accepted v2 and committed
+it at `31ac28d0e3424394b81a6f35075d591c90504a3b`.
 
 ## Terminology
 
