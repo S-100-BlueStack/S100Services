@@ -3,6 +3,8 @@ using ArcGisHost = ArcGIS.Core.Hosting.Host;
 using ArcGIS.Core.Data;
 using ArcGIS.Core.Data.DDL;
 using ArcGIS.Core.Geometry;
+using System.Text.Json;
+
 
 namespace TestProductCatalogueAPI.Manual;
 
@@ -10,6 +12,8 @@ namespace TestProductCatalogueAPI.Manual;
 /// <remarks>Use a test S-128 catalogue with bathymetric footprints and read-only credentials for the two feature services.</remarks>
 public sealed class BathymetricSurfaceChangeDetectorTests
 {
+    private object datamanager;
+
     private static string SaveChangedAreas(
         Polygon addedAreas,
         Polygon deletedAreas) {
@@ -107,97 +111,16 @@ public sealed class BathymetricSurfaceChangeDetectorTests
         if (!System.Diagnostics.Debugger.IsAttached)
             return;
 
+        var lastRun = new DateTime(2026, 12, 1, 15, 20, 0, DateTimeKind.Local);
 
-        var moment = new DateTime(
-             2026, 11, 30, 5, 0, 0, DateTimeKind.Utc);
-
-        List<string>? surveyIdsTouched = null;
-        List<string>? surveyIdsTouchedNow = null;
-
-        ArcGIS.Core.Geometry.Polygon unionPolygonThen;
-        ArcGIS.Core.Geometry.Polygon unionPolygonNow;
         using var dataManager = new BathyDataManager();
+        
         await dataManager.RunOnStaAsync(() => ArcGisHost.Initialize(ArcGisHost.LicenseProductCode.ArcGISPro), CancellationToken.None);
 
-
-        {
-            var deconflictedSurveys = await dataManager.DeconflictedSurveys(moment, CancellationToken.None);
-
-            var constraints = await dataManager.Constraints(moment, CancellationToken.None);
-
-            // Combine all non-empty polygons from A and B.
-            var polygons = deconflictedSurveys.Concat(constraints)
-                .Select(item => item.Geometry)
-                .Where(geometry => geometry is { IsEmpty: false })
-                .ToList();
-
-            if (polygons.Count == 0)
-                throw new InvalidOperationException("deconflictedSurveys and constraints contain no non-empty polygons.");
-
-            // One polygon object; disconnected areas become separate parts.
-            unionPolygonThen = (ArcGIS.Core.Geometry.Polygon)GeometryEngine.Instance.Union(polygons);
-
-            // Retrieve surveyid values from matching polygons in aois.
-            //surveyIdsTouched = aois
-            //    .Where(item => item.Geometry is { IsEmpty: false } geometry &&
-            //        (GeometryEngine.Instance.Touches(unionPolygon, geometry) ||
-            //         GeometryEngine.Instance.Contains(unionPolygon, geometry)))
-            //    .Select(item => item.AttributeBindings)
-            //    .ToList();
-        }
-
-        moment = DateTime.UtcNow; 
-
-        {
-            var deconflictedSurveys = await dataManager.DeconflictedSurveys(moment, CancellationToken.None);
-
-            var constraints = await dataManager.Constraints(moment, CancellationToken.None);
-
-            // Combine all non-empty polygons from A and B.
-            var polygons = deconflictedSurveys.Concat(constraints)
-                .Select(item => item.Geometry)
-                .Where(geometry => geometry is { IsEmpty: false })
-                .ToList();
-
-            if (polygons.Count == 0)
-                throw new InvalidOperationException("deconflictedSurveys and constraints contain no non-empty polygons.");
-
-            // One polygon object; disconnected areas become separate parts.
-            unionPolygonNow = (ArcGIS.Core.Geometry.Polygon)GeometryEngine.Instance.Union(polygons);
-
-            // Retrieve surveyid values from matching polygons in aois.
-            //surveyIdsTouchedNow = aois
-            //    .Where(item => item.Geometry is { IsEmpty: false } geometry &&
-            //        (GeometryEngine.Instance.Touches(unionPolygon, geometry) ||
-            //         GeometryEngine.Instance.Contains(unionPolygon, geometry)))
-            //    .Select(item => item.AttributeBindings)
-            //    .ToList();
-        }
-
-        
-        var addedAreas = (ArcGIS.Core.Geometry.Polygon)GeometryEngine.Instance.Difference(unionPolygonNow, unionPolygonThen);
-        
-        var deletedAreas = (ArcGIS.Core.Geometry.Polygon)GeometryEngine.Instance.Difference(unionPolygonThen, unionPolygonNow);
-
-        var aois = await dataManager.BathymetricAois(CancellationToken.None);
-
-        bool hasAddedAreas = !addedAreas.IsEmpty;
-        bool hasDeletedAreas = !deletedAreas.IsEmpty;
-
-        var touchedByAdded = aois
-            .Where(item => !addedAreas.IsEmpty &&
-                item.Geometry is { IsEmpty: false } geometry &&
-                (GeometryEngine.Instance.Intersects(geometry, addedAreas))).ToList();
+        var updatedProducts = await dataManager.UpdatedProductsSince(lastRun, CancellationToken.None);
 
 
-        var touchedByDeltes = aois
-            .Where(item => !deletedAreas.IsEmpty &&
-                item.Geometry is { IsEmpty: false } geometry &&
-                (GeometryEngine.Instance.Intersects(geometry, deletedAreas))).ToList();
 
-        var completelyTouchedProducts = touchedByAdded.Concat(touchedByDeltes).ToList();
-
-        BathymetricSurfaceChangeDetectorTests.SaveChangedAreas(addedAreas, deletedAreas);
 
     }
 

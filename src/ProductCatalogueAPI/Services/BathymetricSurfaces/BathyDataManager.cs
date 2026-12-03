@@ -1,8 +1,9 @@
-using System.Globalization;
 using ArcGIS.Core.Data;
 using ArcGIS.Core.Geometry;
 using ArcGIS.Core.SystemCore;
 using S100FC.ProductCatalogue;
+using System.Globalization;
+using System.Text.Json;
 
 namespace ProductCatalogueAPI.Services.BathymetricSurfaces;
 
@@ -45,13 +46,20 @@ internal interface IBathyDataManager
     Task<IReadOnlyList<ConstraintAoi>> DeconflictedSurveys(DateTime at, CancellationToken token);
     
     Task<IReadOnlyList<ConstraintAoi>> Constraints(DateTime at, CancellationToken token);
+
+    Task<IList<string>> UpdatedProductsSince(DateTime time, CancellationToken token);
 }
+
+
+
 
 /// <summary>Opens federated feature services after the worker initializes CoreHost.</summary>
 internal sealed class BathyDataManager : IBathyDataManager, IDisposable
 {
     private readonly SingleThreadTaskScheduler _scheduler = new("Bathymetric source feature services");
     private bool _signOnHandlerInstalled;
+
+
 
     /// <inheritdoc/>
     public Task RunOnStaAsync(Action work, CancellationToken token) =>
@@ -104,7 +112,7 @@ internal sealed class BathyDataManager : IBathyDataManager, IDisposable
             using (var manager = constraints.GetVersionManager())
             using (var version = manager.GetHistoricalVersion(at))
             using (var historicalGeodatabase = version.Connect())
-            using (var featureClass = constraints.OpenDataset<FeatureClass>(definition.GetName()))
+            using (var featureClass = historicalGeodatabase.OpenDataset<FeatureClass>(definition.GetName()))
 
             using (var cursor = featureClass.Search(new QueryFilter {
                 WhereClause = "1=1",
@@ -264,6 +272,85 @@ internal sealed class BathyDataManager : IBathyDataManager, IDisposable
 
     /// <summary>Drains the manager's ArcGIS lane after the worker stops using it.</summary>
     public void Dispose() => _scheduler.Dispose();
+
+    
+    public async Task<IList<string>> UpdatedProductsSince(DateTime time, CancellationToken token) {
+
+        ArcGIS.Core.Geometry.Polygon unionPolygonThen;
+        ArcGIS.Core.Geometry.Polygon unionPolygonNow;
+
+        {
+
+
+
+            var deconflictedSurveys = await DeconflictedSurveys(time, CancellationToken.None);
+            var constraints = await Constraints(time, CancellationToken.None);
+
+            // Combine all non-empty polygons from A and B.
+            var polygons = deconflictedSurveys.Concat(constraints)
+                .Select(item => item.Geometry)
+                .Where(geometry => geometry is { IsEmpty: false })
+                .ToList();
+
+            if (polygons.Count == 0)
+                throw new InvalidOperationException("deconflictedSurveys and constraints contain no non-empty polygons.");
+
+            // One polygon object; disconnected areas become separate parts.
+            unionPolygonThen = (ArcGIS.Core.Geometry.Polygon)GeometryEngine.Instance.Union(polygons);
+        }
+
+        var now = DateTime.UtcNow;
+        {
+            var deconflictedSurveys = await DeconflictedSurveys(now, CancellationToken.None);
+
+            var constraints = await Constraints(now, CancellationToken.None);
+
+            // Combine all non-empty polygons from A and B.
+            var polygons = deconflictedSurveys.Concat(constraints)
+                .Select(item => item.Geometry)
+                .Where(geometry => geometry is { IsEmpty: false })
+                .ToList();
+
+            if (polygons.Count == 0)
+                throw new InvalidOperationException("deconflictedSurveys and constraints contain no non-empty polygons.");
+
+            // One polygon object; disconnected areas become separate parts.
+            unionPolygonNow = (ArcGIS.Core.Geometry.Polygon)GeometryEngine.Instance.Union(polygons);
+        }
+
+        var addedAreas = (ArcGIS.Core.Geometry.Polygon)GeometryEngine.Instance.Difference(unionPolygonNow, unionPolygonThen);
+
+        var deletedAreas = (ArcGIS.Core.Geometry.Polygon)GeometryEngine.Instance.Difference(unionPolygonThen, unionPolygonNow);
+
+        var aois = await BathymetricAois(CancellationToken.None);
+
+        bool hasAddedAreas = !addedAreas.IsEmpty;
+        bool hasDeletedAreas = !deletedAreas.IsEmpty;
+
+        var touchedByAdded = aois
+            .Where(item => !addedAreas.IsEmpty &&
+                item.Geometry is { IsEmpty: false } geometry &&
+                (GeometryEngine.Instance.Intersects(geometry, addedAreas)));
+
+
+        var touchedByDeletes = aois
+            .Where(item => !deletedAreas.IsEmpty &&
+                item.Geometry is { IsEmpty: false } geometry &&
+                (GeometryEngine.Instance.Intersects(geometry, deletedAreas)));
+
+        var completelyTouchedProducts = touchedByAdded.Concat(touchedByDeletes);
+
+
+        return completelyTouchedProducts.Select(obj => {
+            using var json = JsonDocument.Parse(obj.AttributeBindings);
+            return json.RootElement.GetProperty("datasetName").GetString()!;
+        }).ToList();
+
+
+
+
+        //SaveChangedAreas(addedAreas, deletedAreas);
+    }
 
 
 
