@@ -277,31 +277,94 @@ html[data-theme="dark"] .esri-popup {
   font: inherit;
   line-height: 1.25;
   white-space: nowrap;
-}
-
-.dc-workspace-popup__take {
+  flex-shrink: 0;
   min-height: 32px;
-  padding: 5px 6px;
-  border: 0;
+  box-sizing: border-box;
+  padding: 4px 6px;
+  border: 1px solid var(--calcite-color-border-1, var(--dc-popup-border));
   border-radius: 0;
   color: var(--dc-popup-text);
-  background: transparent;
+  background: var(--dc-popup-surface-alt);
+  cursor: pointer;
   text-align: left;
 }
 
-.dc-workspace-popup__take:disabled {
+.dc-workspace-popup__take[aria-disabled="true"] {
   color: var(--dc-popup-text-muted);
-  opacity: 0.65;
+  background: var(--dc-popup-surface);
   cursor: not-allowed;
 }
 
+.dc-workspace-popup__take:not([aria-disabled="true"]):hover,
+.dc-workspace-popup__take:focus-visible {
+  background: color-mix(in srgb, var(--dc-popup-text) 10%, var(--dc-popup-surface-alt));
+}
+
+.dc-workspace-popup__take:focus-visible {
+  outline: 2px solid var(--dc-popup-text);
+  outline-offset: -2px;
+}
+
+.dc-workspace-popup__feedback {
+  color: var(--dc-popup-text-muted);
+  background: var(--dc-popup-surface-alt);
+}
+
+.dc-workspace-popup__status:not(:empty) {
+  padding: 5px 10px;
+}
+
+.dc-workspace-popup__popover {
+  position: fixed;
+  --calcite-popover-corner-radius: 0;
+  --calcite-popover-max-size-x: min(16rem, calc(100vw - 2rem));
+}
+
+.dc-workspace-popup__confirmation {
+  display: grid;
+  gap: 0.4rem;
+  padding: 0.5rem;
+}
+
+.dc-workspace-popup__confirmation-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.35rem;
+}
+
+.dc-workspace-popup__status,
+.dc-workspace-popup__confirmation p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.dc-workspace-popup [hidden] {
+  display: none;
+}
+
 .dc-workspace-popup__lock-owner {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
   min-width: 0;
   margin-left: auto;
   overflow-wrap: anywhere;
   color: var(--dc-popup-text-muted);
   line-height: 1.25;
   text-align: right;
+}
+
+.dc-workspace-popup__lock-owner > span:not(.visually-hidden) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dc-workspace-popup__photo {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  object-fit: cover;
 }
 
 .dc-workspace-popup__information {
@@ -327,10 +390,6 @@ html[data-theme="dark"] .esri-popup {
   column-gap: 0.6rem;
   padding: 0.4rem 0;
   border-top: 1px solid var(--dc-popup-border);
-}
-
-.dc-workspace-popup__detail[hidden] {
-  display: none;
 }
 
 .dc-workspace-popup__detail dt,

@@ -164,7 +164,7 @@ function createToolsAction({ context, attributes, graphic }) {
     textEnabled: false,
     disabled: items.length === 0,
     disabledReason: items.length ? null : "No tools are available for this product.",
-    className: "popup-action-bar__action--dropdown",
+    className: "popup-action-bar__action--dropdown popup-action-bar__action--workflow",
     items,
   };
 }

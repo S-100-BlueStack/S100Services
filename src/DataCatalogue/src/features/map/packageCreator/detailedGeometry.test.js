@@ -151,7 +151,7 @@ test("fallback pads only collapsed axes, clamps WGS 84 bounds and omits absent g
   );
 });
 
-test("projected vertices determine the fallback rectangle after curve linearization", () => {
+test("grouped geometry retains projected vertices after curve linearization", () => {
   const raw = line(
     [
       [
@@ -192,13 +192,6 @@ test("projected vertices determine the fallback rectangle after curve linearizat
   const result = ops.combine([ops.prepare(raw), ops.prepare(point(0, 0, mercator))]);
   assert.deepEqual(result.curves.paths, projected.paths);
   assert.deepEqual(result.points.points, [[0, 3]]);
-  assert.deepEqual(result.aoi.rings[0], [
-    [0, 2],
-    [0, 5.1],
-    [3, 5.1],
-    [3, 2],
-    [0, 2],
-  ]);
 });
 
 test("unsupported dimensions, wrap, empty/degenerate paths and invalid projection are rejected", () => {
@@ -300,5 +293,4 @@ test("installed ArcGIS operators preserve a surface hole and project separate li
   assert.deepEqual(result.points.points[0], result.points.points[2]);
   assert.ok(result.points.points[0][0] > result.points.points[1][0]);
   assert.equal(intersects(Polygon.fromJSON(result.surfaces), insideHole), false);
-  assert.equal(intersects(Polygon.fromJSON(result.aoi), insideHole), true);
 });

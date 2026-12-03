@@ -28,13 +28,15 @@ behavior, Tab/Enter navigation, and Main Map new-tab links.
 
 ## Narrow-screen route layout
 
-At widths up to 820 px, Dashboard, Analyze and Review use a two-row shared
-navbar: the four native route links remain keyboard-accessible in a horizontally
-scrollable first row, while the right-hand controls wrap onto the second row.
-This does not change the desktop full-height links and 3 px indicators. Main Map
-continues to use its dedicated `has-main-map-search` responsive layout, including
-the Product search and Locator icon actions.
+At widths up to 900 px, the four routes use a compact two-row navbar. The native route
+links remain keyboard-accessible in a horizontally scrollable first row. The second row
+wraps complete refresh/time and Notifications/Preferences groups. The Main Map still
+prepends the Search and Locator actions before Filters and Data sources. Each popover
+retains its own anchor, and the route links retain their desktop height and indicator.
+On Dashboard, Analyze and Review, the utility group is the only visible tool group;
+it has no leading separator or separator padding. Main Map retains both separators.
 
-Verify Preferences and Notifications remain reachable at 320, 390, 500, 650
-and 820 px, that keyboard focus scrolls clipped navigation links into view,
-and that Main Map and desktop navbar behavior stay unchanged.
+Check Preferences and Notifications at 320, 390, 620, 820 and 1280 px in both themes.
+Check that keyboard focus brings clipped route links into view and that Main Map tools keep
+their state and anchor during resize. The navbar uses native Calcite scale M and public
+action color tokens for default, hover, pressed and persistent active states.

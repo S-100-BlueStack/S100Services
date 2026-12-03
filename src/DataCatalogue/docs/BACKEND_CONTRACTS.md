@@ -15,25 +15,68 @@ discovery and prospective Workspace intersection remain separate
 [backend gaps](DC_API_BACKEND_GAPS.md). Dated integration and demo notes retain
 the semantics and limitations known at delivery.
 
+## PAGE-01 - Retained Package search
+
+`GET /v1/packages` at the configured API base accepts optional `q`. One raw
+decoded value is allowed (including a bare or empty value). The API rejects
+duplicate keys, including case variants, control characters, invalid UTF-16
+and terms longer than 200 UTF-16 code units before trimming. These errors use
+400 validation problems with an error at `q`. Outer whitespace is trimmed
+using .NET `Trim`; internal whitespace and punctuation remain literal.
+
+A nonempty term matches exact ordinal canonical ID or a literal ordinal
+case-insensitive substring in stored `metaData.shortId`, `title`, `refId` or
+`source`. Missing fields do not match. Comparison has no accent folding,
+transliteration or Unicode normalization. Filename, URI, description and other
+fields are outside the search. Empty terms browse retained Packages, including
+discarded, unbound and reopened records, under existing catalogue authorization.
+The API combines search and all supplied category, current AOI and assignment
+filters before counting and paging in ordinal canonical ID order. Existing
+full items, assignment status and all active bindings are returned. The
+current projection has eventual visibility and no cross-page snapshot.
+
+Successful responses with explicit `q` contain `appliedQuery` as the exact
+trimmed string, including `""` and empty result pages, and set
+`Cache-Control: no-store`. The no-`q` response omits the property. Geometry,
+Workspace and MCP reads retain their existing contract.
+
+BE-01 was accepted locally on 2026-12-01 at
+`968c7a95a9631659e095f522aec9b7c2bb954efb` per the user. Deployment and
+production scale are unverified. The revised PAGE-01-FE-01 was accepted locally
+at `1487857f0c4d3b0993db302eb3442b7cc17043b3` as reported by the user. It uses
+this contract in the existing Package Assignment selector. Each browse,
+query, page, filter and refresh requests 25 items and explicit `q`, including
+`q=`. The shared service validates the acknowledged query, requested page,
+total and row count, canonical identities, filters and assignment summaries
+before publishing. An older API that omits acknowledgment is unavailable for
+search. Legacy no-`q` calls retain their contract. Individual Package History
+in Assignment uses the same canonical paths as Main Map History.
+Dated page-local search notes below describe their original deliveries.
+
 ## DC-CREATOR-EDITOR-02 - Manual Package creation
 
 - `GET /v1/dispatcher/categories` returns the complete catalogue page. The
-  manual form excludes exact IDs ENC, Landdata and CoastAndRock based on
-  `ChartSubmissionArchive.Supports`. No category capability flag exists.
-  Server validation owns category activity and identifier prefix eligibility.
-- `POST /v1/packages` uses `category`, absolute `absoluteUri`, and a polygon
-  JSON string in `esriJSON`. With `importFromArchive` omitted the API uses
-  explicit mode. Optional `metaData` includes `title`, `type`, `source`,
-  and `refId` when supplied. One optional `descriptions` entry carries
-  `description` and optional `language`. Blank Severity omits it for the
-  backend default `18446744073709551615`. Explicit Severity is a JSON integer.
-- For AOI-only manual creation, the repository stores the parsed polygon as one
-  `PackageCoverage` shape. Creator can send a nonrectangular or multipart
-  polygon with several rings in the same `esriJSON` string. No detailed geometry
-  is sent. The backend's existing `Intersects` query uses the saved coverage
-  shape and the active Workstream binding. Grouped geometry and import paths
-  keep their established rectangular envelope convention. Native deployment
-  acceptance must check multipart round-trip and an excluded gap Workspace.
+  Creator requires exact ID `GeneralSubmission`, seeded as General
+  Submissions. The API owns category activity, identifier prefix eligibility
+  and automatic binding. The catalogue response has no eligibility flag.
+- `POST /v1/packages` uses `category` and absolute `absoluteUri`. When the
+  draft has a manually drawn polygon, `esriJSON` carries its JSON string.
+  The Creator leaves `importFromArchive` absent. For a manually drawn polygon the Creator also
+  omits `calculateSimplifiedAoiIfMissing`. Without a valid drawn polygon,
+  Creator selects calculation, omits top-level `esriJSON`, sends the flag as true
+  and supplies valid detail groups with the CE-03 WGS 84 envelope as the nested
+  fallback. The backend calculates the final envelope after projection.
+  Optional `metaData` includes `title`, `type`, `source` and `refId`.
+  An optional `descriptions` entry carries `description` and optional
+  `language`. Creator requires text when a language is selected and a
+  language code for Other. The backend description array is nullable.
+  Source URI uses the existing absolute reference rules. Blank Severity
+  uses the server default `18446744073709551615`. Explicit Severity is a
+  JSON integer.
+- The repository stores projected explicit coverage as one
+  `PackageCoverage` polygon, with optional details. A polygon can have
+  multiple rings, disjoint parts and holes. The backend uses the active
+  binding and intersection with saved coverage for Workspace membership.
 - HTTP 201 returns a server-assigned canonical ID and `metaData.shortId`,
   exact Severity, category, assignment status and active `pipelineBindings`.
   The response exposes a database URI as an authority and other URIs as the
@@ -45,18 +88,29 @@ the semantics and limitations known at delivery.
 
 ## DC-CREATOR-EDITOR-03 - Detailed geometry input
 
-The existing explicit `POST /v1/packages` also accepts `detailedGeometry`.
-For the Creator, top-level `esriJSON` and `detailedGeometry.aoi` carry the
-same WGS 84 envelope polygon JSON string. Optional `points`, `curves`, and
-`surfaces` members carry Esri JSON strings containing a multipoint, a
-polyline and a polygon respectively. Supply at least one nonempty group.
-The Creator omits absent groups and `importFromArchive`.
+The existing explicit `POST /v1/packages` accepts optional
+`detailedGeometry`. When either draft layer is active, the Creator sends
+any drawn Simplified AOI in top-level `esriJSON` and the required
+`detailedGeometry.aoi` compatibility field. Optional `points`, `curves`
+and `surfaces` carry Esri JSON strings containing a multipoint, a
+polyline and a polygon respectively. The Creator omits empty groups and
+omits the entire detailed member when the detailed draft is empty.
+Rectangle, Polygon and Circle contribute to the surface group.
 
-The backend projects the detail groups to the AOI feature class reference
-and derives a rectangle around the projected groups. It uses the projected
-input rectangle to expand only collapsed axes. The Creator pads zero-width or
-zero-height input axes by 0.000005° in each direction and clamps at WGS 84
-bounds, following the existing archive geometry convention.
+### Simplified AOI creation policy
+
+For non-archive requests, `calculateSimplifiedAoiIfMissing` defaults to `false`.
+A valid supplied top-level `esriJSON` polygon is persisted after projection and
+dimension matching, even with details and even when the flag is true. If it is
+omitted/null, calculation requires explicit `true`, valid nonempty detail groups
+and valid nested `aoi` fallback. Blank or invalid supplied AOI is rejected. An explicit null flag is invalid. Supplied detail groups must always be valid and nonempty;
+the existing nested `aoi` shape is retained, but is used as geometry only for
+calculation. A persisted simplified polygon is mandatory; details are optional.
+The calculated path keeps the previous projected extent union and collapsed-axis
+fallback. Archive import, sample initialization and geometry replacement retain
+that calculated policy explicitly. No change to source URI, identity, authorization,
+Workspace matching or geometry GET. See the API README for the validation matrix.
+Windows and native acceptance of the combined candidate remain pending.
 
 Source point members are submitted in creation order, including coincident
 positions. The backend stores ordered point references or one multipoint,
@@ -339,22 +393,62 @@ prototype is not the live Pipeline contract. Backend diagnostics remain verbatim
 
 ---
 
-## OWNER-01-DISPLAY - Workspace summary ownership
+## OWNER-01 - Workspace responsibility
 
-The existing access-protected `GET /v1/pipelines/{pipelineId}/workspaces/overview`
-returns `workspace.owner` and `workspace.lockedAtUtc` through `WorkspaceResponse`.
-These are current Pipeline event-state fields for the corresponding
-`(pipelineId, workspaceId)`. Explicit `owner: null` means unassigned. A null
-geometry or membership component can coexist with valid ownership. The client
-uses the accepted Overview and treats missing or malformed owner data as
-unavailable. Claim time is a nullable UTC timestamp. The popup preserves the
-exact wire value and formats a valid claim time in browser-local time.
+The lock route is `/v1/pipelines/{pipelineId}/workspaces/{workspaceId}/lock`
+relative to the API base. Workspace IDs are the coverage GlobalIDs, and the
+Workspace must belong to the requested Pipeline. The existing Windows SSO
+and `datacatalogue:access` policy apply. Lock actions and the lock reads require
+a `PROD\B<number>` principal under the catalogue's current domain convention.
+The account is normalized to lowercase and persisted as a bare B-number.
 
-The controller's claim and clear actions are governed by the existing catalogue
-access policy and the authenticated principal. Claim can replace another owner,
-and clear can remove another owner's assignment. The popup is read-only while
-the [write-policy decisions](DC_API_BACKEND_GAPS.md#owner-01---workspace-responsibility-actions)
-remain open.
+| Method and suffix   | Behavior                                                                                            |
+| ------------------- | --------------------------------------------------------------------------------------------------- |
+| GET `/lock`         | Returns `{ pipelineId, workspaceId, owner, isOwnedByCurrentUser }`. No geometry, memberships or AD. |
+| POST `/lock`        | Claims or takes over for the caller. An optional `expectedOwner` checks the current row.            |
+| DELETE `/lock`      | Releases only the caller's lock. A confirmed unlocked row is an idempotent success.                 |
+| GET `/lock/profile` | Returns optional directory enrichment for the stored owner or 204 when unavailable or unlocked.     |
+
+An omitted body, or an object without `expectedOwner`, makes a claim
+unconditional. Explicit `{"expectedOwner":null}` requires unlocked state.
+A B-number value represents the observed owner. Invalid or duplicate input
+returns 400. A matching current caller makes a claim an idempotent success even
+if the old expectation differs. Otherwise, a stale expectation or a release
+attempt by a different owner returns 409 and preserves the row. POST and DELETE
+return the existing `PipelineResponse`; use GET to reconcile a lost response.
+The previous POST URL without `/lock` is retired.
+
+A successful current-lock read always includes `owner`. Explicit null confirms
+unlocked. The profile uses the existing actor DTO, with `actor` equal to the
+stored B-number. Callers must discard profiles that no longer match their
+Workspace and owner snapshot. The directory lookup is optional, uses the
+trusted domain and accepts no caller-supplied actor. Owner reads/writes work
+independently of AD. The lock and profile use `Cache-Control: no-store`.
+Malformed Workspace IDs return 400, invalid authentication/account identity
+returns 401, denied access returns 403, and unknown or out-of-Pipeline
+Workspaces return 404.
+
+Existing Workspace-bearing REST and MCP reads use current coverage ownership.
+They retain `owner` and nullable `lockedAtUtc`; claim time is always null.
+The Workspace list filters current database values before paging. Overview
+preserves geometry and Package membership when owner is unavailable, omitting
+`workspace.owner` for the affected row. Other owner-bearing reads fail when
+ownership cannot be verified. No expiry or lock enforcement is added.
+OWNER-01-BE-01 is committed at `e30788b9b985611c65d365b12d9cc364b958dccc`
+per the [tracker](PROJECT_TRACKER.md#owner-01-be-01---advisory-workspace-locks).
+
+The OWNER-01-FE-01 implementation compares Pipeline IDs exactly and Workspace GUIDs
+in the case-normalized hyphenated representation used by the catalogue.
+The client requires explicit `owner` and boolean `isOwnedByCurrentUser`,
+validates the bare lowercase B-number, and rejects null owner with a true
+caller flag. Every frontend POST includes `expectedOwner`. DELETE sends no
+actor or body. Mutation acknowledgements are validated for scoped identity,
+and a separate GET supplies displayed ownership. Conflicts and uncertain
+responses use readback without automatic write replay.
+
+The profile request is limited to the scoped resource. The response actor must
+match the observed B-number. History profile account validation is shared only
+at the response decoding boundary and retains its separate request validation.
 
 ---
 

@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { createMainMapProductNavigation } from "./mainMapProductNavigation.js";
 import { bindOverlapPicker } from "./overlapPicker.js";
 
 test("map clicks and direct-selection keyboard actions retire pending Product search navigation", async () => {
   const handlers = new Map();
-  let cancellations = 0;
   let popupCloses = 0;
   const view = {
     popup: {
@@ -22,22 +22,21 @@ test("map clicks and direct-selection keyboard actions retire pending Product se
     },
   };
 
-  const cleanup = bindOverlapPicker(view, {
-    onInteractionStart: () => {
-      cancellations += 1;
-    },
-  });
+  const navigation = createMainMapProductNavigation({ view });
+  const cleanup = bindOverlapPicker(view, { navigation });
 
   try {
-    handlers.get("click")({ mapPoint: {} });
-    await new Promise((resolve) => setImmediate(resolve));
-    assert.equal(cancellations, 1);
+    const search = navigation.begin("search");
+    await handlers.get("click")({ mapPoint: {} });
+    assert.equal(search.isCurrent(), false);
     assert.equal(popupCloses, 1);
 
+    const locate = navigation.begin("collection");
     handlers.get("key-down")({ key: "Enter", native: { ctrlKey: true } });
-    assert.equal(cancellations, 2);
+    assert.equal(locate.isCurrent(), false);
+    const nextSearch = navigation.begin("search");
     handlers.get("key-down")({ key: "Escape", native: { ctrlKey: false } });
-    assert.equal(cancellations, 2);
+    assert.equal(nextSearch.isCurrent(), true);
   } finally {
     cleanup();
   }

@@ -10,7 +10,7 @@ html.calcite-mode-light {
   --pc-surface-alt: var(--calcite-color-surface-2);
   --pc-border: var(--calcite-color-border-1);
   --pc-text: var(--calcite-color-text-1);
-  --pc-text-muted: var(--calcite-color-text-3);
+  --pc-text-muted: var(--calcite-color-text-2);
 
   --pc-overlay: rgba(255, 255, 255, 0.86);
   --pc-shadow: 0 2px 12px rgba(0, 0, 0, 0.18);
@@ -19,13 +19,14 @@ html.calcite-mode-light {
   --pc-popup-surface-alt: var(--calcite-color-surface-2);
   --pc-popup-border: var(--calcite-color-border-1);
   --pc-popup-text: var(--calcite-color-text-1);
-  --pc-popup-text-muted: var(--calcite-color-text-3);
+  --pc-popup-text-muted: var(--pc-text-muted);
 
   --pc-popup-header-bg: #005b8f;
   --pc-popup-header-text: #ffffff;
 
   --pc-button-secondary-bg: var(--calcite-color-foreground-1);
   --pc-button-secondary-bg-hover: var(--calcite-color-foreground-2);
+  --pc-button-secondary-bg-press: var(--calcite-color-foreground-3);
   --pc-button-secondary-border: var(--calcite-color-border-1);
   --pc-button-secondary-text: var(--calcite-color-text-1);
 
@@ -39,7 +40,7 @@ html.calcite-mode-dark {
   --pc-surface-alt: var(--calcite-color-surface-2);
   --pc-border: var(--calcite-color-border-1);
   --pc-text: var(--calcite-color-text-1);
-  --pc-text-muted: var(--calcite-color-text-3);
+  --pc-text-muted: var(--calcite-color-text-2);
 
   --pc-overlay: rgba(0, 0, 0, 0.62);
   --pc-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
@@ -48,13 +49,14 @@ html.calcite-mode-dark {
   --pc-popup-surface-alt: var(--calcite-color-surface-2);
   --pc-popup-border: var(--calcite-color-border-1);
   --pc-popup-text: var(--calcite-color-text-1);
-  --pc-popup-text-muted: var(--calcite-color-text-3);
+  --pc-popup-text-muted: var(--pc-text-muted);
 
   --pc-popup-header-bg: #0f6ea8;
   --pc-popup-header-text: #ffffff;
 
   --pc-button-secondary-bg: var(--calcite-color-foreground-1);
   --pc-button-secondary-bg-hover: var(--calcite-color-foreground-2);
+  --pc-button-secondary-bg-press: var(--calcite-color-foreground-3);
   --pc-button-secondary-border: var(--calcite-color-border-1);
   --pc-button-secondary-text: var(--calcite-color-text-1);
 

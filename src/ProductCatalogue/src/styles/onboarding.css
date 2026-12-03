@@ -31,7 +31,7 @@
 .pc-onboarding-welcome__eyebrow,
 .pc-onboarding-popover__meta {
   color: var(--pc-text-muted);
-  font-size: 10px;
+  font-size: var(--pc-type-caption);
   font-weight: 700;
   letter-spacing: 0.06em;
   text-transform: uppercase;
@@ -52,7 +52,7 @@
 .pc-onboarding-popover__requirement {
   margin: 8px 0 0;
   color: var(--pc-text-muted);
-  font-size: 13px;
+  font-size: var(--pc-type-body);
   line-height: 1.45;
 }
 
@@ -89,7 +89,7 @@
   padding: 5px 10px;
   border-radius: 0;
   font: inherit;
-  font-size: 12px;
+  font-size: var(--pc-type-label);
   font-weight: 700;
   cursor: pointer;
 }

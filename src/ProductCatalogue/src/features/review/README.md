@@ -40,6 +40,14 @@ with a neutral information marker otherwise; they are no longer presented as Ref
 actions. This is presentation-only; the existing History, IC-ENC and Validation loaders,
 manual Refresh, source-aware Product resolution and incremental DOM reuse are preserved.
 
+## PC-UX-POLISH-01E comparison presentation (accepted)
+
+The sidebar uses fewer frames. Review gives one, two or three Products wider equal columns
+when space permits and keeps horizontal overflow in the comparison board. History timestamps
+sit below their wrapping titles. Product, member and artifact names can wrap, and bounded
+History/report scroll regions retain their existing owners. The developer accepted v2 and committed
+it at `31ac28d0e3424394b81a6f35075d591c90504a3b`.
+
 ## Terminology
 
 User-facing Review UI should use `Product` and `Products`, not `Dataset` or `Datasets`.
@@ -121,17 +129,34 @@ Product selection, its replacement input stays focused while suggestions remain 
 through subsequent sidebar renders. Clicking the already focused input reopens suggestions
 on the first click; typing or pressing ArrowDown also resumes the picker. Pointer selection
 and keyboard focus restoration do not require an extra blur/refocus. Focus outside the picker
-is never redirected to it. Analyze's
-already accepted picker behavior remains unchanged.
+is never redirected to it. Escape now closes an open suggestion list without committing or clearing
+the draft. Review retains that dismissal, draft and caret through synchronous sidebar replacement
+using its existing interaction snapshot. Click, typing or ArrowDown resumes suggestions normally.
+See the [shared picker keyboard contract](../products/README.md#workspace-picker-keyboard-dismissal).
 
 Per-Product History, IC-ENC, and Validation toggles still update the authoritative Review state and
 rerender the board and sidebar. Before that specific synchronous render, Review captures the Product
 list's `scrollTop` plus the focused Product/content-type identity. The accepted replacement DOM restores
 the scroll offset and focuses the corresponding toggle with `preventScroll` immediately after render.
 
-The snapshot is passed only through the current content-toggle render call. It is not global, delayed,
-or reused by add/remove, route replacement, manual Refresh, automatic freshness, or teardown, so an old
-interaction cannot restore state into a newer Review composition or session.
+### PC-FE-048 Show and Remove focus retention
+
+Developer-tested, accepted and committed at `bd5af3a2f0d2b21dbb82cf6d591b70410aa4c2d9`.
+
+Show and Remove participate in the same Product-list snapshot using the existing canonical
+Review item ID and distinct control identities. A surviving Show, Remove, or content toggle
+retains focus without scrolling the page. Only the synchronous render for an explicit removal
+of the focused Remove control may transfer focus to a different row: the next surviving
+Product's Remove button, then the preceding surviving Product's Remove button. When the list
+becomes empty, focus returns to Add product with its suggestions closed; typing, clicking or
+ArrowDown reopens the existing picker. Incidental row disappearance, route replacement or
+non-list focus does not trigger a removal fallback.
+
+Snapshots are call-local. The coordinator captures the current list scroll and focus before
+composition renders and immediately before asynchronous publications. It never retains a
+removal intent across an await. Picker, workspace-content and transfer-link focus retain their
+existing owners, and newly acquired focus is not overridden. Review composition, source
+resolution, board behavior, request lifecycles and API contracts remain unchanged.
 
 ## Content model
 
@@ -253,7 +278,8 @@ additional metadata comparison or speculative reload contract is invented.
 
 FI-038 state still comes exclusively from `reviewProductList.js` and the page's workspace intent.
 Payload reconciliation never reconstructs selections or updates workspace intent. FI-041 interaction
-snapshots remain local to their original synchronous toggle render. Loaded columns stay present while
+snapshots remain local to each synchronous render, including those triggered by fresh async
+publications. Loaded columns stay present while
 new columns show loading; the existing icon-only Refresh remains disabled during visible loading.
 Independent Product/History/artifact failures and FI-037 content-state distinctions remain intact.
 
@@ -385,6 +411,11 @@ that saved value, while keeping the current runtime value. Turning it on saves t
 Restore defaults turns synchronization off and removes its saved value without changing Auto-save.
 The setting is not shown on other routes and makes no API calls or changes to Product selection,
 metadata, content visibility, navigation or backend state.
+
+Review registers the session's Sync scrolling preference before the initial Product load.
+The comparison uses changes made during loading as soon as columns connect. The setting
+also remains available for an empty or failed Product list. Leaving Review retires the
+settings registration and the session subscriptions.
 
 ## PC-UX-R10 - SevenCs validation report viewer
 

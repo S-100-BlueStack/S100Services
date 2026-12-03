@@ -58,6 +58,8 @@ export async function initAnalyzePage({ datasetNames }) {
   let activeWorkspaceLoadType = null;
   let targetedRefreshRequestId = 0;
   let packageActions = null;
+  let sidebarReadingState = {};
+  let sidebarLoading = false;
 
   const enabledDatasetNames = getEnabledAnalyzeDatasetNames(datasetItems);
   document.body.classList.add("pc-analyze-route");
@@ -120,36 +122,23 @@ export async function initAnalyzePage({ datasetNames }) {
     return replacement;
   };
   const cleanupPopupHoverSync = registerPopupHoverSync(view, hoverManager);
-  const renderSidebar = ({ loading = false, preserveProductFocus = false } = {}) => {
+  const renderSidebar = ({ loading = false } = {}) => {
+    sidebarLoading = loading;
     packageActions?.reconcile(currentProducts, getEnabledAnalyzeDatasetNames(datasetItems));
-    const panel = preserveProductFocus ? document.getElementById("analyze-sidebar-panel") : null;
-    const activeElement = document.activeElement;
-    const focusedDatasetControl = panel
-      ?.querySelector(".analyze-dataset-list")
-      ?.contains(activeElement)
-      ? activeElement?.getAttribute?.("aria-label")
-      : null;
     renderAnalyzeSidebar({
       datasetItems,
       datasetNames: getEnabledAnalyzeDatasetNames(datasetItems),
       products: currentProducts,
       loading,
       productCatalog,
+      readingState: sidebarReadingState,
     });
-    if (focusedDatasetControl) {
-      const replacement = [
-        ...(panel?.querySelectorAll(
-          ".analyze-dataset-list input[aria-label], .analyze-dataset-list button[aria-label]"
-        ) ?? []),
-      ].find((control) => control.getAttribute("aria-label") === focusedDatasetControl);
-      replacement?.focus({ preventScroll: true });
-    }
   };
   const loadProductCatalogForPicker = async () => {
     const requestId = ++productCatalogRequestId;
     productCatalog = createProductCatalogState({ loading: true });
     renderSidebar({
-      loading: activeWorkspaceLoadRequestId !== null && currentProducts.length === 0,
+      loading: sidebarLoading,
     });
 
     try {
@@ -171,8 +160,7 @@ export async function initAnalyzePage({ datasetNames }) {
 
     // Picker completion must not hide data or steal focus from a Product control.
     renderSidebar({
-      loading: activeWorkspaceLoadRequestId !== null && currentProducts.length === 0,
-      preserveProductFocus: true,
+      loading: sidebarLoading,
     });
   };
   const loadAnalyzeDatasetItems = async (
@@ -182,8 +170,10 @@ export async function initAnalyzePage({ datasetNames }) {
       showLoader = false,
       initialLoad = false,
       skipCatalogValidation = false,
+      resetReadingState = false,
     } = {}
   ) => {
+    if (resetReadingState) sidebarReadingState = {};
     activeInitialReadiness?.abort();
     activeInitialReadiness = null;
     const requestId = ++loadRequestId;
@@ -232,6 +222,7 @@ export async function initAnalyzePage({ datasetNames }) {
 
     if (enabledNextDatasetNames.length === 0) {
       await freshnessMonitor?.prime([]);
+      if (requestId !== loadRequestId) return;
       if (activeWorkspaceLoadRequestId === requestId) {
         activeWorkspaceLoadRequestId = null;
         activeWorkspaceLoadType = null;
@@ -389,8 +380,18 @@ export async function initAnalyzePage({ datasetNames }) {
     }
   };
   const loadAnalyzeDatasetNames = async (nextDatasetNames, options = {}) => {
-    await loadAnalyzeDatasetItems(createAnalyzeDatasetItems(nextDatasetNames), {
+    const nextItems = createAnalyzeDatasetItems(nextDatasetNames);
+    const currentKeys = new Set(
+      getEnabledAnalyzeDatasetNames(datasetItems).map(normalizeDatasetKey)
+    );
+    const nextKeys = getEnabledAnalyzeDatasetNames(nextItems).map(normalizeDatasetKey);
+    // Restored terminal jobs reload this same public route. They are refreshes,
+    // not new workspaces, and must keep the existing reading owner.
+    const changedWorkspace =
+      currentKeys.size !== nextKeys.length || nextKeys.some((key) => !currentKeys.has(key));
+    await loadAnalyzeDatasetItems(nextItems, {
       ...options,
+      resetReadingState: changedWorkspace,
       // URL composition is resolved against authoritative source identity, not a picker list.
       skipCatalogValidation: true,
     });
@@ -420,7 +421,6 @@ export async function initAnalyzePage({ datasetNames }) {
     renderSidebar({
       loading:
         currentProducts.length === 0 && getEnabledAnalyzeDatasetNames(datasetItems).length > 0,
-      preserveProductFocus: true,
     });
 
     try {
@@ -535,7 +535,7 @@ export async function initAnalyzePage({ datasetNames }) {
       committed = true;
       setAnalyzeRouteUrl(enabledNames, { replace: !updateUrl });
       document.title = createAnalyzeDocumentTitle(enabledNames);
-      renderSidebar({ loading: false, preserveProductFocus: true });
+      renderSidebar({ loading: false });
       if (newLayers.length) {
         // A failed zoom cannot roll back an otherwise accepted composition.
         try {
@@ -550,7 +550,7 @@ export async function initAnalyzePage({ datasetNames }) {
       if (!committed) {
         datasetItems = previousItems;
         freshnessMonitor?.retain?.();
-        renderSidebar({ loading: false, preserveProductFocus: true });
+        renderSidebar({ loading: false });
       }
       noticeError(
         "Analyze data failed",
@@ -727,6 +727,7 @@ export async function initAnalyzePage({ datasetNames }) {
     // Submit is a picker-owned replacement, unlike an explicit URL composition.
     await loadAnalyzeDatasetItems(createAnalyzeDatasetItems(event.detail?.datasetNames ?? []), {
       updateUrl: true,
+      resetReadingState: true,
     });
   };
   const handleAnalyzeRefresh = async () => {
@@ -838,6 +839,8 @@ export async function initAnalyzePage({ datasetNames }) {
       removeLayers(map, currentLayers);
       currentLayers = [];
       currentProducts = [];
+      sidebarReadingState.root?.closest("#analyze-sidebar-panel")?.remove();
+      sidebarReadingState = {};
     },
   };
 

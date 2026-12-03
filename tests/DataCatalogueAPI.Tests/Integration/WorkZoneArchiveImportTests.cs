@@ -12,13 +12,18 @@ namespace DataCatalogue.Api.Tests.Integration;
 [Trait("Category", "Integration")]
 public sealed class WorkZoneArchiveImportTests(CatalogueFixture runtime) : CatalogueTest(runtime)
 {
-    [Fact]
-    public async Task Uploaded_WorkZone_preserves_its_archive_and_imports_metadata_summary_and_geometry() {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Uploaded_WorkZone_preserves_its_archive_and_imports_metadata_summary_and_geometry(bool explicitFlag) {
         await this.CategoryAsync("WorkZone", "WZ");
         var file = Directory.GetFiles(Path.Combine(AppContext.BaseDirectory, "Samples", "WorkZone"), "*.zip").Order(StringComparer.Ordinal).First();
         var bytes = await File.ReadAllBytesAsync(file);
         var stored = await this.UploadAsync(bytes, Path.GetFileName(file));
-        var created = await this.App.CreateAsync<PackageResponse>("/v1/packages", new { category = "WorkZone", absoluteUri = stored.AbsoluteUri, importFromArchive = true });
+        object request = explicitFlag
+            ? new { category = "WorkZone", absoluteUri = stored.AbsoluteUri, importFromArchive = true, calculateSimplifiedAoiIfMissing = true }
+            : new { category = "WorkZone", absoluteUri = stored.AbsoluteUri, importFromArchive = true };
+        var created = await this.App.CreateAsync<PackageResponse>("/v1/packages", request);
         Assert.StartsWith("WZ-", created.MetaData!.ShortId);
         Assert.Equal(Path.GetFileName(file), created.FileName);
         Assert.Equal(stored.AbsoluteUri, created.AbsoluteUri);
@@ -34,6 +39,11 @@ public sealed class WorkZoneArchiveImportTests(CatalogueFixture runtime) : Catal
         var geometry = (await this.Client.GetFromJsonAsync<PackageGeometryResponse>($"/v1/packages/{created.Id}/geometry"))!;
         Assert.True(geometry.Aoi.HasValue);
         Assert.True(geometry.DetailedGeometry!.Surfaces.HasValue);
+        await this.Runtime.Dispatcher.ExecuteAsync(() => {
+            PackageGeometryAssertions.CalculatedCoverage(geometry, zone.Geometry);
+            PackageGeometryAssertions.OrderedPoints(geometry, zone.Geometry);
+            return true;
+        });
         Assert.NotNull((await this.PackageStateAsync(created.Id)).DetailedGeometry!.SurfaceRef);
         var resources = this.App.Services.GetRequiredService<DispatcherResourceService>();
         var original = await resources.ReadArchiveAsync(Guid.Parse(new Uri(stored.AbsoluteUri!).Host), WorkZoneArchive.MaximumArchiveBytes, default);

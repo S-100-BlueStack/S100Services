@@ -18,14 +18,15 @@ export function createJobsOverlay({
   onScopeChange = () => {},
   now = () => Date.now(),
 } = {}) {
+  const panelElement = document.createElement("aside");
   const jobList = createJobList({
     jobFilterStore,
     store: jobStore,
     sourceMode,
+    scrollContainer: panelElement,
     readPackageHistory,
     readPackageHistoryProfile,
   });
-  const panelElement = document.createElement("aside");
   panelElement.id = "data-catalogue-jobs-panel";
   panelElement.className = "data-catalogue-overlay-panel data-catalogue-jobs-overlay";
   panelElement.setAttribute("aria-labelledby", "data-catalogue-jobs-title");
@@ -190,8 +191,9 @@ export function createJobsOverlay({
     }
     lastJobsState = state;
     syncComments();
-    refreshButton.disabled = state.isLoading;
-    const label = state.isLoading ? "Refreshing Packages" : "Refresh Packages";
+    const userRefreshBusy = state.isLoading && state.loadingSource !== "auto";
+    refreshButton.disabled = userRefreshBusy;
+    const label = userRefreshBusy ? "Refreshing Packages" : "Refresh Packages";
     refreshButton.title = label;
     refreshButton.setAttribute("aria-label", label);
   });
@@ -240,6 +242,7 @@ export function createJobsOverlay({
     },
     setMainMapActive(active, { openJobs = false } = {}) {
       mainMapActive = active;
+      if (!active && sourceMode === "live") jobList.leaveMainMap();
       waitingForPanelOpen = active && openJobs;
       syncComments();
     },
@@ -249,7 +252,7 @@ export function createJobsOverlay({
     getWorkScope() {
       return scopeControls?.getScope() ?? null;
     },
-    refreshJobs({ onPanelOpen = false, afterAssignment = false } = {}) {
+    refreshJobs({ onPanelOpen = false, afterAssignment = false, automatic = false } = {}) {
       if (onPanelOpen && sourceMode === "live") {
         const snapshot = jobStore.getSnapshot();
         const loadedAt = snapshot.lastSuccessfulLoadAt;
@@ -267,7 +270,7 @@ export function createJobsOverlay({
           return Promise.resolve({ ok: true, reused: true });
         }
       }
-      return jobList.refreshJobs({ afterAssignment });
+      return jobList.refreshJobs({ afterAssignment, automatic });
     },
     showJobsForAoi(selectedAoi) {
       return jobList.showJobsForAoi(selectedAoi);

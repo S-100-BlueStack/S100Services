@@ -596,29 +596,21 @@ export function createLiveAssignmentServices(
   return {
     source: "live",
     categories: catalogue.categories,
+    readPackageHistory: catalogue.packageHistory,
+    readPackageHistoryProfile: catalogue.packageHistoryProfile,
     features: {
       async search({ page = 0, pageSize = 25, type = "", status = "", search = "", signal } = {}) {
-        if (search) throw new Error("Package name search is not supported by the v1 API.");
+        const assignmentStatus = Object.keys(PACKAGE_STATUS_LABELS).find(
+          (key) => PACKAGE_STATUS_LABELS[key] === status
+        );
         const result = await catalogue.packages({
           page,
           pageSize,
           category: type,
-          ...(supportsPackageOperations
-            ? {
-                assignmentStatus: Object.keys(PACKAGE_STATUS_LABELS).find(
-                  (key) => PACKAGE_STATUS_LABELS[key] === status
-                ),
-              }
-            : { hasPipeline: status ? status === "Assigned" : undefined }),
+          assignmentStatus,
+          q: search,
           signal,
         });
-        if (
-          supportsPackageOperations &&
-          status &&
-          result.items.some((item) => !item.assignmentStatus || item.status !== status)
-        ) {
-          throw new Error("The API did not return the requested Package assignment status.");
-        }
         return {
           ...result,
           items: result.items.map((item) => ({

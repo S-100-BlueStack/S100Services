@@ -1,3 +1,5 @@
+import { CatalogueApiError } from "./catalogueClient.js";
+import { normalizePackageSearchQuery, requirePackageSearchPage } from "./packageSearch.js";
 import {
   isPackageOperationId,
   normalizePackageCommentPage,
@@ -10,6 +12,7 @@ import { normalizePackageGeometry } from "./packageGeometry.js";
 import { normalizePackageAssignmentSummary } from "./packageAssignmentSummary.js";
 import { normalizePackageAoiItem } from "./packageAoiPage.js";
 import { normalizePackageHistoryPage, validateHistoryRequest } from "./packageHistory.js";
+import { createWorkspaceLockService } from "./workspaceLocks.js";
 import { normalizeActorProfile, validateProfileRequest } from "./actorProfile.js";
 import {
   BINDING_COMMENT_PAGE_SIZE,
@@ -173,6 +176,7 @@ export function createCatalogueService(client) {
   const workspacePath = (pipelineId, workspaceId) =>
     `/v1/pipelines/${segment(pipelineId)}/workspaces/${segment(workspaceId)}`;
   return {
+    workspaceLocks: createWorkspaceLockService(client),
     async packages({
       page,
       pageSize,
@@ -180,21 +184,52 @@ export function createCatalogueService(client) {
       hasPipeline,
       pipelineId,
       assignmentStatus,
+      q,
       signal,
     } = {}) {
-      return normalizePage(
-        await client.request("/v1/packages", {
-          query: {
-            ...paging({ page, pageSize }),
-            category,
-            hasPipeline,
-            pipelineId,
-            ...(assignmentStatus ? { assignmentStatus } : {}),
-          },
-          signal,
-        }),
-        normalizePackage
-      );
+      const expectedQuery = q === undefined ? undefined : normalizePackageSearchQuery(q);
+      const requestedPage = paging({ page, pageSize });
+      const response = await client.request("/v1/packages", {
+        query: {
+          ...requestedPage,
+          category,
+          hasPipeline,
+          pipelineId,
+          ...(assignmentStatus ? { assignmentStatus } : {}),
+          ...(q === undefined ? {} : { q }),
+        },
+        ...(q === undefined ? {} : { includeEmptyQuery: ["q"] }),
+        signal,
+      });
+      if (q === undefined) return normalizePage(response, normalizePackage);
+      requirePackageSearchPage(response, expectedQuery, requestedPage);
+
+      let previousId = null;
+      try {
+        return {
+          ...normalizePage(response, (raw) => {
+            const item = normalizePackage(raw);
+            // Both the repository ordinal sort and JS string comparison use UTF-16 code units.
+            if (
+              typeof item.assignmentStatus !== "string" ||
+              (previousId !== null && item.id <= previousId) ||
+              (category && item.category !== category) ||
+              (assignmentStatus && item.assignmentStatus !== assignmentStatus) ||
+              new Set(raw.pipelineBindings.map((binding) => binding.id)).size !==
+                raw.pipelineBindings.length
+            ) {
+              throw new Error("Inconsistent Package search row.");
+            }
+            previousId = item.id;
+            return item;
+          }),
+          appliedQuery: expectedQuery,
+        };
+      } catch {
+        throw new CatalogueApiError("The API returned invalid Package search results.", {
+          kind: "contract",
+        });
+      }
     },
     async packageGeometries({
       page,

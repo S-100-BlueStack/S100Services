@@ -1,3 +1,4 @@
+import { createMainMapProductNavigation } from "../interactions/mainMapProductNavigation.js";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { initMainMapProductSearch } from "./mainMapProductSearch.js";
@@ -81,7 +82,7 @@ function deferred() {
 function graphic(id) {
   return {
     id,
-    geometry: { extent: { center: { id: `${id}-center` } } },
+    geometry: { extent: { center: { type: "point", x: 12, y: 56, id: `${id}-center` } } },
   };
 }
 
@@ -156,12 +157,17 @@ async function createHarness({ isGraphicAllowed = null, onProductOpened, onDismi
       popups.push(options.features[0]);
     },
   };
+  const navigation = createMainMapProductNavigation({
+    view,
+    isGraphicAllowed: isGraphicAllowed ?? undefined,
+  });
   const host = new FakeElement("div");
   const filterListeners = new Set();
   const controller = initMainMapProductSearch({
     host,
     view,
     productSearchIndex: index,
+    navigation,
     isGraphicAllowed,
     subscribeFilterChanges(listener) {
       filterListeners.add(listener);
@@ -179,6 +185,7 @@ async function createHarness({ isGraphicAllowed = null, onProductOpened, onDismi
     results,
     form,
     controller,
+    navigation,
     index,
     entries,
     changeFilters() {
@@ -545,6 +552,29 @@ test("Escape delegates to the search surface owner for focus restoration", async
     h.input.focus();
     h.input.emit("keydown", { key: "Escape" });
     assert.equal(dismissed, 1);
+  } finally {
+    h.cleanup();
+  }
+});
+
+test("failed, empty, and ambiguous search submits retire a pending Collection selection", async () => {
+  const h = await createHarness();
+  try {
+    h.entries.set("duplicate", {
+      id: "duplicate",
+      label: "Product A",
+      graphic: graphic("duplicate"),
+    });
+    for (const [index, query] of ["Missing product", "", "Product A"].entries()) {
+      const locate = h.navigation.begin("collection").select(() => h.entries.get("B"));
+      h.input.value = query;
+      h.form.emit("submit");
+      await h.completeNavigation(index);
+      await locate;
+      assert.equal(h.input.value, query);
+      assert.equal(h.popups.length, 0);
+    }
+    assert.equal(h.navigations.length, 3);
   } finally {
     h.cleanup();
   }

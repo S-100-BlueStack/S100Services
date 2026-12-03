@@ -1,3 +1,5 @@
+import { normalizePackageGeometry } from "../../../shared/api/packageGeometry.js";
+
 const WGS84 = 4326;
 const WORLD_X = 20037508.342789244;
 const WORLD_Y = 20037508.342789248;
@@ -138,14 +140,39 @@ export function createDetailedGeometry({ polygon, linearize, projectPoint, proje
     }
 
     const surfaces = polygon.combine(polygons);
-    const aoi = fallbackAoi(points, paths, surfaces?.rings ?? []);
     return {
-      aoi,
+      aoi: fallbackAoi(points, paths, surfaces?.rings ?? []),
       ...(points.length && { points: { points, spatialReference: { wkid: WGS84 } } }),
       ...(paths.length && { curves: { paths, spatialReference: { wkid: WGS84 } } }),
       ...(surfaces && { surfaces }),
     };
   }
 
-  return { prepare, combine };
+  function validateDisplay(result, manualAoi) {
+    // The backend can store each point as a separate feature. Validate the
+    // prospective read envelope against the existing display budget, not a
+    // new server limit. Never replace the prepared draft with normalized data.
+    const points = (result.points?.points ?? []).map(([x, y]) => ({
+      x,
+      y,
+      spatialReference: { wkid: WGS84 },
+    }));
+    try {
+      normalizePackageGeometry({
+        aoi: manualAoi ?? result.aoi,
+        detailedGeometry: {
+          points,
+          curves: result.curves ?? null,
+          surfaces: result.surfaces ?? null,
+        },
+      });
+    } catch (error) {
+      throw new Error(
+        `The combined draft cannot be displayed. Reduce or correct its geometry. ${error.message}`,
+        { cause: error }
+      );
+    }
+  }
+
+  return { prepare, combine, validateDisplay };
 }

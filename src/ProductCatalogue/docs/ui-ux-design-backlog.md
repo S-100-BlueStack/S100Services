@@ -10,6 +10,59 @@ Do not infer new acceptance or reopen a task solely from those notes.
 
 For current task status see the [frontend tracker](frontend-hardening-tracker.md); for the actual demonstration test matrix see [demo readiness](demo-readiness-plan.md); for preserved technical contracts see [invariants](INVARIANTS.md), [module ownership](MODULE_MAP.md) and the relevant feature README.
 
+### PC-UX-POLISH-01A – Typography and shared controls (accepted)
+
+The developer accepted v2 at `c09b636fcd7a876270fb43b798240c38ab4733ef`, corroborated by the
+committed source export. The app uses shared text roles, higher-emphasis secondary text, compact
+navbar groups and common control feedback. The v2 correction keeps the Dashboard Activity status
+on one line at default settings and removes the leading utility separator on non-map routes.
+
+### PC-UX-POLISH-01B – Product popup and Collection (accepted)
+
+The developer accepted v2 at `fe608a1e78ebbcb23aae94ee7af93bdae704bd22`. The architect
+compared the committed export against v2: 15 byte matches and one test formatting-only
+difference. The Product popup keeps its status-tinted header and square workflow controls. A separate Package
+summary precedes the comparison table, and validation downloads use the same compact control
+treatment as the preview. The Main Map Collection presents a count in its heading, an explicit
+Clear action, and a locate marker on the existing Product name button. Main Map and Analyze
+continue to own their respective four- and three-slot action rows.
+
+### PC-UX-POLISH-01C – Main Map tool panels (accepted)
+
+Filters use a square panel, provider dividers and aligned contextual counts. Overlaps use a
+flat Product list with wrapping identity and status text. Product results share the input's
+surface, the native geographic Locator keeps the matching popover frame, and Sources use
+wrapping labels with readable status and independently aligned switches. Basemap and Zoom
+retain their native presentation. The developer accepted 01C at
+`db14a692dd0a7330ca93797d96edc10e1c628903`. The architect confirmed all ten replacement
+files match the committed export byte for byte.
+
+### PC-UX-POLISH-01D – Dashboard visual refinement (accepted)
+
+The six KPIs share one compact surface. Responsive filters and a sticky native table header
+keep Activity first, with horizontal scrolling within the table. The reporting column uses
+section dividers, readable counters and a shorter sparse trend plot with exact daily values.
+The Dashboard-owned detail panels keep existing artifact actions and Activity scroll/focus
+retention. The developer accepted 01D at `5695be6db30a6f49e8858bfb9aed99daf8bbff5c`, including
+the local Activity Product-column width adjustment. FI-010 manual verification remains open.
+
+### PC-UX-POLISH-01E – Analyze and Review visual refinement (accepted)
+
+Analyze keeps the map and uses a wider responsive sidebar with clear separators and
+wrapping identities, statuses and file names. Review gives one to three columns more room
+when space permits and retains horizontal scrolling for larger comparisons. Text weights
+distinguish headings, History events and metadata at the established sizes. Review exposes
+Sync scrolling before Product loading completes. The developer accepted v2 and committed it
+at `31ac28d0e3424394b81a6f35075d591c90504a3b`.
+
+### PC-UX-POLISH-01F – Report viewers and confirmation popover (candidate)
+
+The shared report header keeps the full artifact and Product identity with Download and Close.
+SevenCs uses a compact severity overview and keeps the checks list and detail independently
+scrollable. IC-ENC uses a narrower reading width and lighter metadata and table separators.
+The existing confirmation popover wraps long Product names and can scroll its message on small
+screens while keeping the actions visible. Developer acceptance is pending.
+
 ### Historical PC-UX-R04 – Analyze/Review information hierarchy (candidate record)
 
 This candidate keeps the accepted R01–R03 workflows and changes only presentation:

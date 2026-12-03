@@ -13,6 +13,7 @@ import {
 export function initProductCollectionTray({
   root = document.body,
   getFallbackFocusTargets = () => [],
+  onLocate,
 } = {}) {
   const tray = document.createElement("section");
   tray.className = "pc-product-collection-tray";
@@ -23,10 +24,13 @@ export function initProductCollectionTray({
   root.appendChild(tray);
 
   const unsubscribeCollection = subscribeProductCollection((snapshot) => {
-    renderProductCollectionTray(tray, snapshot, getFallbackFocusTargets);
+    renderProductCollectionTray(tray, snapshot, { getFallbackFocusTargets, onLocate });
   });
 
-  renderProductCollectionTray(tray, getProductCollectionSnapshot(), getFallbackFocusTargets);
+  renderProductCollectionTray(tray, getProductCollectionSnapshot(), {
+    getFallbackFocusTargets,
+    onLocate,
+  });
 
   return {
     element: tray,
@@ -37,7 +41,7 @@ export function initProductCollectionTray({
   };
 }
 
-function renderProductCollectionTray(tray, snapshot, getFallbackFocusTargets) {
+function renderProductCollectionTray(tray, snapshot, { getFallbackFocusTargets, onLocate }) {
   const previousFocus = captureCollectionFocus(tray);
   tray.replaceChildren();
 
@@ -46,7 +50,7 @@ function renderProductCollectionTray(tray, snapshot, getFallbackFocusTargets) {
   } else {
     tray.hidden = false;
     tray.appendChild(createHeader(snapshot));
-    tray.appendChild(createProductList(snapshot.items));
+    tray.appendChild(createProductList(snapshot.items, onLocate));
     tray.appendChild(createActions(snapshot.items));
   }
 
@@ -59,12 +63,13 @@ function captureCollectionFocus(tray) {
   const element = document.activeElement;
   if (!element || !tray.contains?.(element)) return null;
 
-  if (element.dataset.collectionRemoveId) {
+  const { collectionLocateId, collectionRemoveId, collectionItemIndex } = element.dataset;
+  if (collectionLocateId || collectionRemoveId) {
     return {
       element,
-      kind: "remove",
-      id: element.dataset.collectionRemoveId,
-      index: Number(element.dataset.collectionRemoveIndex),
+      kind: collectionLocateId ? "locate" : "remove",
+      id: collectionLocateId ?? collectionRemoveId,
+      index: Number(collectionItemIndex),
     };
   }
   if (element.dataset.collectionAction) {
@@ -95,11 +100,16 @@ function restoreCollectionFocus(tray, snapshot, previousFocus, getFallbackFocusT
   const clearButton = tray.querySelector(".pc-product-collection-tray__clear-button");
 
   let target = null;
-  if (previousFocus.kind === "remove") {
-    target = removeButtons.find((button) => button.dataset.collectionRemoveId === previousFocus.id);
-    if (!target && removeButtons.length) {
-      target = removeButtons[Math.min(previousFocus.index, removeButtons.length - 1)];
-    }
+  if (previousFocus.kind === "locate" || previousFocus.kind === "remove") {
+    const buttons =
+      previousFocus.kind === "locate"
+        ? Array.from(tray.querySelectorAll(".pc-product-collection-tray__locate-button"))
+        : removeButtons;
+    target =
+      buttons.find(
+        ({ dataset }) =>
+          (dataset.collectionLocateId ?? dataset.collectionRemoveId) === previousFocus.id
+      ) ?? buttons[Math.min(previousFocus.index, buttons.length - 1)];
   } else if (previousFocus.kind === "action") {
     target = actionButtons.find(
       (button) => button.dataset.collectionAction === previousFocus.destination && !button.disabled
@@ -148,7 +158,7 @@ function createHeader(snapshot) {
   const header = document.createElement("div");
   header.className = "pc-product-collection-tray__header";
 
-  const title = document.createElement("div");
+  const title = document.createElement("h2");
   title.className = "pc-product-collection-tray__title";
   title.textContent = "Collection";
 
@@ -156,13 +166,12 @@ function createHeader(snapshot) {
   count.className = "pc-product-collection-tray__count";
   count.textContent = `${snapshot.count} product${snapshot.count === 1 ? "" : "s"}`;
 
-  const titleGroup = document.createElement("div");
-  titleGroup.className = "pc-product-collection-tray__title-group";
-  titleGroup.append(title, count);
+  title.appendChild(count);
 
   const clearButton = document.createElement("button");
   clearButton.type = "button";
   clearButton.className = "pc-product-collection-tray__clear-button";
+  clearButton.textContent = "Clear";
   clearButton.title = "Clear collection";
   clearButton.dataset.collectionClear = "";
   clearButton.setAttribute("aria-label", "Clear collection");
@@ -170,45 +179,74 @@ function createHeader(snapshot) {
     clearProductCollection();
   });
 
-  header.append(titleGroup, clearButton);
+  header.append(title, clearButton);
 
   return header;
 }
 
-function createProductList(items) {
+function createProductList(items, onLocate) {
   const list = document.createElement("div");
   list.className = "pc-product-collection-tray__list";
   list.setAttribute("role", "list");
 
+  const nameCounts = new Map();
+  for (const { datasetName } of items) {
+    const label = datasetName.toLocaleLowerCase();
+    nameCounts.set(label, (nameCounts.get(label) ?? 0) + 1);
+  }
   for (const [index, item] of items.entries()) {
-    list.appendChild(createProductItem(item, index));
+    const showSource = nameCounts.get(item.datasetName.toLocaleLowerCase()) > 1;
+    list.appendChild(createProductItem(item, index, { onLocate, showSource }));
   }
 
   return list;
 }
 
-function createProductItem(item, index) {
+function createProductItem(item, index, { onLocate, showSource }) {
   const row = document.createElement("div");
   row.className = "pc-product-collection-tray__item";
   row.setAttribute("role", "listitem");
 
+  const qualifiedName = `${item.datasetName} (${item.sourceLabel})`;
   const name = document.createElement("span");
   name.className = "pc-product-collection-tray__item-name";
   name.textContent = item.datasetName;
-  name.title = item.datasetName;
+
+  const locateButton = document.createElement("button");
+  locateButton.type = "button";
+  locateButton.className = "pc-product-collection-tray__locate-button";
+  locateButton.title = `Locate ${qualifiedName} on map`;
+  locateButton.setAttribute("aria-label", locateButton.title);
+  locateButton.dataset.collectionLocateId = item.id;
+  locateButton.dataset.collectionItemIndex = String(index);
+  const locateIcon = document.createElement("calcite-icon");
+  locateIcon.icon = "pin-tear";
+  locateIcon.scale = "s";
+  locateIcon.className = "pc-product-collection-tray__locate-icon";
+  locateIcon.setAttribute("aria-hidden", "true");
+  locateButton.append(locateIcon, name);
+  if (showSource) {
+    const source = document.createElement("span");
+    source.className = "pc-product-collection-tray__item-source";
+    source.textContent = item.sourceLabel;
+    locateButton.appendChild(source);
+  }
+  locateButton.addEventListener("click", () => {
+    void onLocate?.(item.id);
+  });
 
   const removeButton = document.createElement("button");
   removeButton.type = "button";
   removeButton.className = "pc-product-collection-tray__remove-button";
-  removeButton.title = `Remove ${item.datasetName}`;
+  removeButton.title = `Remove ${qualifiedName}`;
   removeButton.dataset.collectionRemoveId = item.id;
-  removeButton.dataset.collectionRemoveIndex = String(index);
-  removeButton.setAttribute("aria-label", `Remove ${item.datasetName}`);
+  removeButton.dataset.collectionItemIndex = String(index);
+  removeButton.setAttribute("aria-label", removeButton.title);
   removeButton.addEventListener("click", () => {
     removeProductCollectionProduct(item.id);
   });
 
-  row.append(name, removeButton);
+  row.append(locateButton, removeButton);
 
   return row;
 }

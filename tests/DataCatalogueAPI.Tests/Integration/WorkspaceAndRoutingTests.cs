@@ -1,6 +1,14 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using System.Text;
+using ArcGIS.Core.Data;
+using DataCatalague.Api.Configuration;
+using DataCatalague.Api.Domain;
+using DataCatalague.Api.Repositories;
+using Eventuous;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using DataCatalague.Api.Models;
 using DataCatalague.Api.Models.V1;
 using DataCatalogue.Api.Tests.Infrastructure;
@@ -147,30 +155,273 @@ public sealed class WorkspaceAndRoutingTests(CatalogueFixture runtime) : Catalog
         Assert.NotNull(valid.Items[0].Packages);
     }
 
-    // Claim a workspace, retry, let another user take over and let a third user clear it.
-    // Expected: Ownership uses normalized usernames, retries keep the timestamp, clearing removes owner/time and malformed IDs return 400.
     [Fact]
-    public async Task Users_can_claim_take_over_and_clear_ownership() {
+    public async Task Workspace_lock_claim_takeover_and_owner_only_release_persist_without_events() {
         var pipeline = await this.PipelineAsync();
         var workspace = await this.WorkspaceAsync(pipeline.Id);
-        var path = $"/v1/pipelines/{pipeline.Id}/workspaces/{workspace.Id}";
+        var detailPath = $"/v1/pipelines/{pipeline.Id}/workspaces/{workspace.Id}";
+        var path = detailPath + "/lock";
+        var before = (await this.Client.GetFromJsonAsync<PipelineResponse>($"/v1/pipelines/{pipeline.Id}"))!;
+        var polygon = (await this.Client.GetFromJsonAsync<WorkspaceDetailResponse>(detailPath))!.EsriJSON;
+        this.User(@"PROD\B100001");
+
+        using var initial = await this.Client.GetAsync(path);
+        Assert.True(initial.Headers.CacheControl?.NoStore == true);
+        using var initialJson = JsonDocument.Parse(await initial.Content.ReadAsStringAsync());
+        Assert.Equal(JsonValueKind.Null, initialJson.RootElement.GetProperty("owner").ValueKind);
+        Assert.False(initialJson.RootElement.GetProperty("isOwnedByCurrentUser").GetBoolean());
+        Assert.Null(await this.ReadOwnerColumn(workspace.Id));
+
+        using var retired = await this.Client.PostAsync(detailPath, null);
+        Assert.Equal(HttpStatusCode.MethodNotAllowed, retired.StatusCode);
+        using var claimed = await this.Client.PostAsJsonAsync(path, new { expectedOwner = (string?)null });
+        Assert.Equal(HttpStatusCode.OK, claimed.StatusCode);
+        var after = (await claimed.Content.ReadFromJsonAsync<PipelineResponse>())!;
+        Assert.Equal(before.LastUpdatedUtc, after.LastUpdatedUtc);
+        Assert.Equal("b100001", Assert.Single(after.Workspaces).Owner);
+        Assert.Null(Assert.Single(after.Workspaces).LockedAtUtc);
+        Assert.Equal("b100001", await this.ReadOwnerColumn(workspace.Id));
+        using var retry = await this.Client.PostAsJsonAsync(path, new { expectedOwner = (string?)null });
+        Assert.Equal(HttpStatusCode.OK, retry.StatusCode);
+        var current = (await this.Client.GetFromJsonAsync<WorkspaceLockResponse>(path))!;
+        Assert.Equal(new WorkspaceLockResponse(pipeline.Id, workspace.Id, "b100001", true), current);
+
+        this.User(@"PROD\B100002");
+        Assert.False((await this.Client.GetFromJsonAsync<WorkspaceLockResponse>(path))!.IsOwnedByCurrentUser);
+        using var stale = await this.Client.PostAsJsonAsync(path, new { expectedOwner = (string?)null });
+        Assert.Equal(HttpStatusCode.Conflict, stale.StatusCode);
+        Assert.Equal("b100001", await this.ReadOwnerColumn(workspace.Id));
+        using var takeover = await this.Client.PostAsync(path, null);
+        Assert.Equal(HttpStatusCode.OK, takeover.StatusCode);
+        Assert.Equal("b100002", await this.ReadOwnerColumn(workspace.Id));
+
+        this.User(@"PROD\B100001");
+        using var denied = await this.Client.DeleteAsync(path);
+        Assert.Equal(HttpStatusCode.Conflict, denied.StatusCode);
+        Assert.Equal("b100002", await this.ReadOwnerColumn(workspace.Id));
+
+        this.User(@"PROD\B100002");
+        using var cleared = await this.Client.DeleteAsync(path);
+        Assert.Equal(HttpStatusCode.OK, cleared.StatusCode);
+        var empty = (await cleared.Content.ReadFromJsonAsync<PipelineResponse>())!;
+        Assert.Null(Assert.Single(empty.Workspaces).Owner);
+        Assert.Equal(before.LastUpdatedUtc, empty.LastUpdatedUtc);
+        Assert.Null(await this.ReadOwnerColumn(workspace.Id));
+        using var repeated = await this.Client.DeleteAsync(path);
+        Assert.Equal(HttpStatusCode.OK, repeated.StatusCode);
+        Assert.Equal(polygon, (await this.Client.GetFromJsonAsync<WorkspaceDetailResponse>(detailPath))!.EsriJSON);
+        Assert.Equal(new[] { typeof(PipelineEvents.V1.PipelineCreated), typeof(PipelineEvents.V1.WorkspaceAdded) },
+            await this.ReadPipelineEventTypes(pipeline.Id));
+        using var badId = await this.Client.PostAsync($"/v1/pipelines/{pipeline.Id}/workspaces/not-a-guid/lock", null);
+        Assert.Equal(HttpStatusCode.BadRequest, badId.StatusCode);
+    }
+
+    [Fact]
+    public async Task Workspace_lock_competing_claims_compare_the_observed_owner_inside_the_transaction() {
+        var pipeline = await this.PipelineAsync();
+        var workspace = await this.WorkspaceAsync(pipeline.Id);
+        var path = $"/v1/pipelines/{pipeline.Id}/workspaces/{workspace.Id}/lock";
+        using var first = Claim(path, @"PROD\B100001", """{"expectedOwner":null}""");
+        using var second = Claim(path, @"PROD\B100002", """{"expectedOwner":null}""");
+        var responses = await Task.WhenAll(this.Client.SendAsync(first), this.Client.SendAsync(second));
+        using var firstResult = responses[0];
+        using var secondResult = responses[1];
+        Assert.Single(responses, response => response.StatusCode == HttpStatusCode.OK);
+        Assert.Single(responses, response => response.StatusCode == HttpStatusCode.Conflict);
+        var winner = firstResult.StatusCode == HttpStatusCode.OK ? "b100001" : "b100002";
+        var loser = winner == "b100001" ? "b100002" : "b100001";
+        Assert.Equal(winner, await this.ReadOwnerColumn(workspace.Id));
+
+        using var currentTakeover = Claim(path, @"PROD\" + loser, JsonSerializer.Serialize(new { expectedOwner = winner.ToUpperInvariant() }));
+        using var taken = await this.Client.SendAsync(currentTakeover);
+        Assert.Equal(HttpStatusCode.OK, taken.StatusCode);
+        using var staleTakeover = Claim(path, @"PROD\" + winner, JsonSerializer.Serialize(new { expectedOwner = winner }));
+        using var conflict = await this.Client.SendAsync(staleTakeover);
+        Assert.Equal(HttpStatusCode.Conflict, conflict.StatusCode);
+        Assert.Equal(loser, await this.ReadOwnerColumn(workspace.Id));
+    }
+
+    [Theory]
+    [InlineData("null")]
+    [InlineData("[]")]
+    [InlineData("{\"expectedOwner\":12}")]
+    [InlineData("{\"expectedOwner\":\"   \"}")]
+    [InlineData("{\"expectedOwner\":null,\"expectedOwner\":null}")]
+    [InlineData("{\"owner\":\"b100002\"}")]
+    public async Task Workspace_lock_rejects_malformed_preconditions_and_caller_supplied_owners(string json) {
+        var pipeline = await this.PipelineAsync();
+        var workspace = await this.WorkspaceAsync(pipeline.Id);
+        var path = $"/v1/pipelines/{pipeline.Id}/workspaces/{workspace.Id}/lock";
+        using var request = Claim(path, @"PROD\B100001", json);
+        using var rejected = await this.Client.SendAsync(request);
+        Assert.Equal(HttpStatusCode.BadRequest, rejected.StatusCode);
+        Assert.Null(await this.ReadOwnerColumn(workspace.Id));
+    }
+
+    [Fact]
+    public async Task Workspace_lock_requires_policy_access_and_a_trusted_principal_account() {
+        var pipeline = await this.PipelineAsync();
+        var workspace = await this.WorkspaceAsync(pipeline.Id);
+        var path = $"/v1/pipelines/{pipeline.Id}/workspaces/{workspace.Id}/lock";
+        this.Client.DefaultRequestHeaders.Remove(TestAuthentication.UserHeader);
+        using var anonymous = await this.Client.PostAsync(path, null);
+        Assert.Equal(HttpStatusCode.Unauthorized, anonymous.StatusCode);
+
+        this.User(@"PROD\B100001");
+        this.Client.DefaultRequestHeaders.Add("X-Test-DenyAccess", "true");
+        using var disallowed = await this.Client.PostAsync(path, null);
+        Assert.Equal(HttpStatusCode.Forbidden, disallowed.StatusCode);
+        this.Client.DefaultRequestHeaders.Remove("X-Test-DenyAccess");
+
+        foreach (var invalid in new[] { "b100001", @"OTHER\B100001", @"PROD\alice", @"PROD\PROD\B100001", @"PROD\B1234567890123456" }) {
+            this.User(invalid);
+            using var invalidClaim = await this.Client.PostAsync(path, null);
+            Assert.Equal(HttpStatusCode.Unauthorized, invalidClaim.StatusCode);
+            using var invalidRelease = await this.Client.DeleteAsync(path);
+            Assert.Equal(HttpStatusCode.Unauthorized, invalidRelease.StatusCode);
+        }
+        Assert.Null(await this.ReadOwnerColumn(workspace.Id));
+    }
+
+    [Fact]
+    public async Task Workspace_lock_uses_the_retained_row_and_ignores_legacy_owners() {
+        var pipeline = await this.PipelineAsync();
+        var workspace = await this.WorkspaceAsync(pipeline.Id);
+        var path = $"/v1/pipelines/{pipeline.Id}/workspaces/{workspace.Id}/lock";
+        this.User(@"PROD\B100001");
+        var store = this.App.Services.GetRequiredService<IEventStore>();
+        var stream = this.App.Services.GetRequiredService<StreamNameMap>().GetStreamName(new PipelineId(pipeline.Id));
+        await store.AppendEvents(stream, ExpectedStreamVersion.Any, [
+            new NewStreamEvent(Guid.NewGuid(), new PipelineEvents.V1.WorkspaceLocked(workspace.Id, "b999999", DateTimeOffset.UtcNow), new()),
+        ], default);
+        Assert.Null((await this.Client.GetFromJsonAsync<WorkspaceLockResponse>(path))!.Owner);
         using var claimed = await this.Client.PostAsync(path, null);
         Assert.Equal(HttpStatusCode.OK, claimed.StatusCode);
-        var alice = (await claimed.Content.ReadFromJsonAsync<PipelineResponse>())!.Workspaces.Single();
-        Assert.Equal("alice", alice.Owner);
-        using var retry = await this.Client.PostAsync(path, null);
-        Assert.Equal(alice.LockedAtUtc, (await retry.Content.ReadFromJsonAsync<PipelineResponse>())!.Workspaces.Single().LockedAtUtc);
-        this.User("PROD\\bob");
-        using var takeover = await this.Client.PostAsync(path, null);
-        Assert.Equal("bob", (await takeover.Content.ReadFromJsonAsync<PipelineResponse>())!.Workspaces.Single().Owner);
-        this.User("PROD\\carol");
-        using var cleared = await this.Client.DeleteAsync(path + "/lock");
-        Assert.Equal(HttpStatusCode.OK, cleared.StatusCode);
-        var empty = (await cleared.Content.ReadFromJsonAsync<PipelineResponse>())!.Workspaces.Single();
-        Assert.Null(empty.Owner);
-        Assert.Null(empty.LockedAtUtc);
-        Assert.Equal(HttpStatusCode.OK, (await this.Client.DeleteAsync(path + "/lock")).StatusCode);
-        Assert.Equal(HttpStatusCode.BadRequest, (await this.Client.PostAsync($"/v1/pipelines/{pipeline.Id}/workspaces/not-a-guid", null)).StatusCode);
+
+        var options = this.App.Services.GetRequiredService<IOptions<DispatcherOptions>>();
+        var logger = this.App.Services.GetRequiredService<ILogger<DispatchRepository>>();
+        // Re-run schema preparation on the same retained DB and open a fresh connector.
+        await using var reopened = new DispatchRepository(this.Runtime.Dispatcher, options, logger);
+        var owners = await this.Runtime.Dispatcher.ExecuteAsync(() =>
+            reopened.ReadWorkspaceOwners([(pipeline.Id, $"surface::{workspace.Id}")], default));
+        Assert.Equal("b100001", Assert.Single(owners));
+        Assert.Equal("b100001", await this.ReadOwnerColumn(workspace.Id));
+    }
+
+    [Fact]
+    public async Task Unavailable_workspace_owner_preserves_overview_geometry_and_membership() {
+        var pipeline = await this.PipelineAsync();
+        var workspace = await this.WorkspaceAsync(pipeline.Id);
+        await this.EditOwnerColumn(workspace.Id, "invalid");
+        var path = $"/v1/pipelines/{pipeline.Id}/workspaces/{workspace.Id}";
+        this.User(@"PROD\B100001");
+        using var lockRead = await this.Client.GetAsync(path + "/lock");
+        Assert.Equal(HttpStatusCode.InternalServerError, lockRead.StatusCode);
+        using var claim = await this.Client.PostAsync(path + "/lock", null);
+        Assert.Equal(HttpStatusCode.InternalServerError, claim.StatusCode);
+        Assert.Equal("invalid", await this.ReadOwnerColumn(workspace.Id));
+
+        using var overview = JsonDocument.Parse(await this.Client.GetStringAsync($"/v1/pipelines/{pipeline.Id}/workspaces/overview"));
+        var item = overview.RootElement.GetProperty("items")[0];
+        Assert.False(item.GetProperty("workspace").TryGetProperty("owner", out _));
+        Assert.NotNull(item.GetProperty("esriJSON").GetString());
+        Assert.Equal(0, item.GetProperty("packages").GetProperty("totalCount").GetInt32());
+    }
+
+    [Fact]
+    public async Task Workspace_lock_fails_when_the_registered_coverage_row_is_missing() {
+        var pipeline = await this.PipelineAsync();
+        var workspace = await this.WorkspaceAsync(pipeline.Id);
+        var repository = this.App.Services.GetRequiredService<DispatchRepository>();
+        await this.Runtime.Dispatcher.ExecuteAsync(() => {
+            repository.DeleteWorkspaceGeometry($"surface::{workspace.Id}");
+            return true;
+        });
+        var path = $"/v1/pipelines/{pipeline.Id}/workspaces/{workspace.Id}/lock";
+        this.User(@"PROD\B100001");
+        using var read = await this.Client.GetAsync(path);
+        using var write = await this.Client.PostAsync(path, null);
+        Assert.Equal(HttpStatusCode.InternalServerError, read.StatusCode);
+        Assert.Equal(HttpStatusCode.InternalServerError, write.StatusCode);
+        Assert.Equal(new[] { typeof(PipelineEvents.V1.PipelineCreated), typeof(PipelineEvents.V1.WorkspaceAdded) },
+            await this.ReadPipelineEventTypes(pipeline.Id));
+    }
+
+    [Fact]
+    public async Task Workspace_lock_rolls_back_an_edit_when_reading_the_response_snapshot_fails() {
+        var pipeline = await this.PipelineAsync();
+        var target = await this.WorkspaceAsync(pipeline.Id, Geometry, "Target");
+        var sibling = await this.WorkspaceAsync(pipeline.Id, DistantGeometry, "Sibling");
+        await this.EditOwnerColumn(sibling.Id, "invalid");
+        var path = $"/v1/pipelines/{pipeline.Id}/workspaces/{target.Id}/lock";
+        this.User(@"PROD\B100001");
+        using var rejected = await this.Client.PostAsync(path, null);
+        Assert.Equal(HttpStatusCode.InternalServerError, rejected.StatusCode);
+        Assert.Null(await this.ReadOwnerColumn(target.Id));
+        Assert.Equal("invalid", await this.ReadOwnerColumn(sibling.Id));
+    }
+
+    [Fact]
+    public async Task Workspace_lock_cancelled_before_the_database_edit_keeps_the_row_unlocked() {
+        var pipeline = await this.PipelineAsync();
+        var target = await this.WorkspaceAsync(pipeline.Id);
+        using var scope = this.App.Services.CreateScope();
+        var service = scope.ServiceProvider.GetRequiredService<WorkspaceService>();
+        using var cancellation = new CancellationTokenSource();
+        cancellation.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            service.SetLockAsync(pipeline.Id, target.Id, "b100001", true, default, cancellation.Token));
+        Assert.Null(await this.ReadOwnerColumn(target.Id));
+    }
+
+    private static HttpRequestMessage Claim(string path, string user, string json) {
+        var request = new HttpRequestMessage(HttpMethod.Post, path) {
+            Content = new StringContent(json, Encoding.UTF8, "application/json"),
+        };
+        request.Headers.Add(TestAuthentication.UserHeader, user);
+        return request;
+    }
+
+    private Task<string?> ReadOwnerColumn(string id) => this.WithCoverageRow(id, false, row => row["locked_by"] switch {
+        null or DBNull => null,
+        string owner => owner,
+        _ => throw new InvalidOperationException("Unexpected native Workspace owner value."),
+    });
+    private Task<bool> EditOwnerColumn(string id, string value) => this.WithCoverageRow(id, true, row => {
+        row["locked_by"] = value;
+        row.Store();
+        return true;
+    });
+
+    private Task<T> WithCoverageRow<T>(string id, bool edit, Func<Row, T> action) => this.Runtime.Dispatcher.ExecuteAsync(() => {
+        var database = Path.Combine(this.App.DirectoryPath, "s100ed17.geodatabase");
+        using var connection = new Geodatabase(new MobileGeodatabaseConnectionPath(new Uri(database)));
+        using var surface = connection.OpenDataset<FeatureClass>("surface");
+        using var definition = surface.GetDefinition();
+        T result = default!;
+        void Read() {
+            using var cursor = surface.Search(new QueryFilter {
+                WhereClause = $"{definition.GetGlobalIDField()} = '{Guid.Parse(id).ToString("B").ToUpperInvariant()}'",
+            }, false);
+            Assert.True(cursor.MoveNext());
+            using var row = cursor.Current;
+            Assert.Equal("WorkspaceCoverage", row["code"]);
+            result = action(row);
+            Assert.False(cursor.MoveNext());
+        }
+        if (edit) { connection.ApplyEdits(Read); }
+        else { Read(); }
+        return result;
+    });
+
+    private async Task<Type[]> ReadPipelineEventTypes(string pipelineId) {
+        var store = this.App.Services.GetRequiredService<IEventStore>();
+        var stream = this.App.Services.GetRequiredService<StreamNameMap>().GetStreamName(new PipelineId(pipelineId));
+        var events = new List<Type>();
+        await foreach (var item in store.ReadEvents(stream, new StreamReadPosition(0), 100, default)) {
+            events.Add(item.Payload!.GetType());
+        }
+        return events.ToArray();
     }
 
     // Read and claim a workspace through another pipeline, and list workspaces for a missing pipeline.
@@ -180,7 +431,9 @@ public sealed class WorkspaceAndRoutingTests(CatalogueFixture runtime) : Catalog
         var first = await this.PipelineAsync();
         var second = await this.PipelineAsync();
         var workspace = await this.WorkspaceAsync(first.Id);
-        Assert.Equal(HttpStatusCode.NotFound, (await this.Client.PostAsync($"/v1/pipelines/{second.Id}/workspaces/{workspace.Id}", null)).StatusCode);
+        this.User(@"PROD\B100001");
+        Assert.Equal(HttpStatusCode.NotFound, (await this.Client.PostAsync($"/v1/pipelines/{second.Id}/workspaces/{workspace.Id}/lock", null)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await this.Client.GetAsync($"/v1/pipelines/{second.Id}/workspaces/{workspace.Id}/lock")).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await this.Client.GetAsync($"/v1/pipelines/{second.Id}/workspaces/{workspace.Id}")).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await this.Client.GetAsync("/v1/pipelines/missing/workspaces")).StatusCode);
     }
@@ -192,12 +445,29 @@ public sealed class WorkspaceAndRoutingTests(CatalogueFixture runtime) : Catalog
         var pipeline = await this.PipelineAsync();
         var owned = await this.WorkspaceAsync(pipeline.Id);
         await this.WorkspaceAsync(pipeline.Id, DistantGeometry, "Unassigned");
-        await this.Client.PostAsync($"/v1/pipelines/{pipeline.Id}/workspaces/{owned.Id}", null);
+        this.User(@"PROD\B100001");
+        using var claimed = await this.Client.PostAsync($"/v1/pipelines/{pipeline.Id}/workspaces/{owned.Id}/lock", null);
+        Assert.Equal(HttpStatusCode.OK, claimed.StatusCode);
         await this.App.EventuallyAsync(async () => (await this.Client.GetFromJsonAsync<PagedResponse<WorkspaceListResponse>>("/v1/workspaces"))!.TotalCount == 2);
-        foreach (var owner in new[] { "current", "alice", "PROD\\ALICE" }) {
+        foreach (var owner in new[] { "current", "b100001", @"PROD\B100001" }) {
             var page = await this.Client.GetFromJsonAsync<PagedResponse<WorkspaceListResponse>>("/v1/workspaces?owner=" + Uri.EscapeDataString(owner));
             Assert.Equal(owned.Id, Assert.Single(page!.Items).Workspace.Id);
         }
+        var detailPath = $"/v1/pipelines/{pipeline.Id}/workspaces/{owned.Id}";
+        Assert.Equal("b100001", (await this.Client.GetFromJsonAsync<WorkspaceDetailResponse>(detailPath))!.Workspace.Owner);
+        var listed = (await this.Client.GetFromJsonAsync<WorkspaceResponse[]>($"/v1/pipelines/{pipeline.Id}/workspaces"))!;
+        Assert.Equal("b100001", Assert.Single(listed, w => w.Id == owned.Id).Owner);
+        var pipelineList = (await this.Client.GetFromJsonAsync<PagedResponse<PipelineResponse>>("/v1/pipelines"))!;
+        Assert.Equal("b100001", Assert.Single(Assert.Single(pipelineList.Items).Workspaces, w => w.Id == owned.Id).Owner);
+        var overview = (await this.Client.GetFromJsonAsync<PagedResponse<WorkspaceOverviewResponse>>($"/v1/pipelines/{pipeline.Id}/workspaces/overview"))!;
+        Assert.Equal("b100001", Assert.Single(overview.Items, item => item.Workspace.Id == owned.Id).Workspace.Owner?.GetString());
+        using var scope = this.App.Services.CreateScope();
+        var reads = scope.ServiceProvider.GetRequiredService<IDataCatalogueReadService>();
+        Assert.Equal("b100001", (await reads.GetWorkspaceAsync(pipeline.Id, owned.Id, default)).Workspace.Owner);
+        Assert.Equal("b100001", Assert.Single((await reads.GetWorkspacesAsync(pipeline.Id, "current", null, @"PROD\B100001", 1, 1, default)).Items).Workspace.Owner);
+        Assert.Equal("b100001", Assert.Single((await reads.GetPipelineAsync(pipeline.Id, default)).Workspaces, w => w.Id == owned.Id).Owner);
+        Assert.Equal("b100001", Assert.Single(Assert.Single((await reads.GetPipelinesAsync(1, 1, default)).Items).Workspaces, w => w.Id == owned.Id).Owner);
+
         var unassigned = await this.Client.GetFromJsonAsync<PagedResponse<WorkspaceListResponse>>($"/v1/workspaces?pipelineId={pipeline.Id}&unassigned=true");
         Assert.Null(Assert.Single(unassigned!.Items).Workspace.Owner);
         Assert.Equal(HttpStatusCode.BadRequest, (await this.Client.GetAsync("/v1/workspaces?owner=current&unassigned=true")).StatusCode);
@@ -213,9 +483,14 @@ public sealed class WorkspaceAndRoutingTests(CatalogueFixture runtime) : Catalog
         var second = await this.PipelineAsync();
         var matching = await this.WorkspaceAsync(first.Id);
         await this.WorkspaceAsync(first.Id, DistantGeometry, "Elsewhere");
+        this.User(@"PROD\B100001");
+        using var claimed = await this.Client.PostAsync($"/v1/pipelines/{first.Id}/workspaces/{matching.Id}/lock", null);
+        Assert.Equal(HttpStatusCode.OK, claimed.StatusCode);
+        this.User(@"PROD\alice");
         var request = new { packageId = package.Id, pipelineId = first.Id };
         var binding = await this.App.CreateAsync<BindingResponse>("/v1/dispatcher/bindings", request);
         Assert.Equal(matching.Id, Assert.Single(binding.Workspaces).Id);
+        Assert.Equal("b100001", Assert.Single(binding.Workspaces).Owner);
         Assert.Equal(binding.Id, (await this.Client.GetFromJsonAsync<BindingResponse>("/v1/dispatcher/bindings/" + Uri.EscapeDataString(binding.Id)))!.Id);
         Assert.Equal(HttpStatusCode.Conflict, (await this.Client.PostAsJsonAsync("/v1/dispatcher/bindings", request)).StatusCode);
         await this.App.CreateAsync<BindingResponse>("/v1/dispatcher/bindings", new { packageId = package.Id, pipelineId = second.Id });

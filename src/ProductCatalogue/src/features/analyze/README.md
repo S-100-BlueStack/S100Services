@@ -123,6 +123,14 @@ hover and through its accessible label, without hiding the existing Message row.
 The outer ENC Package heading includes a separate `Package status` indicator. Each verified
 S-101/S-57 member keeps its own ProductState chip and public message.
 
+## PC-UX-POLISH-01E sidebar presentation (accepted)
+
+The Products list, Package members and report disclosures use separators on a continuous
+surface. The desktop sidebar grows to 440 px where space permits. Product, member, artifact
+and History titles wrap, with the timestamp below its History title. The map, native
+disclosures and bounded report regions retain their existing owners. The developer accepted v2
+and committed it at `31ac28d0e3424394b81a6f35075d591c90504a3b`.
+
 ## Shared workspace Product picker
 
 Analyze uses the shared source-aware workspace catalog/resolver in:
@@ -141,6 +149,12 @@ infer S57/S101 from naming conventions: the backend performs unique identity res
 missing specification, identity mismatch or unavailable configured source fails closed. Main-map source
 toggles remain independent from workspace resolution. Review reuses the same targeted resolver and
 lightweight picker model.
+
+The [shared picker keyboard contract](../products/README.md#workspace-picker-keyboard-dismissal)
+keeps an Escape-dismissed draft closed through current focused picker replacement. The existing
+PC-FE-046 manager snapshot retains the draft and caret; no new workspace state or requests are
+introduced. A later Escape with the list already closed remains available to Analyze's existing
+keyboard-close handler.
 
 ## DSA-08 direct-route startup and picker ownership
 
@@ -421,3 +435,32 @@ ZIP files and other report formats remain download-only.
 The IC-ENC section shows **View report** for an exactly owned, typed artifact in the configured
 electronic report loader. The existing download and artifact metadata remain available. See the
 [viewer contract](../icEncReportViewer/README.md).
+
+## PC-FE-046 — Analyze reading continuity
+
+The Analyze page owns one transient sidebar reading state. The sidebar retains unchanged
+accepted Product cards in place during targeted refresh, catalogue completion and incremental
+composition changes. Reuse requires the exact published Product object and an unambiguous
+source-qualified Product or Package work-unit identity. Changed snapshots always render their
+current status, metadata, availability, History and artifact actions. The Product picker remains
+connected when its own catalogue and composition inputs have not changed.
+
+The native Product list, Product/Package/member disclosures, History, IC-ENC and Internal
+validation sections retain their open state. The outer sidebar and nested list/report scrollers
+retain offsets, with the outer viewport anchored to a surviving visible disclosure where possible.
+An individual stored report retains disclosure and focus only with the same exact artifact,
+track, revision, owner, specification, kind and URL. Index-generated or ambiguous report and
+Product identities cannot transfer that state. Changed History event rows and inline reports
+without stable identity are freshly rendered; the enclosing sections retain their disclosure.
+Removed Products do not leave a persistent reading cache.
+
+Full/manual loading still removes the previous Product content and revokes its actions through
+the existing page lifecycle. Only presentation state is retained until current data is published.
+A focused Product control temporarily transfers focus to the loading status; it is restored only
+if that loading status still owns focus when content returns. Focus outside the sidebar is never
+reclaimed. Surviving controls, native input drafts/caret, and transfer links use their current
+identity; a missing target falls back to a visible containing disclosure or the Products heading.
+The picker cannot republish the old content during an active workspace load. Same-composition
+reloads, including restored terminal jobs, preserve the reading owner; explicit replacement with
+a different composition or page disposal retires it. No storage, network requests, polling,
+additional data cache, backend contract, map behavior or report viewer session is introduced.

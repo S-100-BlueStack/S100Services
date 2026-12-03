@@ -112,6 +112,41 @@ byte-for-byte in this export. See the [validation viewer contract](../src/featur
 | **BE-006**           | Historical plan; current approval must be re-established                            | Atomic job claims and ownership/recovery were previously discussed, but that experimental track was set aside. Do not treat the older tracker label as authorization to implement it.                                                                                                                       |
 | **BE-008 / BE-108A** | Batch 2 manual Export/recovery reported accepted at `0cab4e4f`; later smoke unknown | The 2026-10-15 backend acceptance does not verify current Product History UI, package/Discard event coverage or cross-system demo behavior. Check the current backend owner before any new implementation.                                                                                                  |
 
+**PC-UX-POLISH-01A — Typography and shared controls:** Developer accepted v2 at
+`c09b636fcd7a876270fb43b798240c38ab4733ef`. The current committed export matches the accepted
+candidate's source blobs. This includes the shared type roles, navbar grouping, single-line
+Dashboard Activity status labels and the non-map navbar separator correction.
+
+**PC-UX-POLISH-01B — Product popup and Main Map Collection:** Developer accepted v2 at
+`fe608a1e78ebbcb23aae94ee7af93bdae704bd22`. The architect compared all 16 v2 replacement
+files against the committed export: 15 byte matches and one test formatting-only difference.
+The Product popup refines the distinction between Package and per-member states and aligns
+validation actions with their owning column. Collection uses an inline count, an explicit Clear
+label and a compact work list. See the [design backlog](ui-ux-design-backlog.md) for scope.
+
+**PC-UX-POLISH-01C — Main Map tool panels:** Developer accepted and committed at
+`db14a692dd0a7330ca93797d96edc10e1c628903`. The architect confirmed all ten replacement files
+match the committed export byte for byte.
+Filters and the overlap picker use flatter rows, and Search, Locator and Sources share the
+compact panel treatment. See the [design backlog](ui-ux-design-backlog.md) for scope.
+
+**PC-UX-POLISH-01D — Dashboard visual refinement:** The developer accepted and committed
+01D at `5695be6db30a6f49e8858bfb9aed99daf8bbff5c`, including the local Activity Product-column
+width adjustment. FI-010 manual verification remains open.
+
+**PC-UX-POLISH-01E — Analyze and Review visual refinement:** The developer accepted v2 and
+committed it at `31ac28d0e3424394b81a6f35075d591c90504a3b`. The architect compared all 12 v2 replacement
+files against the committed export: 11 byte matches and one test formatting-only difference.
+Analyze uses flatter disclosures with wrapping Product, report and History titles in a wider
+responsive sidebar. Review gives one to three columns more room and exposes Sync scrolling
+during initial Product loading.
+
+**PC-UX-POLISH-01F — Report viewers and confirmation popover:** Candidate awaiting developer
+acceptance. The [SevenCs viewer](../src/features/validationViewer/README.md) keeps the checks
+and detail panes with responsive scrolling. The [IC-ENC viewer](../src/features/icEncReportViewer/README.md)
+uses the same report header and a narrower reading surface. The anchored confirmation popover
+fits long messages within the viewport and keeps its existing actions.
+
 ### Demo stability audit follow-up
 
 Developer-reported commits after FI-043: DSA-01/02 `914c57a9`, DSA-03 `20cb5c60`, DSA-04 `69b0d329`, DSA-05/06 `12a6e084`, DSA-07 v2 `bfcb5ecc`, and DSA-08 `2d8c1637`. These focused API, search, status, onboarding, Dashboard, Collection and workspace-loading corrections are accepted, but **the complete browser/deployment demo smoke and freeze decision remain outstanding**. DSA-09/10 is a separate test/documentation cleanup task, not evidence of a runtime smoke pass.
@@ -163,6 +198,39 @@ This index records _status_, not a complete specification or new acceptance. Det
 PC-UX-R10 is accepted at `ff807a49`; see the post-R10 reconciliation above for its
 implementation and remaining verification boundaries.
 
+**PC-FE-045 — Dashboard Activity scroll retention:** Developer-tested and committed at
+`111557e4bd8e56efd7f8b86207b6676b322ec2b6`. History and report panel-only renders retain the current
+Activity viewport, including asynchronous publication and panel switching. Normal
+Dashboard query renders are unchanged. See the [Dashboard contract](../src/features/dashboard/README.md).
+
+**PC-FE-046 — Analyze reading continuity:** Developer-tested and committed at
+`21120fa2992e9d49620cbf39dd62dc74f313b0b3`. Retains the reading state of surviving source-qualified Products, Package members,
+and exactly identified report sections across sidebar refreshes; unchanged accepted Product
+cards stay connected. Manual loading retains presentation state without retaining old content.
+Explicit workspace replacement starts a fresh reading owner. See the
+[Analyze contract](../src/features/analyze/README.md).
+
+**PC-FE-047 — Collection map navigation:** Developer-tested and committed at
+`cbf4a1c32594b6a4f692994f6c92d74a9f954d80`.
+Collection Product names locate the exact active, committed Product and open its ordinary popup.
+Collection, Product search and map selection share one Main-map selection lifecycle. Retiring an
+overlap selection also dismisses its exact picker. See the
+[Collection contract](../src/features/productCollection/README.md).
+
+**PC-FE-048 — Review focus retention:** Developer-tested and committed at
+`bd5af3a2f0d2b21dbb82cf6d591b70410aa4c2d9`.
+Show and Remove participate in the existing Review Product-list focus/scroll snapshot. Explicit
+removal of the focused control transfers focus to a surviving neighbor or the Add product input
+when the list is empty. Asynchronous publications capture current focus; removal intent is never
+replayed. See the [Review contract](../src/features/review/README.md).
+
+**PC-REVIEW-PICKER-ESCAPE-01 — Shared workspace picker dismissal:** Developer-tested and
+committed at `f9f76d3178c6af06ce45c0b4cc525da2752ace26`. Escape from open suggestions closes the list, retains
+the draft and returns focus to the input without reopening. Analyze and Review preserve the
+explicit dismissal through their existing focused picker interaction snapshots. Subsequent click,
+typing or ArrowDown reopens suggestions; selection and request contracts are unchanged. See the
+[shared picker contract](../src/features/products/README.md#workspace-picker-keyboard-dismissal).
+
 ### FH hardening history
 
 FH-001–FH-049 are the earlier frontend-hardening implementation register. In the recorded tracker, **FH-031 was rejected** and all other FH items were marked Done. This historical status is retained here as an index, not a new verification claim. Critical invariants still include refresh and popup reconciliation (FH-048), async operation visibility (FH-046/047), and general focus, accessibility and error handling. For per-item descriptions and original commits, consult the predecessor of this document in Git history and [the dated release review](frontend-release-readiness-review.md).
@@ -170,7 +238,7 @@ FH-001–FH-049 are the earlier frontend-hardening implementation register. In t
 ## Preservation and release boundaries
 
 1. **Source and identity:** Keep the registry/capability model and `{ sourceId, productKey }` stable. Missing/ambiguous identity fails closed. Development mock sources are not production APIs. One source may not borrow another source's transport or mutation contract.
-2. **Product workflows:** Product search owns Product lookup/selection/popup. Locator owns place search and map navigation. Analyze, Review, Product Collection, Timeline/History, filters, notices and popup actions retain their separate state owners.
+2. **Product workflows:** Product search owns Product lookup. The Main map owns Product selection and popup publication. Locator owns place search and geographic navigation. Analyze, Review, Product Collection, Timeline/History, filters, notices and popup actions retain their separate state owners.
 3. **Async ownership:** One logical request has one generation/session owner. On source deactivation, popup close, route teardown or refresh, superseded work cannot publish stale Product, focus or status state. A failed refresh of an already active source should preserve the last successful representation where the accepted contract requires it.
 4. **Presentation versus authority:** The map AOI source owns geometry and status. Product-detail enrichment must not silently rewrite AOI truth. Backend job/status/mutation/report contracts remain authoritative. Do not expose dispatch or artifacts without verification.
 5. **Interaction:** Preserve UI behavior in light/dark mode, keyboard/Enter/Escape/focus, tooltip identity, accessible names, and reduced-motion behavior. Native input must not lose focus from incidental rerenders. Prefer public ArcGIS/Calcite APIs.

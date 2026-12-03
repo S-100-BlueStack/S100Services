@@ -1,12 +1,13 @@
 import { normalizeSeverity } from "../domain/severity.js";
 
 export class CatalogueApiError extends Error {
-  constructor(message, { status = 0, errors = null, kind = "http" } = {}) {
+  constructor(message, { status = 0, errors = null, kind = "http", problemMessage } = {}) {
     super(message);
     this.name = "CatalogueApiError";
     this.status = status;
     this.errors = errors;
     this.kind = kind;
+    this.problemMessage = problemMessage;
   }
 }
 
@@ -52,11 +53,16 @@ export function createCatalogueClient({
     throw new Error("Invalid API base path.");
   }
 
-  async function request(path, { query = {}, method = "GET", json, signal, onResponse } = {}) {
+  async function request(
+    path,
+    { query = {}, method = "GET", json, signal, onResponse, includeEmptyQuery = [] } = {}
+  ) {
     if (!path.startsWith("/v1/")) throw new Error("Only DataCatalogue v1 routes are supported.");
     const params = new URLSearchParams();
     for (const [key, value] of Object.entries(query)) {
-      if (value !== undefined && value !== null && value !== "") params.set(key, String(value));
+      if (value != null && (value !== "" || includeEmptyQuery.includes(key))) {
+        params.set(key, String(value));
+      }
     }
     const url = `${base}${path}${params.size ? `?${params}` : ""}`;
     let response;
@@ -106,10 +112,12 @@ export function createCatalogueClient({
       const errors = data?.errors ?? null;
       const validation =
         errors && typeof errors === "object" ? Object.values(errors).flat().join(" ") : "";
-      throw new CatalogueApiError(
-        [data?.title || fallback, data?.detail, validation].filter(Boolean).join(" "),
-        { status: response.status, errors }
-      );
+      const problemMessage = [data?.title || fallback, data?.detail].filter(Boolean).join(" ");
+      throw new CatalogueApiError([problemMessage, validation].filter(Boolean).join(" "), {
+        status: response.status,
+        errors,
+        problemMessage,
+      });
     }
     if (!text) return null;
     if (!isJson) return text;
@@ -117,8 +125,14 @@ export function createCatalogueClient({
   }
 
   return {
-    async request(path, { query, method, body, signal } = {}) {
-      return request(path, { query, method, signal, json: JSON.stringify(body) });
+    async request(path, { query, method, body, signal, includeEmptyQuery } = {}) {
+      return request(path, {
+        query,
+        method,
+        signal,
+        includeEmptyQuery,
+        json: JSON.stringify(body),
+      });
     },
     postManualPackage({ severity, ...body }, { signal, onResponse } = {}) {
       let json = JSON.stringify(body);

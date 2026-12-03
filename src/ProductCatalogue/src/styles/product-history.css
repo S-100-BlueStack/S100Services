@@ -36,7 +36,7 @@
 .pc-product-history-panel__eyebrow {
   margin-bottom: 2px;
   color: var(--pc-text-muted);
-  font-size: 11px;
+  font-size: var(--pc-type-caption);
   font-weight: 700;
   letter-spacing: 0.06em;
   text-transform: uppercase;
@@ -45,7 +45,7 @@
 .pc-product-history-panel__title {
   margin: 0;
   color: var(--pc-text);
-  font-size: 15px;
+  font-size: var(--pc-type-subheading);
   font-weight: 700;
   line-height: 1.25;
   word-break: break-word;
@@ -134,7 +134,7 @@ html.calcite-mode-dark .pc-product-history-panel__pin[active] {
 .pc-product-history-state__message {
   margin: 0;
   color: var(--pc-text-muted);
-  font-size: 13px;
+  font-size: var(--pc-type-body);
   line-height: 1.4;
 }
 
@@ -150,14 +150,14 @@ html.calcite-mode-dark .pc-product-history-panel__pin[active] {
 .pc-product-history-banner__title {
   margin: 0;
   color: var(--pc-text);
-  font-size: 13px;
+  font-size: var(--pc-type-body);
   font-weight: 700;
 }
 
 .pc-product-history-banner__message {
   margin: 0;
   color: var(--pc-text-muted);
-  font-size: 12px;
+  font-size: var(--pc-type-label);
   line-height: 1.4;
 }
 
@@ -179,7 +179,7 @@ html.calcite-mode-dark .pc-product-history-panel__pin[active] {
 
 .pc-product-history-summary__label {
   color: var(--pc-text-muted);
-  font-size: 11px;
+  font-size: var(--pc-type-caption);
   font-weight: 700;
   letter-spacing: 0.04em;
   text-transform: uppercase;
@@ -189,7 +189,7 @@ html.calcite-mode-dark .pc-product-history-panel__pin[active] {
   min-width: 0;
   overflow: hidden;
   color: var(--pc-text);
-  font-size: 13px;
+  font-size: var(--pc-type-body);
   font-weight: 700;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -303,7 +303,7 @@ button.pc-product-history-list__summary:focus-visible {
   min-width: 0;
   overflow: hidden;
   color: var(--pc-text);
-  font-size: 13px;
+  font-size: var(--pc-type-body);
   font-weight: 700;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -311,7 +311,7 @@ button.pc-product-history-list__summary:focus-visible {
 
 .pc-product-history-list__meta {
   color: var(--pc-text-muted);
-  font-size: 11px;
+  font-size: var(--pc-type-caption);
   font-weight: 600;
   white-space: nowrap;
 }
@@ -321,7 +321,7 @@ button.pc-product-history-list__summary:focus-visible {
   margin: 0;
   overflow: hidden;
   color: var(--pc-text);
-  font-size: 13px;
+  font-size: var(--pc-type-body);
   line-height: 1.4;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
@@ -348,7 +348,7 @@ button.pc-product-history-list__summary:focus-visible {
   margin: 0;
   padding-top: 8px;
   border-top: 1px solid var(--pc-border);
-  font-size: 12px;
+  font-size: var(--pc-type-label);
 }
 
 .pc-product-history-list__details dt {
@@ -420,7 +420,7 @@ button.pc-product-history-list__summary:focus-visible {
   color: var(--pc-text);
   background: var(--pc-surface-alt);
   border: 1px solid var(--pc-border);
-  font-size: 12px;
+  font-size: var(--pc-type-label);
   font-weight: 700;
   line-height: 1.4;
 }

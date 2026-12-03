@@ -8,7 +8,7 @@ export const JOB_STORE_CHANGE_TYPE = Object.freeze({
   JOB_STATUS_UPDATE_FAILED: "jobStatusUpdateFailed",
 });
 
-export function createJobStore({ service = jobService } = {}) {
+export function createJobStore({ service = jobService, coordinateLiveRefresh = false } = {}) {
   let changeSequence = 0;
   let loadGeneration = 0;
   let loadAbort = null;
@@ -17,7 +17,10 @@ export function createJobStore({ service = jobService } = {}) {
   let alive = true;
   let membershipRevision = 0;
   let loadedMembershipRevision = 0;
-  let pendingMembershipLoad = null;
+  let pendingLoad = null;
+  let deferredLoad = null;
+  let navigationRevision = 0;
+  const pendingStatuses = new Set();
   let state = {
     jobs: [],
     isLoading: false,
@@ -41,6 +44,7 @@ export function createJobStore({ service = jobService } = {}) {
     return {
       jobs: state.jobs.map(cloneJob),
       isLoading: state.isLoading,
+      ...(state.isLoading && state.loadingSource ? { loadingSource: state.loadingSource } : {}),
       error: state.error,
       lastSuccessfulLoadAt: state.lastSuccessfulLoadAt,
       lastChange: {
@@ -60,11 +64,27 @@ export function createJobStore({ service = jobService } = {}) {
     cancelLoad();
   }
 
-  function loadJobs({ clear = false, cancelOnLeave = false } = {}) {
+  function loadJobs({ clear = false, cancelOnLeave = false, source = null } = {}) {
     if (!alive) return Promise.resolve({ ok: false, stale: true });
     const freshWorkspaceCatalogue = hasPendingMembershipRefresh();
-    if (freshWorkspaceCatalogue && pendingMembershipLoad && !clear) {
-      return pendingMembershipLoad;
+    if (!clear && pendingLoad && (coordinateLiveRefresh || freshWorkspaceCatalogue)) {
+      return pendingLoad;
+    }
+    if (coordinateLiveRefresh && pendingStatuses.size) {
+      if (source === "auto") return Promise.resolve({ ok: false, skipped: true });
+      const visit = navigationRevision;
+      const revision = membershipRevision;
+      if (deferredLoad?.visit === visit && deferredLoad.revision === revision) {
+        return deferredLoad.operation;
+      }
+      const operation = Promise.allSettled([...pendingStatuses]).then(() => {
+        if (deferredLoad?.operation === operation) deferredLoad = null;
+        return alive && visit === navigationRevision && revision === membershipRevision
+          ? loadJobs({ clear, cancelOnLeave, source })
+          : { ok: false, stale: true };
+      });
+      deferredLoad = { visit, revision, operation };
+      return operation;
     }
 
     const revision = membershipRevision;
@@ -75,18 +95,25 @@ export function createJobStore({ service = jobService } = {}) {
     loadAbort = request;
     cancelOnNavigation =
       freshWorkspaceCatalogue || cancelOnLeave || state.lastSuccessfulLoadAt !== null;
+    const complete = () =>
+      completeLoad(request, current, revision, freshWorkspaceCatalogue, source);
+    // Reserve the shared operation before notifying synchronous subscribers.
+    const sharedLoad = coordinateLiveRefresh ? Promise.resolve().then(complete) : null;
+    if (sharedLoad) pendingLoad = sharedLoad;
     setState({
       ...(clear ? { jobs: [], lastSuccessfulLoadAt: null } : {}),
       isLoading: true,
+      loadingSource: source,
       error: null,
     });
 
-    const operation = completeLoad(request, current, revision, freshWorkspaceCatalogue);
-    pendingMembershipLoad = freshWorkspaceCatalogue ? operation : null;
-    return operation;
+    if (sharedLoad) return sharedLoad;
+    pendingLoad = complete();
+    return pendingLoad;
   }
 
-  async function completeLoad(request, current, revision, freshWorkspaceCatalogue) {
+  async function completeLoad(request, current, revision, freshWorkspaceCatalogue, source) {
+    if (!alive || request.signal.aborted) return { ok: false, stale: true };
     const result = await service.loadJobs({
       signal: request.signal,
       ...(freshWorkspaceCatalogue ? { freshWorkspaceCatalogue } : {}),
@@ -95,7 +122,7 @@ export function createJobStore({ service = jobService } = {}) {
       return { ...result, stale: true };
 
     loadAbort = null;
-    pendingMembershipLoad = null;
+    pendingLoad = null;
     if (result.ok) {
       loadedMembershipRevision = revision;
       setState(
@@ -106,6 +133,10 @@ export function createJobStore({ service = jobService } = {}) {
           error: null,
           lastChange: createJobStoreChange(JOB_STORE_CHANGE_TYPE.JOBS_LOADED, {
             jobCount: result.data.jobs.length,
+            ...(source ? { source } : {}),
+            ...(freshWorkspaceCatalogue && coordinateLiveRefresh
+              ? { membershipChanged: true }
+              : {}),
           }),
         },
         result.data.workspaceCatalogue
@@ -124,7 +155,17 @@ export function createJobStore({ service = jobService } = {}) {
     return result;
   }
 
-  async function updateJobStatus(jobId, status) {
+  function updateJobStatus(jobId, status) {
+    if (!coordinateLiveRefresh) return completeStatusUpdate(jobId, status);
+    const operation = Promise.resolve().then(() => completeStatusUpdate(jobId, status));
+    pendingStatuses.add(operation);
+    // Retire any pre-mutation catalogue result while the simulated status is written.
+    cancelLoad();
+    return operation.finally(() => pendingStatuses.delete(operation));
+  }
+
+  async function completeStatusUpdate(jobId, status) {
+    if (!alive) return { ok: false, stale: true };
     const current = loadGeneration;
     const result = await service.updateJobStatus(jobId, status);
     if (!alive || current !== loadGeneration) return { ...result, stale: true };
@@ -133,7 +174,7 @@ export function createJobStore({ service = jobService } = {}) {
       // A read started before this mutation must not restore the previous status.
       loadAbort?.abort();
       loadAbort = null;
-      pendingMembershipLoad = null;
+      pendingLoad = null;
       setState({
         isLoading: false,
         jobs: applyJobMutationResult(state.jobs, result.data),
@@ -170,6 +211,7 @@ export function createJobStore({ service = jobService } = {}) {
   }
 
   function cancelNavigationLoad() {
+    navigationRevision++;
     // The initial catalogue/list may finish in the background, as on a direct
     // Assignment URL. A refresh started in Main Map belongs to that visit.
     if (cancelOnNavigation) cancelLoad();
@@ -180,7 +222,7 @@ export function createJobStore({ service = jobService } = {}) {
     loadGeneration++;
     loadAbort.abort();
     loadAbort = null;
-    pendingMembershipLoad = null;
+    pendingLoad = null;
     setState({ isLoading: false, error: errorBeforeLoad });
   }
 
@@ -206,13 +248,14 @@ export function createJobStore({ service = jobService } = {}) {
       alive = false;
       loadGeneration++;
       loadAbort?.abort();
-      pendingMembershipLoad = null;
+      pendingLoad = null;
       listeners.clear();
     },
     subscribe,
     loadJobs,
     invalidateMembership,
     hasPendingMembershipRefresh,
+    hasPendingStatusUpdate: () => pendingStatuses.size > 0,
     cancelNavigationLoad,
     updateJobStatus,
     getSnapshot,

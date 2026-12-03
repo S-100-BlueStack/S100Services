@@ -35,7 +35,9 @@ import { createReviewScrollSettings } from "../state/reviewScrollSettings.js";
 import { captureReviewProductListInteraction } from "../ui/reviewProductListInteraction.js";
 import { captureReviewWorkspaceContentInteraction } from "../ui/reviewWorkspaceContentInteraction.js";
 
-export async function initReviewPage({ datasetNames } = {}) {
+export async function initReviewPage({ datasetNames, registerScrollSettings, signal } = {}) {
+  if (signal?.aborted) return null;
+
   const initialProductItems = createReviewProductItems(datasetNames);
   const comparison = createReviewComparisonController();
   const reviewScrollSettings = createReviewScrollSettings();
@@ -53,6 +55,7 @@ export async function initReviewPage({ datasetNames } = {}) {
   let freshnessMonitor = null;
   let unsubscribeFromProductOperationState = null;
   let disposed = false;
+  let unregisterScrollSettings;
   let hasLoadedComposition = false;
 
   const enabledDatasetNames = getEnabledReviewDatasetNames(productItems);
@@ -183,7 +186,13 @@ export async function initReviewPage({ datasetNames } = {}) {
 
   const loadReviewProductItems = async (
     nextProductItems,
-    { updateUrl = true, full = false, inheritIntent = false, resetIntent = false } = {}
+    {
+      updateUrl = true,
+      full = false,
+      inheritIntent = false,
+      resetIntent = false,
+      removedProductId = null,
+    } = {}
   ) => {
     if (disposed) return;
     const validatedProductItems = validateReviewProductItems(nextProductItems, {
@@ -192,7 +201,7 @@ export async function initReviewPage({ datasetNames } = {}) {
     notifyRejectedCatalogProducts(validatedProductItems);
     // Show the requested composition before source-aware resolution or API reads.
     // The session still owns canonical IDs, failures, and stale completion guards.
-    const productListInteraction = captureReviewProductListInteraction();
+    const productListInteraction = captureReviewProductListInteraction({ removedProductId });
     const workspaceContentInteraction = captureReviewWorkspaceContentInteraction();
     pendingProductItems = validatedProductItems.items.map((item) => ({
       ...item,
@@ -291,6 +300,7 @@ export async function initReviewPage({ datasetNames } = {}) {
 
     await loadReviewProductItems(removeReviewProductItem(productSession.getItems(), itemId), {
       updateUrl: true,
+      removedProductId: itemId,
     });
   };
 
@@ -385,21 +395,40 @@ export async function initReviewPage({ datasetNames } = {}) {
 
   const handlePopState = async () => {
     const route = getCurrentReviewRoute();
+    if (!route) {
+      destroy();
+      return;
+    }
     await loadReviewDatasetNames(route.datasetNames, { updateUrl: false });
   };
 
   window.addEventListener("popstate", handlePopState);
+  signal?.addEventListener("abort", destroy, { once: true });
 
-  await waitForNextPaint();
-  hideLoader();
+  try {
+    // Preferences and the comparison controller share the same session setting
+    // even while the initial Products and picker catalogue are still pending.
+    unregisterScrollSettings = registerScrollSettings?.(reviewScrollSettings);
+    if (disposed) {
+      unregisterScrollSettings?.();
+      return null;
+    }
+    await waitForNextPaint();
+    if (disposed) return null;
 
-  renderCurrentReviewPage();
-  // A direct URL Product is resolved independently of the picker catalogue request.
-  void loadProductCatalogForPicker();
-  if (!hasLoadedComposition) {
-    await loadReviewProductItems(initialProductItems, { updateUrl: false, full: true });
+    hideLoader();
+    renderCurrentReviewPage();
+    // A direct URL Product is resolved independently of the picker catalogue request.
+    void loadProductCatalogForPicker();
+    if (!hasLoadedComposition) {
+      await loadReviewProductItems(initialProductItems, { updateUrl: false, full: true });
+    }
+    if (disposed) return null;
+    freshnessMonitor.start();
+  } catch (error) {
+    destroy();
+    throw error;
   }
-  if (!disposed) freshnessMonitor.start();
 
   return {
     get products() {
@@ -407,27 +436,32 @@ export async function initReviewPage({ datasetNames } = {}) {
     },
     loadReviewDatasetNames,
     reviewScrollSettings,
-    destroy() {
-      disposed = true;
-      unsubscribeReviewScroll();
-      reviewScrollSettings.destroy();
-      comparison.destroy();
-      productSession.destroy();
-      productCatalogRequestId += 1;
-      document.removeEventListener("pc-review-product-add", handleProductAdd);
-      document.removeEventListener("pc-review-product-toggle", handleProductToggle);
-      document.removeEventListener("pc-review-content-toggle", handleContentToggle);
-      document.removeEventListener("pc-review-content-bulk-toggle", handleWorkspaceContentToggle);
-      document.removeEventListener("pc-review-product-remove", handleProductRemove);
-      document.removeEventListener("pc-review-refresh", handleReviewRefresh);
-      window.removeEventListener("popstate", handlePopState);
-      unsubscribeFromProductOperationState?.();
-      unsubscribeFromProductOperationState = null;
-      freshnessMonitor?.destroy();
-      freshnessMonitor = null;
-      document.body.classList.remove("pc-review-route");
-    },
+    destroy,
   };
+
+  function destroy() {
+    if (disposed) return;
+    disposed = true;
+    signal?.removeEventListener("abort", destroy);
+    unregisterScrollSettings?.();
+    unsubscribeReviewScroll();
+    reviewScrollSettings.destroy();
+    comparison.destroy();
+    productSession.destroy();
+    productCatalogRequestId += 1;
+    document.removeEventListener("pc-review-product-add", handleProductAdd);
+    document.removeEventListener("pc-review-product-toggle", handleProductToggle);
+    document.removeEventListener("pc-review-content-toggle", handleContentToggle);
+    document.removeEventListener("pc-review-content-bulk-toggle", handleWorkspaceContentToggle);
+    document.removeEventListener("pc-review-product-remove", handleProductRemove);
+    document.removeEventListener("pc-review-refresh", handleReviewRefresh);
+    window.removeEventListener("popstate", handlePopState);
+    unsubscribeFromProductOperationState?.();
+    unsubscribeFromProductOperationState = null;
+    freshnessMonitor?.destroy();
+    freshnessMonitor = null;
+    document.body.classList.remove("pc-review-route");
+  }
 
   function validateReviewProductItems(nextProductItems, { skipCatalogValidation = false } = {}) {
     const normalizedItems = normalizeReviewProductItems(nextProductItems);

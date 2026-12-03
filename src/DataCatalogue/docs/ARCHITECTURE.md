@@ -14,6 +14,13 @@
   Package History. The right overlay shows the selected Package's read-only
   metadata. The history loader owns independent read and profile lifecycles.
   The backend owns event identity, actor capture and retention.
+- Package Assignment owns the live search input and paginated list. The
+  shared catalogue client sends explicit `q` and the service validates the
+  acknowledged server page. Result changes retain the independently guarded
+  selected Package, map and binding draft. The information panel's compact
+  Details and History tabs share that committed selection. History has its
+  own lazy request lifecycle and reuses the established profile enrichment.
+  See [Assignment search and information](../src/features/assignmentPage/README.md).
 - The [tracker](PROJECT_TRACKER.md) records acceptance and current priorities.
   Dated notes below describe changes in their delivery context. The preserved
   mock workflow retains its separate Feature/Work stream domain.
@@ -37,25 +44,89 @@ route defers Workspace startup until Main Map is opened. The first dirty return
 can start with the fresh Overview in one generation. A clean return uses
 normal startup. The Creator has no independent membership loader.
 
-## DC-CREATOR-EDITOR-03 - Creator geometry modes
+## DC-CREATOR-EDITOR-03 - Creator geometry and draft ownership
 
-The Creator page presents the active mode and its accepted graphic counts.
-One Sketch controller owns the active graphics layer and an accepted snapshot
-per mode. Inactive graphics stay outside the layer and are unavailable to
-Sketch hit testing. Native operations settle before a mode switch. The map
-adapter prepares grouped WGS 84 geometry and an input rectangle for the
-existing request assembler. The same create session and stored geometry overlay
-handle both modes. Workspace membership uses the backend's stored AOI.
+DC-CREATOR-DUAL-GEOMETRY-01 extends the CE-03 Sketch controller. The
+Creator opens in Simplified AOI. An editing switch selects which draft
+uses the editable GraphicsLayer and which tool set Sketch exposes. The
+map draws separate, muted graphics for the other draft in a layer beneath
+Sketch. Visibility affects the map and Fit. One controller owns both
+accepted snapshots, operation settlement and draft validation. It restores
+fresh editable graphic identities on layer changes and completed Undo/Redo
+to isolate old events. The bounded histories belong to the controller and
+are independent of each other and the native operation-local stack.
 
-## OWNER-01-DISPLAY - Read-only Workspace responsibility
+The map adapter prepares WGS 84 coverage and separate detail groups. The
+request assembler sends the drawn Simplified AOI and optional details
+regardless of the current editing layer. When manually drawn coverage is
+absent, Creator automatically selects calculation using valid details and the
+CE-03 nested fallback on the existing calculated request path. The map
+renders the fallback on a separate read-only preview layer. The same create session and stored
+geometry overlay handle the receipt and readback. The creation service
+and repository select the supplied polygon or the explicit calculated
+policy. The stored AOI drives Workspace membership.
 
-The Main Map publishes ownership with the existing accepted Workspace catalogue.
-The geometry overlay forwards scoped summaries before checking geometry reuse.
-The popup owns its app-created content through the public ArcGIS `CustomContent`
-creator and destroyer. Refresh can change ownership and claim time on those
-nodes while keeping the same Workspace graphic, labels and selection. Counts,
-geometry fallback and assignment membership do not publish ownership.
-The existing Jobs generation controls catalogue freshness.
+The request assembler owns the fixed `GeneralSubmission` ID and checks it
+against the existing complete category read. The page owns that read's
+lifecycle, conditional field indicators and focus. The manual creation
+service maps explicit validation paths from definite rejections. The page
+shows known errors beside fields and keeps general messages in the
+submission status.
+
+## DC-CREATOR-EDITOR-04 - Coordinate entry
+
+The Creator feature owns the text editor, explicit format/order selection,
+field feedback and leave protection. Its dependency-free coordinate parser
+validates bounded WGS 84 input and normalizes a single exterior ring. The map
+feature constructs editable XY shapes in the actual view reference and owns a
+separate transient coordinate preview layer with source-order labels. Preview
+and Add use the same detailed adapter preparation and complete prospective
+combination, including the existing response display budget. One token locks
+native Sketch and the controller's competing mutations; no second draft or
+history stack is introduced. Add records one accepted detailed change; preview
+and rejection leave both accepted drafts unchanged. Fit may target the temporary
+preview while it is present, and invalidation aborts its navigation. No coordinate
+text, preview labels or unaccepted geometry enter the create request. Existing
+manual coverage priority, calculated fallback and stored readback remain unchanged.
+
+## OWNER-01 - Live Workspace responsibility
+
+Eventuous owns Pipeline structure and Workspace coverage references. The
+Dispatcher geodatabase stores current responsibility in `surface.locked_by`.
+The ArcGIS STA dispatcher serializes conditional comparison and edits in one
+transaction. Overview and detail can include ownership with existing geometry.
+Membership-only reads do not request ownership. Legacy lock events replay
+without supplying current ownership. See [the scoped contract](BACKEND_CONTRACTS.md#owner-01---workspace-responsibility).
+
+The live Main Map injects the narrow catalogue lock service into a per-map
+controller. Public ArcGIS popup visibility and selected Workspace scope drive
+its read lifecycle. The controller schedules the next poll after each
+completed read, and a successful explicit Package Refresh joins or starts the
+active lock read. Closing, hiding, leaving Main Map or changing selection
+retires reads, profile publication, polling and takeover confirmation.
+CustomContent can be recreated without starting another read. The latest
+content binding owns button input. Profile enrichment uses a bounded,
+short-lived in-memory cache indexed by scope and owner. The fixed, anchored
+Calcite confirmation presents one exact controller token. Recreation or
+detachment retires that token without extending the lock-read lifecycle.
+
+The controller keeps an in-flight write guard per scoped Workspace across
+popup closure and MapView reset. It reconciles a settled write only if that
+scope is active and retires older reads before writing. The app preserves
+healthy geometry and selection during manual refresh. The lock resource is
+independent of catalogue ownership summaries, Package History, Workspace
+membership and the Assignment map.
+
+## DC-MAIN-MAP-HOVER-01 - Transient Workspace highlight
+
+The live Workspace renderer supplies its layer and current graphic membership
+to the existing map hover controller. The live View appends ProductCatalogue's
+named yellow highlight style to its built-in options. A coalesced frame queue
+keeps one SDK hit test in flight. Work Scope, geometry replacement, catalogue
+refresh, navigation and native popup selection retire obsolete results. The
+first eligible hit defines the Workspace, and the same compound identity as
+native selection suppresses hover at that position. The controller removes
+only its own highlight handle, and hover has no catalogue service dependency.
 
 ## DC-MAIN-MAP-SYNC-01 - Binding invalidation and Main Map refresh
 
@@ -374,8 +445,8 @@ selected from the actual Workspace background, independent of the theme. All
 changed inline values and priorities are restored when their owner changes.
 It does not insert controls into Calcite internals, alter backend state or own
 popup clicks. `CALCITE_USAGE_LOG.md` records the compatibility risk and
-required browser verification. The OWNER-01-DISPLAY candidate adds read-only
-ownership from Overview. Claim and release remain deferred.
+required browser verification. At this milestone the action row was disabled.
+See the [current lock lifecycle](#owner-01---live-workspace-responsibility).
 
 ---
 
@@ -2712,17 +2783,19 @@ that catalogue to `liveJobServiceAdapter` and the map controller. The first Jobs
 load consumes the embedded membership once and joins in-flight startup catalogue
 work. API normalization remains in `shared/api`.
 
-For subsequent live loads, including manual Refresh and panel opens that need a
-read, the Jobs adapter calls the same bounded loader for a new catalogue. An
+For subsequent live loads, including manual Refresh, panel opens that need a
+read and scheduled Main Map refresh, the Jobs adapter calls the same bounded
+loader for a new catalogue. An
 embedded membership page covers up to 200 members. A null page falls back to
 the existing membership route, and overflow continues from page two. The Job
 store cancels superseded reads and publishes the fresh catalogue alongside the
 successful Jobs result. App composition adopts that catalogue without reentering
 the startup callback, preserves valid Work Scope choices, updates counts and
 requests one AOI reload for the current Workstream union. Uncommitted live
-refreshes are canceled on leaving Main Map. Startup can still finish in the
-background. Returning via Home starts a read only when a binding change
-invalidated the live Main Map, as described in DC-MAIN-MAP-SYNC-01 above.
+refreshes are canceled on leaving Main Map. The initial catalogue read can
+still finish in the background. On return, a dirty membership revision owns
+the next read. Otherwise the panel reuse policy and the automatic due time
+continue from the last successful catalogue read.
 
 The Workspace geometry source reads matching polygons from that catalogue and
 falls back to Workspace detail independently for missing polygons or mismatched
@@ -2730,6 +2803,23 @@ references. The map keeps healthy, identical coverage and its popup through
 membership-only changes. The existing Workspace and Package AOI overlays own
 geometry cancellation, rendering and disposal. Package Assignment remains a
 separate workflow.
+
+The Main Map refresh coordinator adapts ProductCatalogue's active 120-second
+schedule. It arms after the first catalogue attempt settles and pauses while
+hidden or outside Main Map. One overdue read can run on return. The Store
+coalesces equivalent catalogue requests and retires older reads for navigation,
+membership invalidation or a contextual status write. The overlay's existing
+completion event carries explicit Refresh feedback when a user joins a read.
+The navbar reports the last successful catalogue read in local time and
+retains that time when a later read fails.
+
+The timer skips while its catalogue read, a user status operation, Workspace
+coverage or the Package AOI overview is still loading. Equivalent AOI reads
+share one operation and keep healthy, identical graphics and labels. Valid
+coverage remains mounted when an unrelated Workspace changes. Scheduled
+catalogue reads use the existing visible-list comment availability path.
+Details, History and the active popup's 30-second lock reads keep their
+independent lifecycles.
 
 Preferences are application-owned (`features/preferences/state` and `ui`), with
 independent localStorage permissions for theme, basemap selection, and map position.

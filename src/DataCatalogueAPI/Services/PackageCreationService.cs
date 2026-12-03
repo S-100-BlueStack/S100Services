@@ -68,7 +68,7 @@ public sealed class PackageCreationService(IEventStore eventStore, StreamNameMap
                     AbsoluteUri = request.AbsoluteUri,
                     Severity = request.Severity,
                     DisplayScale = request.DisplayScale,
-                    EsriJSON = geometry.Aoi,
+                    CalculateSimplifiedAoiIfMissing = true,
                     DetailedGeometry = geometry,
                     MetaData = metadata,
                     Descriptions = descriptions,
@@ -116,10 +116,15 @@ public sealed class PackageCreationService(IEventStore eventStore, StreamNameMap
                 cancellationToken.ThrowIfCancellationRequested();
 
                 if (request.DetailedGeometry is { } geometry) {
-                    var aoi = PolygonBuilderEx.FromJson(geometry.Aoi);
-                    var points = geometry.Points is null ? null : MultipointBuilderEx.FromJson(geometry.Points);
-                    var curves = geometry.Curves is null ? null : PolylineBuilderEx.FromJson(geometry.Curves);
-                    var surfaces = geometry.Surfaces is null ? null : PolygonBuilderEx.FromJson(geometry.Surfaces);
+                    var supplied = request.EsriJSON is not null;
+                    if (!supplied && !request.CalculateSimplifiedAoiIfMissing) {
+                        throw new InvalidDataException("Simplified AOI calculation must be explicitly enabled.");
+                    }
+                    var aoi = PackageCreationGeometryValidation.Parse(supplied ? request.EsriJSON! : geometry.Aoi,
+                        supplied ? "EsriJSON" : "DetailedGeometry.Aoi", json => PolygonBuilderEx.FromJson(json), "rings", "curveRings");
+                    var points = geometry.Points is null ? null : PackageCreationGeometryValidation.Parse(geometry.Points, "DetailedGeometry.Points", json => MultipointBuilderEx.FromJson(json), "points");
+                    var curves = geometry.Curves is null ? null : PackageCreationGeometryValidation.Parse(geometry.Curves, "DetailedGeometry.Curves", json => PolylineBuilderEx.FromJson(json), "paths", "curvePaths");
+                    var surfaces = geometry.Surfaces is null ? null : PackageCreationGeometryValidation.Parse(geometry.Surfaces, "DetailedGeometry.Surfaces", json => PolygonBuilderEx.FromJson(json), "rings", "curveRings");
 
                     if ((points is null && curves is null && surfaces is null)
                         || points?.IsEmpty == true
@@ -128,10 +133,12 @@ public sealed class PackageCreationService(IEventStore eventStore, StreamNameMap
                         throw new InvalidDataException("Detailed geometry must contain at least one group, and supplied groups must not be empty.");
                     }
 
-                    return packages.AddPackageGeometries(aoi, points, curves, surfaces, streamId, request.AbsoluteUri, cancellationToken);
+                    return packages.AddPackageGeometries(aoi, points, curves, surfaces,
+                        supplied ? SimplifiedAoiPolicy.PreserveSupplied : SimplifiedAoiPolicy.CalculateFromDetails,
+                        streamId, request.AbsoluteUri, cancellationToken);
                 }
 
-                var polygon = packages.FromEsriJson(request.EsriJSON!);
+                var polygon = PackageCreationGeometryValidation.Parse(request.EsriJSON!, "EsriJSON", json => PolygonBuilderEx.FromJson(json), "rings", "curveRings");
                 return (Aoi: packages.AddPackageAOI(polygon, streamId, request.AbsoluteUri), Details: (DetailedGeometry?)null);
             });
 

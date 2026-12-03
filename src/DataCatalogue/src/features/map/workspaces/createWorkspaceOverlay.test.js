@@ -15,6 +15,7 @@ const deferred = () => {
 function fixture({
   load = async () => result(),
   prepare = async (geometry) => geometry,
+  beforeReplace = () => {},
   focus,
 } = {}) {
   const states = [],
@@ -40,7 +41,10 @@ function fixture({
       clear: () => {
         clears++;
       },
-      replace: (entries) => rendered.push(entries),
+      replace(entries) {
+        beforeReplace(entries);
+        rendered.push(entries);
+      },
       setVisibleWorkspaces: (items) => visibility.push(items),
       setOpenJobCounts: (items) => jobCounts.push(items),
       focus:
@@ -203,3 +207,77 @@ test("Visibility changes and open Job color updates do not re-request or clear W
   assert.equal(f.rendered.length, 1);
   assert.equal(f.focuses.length, 0);
 });
+
+test("A changed Workspace refresh retains prepared unaffected coverage and aborts on departure", async () => {
+  const pending = deferred();
+  const first = workspace("p", "first");
+  const second = workspace("p", "second");
+  const removed = workspace("p", "removed");
+  const requests = [];
+  const f = fixture({
+    load: async (workspaces) => {
+      requests.push(workspaces);
+      return requests.length === 1 ? workspaces.flatMap(result) : pending.promise;
+    },
+  });
+  await f.overlay.setContext({ id: "catalogue", workspaces: [first, second, removed] });
+  const retained = f.rendered.at(-1)[0];
+  const refresh = f.overlay.setContext(
+    { id: "catalogue", workspaces: [first, second] },
+    { reload: true, autoFocus: false, retainKeys: new Set(['["p","first"]']) }
+  );
+  assert.equal(f.rendered.at(-1)[0], retained);
+  assert.deepEqual(f.rendered.at(-1), [retained]);
+  assert.deepEqual(requests[1], [second]);
+  assert.equal(f.overlay.cancelPendingLoad(), true);
+  pending.resolve(result(second));
+  await refresh;
+  assert.equal(f.signals[1].aborted, true);
+  assert.deepEqual(f.rendered.at(-1), [retained]);
+  assert.equal(f.focuses.length, 1);
+  assert.equal(f.counts().stops, 1, "Reconciliation must leave current map animation alone");
+});
+
+for (const stage of ["retained entries", "final entries"]) {
+  test(`Workspace reconciliation reports and recovers from a renderer failure publishing ${stage}`, async () => {
+    const first = workspace("p", "first");
+    const removed = workspace("p", "removed");
+    const added = workspace("p", "added");
+    const requests = [];
+    let replacements = 0;
+    const failureAt = stage === "retained entries" ? 2 : 3;
+    const f = fixture({
+      load: async (workspaces) => {
+        requests.push(workspaces);
+        return workspaces.flatMap(result);
+      },
+      beforeReplace() {
+        if (++replacements === failureAt) throw new Error("Workspace renderer failed");
+      },
+    });
+    await f.overlay.setContext({ id: "catalogue", workspaces: [first, removed] });
+    const retained = f.rendered.at(-1)[0];
+    const next = { id: "catalogue", workspaces: [first, added] };
+    const options = { autoFocus: false, retainKeys: new Set(['["p","first"]']) };
+
+    await assert.doesNotReject(() => f.overlay.setContext(next, { ...options, reload: true }));
+    assert.equal(f.overlay.getStatus(), "error");
+    assert.equal(f.states.at(-1).count, 0);
+    assert.match(workspaceOverlayMessage(f.states.at(-1)), /Workspace renderer failed/);
+
+    await f.overlay.setContext(next, {
+      ...options,
+      retainKeys: new Set(['["p","first"]', '["p","added"]']),
+    });
+    assert.equal(f.overlay.getStatus(), "ready");
+    assert.equal(f.states.at(-1).count, 2);
+    assert.equal(f.rendered.at(-1)[0], retained);
+    assert.deepEqual(
+      f.rendered.at(-1).map(({ workspace }) => workspace),
+      [first, added]
+    );
+    assert.deepEqual(requests, [[first, removed], [added]]);
+    assert.equal(f.counts().clears, 1, "Recovery must not clear the unaffected Workspace");
+    assert.equal(f.focuses.length, 1, "Reconciliation must not navigate");
+  });
+}

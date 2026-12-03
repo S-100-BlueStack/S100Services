@@ -111,6 +111,7 @@ export function createProductPickerForm({
   };
 
   const markSelectionCommitted = () => {
+    delete input.dataset.productPickerResultsDismissed;
     form.dataset.productPickerCommitted = "true";
     // Review keeps results closed when focus returns from a selected suggestion.
     if (suppressResultsOnCommit) input.dataset.productPickerSuppressResults = "true";
@@ -124,7 +125,20 @@ export function createProductPickerForm({
     }
   };
 
+  const dismissResults = (event) => {
+    if (results.hidden) return false;
+    // Escape dismisses suggestions without committing the draft. Mark the input
+    // before returning focus so neither that focus event nor a rerender reopens them.
+    delete form.dataset.productPickerCommitted;
+    delete input.dataset.productPickerSuppressResults;
+    input.dataset.productPickerResultsDismissed = "true";
+    closeResults();
+    event.preventDefault();
+    return true;
+  };
+
   const openResults = () => {
+    delete input.dataset.productPickerResultsDismissed;
     renderProductResults({
       container: results,
       products: normalizedProducts,
@@ -146,18 +160,25 @@ export function createProductPickerForm({
   };
 
   input.addEventListener("focus", () => {
-    if (input.dataset.productPickerSuppressResults !== "true") openResults();
-  });
-  if (suppressResultsOnCommit) {
-    input.addEventListener("click", () => {
-      // A selected Product leaves this input focused; a second click has no focus event.
-      // Reopen on that click without requiring the user to blur and refocus the field.
-      if (!results.hidden) return;
-      delete input.dataset.productPickerSuppressResults;
-      delete form.dataset.productPickerCommitted;
+    if (
+      input.dataset.productPickerSuppressResults !== "true" &&
+      input.dataset.productPickerResultsDismissed !== "true"
+    ) {
       openResults();
-    });
-  }
+    }
+  });
+  input.addEventListener("click", () => {
+    // Selection or Escape can leave this input focused; another click has no focus event.
+    if (
+      !results.hidden ||
+      (!suppressResultsOnCommit && input.dataset.productPickerResultsDismissed !== "true")
+    ) {
+      return;
+    }
+    delete input.dataset.productPickerSuppressResults;
+    delete form.dataset.productPickerCommitted;
+    openResults();
+  });
   input.addEventListener("input", () => {
     delete input.dataset.productPickerSuppressResults;
     delete form.dataset.productPickerCommitted;
@@ -167,11 +188,16 @@ export function createProductPickerForm({
 
   input.addEventListener("keydown", (event) => {
     if (event.key === "Escape") {
-      closeResults();
+      dismissResults(event);
       return;
     }
 
-    if (event.key === "ArrowDown" && (suppressResultsOnCommit || !results.hidden)) {
+    if (
+      event.key === "ArrowDown" &&
+      (suppressResultsOnCommit ||
+        !results.hidden ||
+        input.dataset.productPickerResultsDismissed === "true")
+    ) {
       if (results.hidden) {
         delete input.dataset.productPickerSuppressResults;
         delete form.dataset.productPickerCommitted;
@@ -185,8 +211,7 @@ export function createProductPickerForm({
 
   results.addEventListener("keydown", (event) => {
     if (event.key === "Escape") {
-      closeResults();
-      input.focus();
+      if (dismissResults(event)) input.focus({ preventScroll: true });
       return;
     }
 
@@ -219,6 +244,7 @@ export function createProductPickerForm({
     window.setTimeout(() => {
       if (!form.contains(document.activeElement)) {
         closeResults();
+        delete input.dataset.productPickerResultsDismissed;
         delete input.dataset.productPickerSuppressResults;
         delete form.dataset.productPickerCommitted;
       }

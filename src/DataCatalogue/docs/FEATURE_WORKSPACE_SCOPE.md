@@ -2,7 +2,7 @@
 
 ## Live Package geometry clarification (2026-11-05)
 
-A Package's rectangular `aoi` is not a Workspace polygon; detailed Feature
+A Package's stored simplified `aoi` is not a Workspace polygon; detailed Feature
 points, curves and surfaces are also not Workspace membership. DC-API-06
 renders the **selected** Package from the verified read-only geometry route,
 while existing Workspace overlays continue to show the backend's effective
@@ -13,13 +13,15 @@ part of the current 2026-11-12 auto-match-only requirement.
 
 ## Manual Creator AOIs
 
-The backend derives a rectangular envelope for Detailed geometry creation
-and other grouped geometry paths, including import. A Workspace can intersect
-the saved envelope in a gap between the detailed features. Manual AOI-only creation stores the drawn coverage as one
-polygon, which may be nonrectangular or multipart. The same backend rule uses
-the active Workstream binding and intersection with the current stored AOI.
-For a disjoint manual AOI, a Workspace wholly within the gap between parts
-must not match. Verify this with the native target feature class and indexes
+Creator submits the drawn simplified polygon with optional details. Explicit
+creation stores the supplied simplified polygon.
+Only explicit opt-in with missing AOI calculates the previous rectangular
+extent envelope. Import, sample initialization and geometry replacement retain
+calculation. An envelope can intersect a Workspace in a gap between details.
+A supplied polygon may be nonrectangular or multipart and may have holes.
+The unchanged backend rule uses the active Workstream binding and intersection
+with the current stored AOI. A Workspace wholly in a gap or hole in the stored
+polygon must not match. Verify the native target feature class and indexes
 before local acceptance.
 
 ## Current terminology (2026-11-24)
@@ -55,6 +57,25 @@ That complete tuple is its internal identity. Package Severity is shared across
 contexts; Job workflow status is independent mock state per tuple and remains in
 browser memory only. The terminal UI actions are `Done` and `No update`.
 Ownership and locks are distinct from Job progress, QC and binding state.
+OWNER-01-BE-01 defines an advisory Workspace lock. Catalogue users with a
+mapped B-number may take responsibility, including takeover from an existing
+owner. The current owner can release. Responsibility has no expiry and
+does not restrict Package, Job or Workspace actions. The native Workspace popup
+uses the [scoped lock contract](BACKEND_CONTRACTS.md#owner-01---workspace-responsibility)
+for claim, confirmed takeover, release and active-popup refresh. Explicit null
+ownership appears as `Unlocked`. An unverified owner appears as `Unavailable`.
+The popup offers **Claim workspace** for an unlocked Workspace or a Workspace
+owned by another user. In the latter case the anchored **Claim workspace?**
+prompt identifies the observed owner and uses that owner as the precondition.
+Main Map hover follows currently visible Workspace polygons and leaves native
+popup selection intact.
+
+Live Main Map checks the catalogue every two minutes while visible and active,
+including with the Packages panel closed. Work Scope uses every verified
+contextual membership and applies the current Workstream and Workspace choices
+to the new snapshot. The navbar time covers the catalogue read. The scoped
+Workspace lock keeps its separate 30-second poll, and an explicit Refresh
+can request an active lock read.
 
 Severity uses exact unsigned 64-bit ordering: `0` is highest priority,
 `18446744073709551615` is `Not prioritized`, and null or missing is

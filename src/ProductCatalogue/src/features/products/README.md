@@ -21,6 +21,17 @@ remains the public route identity; a backend identity conflict or malformed targ
 instead of falling back to a bulk source catalog. Workspace availability respects deployment
 configuration but is independent of Main-map source toggles.
 
+### Workspace picker keyboard dismissal
+
+Escape closes open suggestions, including when a suggestion has keyboard focus. Focus returns
+to the same input without scrolling or committing a Product; the draft and caret remain intact.
+The picker distinguishes an explicitly dismissed list from a committed selection. Analyze and
+Review carry that dismissal only through their existing current, focused picker interaction
+snapshots. Clicking the input, typing, or pressing ArrowDown opens suggestions again; leaving
+the picker clears the dismissal. Escape is consumed only while results are open, so a later
+Escape can reach the surrounding workspace. Selection validation and catalog/request ownership
+remain unchanged.
+
 ## Workspace work-unit resolution (F6A)
 
 `workspaceProductService.resolveProduct(datasetName)` remains the exact Product API:

@@ -148,7 +148,7 @@ for acceptance and the remaining prospective-match task.
 
 The live Main Map-only Workspace GraphicsLayer has a native ArcGIS PopupTemplate.
 Its title and close button stay owned by the SDK. App-owned content consists of
-one flush, disabled lock action/status row and read-only Workstream and Open packages
+one flush action/status row and read-only Workstream and Open packages
 facts, with no nested panel or additional header. The count-based header color
 uses the same configured Workspace palette as the map legend. The foreground
 for its native title and Close action is chosen from the background contrast,
@@ -160,22 +160,42 @@ Workspace geometry does not close unrelated popup types. Assignment Map popups
 remain disabled. The tracker records browser acceptance of the native popup and
 header. Recheck the native header in both themes after SDK upgrades.
 
-## OWNER-01-DISPLAY - Accepted Overview ownership
+## Live Workspace lock and hover
 
-The live Main Map popup shows the returned account as text and the claim time
-in English browser-local time. The semantic time element, tooltip and
-screen-reader text preserve the exact server UTC value. Explicit null ownership
-is displayed as `Unassigned`. Missing or invalid ownership is `Unavailable`.
-A valid owner with an unavailable timestamp still shows the account.
+The live Main Map popup derives its action from the scoped lock GET. Explicit
+null means Unlocked. An unavailable or malformed response leaves actions
+inert and offers Retry. The backend caller flag controls Release workspace.
+Claim workspace opens a fixed Calcite popover when another user owns the
+Workspace. The prompt shows the observed owner, and Confirm uses that exact
+controller token. Cancel and Escape dismiss it and restore
+focus to the current opener. Recreating the content retires the token.
+The public popup selection and visibility determine when lock reads are active,
+including when collapsed content or a feature menu hides the action. The
+controller retires work on closure, workflow departure or map reset. It polls
+30 seconds after each completed read while the popup is active.
 
-The overlay passes accepted Workspace summaries to the popup before testing
-geometry reuse. The popup indexes these summaries by Pipeline and Workspace IDs.
-The public ArcGIS `CustomContent` creator binds the app-owned nodes to the
-graphic's scoped key. Its destroyer retires that binding. A successful
-Refresh updates those nodes with the same popup selection and polygon
-instances when geometry is unchanged. Pending or failed catalogue reads leave
-the last accepted snapshot in place. Geometry fallback supplies coverage only.
-The disabled `Take workspace` action remains in the compact action row.
+The optional directory look-up publishes only for the current scoped owner,
+and ownership uses the B-number when the name is absent. Photos use bounded
+in-memory image data and the browser can fall back to text if decoding fails.
+Claim time is omitted under the current lock contract. The previous
+OWNER-01-DISPLAY used Overview for read-only ownership and claim time.
+
+Manual Package Refresh keeps healthy coverage and reads current ownership
+through the same lock controller when a Workspace popup is open. Overview
+and fallback geometry do not set popup ownership. Automatic catalogue refresh
+keeps valid coverage and its native popup, including while unrelated Workspace
+geometry changes. The scheduled catalogue request adds no lock or profile read.
+Assignment and mock modes
+have no Workspace lock reader. See the [lock contract](../../../../docs/BACKEND_CONTRACTS.md#owner-01---workspace-responsibility).
+
+The live Workspace renderer supplies the existing coverage layer and exact
+current graphic membership to `createMapHoverController`. It clears hover
+when visible Workspaces change or geometry is replaced. The hover controller
+uses ProductCatalogue's named yellow style on the first eligible hit and
+suppresses it for the selected Workspace. It preserves native selection,
+label layers and count colors. Catalogue refresh clears transient hover even
+when it can reuse the existing coverage. Assignment uses the renderer without
+hover. The hover path uses prepared geometry and makes no service requests.
 
 ## DC-MAP-LABEL - Main Map labels (2026-11-24)
 

@@ -46,28 +46,155 @@ integration details.
   UX refinements, then visually reviewed v3 and authorized extended AOI drawing.
   CE-02 v4 was accepted and committed at
   `3699e2a8cc7ed4cdf2b86d302d537525d56ebfc5` as reported by the user.
-  DC-CREATOR-EDITOR-03 is available as a frontend candidate for local testing.
-  Functional Compilation/QC remains deferred.
-  Prospective Workspace matches and global Package search require separate
-  backend contracts. The Assignment selector still offers `Search this page`.
+  DC-CREATOR-EDITOR-03 v2 was accepted and committed at
+  `74966724e2c1923a39520578f7cd7af5ee282bed` as reported in the handoff.
+  The Contract Alignment frontend candidate was rejected. BE-01 v1 failed
+  the Windows compile with two CS0104 errors. DC-CREATOR-DUAL-GEOMETRY-01
+  integrates both corrections. v2 was rejected during browser testing. The
+  user confirmed all v3 drawing tools in the browser. v4 adds completed
+  draft history and derives automatic calculation from manual coverage.
+  The user accepted and committed v6 with the local 8/12 rem Sketch width
+  adjustment at `34d430457d2f442497a9720eed5892423cba2544` on 2026-12-01.
+  Deployment was in progress; completion and exact final Windows test counts
+  were not supplied. CE-04 was accepted in the local browser and committed
+  at `9a6d7adcef4091ebe0a0bc93737c1e5ff3100df3` on 2026-12-01, as reported
+  by the user. The baseline includes the local `{ cause: error }` fix. Local
+  format/check acceptance follows the project convention for a user-reported
+  frontend commit. Exact output and deployment completion are unconfirmed.
+  Creator sidebar and coordinate editor UI/UX review is deferred until the
+  functional priorities are addressed.
+- PAGE-01-BE-01 was locally accepted and committed on 2026-12-01 at
+  `968c7a95a9631659e095f522aec9b7c2bb954efb`, as reported by the user. Local
+  checks reported 28/28 focused tests, 438/438 complete backend tests, 6/6
+  invariant Danish tests and an API build with the WindowsBase MSB3277 warning.
+  Manual API checks covered omitted and explicit empty `q` (34 records each),
+  six `harbour` matches, a valid empty Discarded result and 400 for duplicate
+  `q`. Deployment and production-scale performance are unverified.
+- PAGE-01-FE-01 revised Assignment search and compact Details/History tabs
+  were accepted locally and committed at
+  `1487857f0c4d3b0993db302eb3442b7cc17043b3`, as reported by the user on
+  2026-12-02. Exact local gate output and deployment are unverified. Existing
+  Assignment map inspection supersedes standalone PAGE-01-FE-02. A possible
+  Notice to Mariners Details tab needs separate relation contract discovery.
+- OWNER-01-BE-01 was locally accepted and committed on 2026-12-02 at
+  `e30788b9b985611c65d365b12d9cc364b958dccc`, as reported by the user.
+  The user reports that OWNER-01-FE-01 was deployed, tested and committed at
+  `e85af49b425e3f622177d9523edbef0481359616`. Detailed deployment logs and
+  request traces were not supplied.
+- The user accepted DC-MAIN-MAP-HOVER-01 v2 locally and reported commit
+  `f50314f48a254d46823c28236a9d396c831165d9` on 2026-12-02. The subsequent
+  export at `31ac28d0e3424394b81a6f35075d591c90504a3b` supplies the baseline for
+  DC-MAIN-MAP-AUTO-REFRESH-01. The accepted hover uses serialized pointer
+  coalescing. A lock read that invalidates a focused confirmation returns
+  focus to the current opener.
+- DC-MAIN-MAP-AUTO-REFRESH-01 is implemented as a candidate awaiting local
+  npm and authenticated browser acceptance. Live Main Map shares its existing
+  catalogue load with a two-minute, visibility-aware schedule. The navbar
+  reports successful catalogue read time. Both Workspace claim actions use
+  **Claim workspace**. The scoped lock cadence remains independent.
 - Dated candidate and demo entries retain the state at delivery. Read newer
   acceptance records above those entries for current status.
+
+### Current functional priorities (2026-12-02)
+
+| Priority | Task                                     | Current planning status                                                                                     |
+| -------- | ---------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| 1        | DC-MAIN-MAP-AUTO-REFRESH-01              | Local acceptance for coordinated live catalogue refresh, freshness and Workspace claim wording.             |
+| 2        | Package Editor                           | Next pending approval. Discover supported metadata and Severity mutations and the safe geometry contract.   |
+| 3        | DC-ASSIGN-MATCH-PREVIEW-01               | Prospective, read-only Workspace matching before Assignment Save requires a backend contract.               |
+| 4        | JOB-01                                   | Define authoritative, durable contextual Job status, terminal outcomes and history.                         |
+| 5        | DC-PACKAGE-QC-01                         | Functional Compilation/QC follows authoritative scope and status semantics. The design preview is accepted. |
+| 6        | Archive import and external integrations | Verify contracts for WorkZone, Notices to Mariners and other integrations.                                  |
+
+Parallel backend work covers STORE-01, Source URI, BIND-02 and the authoritative
+Job/QC model. PAGE-02 remains measurement-driven after acceptance of Main Map
+PERF-01 and SYNC-01. Creator UI/UX review remains deferred.
+
+The 2026-11-23 first-look proposal for a separate historical entry is superseded.
+PAGE-01 searches retained Packages and reuses individual History. Durable
+retention and authoritative completed/archived semantics remain dependent on
+STORE-01 and agreed lifecycle rules.
+
+## DC-CREATOR-DUAL-GEOMETRY-01 - Explicit coverage and Creator editing layers
+
+**Baseline:** `74966724e2c1923a39520578f7cd7af5ee282bed`.
+**Status:** v6 accepted and committed at
+`34d430457d2f442497a9720eed5892423cba2544` as reported by the user on
+2026-12-01, including the committed 8 rem Simplified AOI / 12 rem Detailed
+geometry widths. Deployment completion and exact final Windows checks remain
+unconfirmed. Historical delivery sequence: the user reported
+a successful API compile on v1 and a test compile failure. v2 added the direct
+test reference and was rejected after Rectangle/Square and Circle disappeared.
+The user confirmed all drawing tools in v3. v4 added draft Undo/Redo
+and derived calculation status. Local v4 browser feedback requested Calcite
+history icons and direct drawing tool visibility. The user confirmed
+direct tool visibility in v5 and reported excess width and moving history
+actions. v6 narrows the docked Sketch allocation by layer and keeps one
+Calcite Undo/Redo pair for both active and completed history.
+
+The candidate corrects both ambiguous JSON exception references from BE-01
+v1. Supplied coverage takes precedence. Manual calculation requires opt-in
+and missing AOI. Calculated imports, Notice and GeneralSubmission
+initialization, and geometry replacement keep the projected extent and
+fallback policy.
+
+v3 revises Rectangle/Circle completion handling and keeps rejected-drawing
+feedback visible. The combined Creator submits a drawn Simplified AOI and
+optional details in one request. v4 automatically selects calculation from
+valid details when manual coverage is absent and shows a read-only envelope
+preview. Independent bounded Undo/Redo histories track completed draft changes.
+Sketch still handles Undo/Redo within an active operation. A switch chooses which layer Sketch edits. The
+other layer is visible by default and can be hidden. General submission,
+conditional validation, field-specific rejections and the five detailed
+tools are carried forward from Contract Alignment. Source URI design
+remains with the backend owners. Existing Package editing and import UI
+remain separate.
+
+## DC-CREATOR-EDITOR-04 - Coordinate entry
+
+**Baseline:** `34d430457d2f442497a9720eed5892423cba2544`.
+**Status:** Accepted in the local browser and committed at
+`9a6d7adcef4091ebe0a0bc93737c1e5ff3100df3` on 2026-12-01, as reported by
+the user. The committed implementation preserves the caught error as
+`{ cause: error }`. Exact local gate output and deployment completion are
+unconfirmed. The Creator UI/UX review remains deferred.
+In Detailed geometry, users can enter bounded WGS 84 DD/DDM Points, one Polyline
+or one Polygon with explicit order and row errors. Preview uses a separate
+read-only layer and labels source order; Add validates the whole prospective
+draft and records one completed history change. The existing geometry and
+submission path remains authoritative. See the [Creator README](../src/features/packageCreator/README.md)
+for the grammar, limits and interaction. No backend, API contract or dependency
+change. DMS, other CRS, file import and existing Package editing remain deferred.
+
+## DC-CREATOR-GEOMETRY-BE-01 - Explicit simplified AOI creation
+
+**Status at delivery:** BE-01 v1 implemented supplied-coverage priority and
+explicit opt-in calculation. The user reported a Windows compile failure
+at two ambiguous JSON references. The integrated candidate supersedes it.
+
+## DC-CREATOR-CONTRACT-ALIGNMENT-01 - Manual Creator alignment
+
+**Status at review:** Rejected. Its alternative submission modes sent only
+the active draft. The integrated candidate carries forward the fixed category
+and validation with simultaneous drafts.
 
 ## DC-CREATOR-EDITOR-03 - Detailed geometry
 
 **Baseline:** `3699e2a8cc7ed4cdf2b86d302d537525d56ebfc5`.
-**Status:** Frontend candidate, awaiting local browser and native storage acceptance.
+**Status:** v2 accepted and committed at
+`74966724e2c1923a39520578f7cd7af5ee282bed`, as reported in the handoff.
+The following describes the CE-03 delivery contract before the backend change.
 
 Creator supports independent AOI and Detailed geometry drafts. Native Sketch
 adds point, polyline and polygon drawing. The active mode, feature counts and
-create button identify the submitted geometry. The existing API stores the
-ordered point, line and surface groups and computes the saved AOI in the
+create button identify the submitted geometry. At CE-03 delivery the API stored the
+ordered point, line and surface groups and computed the saved AOI in the
 destination reference. Manual multipart AOI, authoritative readback and
 mutation-aware refresh retain the CE-02 behavior.
 
 Verify single-point and axis-aligned fallback storage, ordered point readback
 with duplicates, multipart surfaces and Workspace gap membership locally.
-Coordinate entry remains CE-04. Editing, import and functional Compilation/QC
+Coordinate entry is addressed by CE-04. Editing, import and functional Compilation/QC
 remain separate work.
 
 ## DC-CREATOR-EDITOR-02 - Standalone manual Package Creator
@@ -94,6 +221,36 @@ Use the [Creator README](../src/features/packageCreator/README.md) and delivered
 Review for local steps. The Windows/native AOI target, actual category routing,
 IIS route and SSO require local acceptance. Detail drawing and existing-record
 editing are separate follow-ups. Archive import is outside this manual slice.
+
+## OWNER-01-BE-01 - Advisory Workspace locks
+
+**Baseline:** `1487857f0c4d3b0993db302eb3442b7cc17043b3`.
+**Status:** User-reported local acceptance and commit
+`e30788b9b985611c65d365b12d9cc364b958dccc`. The user reported 56/56 focused
+backend tests. The initial full run passed 459/460 with an outdated OpenAPI
+route assertion. The user confirmed the tests and API after the assertion
+correction. The exact final count and deployment are unverified.
+
+The Workspace feature stores a nullable B-number. The scoped lock resource
+supports current state, conditional takeover, owner-only release and optional
+AD enrichment. Legacy events remain replayable. Package History and retention
+follow the existing event store.
+
+## OWNER-01-FE-01 - Live Main Map Workspace lock candidate (2026-12-02)
+
+**Baseline:** `e30788b9b985611c65d365b12d9cc364b958dccc`.
+**Status:** This entry records the original implementation candidate. The
+user-reported test, deployment and commit above supersede its pending status.
+
+- At delivery, the existing Workspace popup offered Take workspace, Take over with
+  confirmation, or Release workspace, based on the dedicated lock read.
+- Opening, polling after 30 seconds, explicit Package Refresh and mutation
+  reconciliation use the narrow lock resource for the active popup. Opening
+  during a pending write to the same Workspace waits for that write's readback.
+- Optional directory enrichment uses the B-number while unavailable. Claim time
+  is omitted because BE-01 does not persist it.
+- Next Main Map slices are Workspace hover and general automatic refresh.
+  Lock enforcement, durable storage, History Manager and ArcGIS Pro stay deferred.
 
 ## OWNER-01-DISPLAY - Workspace responsibility in the native popup (2026-11-27)
 
@@ -458,7 +615,7 @@ see the later DC-PACKAGE-TIMELINE-01 design preview entry.
 
 ### Accepted work and meeting priorities (historical)
 
-- `DC-MAP-POPUP` / `DC-MAP-POPUP-05`: user accepted the rebuilt native Workspace popup and the v6 header contrast correction in both themes, then reported the commit above. The earlier candidate-only status and pending visual acceptance statements below are superseded. Local checks are accepted on the basis of the reported commit; no new test run is claimed here. At that milestone, the disabled `Take workspace` action and visual `unlock` / `None` placeholder were non-authoritative. See the current OWNER-01-DISPLAY entry for the subsequent display candidate and deferred actions.
+- `DC-MAP-POPUP` / `DC-MAP-POPUP-05`: user accepted the rebuilt native Workspace popup and the v6 header contrast correction in both themes, then reported the commit above. The earlier candidate-only status and pending visual acceptance statements below are superseded. Local checks are accepted on the basis of the reported commit; no new test run is claimed here. At that milestone, the disabled `Take workspace` action and visual `unlock` / `None` placeholder were non-authoritative. See OWNER-01-DISPLAY for the subsequent display slice and OWNER-01-FE-01 for the subsequently accepted lock workflow.
 - `DC-MAP-POLISH-01`: accepted in user-reported commit `ce9e71effe8b240625158853b9d4ed6adab98acf`. The Main Map legend is usable for now; its size/placement may be revisited later. The Package Assignment legend and solid orange saved auto-match geometry are accepted. The earlier source-coverage limitation for Package geometry symbols is not a claim of renderer-level verification. `DC-ASSIGN-MATCH-PREVIEW-01` remains open; gray dashed geometry is reserved for a read-only prospective match result from a verified backend contract.
 - `DC-ASSIGN-AUTOMATCH` and `DC-PERF-03` remain closed. Do not reopen them merely to introduce the new Package UI. Historical acceptance and candidate evidence below are retained for traceability.
 

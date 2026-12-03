@@ -9,6 +9,7 @@ import "@esri/calcite-components/components/calcite-icon";
 import "@esri/calcite-components/components/calcite-label";
 import "@esri/calcite-components/components/calcite-popover";
 import "@esri/calcite-components/components/calcite-switch";
+import "@esri/calcite-components/components/calcite-tooltip";
 
 import "bootstrap/dist/css/bootstrap.min.css";
 import "./styles/main.css";

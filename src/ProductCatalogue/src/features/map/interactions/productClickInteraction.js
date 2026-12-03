@@ -11,6 +11,8 @@ export async function handleProductClick({
   closePopup,
   isCurrent = () => true,
 }) {
+  if (!isCurrent()) return { type: "stale" };
+
   const directSelectionRequested = isDirectSelectionModifier(event);
   // Capture before awaiting hitTest. A hover result that completes after the
   // click must not retroactively become the target of this interaction.
@@ -22,9 +24,15 @@ export async function handleProductClick({
     return { type: "none" };
   }
 
-  const response = await view.hitTest(event, {
-    include: interactiveLayers,
-  });
+  let response;
+  try {
+    response = await view.hitTest(event, { include: interactiveLayers });
+  } catch (error) {
+    if (isCurrent() && error?.name !== "AbortError") {
+      console.warn("[Product selection] Map hit test failed", error);
+    }
+    return { type: "stale" };
+  }
 
   if (!isCurrent()) {
     return { type: "stale" };
@@ -91,15 +99,16 @@ export function bindProductKeyboardActivation({
       return;
     }
 
-    const isCurrent = beginInteraction();
+    const intent = beginInteraction();
     const decision = handleProductKeyboardActivation({
       event,
       getInteractiveLayers,
       getHighlightedIdentity,
-      openGraphic,
-      isCurrent,
+      openGraphic: (options) => openGraphic(options, intent),
+      isCurrent: intent.isPending,
     });
 
+    intent.finish();
     if (decision.type === "graphic") {
       // The map owns this shortcut. Stop ArcGIS from also interpreting the
       // handled key without suppressing unrelated keyboard interaction.
@@ -253,26 +262,6 @@ export function getCurrentInteractiveLayerCandidates(currentInteractiveLayers = 
   return getValidUniqueClickCandidates(results, { currentInteractiveLayers });
 }
 
-export function createProductClickSession() {
-  let generation = 0;
-  let active = true;
-
-  return {
-    begin() {
-      const interactionGeneration = ++generation;
-      return () => active && interactionGeneration === generation;
-    },
-    destroy() {
-      if (!active) {
-        return;
-      }
-
-      active = false;
-      generation += 1;
-    },
-  };
-}
-
 function getUniqueGraphicKey(graphic) {
   const featureKey = graphic.attributes?.featureKey;
   const layerId = graphic.layer?.appLayerId ?? graphic.layer?.customId;
@@ -284,11 +273,12 @@ function getUniqueGraphicKey(graphic) {
   return graphic.uid;
 }
 
-function isCurrentLayerGraphic(layer, graphic) {
+export function isCurrentLayerGraphic(layer, graphic, { requireMembership = false } = {}) {
   const featureKey = graphic?.attributes?.featureKey;
 
   if (featureKey && layer?._index instanceof Map) {
-    return layer._index.get(featureKey) === graphic;
+    const indexed = layer._index.get(featureKey) === graphic;
+    if (!indexed || !requireMembership) return indexed;
   }
 
   const layerGraphics = layer?.graphics;

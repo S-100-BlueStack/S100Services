@@ -4,8 +4,8 @@ Use the [tracker](PROJECT_TRACKER.md) for current priorities and acceptance,
 and [backend contracts](BACKEND_CONTRACTS.md) for source-verified resources.
 Current follow-ups include functional Compilation/QC, persistent contextual
 status and completion history, archived Package discovery, prospective
-Workspace matching, global Package search, broader binding concurrency and
-Workspace ownership actions. The tracker records local acceptance of COMMENT-01.
+Workspace matching, deployed search verification, broader binding concurrency and
+Workspace lock deployment verification. The tracker records local acceptance of COMMENT-01.
 Earlier candidate notes preserve the gaps known at delivery. Later entries
 record the verified geometry and binding reads that superseded the original
 proposals.
@@ -14,6 +14,24 @@ proposals.
 > Pipeline remains the technical backend entity and API terminology throughout
 > this gap register. Workspace remains a distinct entity. No backend gap is
 > resolved by the display terminology change.
+
+## PAGE-01 - Retained search and historical lifecycle (2026-12-01)
+
+PAGE-01-BE-01 was accepted locally at `968c7a95a9631659e095f522aec9b7c2bb954efb`.
+The revised FE-01 was accepted locally and committed at
+`1487857f0c4d3b0993db302eb3442b7cc17043b3` per the user. It uses the existing
+`GET /v1/packages` query and required acknowledgment in Package Assignment
+with read-only individual History. Deployed API/performance checks remain pending. Existing Assignment map inspection supersedes the proposed
+standalone FE-02 map preview. A category-specific Notice to Mariners viewer
+would require separate relation contract discovery. Older PAGE-01 and
+PAGE-02 notes below describe their original deliveries.
+
+DC-PACKAGE-HISTORY-01 is part of PAGE-01. Retained searches include discarded
+Packages and use canonical detail and individual History reads. Current
+assignment status and temporary contextual Job status do not establish an
+authoritative completed or archived Package. Durable Package identity,
+retention and history across restarts remain tied to STORE-01 and an agreed
+lifecycle and retention policy.
 
 ## DC-CREATOR-EDITOR-02 - Create verification and reconciliation
 
@@ -25,33 +43,49 @@ may leave a recorded Package or persisted AOI. Without sufficient canonical
 ID evidence, retain uncertainty and review the operation with the backend
 operator. Absence from a projected list cannot prove a create failed.
 
-Confirm deployed category routing and SSO. AOI-only persistence inserts into
-the target directly, without grouped geometry projection or dimension matching.
-Verify the target's native AOI storage with the Creator's WGS 84 XY rectangle.
-If the target rejects a valid rectangle, capture the API error and target
-spatial reference and dimension settings for backend review. Projection lag
-may require normal list or Main Map Refresh, including when an ambiguous write
-completes after the first return read. Public existing-Package metadata/
-Severity editing and version-guarded AOI editing remain follow-up work.
+Confirm deployed category routing and SSO. DC-CREATOR-DUAL-GEOMETRY-01 projects
+explicit coverage with or without details and matches target dimensions.
+Verify the native target with the Creator's WGS 84 XY polygon, including
+multipart coverage and holes. If the target rejects valid geometry, capture
+the API error and native class spatial reference and dimensions. Projection
+lag may require normal list or Main Map Refresh, including when an ambiguous
+write completes after the first return read. Public existing-Package
+metadata/Severity editing and version-guarded AOI editing remain follow-up work.
 
 ## DC-CREATOR-EDITOR-03 - Native round-trip acceptance
 
-The grouped create contract is available. Verify that the native classes
-round-trip repeated point members in order and accept nondegenerate fallback
-AOIs for points and axis-aligned lines. Verify projected extents and saved
-Workspace membership using the target's spatial reference, tolerance and
-routing. These checks do not require a new API. If a case fails, capture
-its submitted geometry, stored readback or error and native class settings.
+Verify Rectangle and Circle as detailed polygon surfaces, repeated point
+members in order and Workspace membership for an explicitly drawn polygon
+with a gap or hole. For opted-in creation, samples, imports and replacement,
+verify the projected envelope and collapsed-axis fallback against the native
+target's reference and tolerance. Record submitted geometry, stored readback
+or errors for any discrepancy.
+
+The existing absolute Source URI contract applies while the backend owners
+review source-file locations. Creator requires description text when a
+language is selected. The backend accepts an omitted description array.
+The reported deployed rejection remains unverified. If it persists with
+language set to Not specified and no description, capture the HTTP status
+and sanitized response, including structured errors.
 
 ## OWNER-01 - Workspace responsibility actions
 
-The OWNER-01-DISPLAY candidate reads existing ownership fields from the accepted
-Main Map Overview. It leaves `Take workspace` disabled. Existing backend
-actions allow access-group takeover and clearing another user's ownership, and
-they lack a caller-supplied expected-owner/version precondition. Decide whether
-responsibility is advisory or exclusive, which actors may claim, take over or
-clear, and what stale-state protection is required before enabling writes.
-Workspace responsibility is separate from Package assignment, Job progress and QC.
+OWNER-01-BE-01 is the accepted backend for direct, advisory Workspace responsibility.
+Any caller with current catalogue access and a mapped B-number can take over.
+Only the owner can release. The lock is independent of Package assignment,
+Job progress and QC. The API uses a single-host ArcGIS transaction for
+conditional takeover and release. Same-account release and reacquire cannot
+be distinguished by an owner-only precondition. Multi-writer deployment
+requires a verified provider-level conditional write.
+
+Backend local acceptance is user-reported in the tracker. Deployments still
+need their own Windows/CoreHost, retained-row migration, Negotiate and AD
+checks. Externally managed schemas require reviewed preparation and an
+edit-transaction check. The user reports deployment and acceptance of
+OWNER-01-FE-01. The tracker records the accepted commit and follow-up
+browser acceptance for the hover and confirmation candidate.
+STORE-01, History Manager, lock enforcement and the ArcGIS Pro plugin remain
+separate.
 
 ## COMMENT-02 - Binding-scoped Main Map read contracts
 
@@ -423,7 +457,7 @@ response shapes before frontend work begins.
 This is a frontend correction. No backend endpoints, contracts or auth rules have changed.
 
 Baseline: `829bb6ee9ff9b6925431d5f040f9a1b55eba297d`. Updated: 2026-10-29.
-Backend projects were read only. Confirmed product decisions are not reopened here.
+Historical snapshot. Use the current sections above for PAGE-01 and OWNER-01.
 
 | ID          | Status                                            | Evidence / precise gap                                                                                                                                                                                                                                             | Candidate behavior / verification needed                                                                                                                                                                                                                                                              |
 | ----------- | ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

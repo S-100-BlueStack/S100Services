@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { createNavbarPopoverCoordinator } from "../../../shared/ui/navbarPopoverCoordinator.js";
+import { createMainMapProductNavigation } from "../interactions/mainMapProductNavigation.js";
 import { initMainMapSearchControls } from "./mainMapSearchControls.js";
 
 function createFakeElement(tagName = "div") {
@@ -83,7 +84,7 @@ function createFakeElement(tagName = "div") {
 }
 
 let header = null;
-function createHarness() {
+function createHarness({ onCancelProduct, onOpenLocator } = {}) {
   const oldDocument = globalThis.document;
   const oldWindow = globalThis.window;
   header = createFakeElement("header");
@@ -138,6 +139,7 @@ function createHarness() {
     },
     cancelPendingSelection() {
       counts.cancelProduct++;
+      onCancelProduct?.();
     },
     focusInput() {
       counts.focusProduct++;
@@ -146,6 +148,7 @@ function createHarness() {
   let locatorOpen = false;
   const locator = {
     open() {
+      onOpenLocator?.();
       locatorOpen = true;
       controls.setLocatorOpen(true);
       counts.openLocator++;
@@ -349,5 +352,49 @@ test("does not mount Main-map search controls on routes without a navbar action 
     assert.equal(controls.bind(), false);
   } finally {
     globalThis.document = oldDocument;
+  }
+});
+
+test("a Collection target click supersedes search before the outside click closes its surface", () => {
+  const navigation = createMainMapProductNavigation();
+  const h = createHarness({ onCancelProduct: () => navigation.cancel("search") });
+  try {
+    h.controls.productButton.emit("click");
+    const search = navigation.begin("search");
+    const collectionButton = createFakeElement("button");
+    let locate;
+    collectionButton.addEventListener("click", () => {
+      locate = navigation.begin("collection");
+    });
+    collectionButton.focus();
+    collectionButton.emit("click");
+    h.document.emit("click", { target: collectionButton });
+    assert.equal(search.isCurrent(), false);
+    assert.equal(locate.isPending(), true);
+    assert.equal(h.controls.productSearchHost.hidden, true);
+    assert.equal(h.document.activeElement, collectionButton);
+  } finally {
+    h.cleanup();
+  }
+});
+
+test("opening Locator with search closed retires pending Product work and the next Product closes Locator", () => {
+  let navigation;
+  const h = createHarness({ onOpenLocator: () => navigation.cancel() });
+  navigation = createMainMapProductNavigation({
+    onBegin: h.controls.closeLocatorForProductSelection,
+  });
+  try {
+    const locate = navigation.begin("collection");
+    h.controls.toggleLocator();
+    assert.equal(locate.isCurrent(), false);
+    assert.equal(h.counts.openLocator, 1);
+    assert.equal(h.controls.productSearchHost.hidden, true);
+    const search = navigation.begin("search");
+    assert.equal(h.counts.closeLocator, 1);
+    assert.equal(h.coordinator.getActiveId(), null);
+    assert.equal(search.isPending(), true);
+  } finally {
+    h.cleanup();
   }
 });

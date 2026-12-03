@@ -147,7 +147,9 @@ function installDocument(t) {
   });
   const mapSurface = document.body.appendChild(document.createElement("div"));
   const externalInput = document.body.appendChild(document.createElement("input"));
+  const located = [];
   const tray = initProductCollectionTray({
+    onLocate: (id) => located.push(id),
     root: document.body,
     getFallbackFocusTargets: () => [popupButton, mapSurface],
   });
@@ -173,6 +175,9 @@ function installDocument(t) {
     mapSurface,
     externalInput,
     removeButtons,
+    located,
+    locateButtons: () =>
+      tray.element.querySelectorAll(".pc-product-collection-tray__locate-button"),
     action,
   };
 }
@@ -249,6 +254,24 @@ test("Clear of a nonempty Collection focuses a visible control outside its hidde
   assert.equal(ui.tray.contains(ui.document.activeElement), false);
 });
 
+test("the Collection heading includes its count and the visible Clear label matches its action", (t) => {
+  const ui = installDocument(t);
+  const title = () => ui.tray.querySelector(".pc-product-collection-tray__title");
+  const count = () => title().querySelector(".pc-product-collection-tray__count");
+  assert.equal(ui.tray.hidden, true);
+  addProductCollectionProduct(product("s101", "A"));
+  assert.equal(title().tagName, "H2");
+  assert.equal(count().textContent, "1 product");
+
+  addProductCollectionProduct(product("s101", "B"));
+  assert.equal(count().textContent, "2 products");
+  const clear = ui.tray.querySelector(".pc-product-collection-tray__clear-button");
+  assert.equal(clear.textContent, "Clear");
+  assert.equal(clear.getAttribute("aria-label"), "Clear collection");
+  clear.click();
+  assert.equal(ui.tray.hidden, true);
+});
+
 test("Clear returns focus to the map without opening Product search when popup is unavailable", (t) => {
   const ui = installDocument(t);
   addProductCollectionProduct(product("s101", "A"));
@@ -301,4 +324,38 @@ test("synchronous focus movement to another control is never overridden by a tra
   ui.document.redirectFocusOnReplace = ui.externalInput;
   addProductCollectionProduct(product("s101", "B"));
   assert.equal(ui.document.activeElement, ui.externalInput);
+});
+
+test("source-qualified native name buttons locate exact items and retain semantic focus", (t) => {
+  const ui = installDocument(t);
+  const enc = addProductCollectionProduct(product("s101", "Same")).item;
+  const s102 = addProductCollectionProduct(product("s102", "Same")).item;
+  const [first, second] = ui.locateButtons();
+  assert.equal(first.tagName, "BUTTON");
+  assert.equal(first.type, "button");
+  assert.equal(first.getAttribute("aria-label"), "Locate Same (s101) on map");
+  assert.equal(
+    second.querySelector(".pc-product-collection-tray__item-source").textContent,
+    "s102"
+  );
+  const marker = second.querySelector(".pc-product-collection-tray__locate-icon");
+  assert.equal(marker.tagName, "CALCITE-ICON");
+  assert.equal(marker.getAttribute("aria-hidden"), "true");
+  assert.equal(marker.tabIndex, -1);
+  assert.equal(ui.removeButtons()[1].getAttribute("aria-label"), "Remove Same (s102)");
+  first.click();
+  second.click();
+  assert.deepEqual(ui.located, [enc.id, s102.id]);
+
+  second.focus();
+  reconcileProductCollectionSourceProducts("s102", [
+    { ...product("s102", "Renamed"), productKey: "Same" },
+  ]);
+  assert.equal(ui.document.activeElement.dataset.collectionLocateId, s102.id);
+  assert.match(ui.document.activeElement.title, /Renamed/);
+  removeProductCollectionProduct(s102.id);
+  assert.equal(ui.document.activeElement.dataset.collectionLocateId, enc.id);
+  clearProductCollection();
+  assert.equal(ui.document.activeElement, ui.popupButton);
+  assert.equal(ui.searchDropdownOpens, 0);
 });

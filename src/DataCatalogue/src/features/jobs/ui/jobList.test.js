@@ -9,6 +9,7 @@ import { createJobsPanelActions } from "../../../app/ui/createJobsPanelActions.j
 import { createDraftNavigation } from "../../assignmentPage/ui/confirmDraftNavigation.js";
 import { createLiveAssignmentServices } from "../../assignments/services/liveAssignmentServices.js";
 import { createAssignmentSession } from "../../assignments/state/createAssignmentSession.js";
+import { subscribeToNotices } from "../../notices/services/noticeService.js";
 import { createJobStore } from "../state/jobStore.js";
 
 class TestElement {
@@ -2007,6 +2008,105 @@ test("CARIS and ESRI are separate popups; ENC and a different Package have no co
       assert.equal(document.listeners.get("pointerdown").length, pointerListeners);
     } finally {
       overlay.destroy();
+    }
+  });
+});
+
+test("Manual Refresh joins an automatic read with one publication and one explicit completion", async () => {
+  await withAsyncDocument(async () => {
+    const job = { ...fixture("live").job, pipelineId: "enc", workspaceId: "east" };
+    let reads = 0;
+    let release;
+    const store = createJobStore({
+      coordinateLiveRefresh: true,
+      service: {
+        async loadJobs() {
+          if (++reads === 2) await new Promise((resolve) => (release = resolve));
+          return { ok: true, data: { jobs: [job] } };
+        },
+      },
+    });
+    let availabilityReads = 0;
+    const overlay = createJobsOverlay({
+      jobStore: store,
+      sourceMode: "live",
+      async readCommentAvailability() {
+        availabilityReads++;
+        return new Map([[bindingCommentKey(job), true]]);
+      },
+      readBindingComments: () => assert.fail("Refresh must not fetch comment bodies"),
+      readPackageHistory: () => assert.fail("Refresh must not fetch History"),
+      readPackageHistoryProfile: () => assert.fail("Refresh must not fetch profiles"),
+    });
+    const list = findByClass(overlay.element, "job-list")[0];
+    const completions = [];
+    list.addEventListener("data-catalogue:jobs-refreshed", ({ detail }) => {
+      completions.push(detail.source);
+    });
+    overlay.setPanelOpen(true);
+    await store.loadJobs();
+    await new Promise(setImmediate);
+    overlay.element.scrollTop = 73;
+    const periodic = overlay.refreshJobs({ automatic: true });
+    assert.equal((await overlay.refreshJobs({ onPanelOpen: true })).pending, true);
+    assert.equal(overlay.refreshButton.disabled, false);
+    overlay.refreshButton.dispatchEvent({ type: "click" });
+    overlay.refreshButton.dispatchEvent({ type: "click" });
+    await Promise.resolve();
+    assert.equal(reads, 2);
+    assert.deepEqual(completions, []);
+    release();
+    assert.equal((await periodic).ok, true);
+    await new Promise(setImmediate);
+    assert.deepEqual(completions, ["manual"]);
+    assert.equal(store.getSnapshot().lastChange.sequence, 2);
+    assert.equal(overlay.element.scrollTop, 73);
+    assert.equal(availabilityReads, 2, "one availability batch per visible publication");
+    overlay.destroy();
+    store.destroy();
+  });
+});
+
+test("Automatic failures retain Packages and produce no notices; explicit Retry reports recovery", async () => {
+  await withAsyncDocument(async () => {
+    const job = fixture("live").job;
+    let available = true;
+    const store = createJobStore({
+      coordinateLiveRefresh: true,
+      service: {
+        async loadJobs() {
+          return available
+            ? { ok: true, data: { jobs: [job] } }
+            : { ok: false, error: new Error("Catalogue unavailable") };
+        },
+      },
+    });
+    const overlay = createJobsOverlay({ jobStore: store, sourceMode: "live" });
+    const notices = [];
+    const unsubscribe = subscribeToNotices((items) => notices.push(items[0]));
+    try {
+      await store.loadJobs();
+      const lastSuccess = store.getSnapshot().lastSuccessfulLoadAt;
+      available = false;
+      assert.equal((await overlay.refreshJobs({ automatic: true })).ok, false);
+      assert.equal((await overlay.refreshJobs({ automatic: true })).ok, false);
+      assert.equal(store.getSnapshot().lastSuccessfulLoadAt, lastSuccess);
+      assert.equal(store.getSnapshot().jobs[0].id, job.id);
+      assert.equal(notices.length, 1, "Only the subscription's initial state was emitted");
+      const retry = findByTag(overlay.element, "calcite-button").find(
+        ({ textContent }) => textContent === "Retry"
+      );
+      assert.ok(retry);
+      available = true;
+      retry.dispatchEvent({ type: "click" });
+      await new Promise(setImmediate);
+      assert.equal(store.getSnapshot().error, null);
+      assert.equal(notices.length, 2);
+      assert.equal(notices.at(-1).title, "Packages refreshed");
+    } finally {
+      unsubscribe();
+      overlay.destroy();
+      store.destroy();
     }
   });
 });

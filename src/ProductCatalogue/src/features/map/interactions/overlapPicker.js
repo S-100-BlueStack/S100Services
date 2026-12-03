@@ -9,53 +9,58 @@ import { resolveGraphicStatusPresentation } from "../symbology/graphicStatusPres
 import { applyHeaderColor, resetHeaderColor } from "../popups/popupHeaderController.js";
 import {
   bindProductKeyboardActivation,
-  createProductClickSession,
   getValidUniqueClickCandidates,
   handleProductClick,
 } from "./productClickInteraction.js";
+import { createMainMapProductNavigation } from "./mainMapProductNavigation.js";
 import { bindDirectSelectionShortcutHint } from "./directSelectionShortcutHint.js";
 
 let activeClickCleanup = null;
 
-export function bindOverlapPicker(view, { hoverManager, onInteractionStart } = {}) {
+export function bindOverlapPicker(view, { hoverManager, navigation } = {}) {
   activeClickCleanup?.();
   activeClickCleanup = null;
 
   // We need full control over feature clicks because the default popup only
   // opens one selected feature, which is not enough when features overlap.
   view.popupEnabled = false;
-  const interactionSession = createProductClickSession();
+  const interaction = navigation ?? createMainMapProductNavigation({ view });
+  const begin = () => interaction.begin("map");
+  const getHighlightedIdentity = () => hoverManager?.getHighlightedGraphicIdentity?.() ?? null;
 
-  const clickHandle = view.on("click", (event) => {
-    onInteractionStart?.();
-    const isCurrent = interactionSession.begin();
-    void handleProductClick({
+  const clickHandle = view.on("click", async (event) => {
+    const intent = begin();
+    const decision = await handleProductClick({
       event,
       view,
       getInteractiveLayers,
       getClickCandidates: getValidUniqueClickCandidates,
-      getHighlightedIdentity: () => hoverManager?.getHighlightedGraphicIdentity?.() ?? null,
-      openGraphic: (options) => openGraphicPopup(view, options),
-      openOverlap: (options) => openOverlapPickerPopup(view, options),
+      getHighlightedIdentity,
+      openGraphic: (options) => selectGraphic(intent, options),
+      openOverlap: (options) => openOverlapPickerPopup(view, options, intent),
       closePopup: () => closePopup(view),
-      isCurrent,
+      isCurrent: intent.isPending,
     });
+    if (decision.type !== "overlap") intent.finish();
   });
+
+  function selectGraphic(intent, options) {
+    intent.finish();
+    openGraphicPopup(view, options, intent.isCurrent);
+  }
 
   const cleanupKeyboardActivation = bindProductKeyboardActivation({
     view,
-    beginInteraction: () => {
-      onInteractionStart?.();
-      return interactionSession.begin();
-    },
+    beginInteraction: begin,
     getInteractiveLayers,
-    getHighlightedIdentity: () => hoverManager?.getHighlightedGraphicIdentity?.() ?? null,
-    openGraphic: (options) => openGraphicPopup(view, options),
+    getHighlightedIdentity,
+    openGraphic: (options, intent) => selectGraphic(intent, options),
   });
   const cleanupShortcutHint = bindDirectSelectionShortcutHint(view, { hoverManager });
 
   const cleanup = () => {
-    interactionSession.destroy();
+    interaction.cancel("map");
+    if (!navigation) interaction.destroy();
     clickHandle.remove?.();
     cleanupKeyboardActivation();
     cleanupShortcutHint();
@@ -78,27 +83,59 @@ function getInteractiveLayers() {
   });
 }
 
-function openOverlapPickerPopup(view, { graphics, location, onSelect }) {
-  resetHeaderColor(view);
-  view.popup.actions = [];
-
+function openOverlapPickerPopup(view, { graphics, location, onSelect }, intent) {
   const content = createOverlapPickerContent({
     graphics,
-    onSelect,
+    onSelect(graphic) {
+      if (isDisplayed()) onSelect(graphic);
+    },
   });
 
-  openPopup(view, {
+  function isDisplayed() {
+    const popup = view.popup;
+    return Boolean(popup?.visible && popup.content === content && !popup.selectedFeature);
+  }
+
+  function closeDisplayedPicker() {
+    if (isDisplayed()) closePopup(view);
+  }
+
+  let retired = false;
+  intent.onRetire(() => {
+    retired = true;
+    closeDisplayedPicker();
+  });
+
+  view.popup.actions = [];
+  const opening = openPopup(view, {
     title: `${graphics.length} corrections at this location`,
     location,
+    features: [],
     content,
   });
 
+  // MapView can finish opening after the token has been retired. Check the
+  // content again at settlement so cleanup cannot close a different popup.
+  if (opening) {
+    void opening
+      .catch((error) => {
+        if (intent.isPending() && error?.name !== "AbortError") {
+          console.warn("[Product selection] Failed to open overlap picker", error);
+        }
+      })
+      .finally(() => {
+        if (retired) closeDisplayedPicker();
+      });
+  }
+
+  const canStylePicker = () => intent.isPending() && isDisplayed();
+  resetHeaderColor(view, canStylePicker);
   requestAnimationFrame(() => {
-    resetHeaderColor(view);
+    resetHeaderColor(view, canStylePicker);
   });
 }
 
-function openGraphicPopup(view, { graphic, location }) {
+function openGraphicPopup(view, { graphic, location }, isCurrent) {
   view.popup.actions = [];
   ensureGraphicHasPopupTemplate(graphic);
 
@@ -108,7 +145,7 @@ function openGraphicPopup(view, { graphic, location }) {
   });
 
   requestAnimationFrame(() => {
-    applyHeaderColor(view);
+    applyHeaderColor(view, isCurrent);
   });
 }
 
@@ -214,11 +251,10 @@ function getGraphicSubtitle(graphic) {
 
 function openPopup(view, options) {
   if (typeof view.openPopup === "function") {
-    view.openPopup(options);
-    return;
+    return view.openPopup(options);
   }
 
-  view.popup.open(options);
+  return view.popup.open(options);
 }
 
 function closePopup(view) {

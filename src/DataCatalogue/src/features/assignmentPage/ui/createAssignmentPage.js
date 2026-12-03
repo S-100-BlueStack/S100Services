@@ -8,7 +8,7 @@ import {
   renderLivePackageInformation,
 } from "./renderInformationFields.js";
 import { createPipelineRow } from "./createPipelineRow.js";
-import { matchesLoadedPackage } from "../state/matchesLoadedPackage.js";
+import { createAssignmentInformationTabs } from "./createAssignmentInformationTabs.js";
 import { createQueryLifecycle } from "../state/createQueryLifecycle.js";
 import {
   WORK_STREAM_LIST_MODE,
@@ -80,7 +80,9 @@ export function createAssignmentPage({
         <div class="dc-information-panel__bindings" data-saved-bindings></div>
         <p data-selection-status role="status">Select a Feature to view its information.</p>
         <button type="button" data-selection-retry hidden>Retry Feature</button>
+        ${live ? '<div class="dc-information-tabs" data-information-tabs hidden></div>' : ""}
         <div class="dc-assignment-scroll" data-information></div>
+        ${live ? '<div class="dc-assignment-scroll dc-information-history" data-package-history hidden></div>' : ""}
       </section>
       <section class="dc-assignment-panel dc-assignment-map-panel" aria-label="Assignment map">
         <p data-map-empty>Select a Feature to focus its geometry.</p>
@@ -104,8 +106,8 @@ export function createAssignmentPage({
   get("feature-last-refreshed").textContent = "Last refreshed: —";
   get("feature-last-refreshed").hidden = !live;
   if (live) {
-    get("search").placeholder = "Search this page";
-    get("search").setAttribute("aria-label", "Search Packages on this page");
+    get("search").placeholder = "Search packages";
+    get("search").setAttribute("aria-label", "Search Packages");
     get("search").previousSibling.textContent = "";
     get("type").previousSibling.textContent = "";
     get("type").setAttribute("aria-label", "Package category");
@@ -124,6 +126,16 @@ export function createAssignmentPage({
   const listen = (node, name, handler) =>
     node.addEventListener(name, handler, { signal: abort.signal });
   const session = createAssignmentSession({ services });
+  const informationTabs = live
+    ? createAssignmentInformationTabs({
+        tablist: element.querySelector("[data-information-tabs]"),
+        details: get("information"),
+        historyPanel: element.querySelector("[data-package-history]"),
+        fallback: get("search"),
+        read: services.readPackageHistory,
+        readProfile: services.readPackageHistoryProfile,
+      })
+    : null;
   const packageControls = mountPackageCommentControls({
     live,
     firstExistingControl: get("active-count"),
@@ -131,21 +143,23 @@ export function createAssignmentPage({
     read: services.assignments?.packageComments,
     readProfile: services.assignments?.packageProfile,
     onDecisionSettled: () => {
-      if (alive) void loadFeatures();
+      refreshAfterMutation();
     },
   });
   const mapRetryControl = get("map-retry");
   let alive = true;
+  let active = true;
   const categoryRequests = createQueryLifecycle();
   const featureRequests = createQueryLifecycle();
-  let featureRequestController = null;
-  let requestedPackageListRevision = null;
-  let acceptedPackageListRevision = 0;
+  let featureRead = null;
+  let listNeedsRead = true;
+  let acceptedPackageListRevision = live ? null : 0;
   const packageSummaries = new Map();
   const workStreamRequests = createQueryLifecycle();
   let featurePage = 0;
   let workStreamMode = WORK_STREAM_LIST_MODE.ALL;
   let currentQuery = {};
+  let acceptedListKey = null;
   let displayedId = null;
   let requestedId = null;
   let rows = [];
@@ -170,7 +184,7 @@ export function createAssignmentPage({
       if (!live) void loadFeatures();
     },
     onSaveAttempt: () => {
-      if (live) void loadFeatures();
+      if (live) refreshAfterMutation();
     },
   });
 
@@ -223,7 +237,7 @@ export function createAssignmentPage({
     return {
       type: get("type").value,
       status: get("status").value,
-      search: live ? "" : get("search").value,
+      search: get("search").value,
       page: featurePage,
       pageSize: 25,
     };
@@ -238,7 +252,7 @@ export function createAssignmentPage({
       .then((result) => {
         if (!alive || abort.signal.aborted) return;
         for (const item of result.items) pipelineNames.set(String(item.id), item.name);
-        for (const row of featureRows.values()) updateFeatureRowSummary(row);
+        if (active) for (const row of featureRows.values()) updateFeatureRowSummary(row);
       })
       .catch(() => {
         // The row still has an authoritative Pipeline ID if name lookup fails.
@@ -247,20 +261,72 @@ export function createAssignmentPage({
     return pipelineNamesRequest;
   }
 
-  async function loadFeatures() {
+  function retireFeatureRead() {
     clearTimeout(searchTimer);
-    featureRequestController?.abort();
-    const controller = new AbortController();
-    featureRequestController = controller;
-    const isCurrent = featureRequests.begin();
-    const revision = getPackageListRevision();
-    requestedPackageListRevision = revision;
-    const query = { ...filterQuery(), signal: controller.signal };
-    currentQuery = query;
+    featureRequests.invalidate();
+    featureRead?.controller.abort();
+    featureRead = null;
+  }
+
+  function showFeatureLoading() {
     get("list-status").textContent = `Loading ${entityName}s…`;
     get("feature-prev").disabled = true;
     get("feature-next").disabled = true;
     get("features").setAttribute("aria-busy", "true");
+    if (live) {
+      if (get("features").contains(document.activeElement)) {
+        get("search").focus({ preventScroll: true });
+      }
+      get("features").inert = true;
+      get("feature-page").textContent = "";
+      syncSelection(session.snapshot());
+    }
+  }
+
+  function changeLiveList(page) {
+    retireFeatureRead();
+    listNeedsRead = true;
+    featurePage = page;
+    loadedPage = null;
+    acceptedListKey = null;
+    const refreshed = get("feature-last-refreshed");
+    refreshed.textContent = "Last refreshed: —";
+    refreshed.dateTime = "";
+    refreshed.title = "";
+    reconcileRows(get("features"), [], get("search"));
+    showFeatureLoading();
+  }
+
+  function refreshAfterMutation() {
+    if (!alive) return;
+    if (live) {
+      // A request sent before the write settled cannot establish the latest list.
+      retireFeatureRead();
+      listNeedsRead = true;
+    }
+    void loadFeatures();
+  }
+
+  async function loadFeatures({ submit = false } = {}) {
+    clearTimeout(searchTimer);
+    if (!alive || (live && !active)) return;
+    const filters = filterQuery();
+    const revision = getPackageListRevision();
+    const key = JSON.stringify([filters, revision]);
+    if (
+      live &&
+      (featureRead?.key === key || (submit && !listNeedsRead && acceptedListKey === key))
+    ) {
+      return;
+    }
+    retireFeatureRead();
+    const controller = new AbortController();
+    featureRead = { controller, key, revision };
+    const isCurrent = featureRequests.begin();
+    const query = { ...filters, signal: controller.signal };
+    currentQuery = query;
+    listNeedsRead = true;
+    showFeatureLoading();
 
     try {
       const result = await services.features.search(query);
@@ -280,15 +346,14 @@ export function createAssignmentPage({
           }
         }
       }
-      // List pagination must never fan out into one bindings request per Package.
-      // Previously inspected Package summaries remain available across pages.
-      renderFeatureRows(result);
+      renderFeatureRows(result, query);
       acceptedPackageListRevision = revision;
+      acceptedListKey = key;
+      listNeedsRead = false;
       if (live && result.items.some((item) => item.pipelineIds?.length)) {
         void ensurePipelineNames();
       }
       if (live) {
-        // A response is only considered refreshed after its accepted page renders.
         const refreshed = new Date();
         const display = get("feature-last-refreshed");
         display.dateTime = refreshed.toISOString();
@@ -300,12 +365,16 @@ export function createAssignmentPage({
       if (isCurrent()) {
         loadedPage = null;
         get("list-status").textContent = error.message;
-        get("features").replaceChildren();
+        reconcileRows(get("features"), [], get("search"));
       }
     } finally {
       if (isCurrent()) {
-        requestedPackageListRevision = null;
+        featureRead = null;
         get("features").setAttribute("aria-busy", "false");
+        if (live) {
+          get("features").inert = false;
+          syncSelection(session.snapshot());
+        }
       }
     }
   }
@@ -348,14 +417,10 @@ export function createAssignmentPage({
     pipelineSummary.hidden = !savedPipelines.length;
   }
 
-  function renderFeatureRows(result) {
-    const query = live ? get("search").value : "";
-    const matches = live
-      ? result.items.filter((item) => matchesLoadedPackage(item, query))
-      : result.items;
+  function renderFeatureRows(result, query) {
     const nextRows = [];
 
-    for (const feature of matches) {
+    for (const feature of result.items) {
       let button = featureRows.get(feature.id);
       if (!button) {
         button = document.createElement("button");
@@ -386,20 +451,34 @@ export function createAssignmentPage({
     }
 
     reconcileRows(get("features"), nextRows, get("search"));
-    const visibleIds = new Set(matches.map((item) => item.id));
+    const visibleIds = new Set(result.items.map((item) => item.id));
     for (const id of featureRows.keys()) {
       if (!visibleIds.has(id)) featureRows.delete(id);
     }
 
-    get("list-status").textContent =
-      live && query.trim()
-        ? `${matches.length} matching on this page${matches.length ? "" : " — try another page"}`
-        : `${result.total} ${entityName}s${result.total ? "" : " — no matches"}`;
-    get("feature-page").textContent = result.total
-      ? `Page ${result.page + 1} of ${Math.ceil(result.total / result.pageSize)}`
-      : "No results";
+    const outOfRange = live && result.page > 0 && result.items.length === 0;
+    if (!live) {
+      get("list-status").textContent =
+        `${result.total} Features${result.total ? "" : " — no matches"}`;
+    } else {
+      const filtered = Boolean((result.appliedQuery ?? query.search) || query.type || query.status);
+      const count = `${result.total} ${filtered ? "matching " : ""}${result.total === 1 ? "Package" : "Packages"}`;
+      get("list-status").textContent = outOfRange
+        ? `${count} · This page is empty. Use Previous.`
+        : result.total
+          ? count
+          : filtered
+            ? "No Packages match the current search and filters."
+            : "No Packages are available.";
+    }
+    get("feature-page").textContent = outOfRange
+      ? `Page ${result.page + 1}`
+      : result.total
+        ? `Page ${result.page + 1} of ${Math.ceil(result.total / result.pageSize)}`
+        : "No results";
     get("feature-prev").disabled = !result.page;
-    get("feature-next").disabled = (result.page + 1) * result.pageSize >= result.total;
+    get("feature-next").disabled =
+      outOfRange || (result.page + 1) * result.pageSize >= result.total;
     syncSelection(session.snapshot());
   }
 
@@ -518,17 +597,19 @@ export function createAssignmentPage({
 
     if (state.loading || state.selectionError) return;
     if (state.feature) {
-      const matches =
-        matchesFeature(
-          { ...state.feature, status: assignmentStatus(state.record) },
-          currentQuery
-        ) &&
-        (!live || matchesLoadedPackage(state.feature, get("search").value));
-      get("selection-status").textContent = live
-        ? matches
-          ? ""
-          : "Outside the current filter; selection retained."
-        : `${state.feature.name} · ${assignmentStatus(state.record)}${matches ? "" : " · Outside the current filter; your editing context remains open."}`;
+      if (live) {
+        get("selection-status").textContent =
+          loadedPage &&
+          !get("features").inert &&
+          !loadedPage.items.some(({ id }) => id === state.feature.id)
+            ? "Selected Package is not on this results page."
+            : "";
+      } else {
+        const status = assignmentStatus(state.record);
+        const matches = matchesFeature({ ...state.feature, status }, currentQuery);
+        get("selection-status").textContent =
+          `${state.feature.name} · ${status}${matches ? "" : " · Outside the current filter; your editing context remains open."}`;
+      }
     }
   }
 
@@ -580,6 +661,7 @@ export function createAssignmentPage({
 
   const unsubscribe = session.subscribe((state) => {
     packageControls?.update(state);
+    informationTabs?.update(state);
     const save = get("save");
     const saveIcon = get("save-icon");
     const saved = live && state.saveConfirmed;
@@ -753,24 +835,33 @@ export function createAssignmentPage({
   }
 
   listen(get("features"), "click", (event) => {
+    if (live && (!active || get("features").inert || !loadedPage)) return;
     const id = event.target.closest("[data-feature-id]")?.dataset.featureId;
     if (id) void selectFeature(id);
   });
   listen(get("selection-retry"), "click", () => {
     if (requestedId) void selectFeature(requestedId);
   });
-  listen(get("filter-form"), "submit", (event) => event.preventDefault());
+  listen(get("filter-form"), "submit", (event) => {
+    event.preventDefault();
+    if (live) {
+      if (featurePage !== 0) changeLiveList(0);
+      void loadFeatures({ submit: true });
+    }
+  });
 
   for (const field of ["type", "status", "search"]) {
     listen(get(field), field === "search" ? "input" : "change", () => {
-      clearTimeout(searchTimer);
-      if (live && field === "search") {
-        if (loadedPage) renderFeatureRows(loadedPage);
-        return;
+      if (live) {
+        changeLiveList(0);
+        if (field !== "search") {
+          void loadFeatures();
+          return;
+        }
+      } else {
+        retireFeatureRead();
+        featurePage = 0;
       }
-      featureRequests.invalidate();
-      featureRequestController?.abort();
-      featurePage = 0;
       searchTimer = setTimeout(() => void loadFeatures(), field === "search" ? 180 : 0);
     });
   }
@@ -780,7 +871,10 @@ export function createAssignmentPage({
     ["feature-next", 1],
   ]) {
     listen(get(name), "click", () => {
-      featurePage += direction;
+      if (live) {
+        if (get(name).disabled || !active) return;
+        changeLiveList(featurePage + direction);
+      } else featurePage += direction;
       void loadFeatures();
     });
   }
@@ -813,12 +907,12 @@ export function createAssignmentPage({
   listen(get("reconcile"), "click", async () => {
     if (busy()) return;
     await session.reconcile();
-    if (alive) void loadFeatures();
+    refreshAfterMutation();
   });
   listen(get("save"), "click", async () => {
     if (busy()) return;
     const saved = await session.save();
-    if (alive && (saved || live)) void loadFeatures();
+    if (saved || live) refreshAfterMutation();
   });
   listen(mapRetryControl, "click", createMapRetryHandler(makeMap));
   listen(get("fail-load"), "click", () => {
@@ -898,13 +992,25 @@ export function createAssignmentPage({
   return {
     element,
     activate() {
+      active = true;
+      informationTabs?.setActive(true);
       if (!map) makeMap();
       const revision = getPackageListRevision();
-      if (revision !== acceptedPackageListRevision && revision !== requestedPackageListRevision) {
+      if (
+        (live && listNeedsRead) ||
+        (revision !== acceptedPackageListRevision && revision !== featureRead?.revision)
+      ) {
         void loadFeatures();
+      } else if (live) {
+        for (const row of featureRows.values()) updateFeatureRowSummary(row);
       }
     },
     deactivate() {
+      if (live) {
+        active = false;
+        retireFeatureRead();
+        informationTabs.setActive(false);
+      }
       packageControls?.close();
       session.clearSaveConfirmation();
     },
@@ -925,15 +1031,15 @@ export function createAssignmentPage({
     destroy() {
       alive = false;
       categoryRequests.destroy();
+      retireFeatureRead();
       featureRequests.destroy();
-      featureRequestController?.abort();
       packageSummaries.clear();
       workStreamRequests.destroy();
       mapGeneration++;
-      clearTimeout(searchTimer);
       abort.abort();
       guard.destroy();
       packageControls?.destroy();
+      informationTabs?.destroy();
       unsubscribe();
       for (const row of workStreamRows.values()) row.destroy?.();
       workStreamRows.clear();

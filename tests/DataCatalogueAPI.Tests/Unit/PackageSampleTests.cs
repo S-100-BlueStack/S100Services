@@ -17,7 +17,7 @@ public sealed class PackageSampleTests
             Assert.NotEmpty(rings);
 
             // Workspace coverage can contain irregular polygons and multiple rings.
-            // Only the generalized Package AOI is required to be rectangular.
+            // Calculated Package AOIs use rectangles; supplied AOIs may also be multipart.
             foreach (var ring in rings) {
                 Assert.True(ring.GetArrayLength() >= 4, $"Workspace '{name}' has a ring with too few positions.");
                 var points = ring.EnumerateArray().Select(point => (X: point[0].GetDouble(), Y: point[1].GetDouble())).ToArray();

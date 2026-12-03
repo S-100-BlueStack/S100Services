@@ -1,9 +1,13 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using DataCatalague.Api.Domain;
+using DataCatalague.Api.Initialization;
+using DataCatalague.Api.PackageTypes;
 using DataCatalague.Api.Models;
 using DataCatalague.Api.Models.V1;
 using DataCatalogue.Api.Tests.Infrastructure;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace DataCatalogue.Api.Tests.Integration;
 
@@ -60,7 +64,14 @@ public sealed class InitializationAndSecurityTests(CatalogueFixture runtime) : C
         var categoryDefaults = categories.Items.ToDictionary(category => category.Id, category => category.AutomaticPipelineIds);
         var manualBindingCounts = pipelines.Items.ToDictionary(pipeline => pipeline.Id, _ => 0);
         var verifiedSampleHistoryKinds = new HashSet<bool>();
-        foreach (var package in (await this.PackagesAsync("?pageSize=200")).Items) {
+        var samplePackages = new List<PackageResponse>();
+        for (var pageNumber = 1; samplePackages.Count < expected; pageNumber++) {
+            var page = await this.PackagesAsync($"?pageSize=200&page={pageNumber}");
+            Assert.NotEmpty(page.Items);
+            samplePackages.AddRange(page.Items);
+        }
+        Assert.Equal(expected, samplePackages.Count);
+        foreach (var package in samplePackages) {
             if (package.Category is "GeneralSubmission" or "MarineAggregateExtraction" or "WorkZone") {
                 Assert.NotEmpty(package.Descriptions!);
                 Assert.All(package.Descriptions!, description => Assert.Equal("en", description.Language));
@@ -70,6 +81,12 @@ public sealed class InitializationAndSecurityTests(CatalogueFixture runtime) : C
             Assert.NotEmpty(geometry.Aoi.Value.GetProperty("rings").EnumerateArray());
             var details = Assert.IsType<PackageDetailedGeometryResponse>(geometry.DetailedGeometry);
             Assert.True(details.Points.Count > 0 || details.Curves.HasValue || details.Surfaces.HasValue, package.Id);
+            var source = await ReadSampleGeometry(package);
+            await this.Runtime.Dispatcher.ExecuteAsync(() => {
+                PackageGeometryAssertions.CalculatedCoverage(geometry, source);
+                PackageGeometryAssertions.OrderedPoints(geometry, source);
+                return true;
+            });
             var bindings = (await this.Client.GetFromJsonAsync<BindingResponse[]>("/v1/dispatcher/bindings?packageId=" + package.Id))!;
             var defaults = categoryDefaults[package.Category!];
             if (bindings.Length > 0 && verifiedSampleHistoryKinds.Add(defaults.Count > 0)) {
@@ -114,6 +131,28 @@ public sealed class InitializationAndSecurityTests(CatalogueFixture runtime) : C
         }
     }
 
+    private async Task<PackageGeometry> ReadSampleGeometry(PackageResponse package) {
+        var root = Path.Combine(AppContext.BaseDirectory, "Samples");
+        if (package.Category is "NoticeToMariners" or "GeneralSubmission") {
+            var reader = this.App.Services.GetRequiredService<SamplePackageReader>();
+            var directory = package.Category == "NoticeToMariners" ? "NoticesToMariners" : "GeneralSubmission";
+            var file = Path.Combine(root, directory, Uri.UnescapeDataString(package.FileName));
+            var request = package.Category == "NoticeToMariners" ? await reader.ReadNoticeAsync(file, default) : await reader.ReadGeneralSubmissionAsync(file, default);
+            Assert.Null(request.EsriJSON);
+            Assert.True(request.CalculateSimplifiedAoiIfMissing);
+            return Assert.IsType<PackageGeometry>(request.DetailedGeometry);
+        }
+        var path = package.Category is "MarineAggregateExtraction" or "WorkZone"
+            ? Path.Combine(root, package.Category, package.FileName)
+            : Path.Combine(root, "ChartSubmissions", package.Category!, package.FileName);
+        await using var input = File.OpenRead(path);
+        return package.Category switch {
+            "MarineAggregateExtraction" => (await MarineAggregateArchive.ReadAsync(input, default)).Site.Geometry,
+            "WorkZone" => (await WorkZoneArchive.ReadAsync(input, default)).Geometry,
+            _ => (await ChartSubmissionArchive.ReadAsync(package.Category!, input, default)).Geometry,
+        };
+    }
+
     // Create data in one application and start a second application using the same native runtime.
     // Expected: The second application has a different database directory, no packages and no inherited category.
     [Fact]
@@ -156,6 +195,14 @@ public sealed class InitializationAndSecurityTests(CatalogueFixture runtime) : C
         var paths = document.RootElement.GetProperty("paths");
         Assert.True(paths.GetProperty("/v1/packages").TryGetProperty("post", out _));
         Assert.True(paths.GetProperty("/v1/packages/repository").GetProperty("post").GetProperty("responses").TryGetProperty("201", out _));
-        Assert.True(paths.GetProperty("/v1/pipelines/{id}/workspaces/{workspace}").TryGetProperty("post", out _));
+        var workspacePath = paths.GetProperty("/v1/pipelines/{id}/workspaces/{workspace}");
+        Assert.False(workspacePath.TryGetProperty("post", out _));
+
+        var lockPath = paths.GetProperty("/v1/pipelines/{id}/workspaces/{workspace}/lock");
+        Assert.True(lockPath.TryGetProperty("get", out _));
+        Assert.True(lockPath.TryGetProperty("post", out _));
+        Assert.True(lockPath.TryGetProperty("delete", out _));
+
+        Assert.True(paths.GetProperty("/v1/pipelines/{id}/workspaces/{workspace}/lock/profile").TryGetProperty("get", out _));
     }
 }

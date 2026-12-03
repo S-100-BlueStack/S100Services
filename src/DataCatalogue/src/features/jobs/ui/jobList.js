@@ -44,6 +44,7 @@ export function createJobList({
   jobFilterStore,
   store = createJobStore(),
   sourceMode = "mock",
+  scrollContainer,
   readPackageHistory,
   readPackageHistoryProfile,
 } = {}) {
@@ -53,6 +54,7 @@ export function createJobList({
   const focusRecovery = createJobsFocusRecovery(rootElement);
 
   let alive = true;
+  let mainMapVisit = 0;
   let currentState = store.getSnapshot();
   let jobFilters = jobFilterStore?.getSnapshot?.().filters ?? null;
   let packageScope = null;
@@ -67,7 +69,7 @@ export function createJobList({
   const collapsedPackageIds = new Set();
   let historyView = null;
   let commentViewer = null;
-  let membershipRefresh = null;
+  let currentRefresh = null;
   const history = createPackageHistoryLoader({
     read: readPackageHistory,
     readProfile: readPackageHistoryProfile,
@@ -78,31 +80,42 @@ export function createJobList({
 
   function runJobsRefresh({ source = "manual", showSuccessNoticeOnSuccess = false } = {}) {
     const cancelOnLeave = sourceMode === "live" && source !== "panel-open";
-    const pendingMembership = sourceMode === "live" && store.hasPendingMembershipRefresh?.();
-    if (pendingMembership) {
-      // All triggers for this Store generation share its publication and notices.
-      // Keep the current list context when reconciling after Assignment.
-      const load = store.loadJobs({ cancelOnLeave });
-      if (membershipRefresh?.load === load) return membershipRefresh.completion;
-      const completion = completeJobsRefresh(load, source, showSuccessNoticeOnSuccess).finally(
-        () => {
-          if (membershipRefresh?.load === load) membershipRefresh = null;
-        }
+    if (sourceMode !== "live") {
+      return completeJobsRefresh(
+        loadJobs(store, visibleCompletedJobIds, { showErrorNoticeOnFailure: false }),
+        { source, showSuccessNoticeOnSuccess }
       );
-      membershipRefresh = { load, completion };
-      return completion;
     }
 
-    return completeJobsRefresh(
-      loadJobs(store, visibleCompletedJobIds, { showErrorNoticeOnFailure: false, cancelOnLeave }),
-      source,
-      showSuccessNoticeOnSuccess
-    );
+    if (source !== "auto" && !currentState.isLoading && !store.hasPendingMembershipRefresh?.()) {
+      visibleCompletedJobIds.clear();
+    }
+    const load = store.loadJobs({ cancelOnLeave, source });
+    if (currentRefresh?.load === load) {
+      // Preserve explicit feedback when a user joins a silent or startup read.
+      if (source === "manual" || (source === "retry" && currentRefresh.source !== "manual")) {
+        currentRefresh.source = source;
+        currentRefresh.showSuccessNoticeOnSuccess = showSuccessNoticeOnSuccess;
+      }
+      return currentRefresh.completion;
+    }
+
+    const refresh = { load, source, showSuccessNoticeOnSuccess, visit: mainMapVisit };
+    refresh.completion = completeJobsRefresh(load, refresh).finally(() => {
+      if (currentRefresh === refresh) currentRefresh = null;
+    });
+    currentRefresh = refresh;
+    return refresh.completion;
   }
 
-  async function completeJobsRefresh(load, source, showSuccessNoticeOnSuccess) {
+  async function completeJobsRefresh(load, refresh) {
     const result = await load;
-    if (!alive || result.stale) return result;
+    const { source, showSuccessNoticeOnSuccess } = refresh;
+    if (!alive || (sourceMode === "live" && refresh.visit !== mainMapVisit)) {
+      return { ...result, stale: true };
+    }
+    if (result.stale || result.skipped) return result;
+    if (!result.ok && source === "auto") return result;
     if (!result.ok) {
       showErrorNotice({
         title: source === "manual" ? "Refresh failed" : "Packages could not be loaded",
@@ -203,6 +216,7 @@ export function createJobList({
     rootElement.classList.toggle("job-list--details", viewMode === JOB_LIST_VIEW_MODE.DETAILS);
 
     const focusTarget = focusRecovery.capture();
+    const scrollTop = scrollContainer?.scrollTop;
     const selectedJob =
       viewMode === JOB_LIST_VIEW_MODE.DETAILS ? getJobById(currentState.jobs, selectedJobId) : null;
     historyView = null;
@@ -235,6 +249,9 @@ export function createJobList({
       clearJobMapFocus,
     });
 
+    if (sourceMode === "live" && Number.isFinite(scrollTop)) {
+      scrollContainer.scrollTop = scrollTop;
+    }
     focusRecovery.restore(focusTarget);
     commentViewer?.syncList();
     const openInformation = openInformationOnRender;
@@ -280,6 +297,10 @@ export function createJobList({
 
   return {
     element: rootElement,
+    leaveMainMap() {
+      mainMapVisit++;
+      currentRefresh = null;
+    },
     setCommentViewer(viewer) {
       commentViewer = viewer;
       render();
@@ -297,9 +318,15 @@ export function createJobList({
       );
       render();
     },
-    refreshJobs({ manual = false, afterAssignment = false } = {}) {
+    refreshJobs({ manual = false, afterAssignment = false, automatic = false } = {}) {
       return runJobsRefresh({
-        source: afterAssignment ? "assignment-return" : manual ? "manual" : "panel-open",
+        source: automatic
+          ? "auto"
+          : afterAssignment
+            ? "assignment-return"
+            : manual
+              ? "manual"
+              : "panel-open",
         showSuccessNoticeOnSuccess: manual,
       });
     },
@@ -311,7 +338,9 @@ export function createJobList({
       expandedJobIds.clear();
 
       if (currentState.jobs.length === 0 && !currentState.isLoading) {
-        return loadJobs(store, visibleCompletedJobIds);
+        return sourceMode === "live"
+          ? runJobsRefresh({ source: "selection" })
+          : loadJobs(store, visibleCompletedJobIds);
       }
 
       render();
@@ -337,8 +366,11 @@ export function createJobList({
       expandedJobIds.add(selectedJobId);
 
       if (currentState.jobs.length === 0 && !currentState.isLoading) {
-        const result = await loadJobs(store, visibleCompletedJobIds);
+        const result = await (sourceMode === "live"
+          ? runJobsRefresh({ source: "selection" })
+          : loadJobs(store, visibleCompletedJobIds));
 
+        if (sourceMode === "live" && (!alive || result.stale)) return result;
         makeSelectedCompletedJobVisible(visibleCompletedJobIds, currentState.jobs, selectedJobId);
         render();
         focusJobDetails(rootElement, selectedJobId);

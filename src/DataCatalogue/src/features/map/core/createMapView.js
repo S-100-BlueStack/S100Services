@@ -3,6 +3,7 @@ import * as reactiveUtils from "@arcgis/core/core/reactiveUtils.js";
 import { createBaseMapView } from "./createBaseMapView.js";
 import { createAoiLayer } from "../layers/createAoiLayer.js";
 import { createJobLayers } from "../layers/createJobLayers.js";
+import { WORKSPACE_HOVER_HIGHLIGHT } from "../layers/mapHover.js";
 
 export function createMapView({ container, runtimeConfig, mapConfig, basemapSettings } = {}) {
   if (!container) {
@@ -32,6 +33,10 @@ export function createMapView({ container, runtimeConfig, mapConfig, basemapSett
       },
     },
   });
+
+  if (runtimeConfig?.sourceMode === "live") {
+    view.highlights.add({ ...WORKSPACE_HOVER_HIGHLIGHT });
+  }
 
   // Keep zoom controls at the same top-right position as the assignment map.
   view.ui.move("zoom", "top-right");

@@ -6,6 +6,9 @@ using DataCatalague.Api.Models.V1;
 using DataCatalague.Api.Repositories;
 using Eventuous;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.ModelBinding;
+using Microsoft.AspNetCore.Http.Features;
+using System.Text.Json;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.Extensions.Options;
 using NanoidDotNet;
@@ -25,6 +28,7 @@ namespace DataCatalague.Api.Controllers.V1
         public sealed class PipelineController(IEventStore eventstore, ICommandService<PipelineState> servicePipeline, DispatchRepository dispatchRepository, IPipelineRepository pipelineRepository, WorkspaceService workspaceService, IOptions<DispatcherOptions> options, ArcGisDispatcher dispatcher, ILogger<PipelineController> logger) : ControllerBase
         {
             private const int DefaultPageSize = 20;
+            private const string WorkspaceLockRoute = "{id}/workspaces/{workspace}/lock";
 
             readonly StreamNameMap _streamNameMap = new();
 
@@ -44,11 +48,12 @@ namespace DataCatalague.Api.Controllers.V1
             /// <param name="cancellationToken">Cancels the pipeline listing.</param>
             /// <returns>All pipelines using the same response envelope as categories and packages.</returns>
             [HttpGet]
+            [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
             [ProducesResponseType<PagedResponse<PipelineResponse>>(StatusCodes.Status200OK)]
             public async Task<ActionResult<PagedResponse<PipelineResponse>>> GetPipelines(CancellationToken cancellationToken) {
                 var pipelines = await pipelineRepository.GetPipelinesAsync(cancellationToken);
                 return this.Ok(new PagedResponse<PipelineResponse> {
-                    Items = [.. pipelines.Select(Map)],
+                    Items = await workspaceService.DescribePipelinesAsync(pipelines, cancellationToken),
                     Page = 1,
                     PageSize = Math.Max(DefaultPageSize, pipelines.Count),
                     TotalCount = pipelines.Count,
@@ -83,13 +88,14 @@ namespace DataCatalague.Api.Controllers.V1
                 var route = this.CreatedAtRoute(
                     "GetPipeline.V1",
                     new { id = result.State.Id!.Value, version = ApiVersions.V1RouteValue },
-                    Map(result.State));
+                    await workspaceService.DescribePipelineAsync(result.State, cancellationToken));
 
                 return route;
             }
 
 
             [HttpGet("{id}", Name = "GetPipeline.V1")]
+            [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
             [ProducesResponseType<PipelineResponse>(StatusCodes.Status200OK)]
             [ProducesResponseType<ValidationProblemDetails>(StatusCodes.Status400BadRequest)]
             [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
@@ -100,7 +106,7 @@ namespace DataCatalague.Api.Controllers.V1
                     return this.NotFound(new ProblemDetails { Title = "Pipeline not found.", Detail = $"No pipeline exists with identifier {id}." });
                 }
                 var pipeline = await this._eventStore.LoadState<PipelineState, PipelineId>(this._streamNameMap, new(id), true, cancellationToken);
-                return this.Ok(Map(pipeline.State));
+                return this.Ok(await workspaceService.DescribePipelineAsync(pipeline.State, cancellationToken));
             }
 
 
@@ -115,7 +121,7 @@ namespace DataCatalague.Api.Controllers.V1
                     this._logger.LogInformation("Creating workspace. PipelineId: {PipelineId}, Name: {DisplayName}, User: {User}.", id, request?.DisplayName, this.User?.Identity?.Name);
                     var state = await workspaceService.CreateAsync(id, request!, cancellationToken);
                     var created = state.Workspaces.Single(w => string.Equals(w.DisplayName, request!.DisplayName.Trim(), StringComparison.OrdinalIgnoreCase));
-                    return this.CreatedAtRoute("GetWorkspace.V1", new { id, workspace = created.Id, version = ApiVersions.V1RouteValue }, Map(state));
+                    return this.CreatedAtRoute("GetWorkspace.V1", new { id, workspace = created.Id, version = ApiVersions.V1RouteValue }, await workspaceService.DescribePipelineAsync(state, cancellationToken));
                 }
                 catch (KeyNotFoundException exception) { return this.Problem(title: exception.Message, statusCode: StatusCodes.Status404NotFound); }
                 catch (InvalidDataException exception) { return this.Problem(title: exception.Message, statusCode: StatusCodes.Status400BadRequest); }
@@ -124,12 +130,13 @@ namespace DataCatalague.Api.Controllers.V1
 
             /// <summary>Lists workspaces and their current owners.</summary>
             [HttpGet("{id}/workspaces")]
+            [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
             [ProducesResponseType<IReadOnlyList<WorkspaceResponse>>(StatusCodes.Status200OK)]
             [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
             public async Task<ActionResult<IReadOnlyList<WorkspaceResponse>>> GetWorkspaces(string id, CancellationToken cancellationToken) {
                 try {
                     var pipeline = await workspaceService.GetPipelineAsync(id, cancellationToken);
-                    return this.Ok(pipeline.Workspaces.Select(WorkspaceResponse.FromState).ToArray());
+                    return this.Ok(await workspaceService.DescribeWorkspacesAsync(pipeline.Workspaces.Select(workspace => (id, workspace)).ToArray(), cancellationToken));
                 }
                 catch (KeyNotFoundException exception) { return this.Problem(title: exception.Message, statusCode: StatusCodes.Status404NotFound); }
                 catch (InvalidDataException exception) { return this.Problem(title: exception.Message, statusCode: StatusCodes.Status400BadRequest); }
@@ -138,6 +145,7 @@ namespace DataCatalague.Api.Controllers.V1
 
             /// <summary>Reads a bounded page of Workspace geometries with current, Pipeline-bound Package memberships.</summary>
             [HttpGet("{id}/workspaces/overview")]
+            [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
             [ProducesResponseType<PagedResponse<WorkspaceOverviewResponse>>(StatusCodes.Status200OK)]
             [ProducesResponseType<ProblemDetails>(StatusCodes.Status400BadRequest)]
             [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
@@ -152,6 +160,7 @@ namespace DataCatalague.Api.Controllers.V1
 
             /// <summary>Gets a workspace and its Esri JSON polygon.</summary>
             [HttpGet("{id}/workspaces/{workspace}", Name = "GetWorkspace.V1")]
+            [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
             [ProducesResponseType<WorkspaceDetailResponse>(StatusCodes.Status200OK)]
             [ProducesResponseType<ProblemDetails>(StatusCodes.Status400BadRequest)]
             [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
@@ -181,76 +190,88 @@ namespace DataCatalague.Api.Controllers.V1
                 catch (WorkspaceConflictException exception) { return this.Problem(title: exception.Message, statusCode: StatusCodes.Status409Conflict); }
             }
 
-            /// <summary>Claims the workspace for the signed-in user, replacing any current owner.</summary>
-            /// <param name="id">Pipeline ID from GET /pipelines.</param>
-            /// <param name="workspace">ID from that same pipeline's workspaces array.</param>
-            /// <param name="cancellationToken">Cancels the operation.</param>
-            [HttpPost("{id}/workspaces/{workspace}")]
+            /// <summary>Claims the Workspace for the authenticated caller, optionally checking the observed owner.</summary>
+            [HttpPost(WorkspaceLockRoute)]
+            [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
             [ProducesResponseType<PipelineResponse>(StatusCodes.Status200OK)]
             [ProducesResponseType<ProblemDetails>(StatusCodes.Status400BadRequest)]
             [ProducesResponseType<ProblemDetails>(StatusCodes.Status401Unauthorized)]
             [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
             [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict)]
-            public async Task<ActionResult<PipelineResponse>> LockWorkspace(string id, string workspace, CancellationToken cancellationToken) {
-                var identity = this.User?.Identity;
-                var username = identity?.Name;
-                if (identity?.IsAuthenticated != true || string.IsNullOrWhiteSpace(username)) {
-                    return this.Problem(title: "A signed-in user is required.", statusCode: StatusCodes.Status401Unauthorized);
+            public async Task<ActionResult<PipelineResponse>> LockWorkspace(string id, string workspace, CancellationToken cancellationToken,
+                [FromBody(EmptyBodyBehavior = EmptyBodyBehavior.Allow)] JsonElement? request = null) {
+                if (this.GetWorkspaceAccount() is not { } caller) { return this.InvalidWorkspaceAccount(); }
+                // MVC permits an omitted body. An explicit JSON null is not a request object.
+                if (request is null && (this.Request.ContentLength is > 0 ||
+                    this.HttpContext.Features.Get<IHttpRequestBodyDetectionFeature>()?.CanHaveBody == true)) {
+                    return this.Problem(title: "Supply a JSON object with an optional expectedOwner.", statusCode: StatusCodes.Status400BadRequest);
                 }
-                username = Extensions.NormalizeUserName(username);
-                if (string.IsNullOrWhiteSpace(username)) {
-                    return this.Problem(title: "A valid username is required.", statusCode: StatusCodes.Status401Unauthorized);
-                }
-                this._logger.LogInformation("Updating workspace ownership. PipelineId: {PipelineId}, WorkspaceId: {WorkspaceId}, User: {User}, Assigned: {Assigned}.", id, workspace, username, true);
-                try {
-                    var state = await workspaceService.SetLockAsync(id, workspace, username, true, cancellationToken);
-                    if (state is null) {
-                        return this.Problem(title: "Workspace not found in this pipeline.", detail: $"Workspace '{workspace}' is not part of pipeline '{id}'. Use a workspace ID from that pipeline's workspaces array.", statusCode: StatusCodes.Status404NotFound);
-                    }
-                    return this.Ok(Map(state));
-                }
-                catch (KeyNotFoundException exception) { return this.Problem(title: exception.Message, statusCode: StatusCodes.Status404NotFound); }
-                catch (InvalidDataException exception) { return this.Problem(title: exception.Message, statusCode: StatusCodes.Status400BadRequest); }
-                catch (WorkspaceConflictException exception) { return this.Problem(title: exception.Message, statusCode: StatusCodes.Status409Conflict); }
+                return await this.UpdateWorkspaceLock(id, workspace, caller, true, request.GetValueOrDefault(), cancellationToken);
             }
 
-            /// <summary>Clears the workspace owner, regardless of who currently owns it.</summary>
-            [HttpDelete("{id}/workspaces/{workspace}/lock")]
+            /// <summary>Releases the Workspace when the authenticated caller owns it.</summary>
+            [HttpDelete(WorkspaceLockRoute)]
+            [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
             [ProducesResponseType<PipelineResponse>(StatusCodes.Status200OK)]
             [ProducesResponseType<ProblemDetails>(StatusCodes.Status400BadRequest)]
             [ProducesResponseType<ProblemDetails>(StatusCodes.Status401Unauthorized)]
             [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
             [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict)]
             public async Task<ActionResult<PipelineResponse>> UnlockWorkspace(string id, string workspace, CancellationToken cancellationToken) {
-                var identity = this.User?.Identity;
-                var username = identity?.Name;
-                if (identity?.IsAuthenticated != true || string.IsNullOrWhiteSpace(username)) {
-                    return this.Problem(title: "A signed-in user is required.", statusCode: StatusCodes.Status401Unauthorized);
-                }
-                username = Extensions.NormalizeUserName(username);
-                if (string.IsNullOrWhiteSpace(username)) {
-                    return this.Problem(title: "A valid username is required.", statusCode: StatusCodes.Status401Unauthorized);
-                }
-                this._logger.LogInformation("Updating workspace ownership. PipelineId: {PipelineId}, WorkspaceId: {WorkspaceId}, User: {User}, Assigned: {Assigned}.", id, workspace, username, false);
+                if (this.GetWorkspaceAccount() is not { } caller) { return this.InvalidWorkspaceAccount(); }
+                return await this.UpdateWorkspaceLock(id, workspace, caller, false, default, cancellationToken);
+            }
+
+            private async Task<ActionResult<PipelineResponse>> UpdateWorkspaceLock(string id, string workspace, string caller, bool claim, JsonElement request, CancellationToken cancellationToken) {
                 try {
-                    var state = await workspaceService.SetLockAsync(id, workspace, username, false, cancellationToken);
-                    if (state is null) {
-                        return this.Problem(title: "Workspace not found in this pipeline.", detail: $"Workspace '{workspace}' is not part of pipeline '{id}'. Use a workspace ID from that pipeline's workspaces array.", statusCode: StatusCodes.Status404NotFound);
-                    }
-                    return this.Ok(Map(state));
+                    var expectation = WorkspaceLockExpectation.Parse(request);
+                    return this.Ok(await workspaceService.SetLockAsync(id, workspace, caller, claim, expectation, cancellationToken));
                 }
                 catch (KeyNotFoundException exception) { return this.Problem(title: exception.Message, statusCode: StatusCodes.Status404NotFound); }
                 catch (InvalidDataException exception) { return this.Problem(title: exception.Message, statusCode: StatusCodes.Status400BadRequest); }
                 catch (WorkspaceConflictException exception) { return this.Problem(title: exception.Message, statusCode: StatusCodes.Status409Conflict); }
             }
 
-            private static PipelineResponse Map(Domain.PipelineState state) => new() {
-                Id = state.Id,
-                DisplayName = state.DisplayName,
-                Description = state.Description,
-                LastUpdatedUtc = state.LastUpdatedUtc,
-                Workspaces = state.Workspaces.Select(WorkspaceResponse.FromState).ToArray(),
-            };
+            /// <summary>Reads only the current Workspace lock and whether it belongs to the caller.</summary>
+            [HttpGet(WorkspaceLockRoute)]
+            [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+            [ProducesResponseType<WorkspaceLockResponse>(StatusCodes.Status200OK)]
+            [ProducesResponseType<ProblemDetails>(StatusCodes.Status400BadRequest)]
+            [ProducesResponseType<ProblemDetails>(StatusCodes.Status401Unauthorized)]
+            [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
+            public async Task<ActionResult<WorkspaceLockResponse>> GetWorkspaceLock(string id, string workspace, CancellationToken cancellationToken) {
+                if (this.GetWorkspaceAccount() is not { } caller) { return this.InvalidWorkspaceAccount(); }
+                try { return this.Ok(await workspaceService.GetLockAsync(id, workspace, caller, cancellationToken)); }
+                catch (KeyNotFoundException exception) { return this.Problem(title: exception.Message, statusCode: StatusCodes.Status404NotFound); }
+                catch (InvalidDataException exception) { return this.Problem(title: exception.Message, statusCode: StatusCodes.Status400BadRequest); }
+            }
+
+            /// <summary>Optionally resolves the current owner's profile. Actor is the stored B-number.</summary>
+            [HttpGet(WorkspaceLockRoute + "/profile")]
+            [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+            [ProducesResponseType<ActorProfileResponse>(StatusCodes.Status200OK)]
+            [ProducesResponseType(StatusCodes.Status204NoContent)]
+            [ProducesResponseType<ProblemDetails>(StatusCodes.Status400BadRequest)]
+            [ProducesResponseType<ProblemDetails>(StatusCodes.Status401Unauthorized)]
+            [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
+            public async Task<ActionResult<ActorProfileResponse>> GetWorkspaceLockProfile(string id, string workspace,
+                [FromServices] ActorProfileService profiles, CancellationToken cancellationToken) {
+                if (this.GetWorkspaceAccount() is not { } caller) { return this.InvalidWorkspaceAccount(); }
+                try {
+                    var current = await workspaceService.GetLockAsync(id, workspace, caller, cancellationToken);
+                    if (current.Owner is not { } owner) { return this.NoContent(); }
+                    var profile = await profiles.GetAsync(WorkspaceAccount.Qualify(owner), cancellationToken);
+                    return profile is null ? this.NoContent() : this.Ok(profile with { Actor = owner });
+                }
+                catch (KeyNotFoundException exception) { return this.Problem(title: exception.Message, statusCode: StatusCodes.Status404NotFound); }
+                catch (InvalidDataException exception) { return this.Problem(title: exception.Message, statusCode: StatusCodes.Status400BadRequest); }
+            }
+
+            private string? GetWorkspaceAccount() => this.User.Identity is { IsAuthenticated: true } identity
+                ? WorkspaceAccount.FromPrincipalName(identity.Name) : null;
+
+            private ObjectResult InvalidWorkspaceAccount() =>
+                this.Problem(title: "A signed-in Workspace account is required.", statusCode: StatusCodes.Status401Unauthorized);
 
             private const string _alphabet = "0123456789abcdefghijklmnopqrstuvwxyz";
 

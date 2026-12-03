@@ -5,6 +5,15 @@ owning feature's needs. The [Workspace popup header section](#dc-map-popup-05---
 documents the existing compatibility exception. Dated entries and the original
 Jobs/AOI inventory record decisions in their delivery context.
 
+## PAGE-01-FE-01 - Assignment information tabs
+
+Use native buttons for a compact ARIA tab strip in the existing information
+panel. Arrow keys and Home/End move focus. Enter or Space activates the
+focused tab to keep History reads explicit. The selected panel is identified
+by its tab. The History view reuses the public Calcite icon and continuation
+action with the heading suppressed in Assignment and one panel scrollbar.
+The existing native search field retains its form and keyboard semantics.
+
 ## DC-CREATOR-EDITOR-02 - Native form and sketch controls
 
 The compact Creator uses labelled native form controls, buttons and status
@@ -14,12 +23,38 @@ ArcGIS Sketch web component provides the Calcite-based rectangle tool. Clear
 AOI and Fit AOI use native text buttons alongside it. Native confirmation covers
 discarding draft inputs and explicit abandonment of an uncertain write.
 
+## DC-CREATOR-DUAL-GEOMETRY-01 - Editing switch and map visibility
+
+Two compact native toggle buttons use the existing form's keyboard and
+disabled behavior with one visible selected state and linked geometry
+feedback. The map visibility button uses public Calcite eye icons and a
+stable accessible name. A read-only geometry status describes manual or
+automatic AOI. Completed history uses small Calcite Actions with the
+public Undo and Redo icons and Calcite tooltips. The actions inherit theme,
+hover and disabled styling from Calcite. The same actions invoke public
+native Sketch Undo/Redo during drawing and editing and completed history
+while idle. Sketch's native history menu stays hidden. The docked host
+uses a compact width for each set of drawing tools and keeps the shared
+actions aligned during native contextual changes.
+
 ## DC-CREATOR-EDITOR-03 - Geometry mode and compact actions
 
 The existing native form now includes a labelled mode select and linked field
 feedback. The native Clear and Fit buttons use context-specific accessible
 names. The ArcGIS Sketch component still owns drawing, editing and operation
 controls. No additional component registration is needed.
+
+## DC-CREATOR-EDITOR-04 - Native coordinate entry controls
+
+Use a compact inline native section inside the existing Geometry fieldset,
+with labelled selects, multiline textarea, text buttons and live status/error
+regions. This deliberately follows the Creator's native form convention rather
+than adding Calcite inputs or a modal over the map. The coordinate controls have
+no form names because only accepted geometry is submitted. The browser retains
+native text selection and Undo/Redo; Escape closes the section and restores
+opener focus. Existing theme tokens and focus styles apply. No new component
+registration or private shadow DOM access is needed. The native Sketch toolbar
+and Calcite history actions keep their accepted allocation and positions.
 
 ## DC-PACKAGE-TIMELINE-04 - Native history avatars (2026-11-25)
 
@@ -101,15 +136,43 @@ additional component registration, or SDK dependency change is required.
 
 ---
 
+## OWNER-01-FE-01 - Workspace popup lock controls (2026-12-02)
+
+The existing native action button and public Calcite `hammer-lock` icon stay
+in the compact ArcGIS CustomContent row. App-owned native buttons also handle
+the inline confirmation, Cancel and Retry. Native buttons preserve keyboard
+activation and allow the same action button to retain focus through async state
+changes. Guarded `aria-disabled` keeps unavailable actions inert. Escape cancels
+the inline confirmation while it is active and retains the native popup path
+otherwise. The controls use the existing light and dark Workspace palette.
+The existing header compatibility adapter retains ownership of native header
+styling.
+
+## DC-MAIN-MAP-HOVER-01 - Anchored Workspace takeover (2026-12-02)
+
+The existing Calcite Popover import supplies a fixed overlay anchored to the
+native lock button. Calcite handles placement, flipping and outside dismissal.
+The native buttons keep the existing compact lock row and keyboard activation
+through changes to ownership. Cancel receives initial focus when the opener
+still has focus. Capture-phase Escape belongs to the prompt only while that
+confirmation is active. The app restores focus for explicit dismissal and
+retires the prompt on scope, owner or content changes. Public placement and
+style APIs keep the overlay outside the row's layout, with square corners and
+the existing popup theme. The OWNER-01-FE-01 entry above describes the earlier
+inline interaction. DC-MAIN-MAP-AUTO-REFRESH-01 retains this component and
+interaction when the prompt uses Claim workspace wording. The existing navbar
+text and native list Refresh remain the catalogue freshness and explicit action
+surfaces.
+
 ## DC-MAP-POPUP-05 - Native header compatibility exception (2026-11-24)
 
 The rebuilt Workspace popup uses the native ArcGIS `PopupTemplate` title and
 close button plus application-owned native DOM for actions and read-only facts.
 `calcite-icon` provides the public `hammer-lock` and `unlock` icons. Native
-`Take workspace` remains disabled. At this milestone, the ownership row used a
-placeholder. OWNER-01-DISPLAY supplies the accepted Overview owner and claim time
-through public ArcGIS `CustomContent` and app-owned native DOM. The native header
-adapter remains confined to the existing contrast and spacing behavior.
+`Take workspace` was disabled at this milestone and the ownership row used a
+placeholder. OWNER-01-DISPLAY subsequently supplied Overview owner and claim
+time. The native header adapter remains confined to the existing contrast and
+spacing behavior.
 
 ProductCatalogue's working-tree popup reference showed that native status-header
 backgrounds are assigned on Calcite's internal header element. The public

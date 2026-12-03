@@ -177,6 +177,43 @@ passes Esri JSON directly to `PolygonBuilderEx.FromJson`; it performs no format
 conversion. Detailed geometry request fields (`aoi`, `points`, `curves`,
 `surfaces`) also contain Esri JSON strings and retain their existing names.
 
+### Simplified AOI creation policy
+
+For non-archive `POST /v1/packages`, `calculateSimplifiedAoiIfMissing`
+(default `false`) permits calculation only when `esriJSON` is omitted or null.
+The flag is a nonnullable boolean. Explicit JSON null is invalid. A persisted
+simplified polygon is mandatory and detailed geometry is optional.
+
+| Top-level `esriJSON` | Detailed geometry | Flag | Result |
+| --- | --- | --- | --- |
+| Valid polygon | Absent or valid groups | Any | Store supplied polygon after native projection and dimension matching. |
+| Omitted/null | Valid groups and fallback | `true` | Calculate existing post-projection envelope. |
+| Omitted/null | Any | Omitted/`false` | 400 |
+| Omitted/null | Absent/invalid groups | `true` | 400 |
+| Blank/invalid polygon | Any | Any | 400; never fall back to calculation. |
+| Valid polygon | Supplied but empty/invalid groups | Any | 400 |
+
+An explicit polygon can contain multiple parts, holes and gaps. It is not
+replaced by the envelope of details, even when the flag is true. Every supplied
+detail group must be valid and nonempty. The existing nested `detailedGeometry.aoi`
+member remains required by the grouped request shape; it is parsed and validated
+as geometry only on the calculation path. Nonempty valid Esri JSON, known spatial
+reference, finite coordinates and positive polygon coverage are validated before
+successful publication. The existing native dispatcher, geometry transaction and
+event-after-geometry ordering are retained; they are not a cross-store transaction.
+
+Archive import remains its own authoritative mode: external requests need not
+supply the flag, and its value does not affect archive derivation. The normalized
+internal archive request and Notice/GeneralSubmission sample readers explicitly
+opt in without supplying top-level AOI. Geometry replacement keeps its existing
+calculation policy and request/event contracts. The calculated policy unions the
+projected detail extents and uses the projected fallback only on collapsed axes.
+
+The Creator always sends the drawn simplified polygon and submits optional
+detail groups in the same request. It omits the calculation flag. Verify
+Windows native round-trip, sample imports and Workspace membership before
+deployment.
+
 Niord notice samples are different: their source geometry is genuinely GeoJSON.
 `PackageTypes/NoticeToMariners.cs` converts those source geometries to Esri JSON
 before passing them to the package API. The original notice sample JSON is
@@ -317,6 +354,33 @@ compare repeated warm requests, not one cold request. See
 [DC_BIND_PERF_01_VALIDATION.md](docs/DC_BIND_PERF_01_VALIDATION.md) for tests,
 limits, and baseline provenance.
 
+## Advisory Workspace locks (OWNER-01-BE-01 candidate)
+
+The Workspace coverage feature on `surface` owns the nullable `locked_by`
+text field (at least 16 characters, editable, without a domain or non-null
+default). The Dispatcher uses the public ArcGIS SDK to add the missing field
+to the configured mobile geodatabase before caching definitions. It leaves a
+compatible field and its values in place. The existing sample extraction can
+recreate the demo database. A retained database must remain outside that
+demo extraction and deletion path. Workspace definitions still depend on the
+existing event store.
+
+For a managed geodatabase, review and add the field to the existing feature
+class with a supported ArcGIS schema tool before startup. Confirm the
+Workspace feature's GlobalID, editable field, null handling, absence of
+attribute rules or defaults that populate it, and support for
+`Geodatabase.ApplyEdits` under the API account. Automatic schema editing is
+limited to the configured mobile geodatabase. Run native verification with
+the licensed x64 CoreHost and the original template before using this candidate.
+
+The REST lock resource, identity rules and read behavior are documented in
+[DataCatalogue backend contracts](../DataCatalogue/docs/BACKEND_CONTRACTS.md#owner-01---workspace-responsibility-be-01-candidate).
+Lock writes do not append events or generate claim timestamps. The current
+single-host dispatcher serializes edits; multiple host processes and ArcGIS
+Pro writers require a database-level conditional write verified for that
+provider. The optional profile lookup qualifies the stored B-number in
+`PROD`; confirm that trusted account convention on the target Windows host.
+
 ## Workspace Packages read performance
 
 `GET /api/v1/pipelines/{pipelineId}/workspaces/{workspaceId}/packages`
@@ -390,25 +454,55 @@ for the original checks and local measurement instructions.
 
 ## Package search and pagination
 
-`GET /api/v1/packages` keeps the existing response envelope and accepts:
+`GET /v1/packages` uses the configured API base path and returns a bounded page
+of retained Packages. It accepts the following parameters.
 
-| Query parameter | Meaning |
-| --- | --- |
-| `category` | Optional exact, case-sensitive category identifier. |
-| `hasPipeline` | `true` for Packages with any active Pipeline binding, `false` for unbound Packages, or omit for both. |
-| `pipelineId` | Optional exact Pipeline assignment filter. |
-| `geometry` | Optional URL-encoded Esri JSON envelope or polygon with `spatialReference.wkid` or `spatialReference.wkt`. Maximum 16,384 characters; hosting URL limits may be lower. |
-| `page` | One-based page number, default 1. |
-| `pageSize` | Page size from 1 to 200, default 20. |
+| Query parameter    | Meaning                                                                                                                                                                |
+| ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `q`                | Optional literal text match. A single decoded value, up to 200 UTF-16 code units before trimming.                                                                      |
+| `assignmentStatus` | Optional exact effective status: `assigned`, `notAssigned` or `discarded`.                                                                                             |
+| `category`         | Optional exact, case-sensitive category identifier.                                                                                                                    |
+| `hasPipeline`      | `true` for Packages with any active Pipeline binding, `false` for unbound Packages, or omit for both.                                                                  |
+| `pipelineId`       | Optional exact Pipeline assignment filter.                                                                                                                             |
+| `geometry`         | Optional URL-encoded Esri JSON envelope or polygon with `spatialReference.wkid` or `spatialReference.wkt`. Maximum 16,384 characters; hosting URL limits may be lower. |
+| `page`             | One-based page number, default 1.                                                                                                                                      |
+| `pageSize`         | Page size from 1 to 200, default 20.                                                                                                                                   |
 
-All filters are combined before pagination. The list supports structured
-filters; global text search is a separate
-[backend gap](../DataCatalogue/docs/DC_API_BACKEND_GAPS.md).
-Results are ordered by catalogue ID
-using ordinal string comparison. `totalCount` is the number of matching packages
-before pagination, not the number of coverage rows. A page beyond the last page
-returns `items: []` and the same total. Invalid geometry or paging values return
-400 validation problem details. No geometry filter means no geodatabase query.
+With a nonempty `q`, an ordinal exact match on the canonical Package ID or
+an ordinal case-insensitive substring in the actual `ShortId`, `Title`,
+`RefId` or `Source` matches. Missing metadata fields are skipped. The API
+preserves punctuation, internal spaces and stored text. The comparison does
+not fold accents, transliterate or normalize decomposed Unicode. Empty,
+bare or whitespace-only values browse. Repeated keys (including case
+variants), values longer than 200 decoded UTF-16 code units, control
+characters and invalid UTF-16 are rejected before trimming with a 400
+validation problem keyed to `q`.
+
+Authorized catalogue users can search all retained records, including unbound
+and discarded Packages. Assignment status reflects the active bindings and
+current discard decision; a reopened record appears once in its current state.
+Any explicit category, geometry, Pipeline and assignment filters intersect
+with the text match before count and pagination. Spatial filters use current AOIs.
+The page returns complete `PackageResponse` items with all current active
+bindings and exact unsigned Severity values in ordinal canonical ID order.
+A beyond-end page has empty items and the matching total. Zero matches give
+zero total pages. Invalid geometry or paging values return 400 validation
+problem details.
+
+Successful requests with explicit `q` return `appliedQuery` with the exact
+trimmed string, including `""` for browse and on empty result pages. Those
+responses set `Cache-Control: no-store`. Omit `q` to receive the legacy
+JSON shape and cache behavior. Geometry pages, Workspace pages and MCP do
+not acknowledge `q`. Clients requesting search must validate the page envelope
+and require the exact expected string acknowledgment. Treat a missing, invalid
+or mismatched acknowledgment as an unsupported or invalid response.
+
+Non-spatial search scans the existing in-memory projection and sorts the
+matching rows. It performs no per-result geometry, stream or external reads.
+The output is bounded and may reflect projection lag. Results can move between
+pages on concurrent changes. Retained records reflect the current store's
+lifetime. Durable retention and completed or archived Package semantics
+remain separate gaps.
 
 **Client change:** the formerly unbounded list now returns at most `pageSize`
 items, including requests without filters. Use `totalCount`/`totalPages` to page
@@ -810,8 +904,8 @@ Successful creation returns 201. The response retains the complete database URI
 and the original archive filename. Severity and display scale may still be
 supplied; geometry, metadata, descriptions and charts must be omitted because
 they are derived from the archive. Existing explicit-geometry JSON requests
-continue to work when `importFromArchive` is false or omitted; `esriJSON` remains
-required in that mode. Archive import supports MA and WorkZone. It does not
+use the simplified AOI creation policy above when `importFromArchive` is false
+or omitted. Archive import supports MA, WorkZone, ENC, Landdata and CoastAndRock. It does not
 read client-supplied local paths or arbitrary HTTP URLs.
 
 Missing uploaded archives return 404. Invalid manifests, geometry, file
@@ -854,7 +948,8 @@ idempotent import. The initializer verifies every sample geometry through the
 package read path.
 
 `PackageTypes/NoticeToMariners.cs` reads every geometry from every part and
-converts GeoJSON into Esri JSON in WGS84. The AOI is always a rectangle covering
+converts GeoJSON into Esri JSON in WGS84. Notice sample creation explicitly opts
+into calculation without a top-level AOI. The calculated AOI is a rectangle covering
 the combined detailed geometry envelope in the target coordinate system.
 Point-only/collapsed extents are expanded by 0.000005 degrees on each collapsed
 side before projection so the AOI has positive area. Complete point coordinates

@@ -70,6 +70,25 @@
   align-items: start;
   gap: 6px;
 }
+.dc-creator-layer-switch,
+.dc-creator-layer-status {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+}
+.dc-creator-layer-status {
+  margin-block-start: 3px;
+  color: var(--dc-text-muted);
+  font-size: 0.75rem;
+}
+.dc-creator-layer-status p {
+  padding-inline: 3px;
+}
+.dc-creator-layer-switch button[aria-pressed="true"] {
+  border-color: var(--calcite-color-brand, #005e95);
+  box-shadow: inset 0 -2px var(--calcite-color-brand, #005e95);
+  font-weight: 650;
+}
 .dc-creator-actions {
   display: flex;
   align-items: center;
@@ -81,6 +100,7 @@
 }
 .dc-creator-map {
   position: relative;
+  container-type: inline-size;
 }
 .dc-creator-map-view {
   position: absolute;
@@ -93,21 +113,59 @@
   inset-block-end: 2.75rem;
   inset-inline-start: 50%;
   transform: translateX(-50%);
-  max-inline-size: calc(100% - 16px);
+  --dc-creator-sketch-width: 8rem;
+  inline-size: calc(100% - 16px);
+  pointer-events: none;
   display: flex;
-  align-items: center;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  justify-content: center;
   gap: 4px;
+}
+.dc-creator-map-tools[data-geometry-mode="detailed"] {
+  --dc-creator-sketch-width: 12rem;
+}
+.dc-creator-map-tools [data-creator="sketch"] {
+  /* Hold the allocation through idle and contextual layouts in this mode. */
+  flex: 0 1 var(--dc-creator-sketch-width);
+  min-inline-size: 0;
+  pointer-events: auto;
+}
+.dc-creator-map-tools [data-creator="sketch"]:empty,
+.dc-creator-map-tools [data-creator="sketch"]:has(> arcgis-sketch[hidden]) {
+  display: none;
 }
 .dc-creator-map-tools arcgis-sketch {
   display: block;
+  inline-size: 100%;
+  box-shadow: var(--dc-shadow);
 }
 .dc-creator-map-actions {
   display: flex;
+  pointer-events: auto;
   flex: none;
-  gap: 1px;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: stretch;
+  gap: 4px;
+  max-inline-size: 100%;
   white-space: nowrap;
-  background: var(--dc-surface);
+}
+.dc-creator-map-buttons,
+.dc-creator-history-actions {
+  display: flex;
   box-shadow: var(--dc-shadow);
+}
+.dc-creator-map-buttons {
+  gap: 1px;
+  background: var(--dc-surface);
+}
+.dc-creator-history-actions {
+  background: var(--calcite-color-surface-1, var(--dc-surface));
+}
+.dc-creator-map-buttons [data-creator="inactiveVisible"] {
+  display: grid;
+  place-items: center;
 }
 .dc-creator-details dl {
   display: grid;
@@ -142,13 +200,33 @@
   outline: 2px solid var(--dc-focus-ring);
   outline-offset: 2px;
 }
-@media (max-width: 46rem) {
+@container (max-width: 32rem) {
   .dc-creator-map-tools {
     inset-block-end: 3.5rem;
   }
+}
+@media (max-width: 46rem) {
   .dc-package-creator {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: minmax(14rem, 1fr) minmax(15rem, 1fr);
     overflow: auto;
   }
+}
+
+.dc-creator-coordinate-entry {
+  display: grid;
+  gap: 5px;
+  margin-block-start: 5px;
+  padding: 6px;
+  border: 1px solid var(--dc-border);
+}
+.dc-creator-coordinate-entry textarea {
+  font-family: monospace;
+  resize: vertical;
+  min-height: 5rem;
+}
+.dc-creator-coordinate-entry .dc-creator-error {
+  max-block-size: 8rem;
+  overflow: auto;
+  white-space: pre-line;
 }

@@ -111,3 +111,16 @@ test("Teardown detaches both SDK event handles and stops stale status publicatio
   assert.equal(f.removed(), 2);
   assert.equal(f.events.size, 0);
 });
+
+test("Repeating a failed coverage read does not repeat the notice until real recovery", () => {
+  const f = fixture();
+  const loading = { status: "loading", count: 0, total: 1, failures: [] };
+  f.controller.onOverlayStatus(failed);
+  f.controller.onOverlayStatus(loading);
+  f.controller.onOverlayStatus(failed);
+  assert.equal(f.notices.length, 1);
+  f.controller.onOverlayStatus(ready);
+  f.controller.onOverlayStatus(failed);
+  assert.equal(f.notices.length, 2);
+  f.controller.remove();
+});

@@ -199,3 +199,9 @@ refreshes remain coalesced; an automatic tick in a hidden tab is deferred,
 then retried once when the tab is visible again. Turning off Auto Refresh
 cancels its timer and any deferred attempt. These rules do not add full
 workspace refreshes to Analyze or Review; they use incremental freshness.
+
+## Main Map panel presentation
+
+The Main Map selector wraps source labels alongside the independent switches. Status text
+and loading indicators remain below each label. The panel scrolls on short viewports so
+the source rows and Reset to defaults action remain reachable.

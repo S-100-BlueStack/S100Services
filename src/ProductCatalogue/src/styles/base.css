@@ -12,12 +12,22 @@ body,
 }
 
 html {
-  font-size: 14px;
+  /* Keep the established root sizes while honoring the browser's default font size. */
+  font-size: 87.5%;
+  /* The compact root breakpoint must not shrink app-owned UI text. */
+  --pc-type-unit: calc(1rem / 14);
+  --pc-type-caption: calc(12 * var(--pc-type-unit));
+  --pc-type-label: calc(13 * var(--pc-type-unit));
+  --pc-type-body: calc(14 * var(--pc-type-unit));
+  --pc-type-subheading: calc(15 * var(--pc-type-unit));
+  --pc-type-heading: calc(16 * var(--pc-type-unit));
+  --pc-leading-ui: 1.35;
 }
 
 @media (min-width: 768px) {
   html {
-    font-size: 16px;
+    font-size: 100%;
+    --pc-type-unit: calc(1rem / 16);
   }
 }
 
@@ -34,7 +44,8 @@ calcite-shell,
   border: 1px solid var(--pc-package-indicator-border, var(--pc-border));
   background: var(--pc-package-indicator-background, var(--pc-surface-alt));
   color: var(--pc-text);
-  font-size: 11px;
+  font-size: var(--pc-type-label);
+  line-height: var(--pc-leading-ui);
   font-weight: 600;
   overflow-wrap: anywhere;
 }
