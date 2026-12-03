@@ -64,9 +64,18 @@ does not restrict Package, Job or Workspace actions. The native Workspace popup
 uses the [scoped lock contract](BACKEND_CONTRACTS.md#owner-01---workspace-responsibility)
 for claim, confirmed takeover, release and active-popup refresh. Explicit null
 ownership appears as `Unlocked`. An unverified owner appears as `Unavailable`.
-The takeover prompt is anchored to its action and uses the observed owner
-as the precondition. Main Map hover follows currently visible Workspace
-polygons and leaves native popup selection intact.
+The popup offers **Claim workspace** for an unlocked Workspace or a Workspace
+owned by another user. In the latter case the anchored **Claim workspace?**
+prompt identifies the observed owner and uses that owner as the precondition.
+Main Map hover follows currently visible Workspace polygons and leaves native
+popup selection intact.
+
+Live Main Map checks the catalogue every two minutes while visible and active,
+including with the Packages panel closed. Work Scope uses every verified
+contextual membership and applies the current Workstream and Workspace choices
+to the new snapshot. The navbar time covers the catalogue read. The scoped
+Workspace lock keeps its separate 30-second poll, and an explicit Refresh
+can request an active lock read.
 
 Severity uses exact unsigned 64-bit ordering: `0` is highest priority,
 `18446744073709551615` is `Not prioritized`, and null or missing is

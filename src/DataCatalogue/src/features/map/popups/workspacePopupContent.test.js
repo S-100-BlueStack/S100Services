@@ -311,7 +311,7 @@ test("recreated content shares reads and supports Escape, confirmation and profi
     resolve({ owner: "b23", isOwnedByCurrentUser: false });
     await flush();
     assert.equal(reads, 1);
-    assert.equal(take.textContent, "Take over");
+    assert.equal(take.textContent, "Claim workspace");
     assert.equal(owner.children[1].textContent, profileName);
     assert.equal(owner.children[1].children.length, 0);
     const photo = owner.children.at(-1);
@@ -329,7 +329,10 @@ test("recreated content shares reads and supports Escape, confirmation and profi
     assert.equal(firstPrompt.popover.triggerDisabled, true);
     assert.equal(take.getAttribute("aria-haspopup"), "dialog");
     assert.equal(take.getAttribute("aria-expanded"), "true");
-    assert.match(firstPrompt.question.textContent, /<Example Owner> \(b23\)/);
+    assert.equal(
+      firstPrompt.question.textContent,
+      "Claim workspace? Currently owned by <Example Owner> (b23)."
+    );
     assert.deepEqual(details(current), [
       ["Workstream", "Survey"],
       ["Open packages", "5"],
@@ -449,7 +452,7 @@ test("manual Overview refresh reuses geometry and preserves authoritative owners
     popup.lock.refresh();
     await flush();
     assert.equal(owner.children[1].textContent, "b13");
-    assert.equal(take.textContent, "Take over");
+    assert.equal(take.textContent, "Claim workspace");
     assert.deepEqual(calls, [
       ...refreshCalls,
       lockPath,
@@ -460,9 +463,21 @@ test("manual Overview refresh reuses geometry and preserves authoritative owners
     t.diagnostic(
       "Startup and manual Refresh: 2 Pipeline GETs, 2 Overview GETs, 2 lock GETs, 1 profile GET, 1 geometry preparation"
     );
+    take.onclick();
+    const prompt = confirmation(content);
+    prompt.popover.dispatchEvent(new Event("calcitePopoverOpen"));
+    const beforeAutomatic = calls.length;
+    overviewOwner = "b100";
+    await refresh();
+    assert.equal(confirmation(content).popover, prompt.popover);
+    assert.equal(document.activeElement, prompt.cancel);
+    assert.equal(prepared, 1);
+    assert.deepEqual(calls.slice(beforeAutomatic), refreshCalls);
+    assert.equal(owner.children[1].textContent, "b13");
+    t.diagnostic("Automatic Overview with an open claim prompt: 0 lock GETs, 0 profile GETs");
     overlay.destroy();
     popup.lock.refresh();
-    assert.equal(calls.length, 7);
+    assert.equal(calls.length, beforeAutomatic + 2);
   }));
 
 test("failed read is unavailable; Retry can authorize release and refresh to unlocked", () =>
@@ -506,7 +521,7 @@ test("failed read is unavailable; Retry can authorize release and refresh to unl
     await flush();
     assert.equal(calls, 3);
     assert.equal(owner.children[1].textContent, "Unlocked");
-    assert.equal(take.textContent, "Take workspace");
+    assert.equal(take.textContent, "Claim workspace");
     popup.destroy();
   }));
 

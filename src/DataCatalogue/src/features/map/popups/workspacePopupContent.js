@@ -99,7 +99,7 @@ function createContent(attributes) {
   const actions = element("div", "dc-workspace-popup__actions");
   actions.setAttribute("role", "group");
   actions.setAttribute("aria-label", "Workspace actions");
-  const take = button("Take workspace");
+  const take = button("Claim workspace");
   const actionLabel = take.children[0];
   const actionIcon = icon("hammer-lock");
   take.prepend(actionIcon);
@@ -190,9 +190,7 @@ function createContent(attributes) {
       );
       setPhoto(state?.profile?.photoSrc ?? null);
 
-      let action = "Take workspace";
-      if (lock?.isOwnedByCurrentUser) action = "Release workspace";
-      else if (account) action = "Take over";
+      const action = lock?.isOwnedByCurrentUser ? "Release workspace" : "Claim workspace";
       updateText(actionLabel, action);
       if (account && !lock.isOwnedByCurrentUser) take.setAttribute("aria-haspopup", "dialog");
       else take.removeAttribute("aria-haspopup");
@@ -224,7 +222,7 @@ function createContent(attributes) {
       if (confirmation) {
         const observedOwner =
           name && name !== token.owner ? `${name} (${token.owner})` : token.owner;
-        updateText(confirmation.question, `Take over from ${observedOwner}?`);
+        updateText(confirmation.question, `Claim workspace? Currently owned by ${observedOwner}.`);
       }
     },
   };
@@ -251,7 +249,7 @@ function createContent(attributes) {
     const popover = element("calcite-popover", "dc-workspace-popup__popover");
     Object.assign(popover, {
       referenceElement: take,
-      label: "Confirm Workspace takeover",
+      label: "Confirm Workspace claim",
       triggerDisabled: true,
       autoClose: true,
       focusTrapDisabled: true,

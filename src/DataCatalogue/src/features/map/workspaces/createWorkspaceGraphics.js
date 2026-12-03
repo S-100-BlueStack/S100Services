@@ -132,13 +132,19 @@ export function createWorkspaceGraphics({
           attributes: { pipelineId: workspace.pipelineId, workspaceId: workspace.workspaceId },
           ...(workspacePopup ? { popupTemplate: workspacePopup.template } : {}),
         });
-        graphics.set(key, graphic);
         layer.add(graphic);
+        graphics.set(key, graphic);
       } else if (graphic.geometry !== geometry) {
         graphic.geometry = geometry;
       }
       graphic.visible = !visibleKeys || visibleKeys.has(key);
-      applySymbol(graphic, workspace);
+      if (
+        !colorByOpenJobs ||
+        graphic.attributes.workspaceName !== workspace.name ||
+        graphic.attributes.pipelineName !== workspace.pipelineName ||
+        graphic.attributes.openJobs !== openJobCount(workspace)
+      )
+        applySymbol(graphic, workspace);
     }
     closeStaleWorkspacePopup(nextKeys);
     workspacePopup?.retainWorkspaces(nextKeys);
@@ -212,13 +218,12 @@ export function createWorkspaceGraphics({
       if (!alive) return;
       const nextKeys = new Set(workspaces.map(workspaceSelectionKey));
       if (
-        hover &&
-        (!visibleKeys ||
-          visibleKeys.size !== nextKeys.size ||
-          [...nextKeys].some((key) => !visibleKeys.has(key)))
-      ) {
-        hover.clearHover();
-      }
+        visibleKeys &&
+        visibleKeys.size === nextKeys.size &&
+        [...nextKeys].every((key) => visibleKeys.has(key))
+      )
+        return;
+      hover?.clearHover();
       visibleKeys = nextKeys;
       for (const [key, graphic] of graphics) graphic.visible = visibleKeys.has(key);
       closeStaleWorkspacePopup();

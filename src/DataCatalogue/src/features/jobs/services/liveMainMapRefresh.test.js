@@ -1,3 +1,4 @@
+import { createMainMapRefreshCoordinator } from "../../../app/coordination/createMainMapRefreshCoordinator.js";
 import { createPackageCreationSession } from "../../packageCreator/createPackageCreationSession.js";
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -45,7 +46,7 @@ function page(items, number, size, totalCount = items.length) {
   return { items, page: number, pageSize: size, totalCount };
 }
 
-function fixture(pipelines, packages = ["shared"]) {
+function fixture(pipelines, packages = ["shared"], { coordinateLiveRefresh = false } = {}) {
   const calls = [];
   const state = {
     pipelines,
@@ -275,7 +276,7 @@ function fixture(pipelines, packages = ["shared"]) {
     },
     readWorkspaceCatalogue,
   });
-  const store = createJobStore({ service: createJobService({ adapter }) });
+  const store = createJobStore({ service: createJobService({ adapter }), coordinateLiveRefresh });
   const published = [];
   store.subscribe((snapshot, workspaceCatalogue) => {
     if (workspaceCatalogue) published.push({ jobs: snapshot.jobs, ...workspaceCatalogue });
@@ -1010,4 +1011,87 @@ test("confirmed unbound creation leaves the established Main Map revision clean"
   await session.submit({});
   assert.equal(f.store.hasPendingMembershipRefresh(), false);
   assert.deepEqual(f.calls, []);
+});
+
+test("A due automatic read shares one Overview chain with manual refresh through the wire client", async (t) => {
+  const f = fixture(
+    { enc: [workspace("east", ["shared"])], paper: [workspace("north", ["shared"])] },
+    ["shared"],
+    { coordinateLiveRefresh: true }
+  );
+  let scheduled;
+  let time = 0;
+  let automatic;
+  const documentRef = new EventTarget();
+  documentRef.hidden = false;
+  const coordinator = createMainMapRefreshCoordinator({
+    now: () => time,
+    timer: {
+      setTimeout(run, delay) {
+        scheduled = { run, at: time + delay };
+        return 1;
+      },
+      clearTimeout() {
+        scheduled = null;
+      },
+    },
+    documentRef,
+    canRefresh: () => !f.store.getSnapshot().isLoading,
+    refresh: () => (automatic = f.store.loadJobs({ source: "auto", cancelOnLeave: true })),
+  });
+  const visibility = (hidden) => {
+    documentRef.hidden = hidden;
+    documentRef.dispatchEvent(new Event("visibilitychange"));
+  };
+  const unsubscribe = f.store.subscribe(({ lastChange }) => {
+    if (lastChange.type === JOB_STORE_CHANGE_TYPE.JOBS_LOADED) {
+      coordinator.catalogueSettled({ loadedAt: time });
+    }
+  });
+  t.after(() => {
+    unsubscribe();
+    coordinator.destroy();
+    f.store.destroy();
+  });
+
+  coordinator.setActive(true);
+  const startup = f.store.loadJobs();
+  assert.equal(f.store.loadJobs({ source: "manual" }), startup);
+  assert.equal(scheduled, undefined);
+  assert.equal((await startup).ok, true);
+  assert.equal(summarize(f.calls).overview, 2);
+  assert.equal(summarize(f.calls).membership, 0);
+  f.calls.length = 0;
+
+  visibility(true);
+  time = 480_000;
+  assert.equal(scheduled, null);
+  assert.deepEqual(f.calls, []);
+  coordinator.setActive(false);
+  visibility(false);
+  assert.equal(scheduled, null);
+  assert.deepEqual(f.calls, []);
+
+  coordinator.setActive(true);
+  assert.equal(scheduled.at, time);
+  scheduled.run();
+  assert.equal(f.store.loadJobs({ source: "manual" }), automatic);
+  assert.equal((await automatic).ok, true);
+  await loadPackageAois(f.catalogue, { pipelineIds: ["enc", "paper"] });
+  const counts = summarize(f.calls);
+  assert.deepEqual(counts, {
+    pipeline: 1,
+    overview: 2,
+    membership: 0,
+    workspaceDetail: 0,
+    metadataList: 0,
+    metadataDetail: 1,
+    geometry: 2,
+  });
+  assert.equal(f.calls.length, 6);
+  assert.equal(f.published.length, 1);
+  assert.equal(scheduled.at, time + 120_000);
+  t.diagnostic(
+    `Hidden/inactive: zero requests. One automatic + manual cycle, including AOI consumers: ${JSON.stringify(counts)}`
+  );
 });

@@ -81,11 +81,17 @@ integration details.
   The user reports that OWNER-01-FE-01 was deployed, tested and committed at
   `e85af49b425e3f622177d9523edbef0481359616`. Detailed deployment logs and
   request traces were not supplied.
-- DC-MAIN-MAP-HOVER-01 v2 is a candidate based on `e85af49b`. Workspace
-  hover now uses the serial pointer coalescing from section 8.49. A lock
-  refresh that invalidates a focused takeover prompt returns focus to the
-  current opener. Focused Node checks passed. Local ArcGIS and Calcite
-  browser acceptance is pending.
+- The user accepted DC-MAIN-MAP-HOVER-01 v2 locally and reported commit
+  `f50314f48a254d46823c28236a9d396c831165d9` on 2026-12-02. The subsequent
+  export at `31ac28d0e3424394b81a6f35075d591c90504a3b` supplies the baseline for
+  DC-MAIN-MAP-AUTO-REFRESH-01. The accepted hover uses serialized pointer
+  coalescing. A lock read that invalidates a focused confirmation returns
+  focus to the current opener.
+- DC-MAIN-MAP-AUTO-REFRESH-01 is implemented as a candidate awaiting local
+  npm and authenticated browser acceptance. Live Main Map shares its existing
+  catalogue load with a two-minute, visibility-aware schedule. The navbar
+  reports successful catalogue read time. Both Workspace claim actions use
+  **Claim workspace**. The scoped lock cadence remains independent.
 - Dated candidate and demo entries retain the state at delivery. Read newer
   acceptance records above those entries for current status.
 
@@ -93,16 +99,12 @@ integration details.
 
 | Priority | Task                                     | Current planning status                                                                                     |
 | -------- | ---------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| 1        | DC-MAIN-MAP-HOVER-01                     | Local acceptance for live Workspace hover, compact lock action and anchored takeover confirmation.          |
-| 2        | DC-MAIN-MAP-AUTO-REFRESH-01              | Plan general refresh with one lifecycle coordinator, preserved scope and safe hidden-tab handling.          |
-| 3        | Package Editor                           | Discover supported metadata and Severity mutations and the safe geometry replacement contract.              |
-| 4        | DC-ASSIGN-MATCH-PREVIEW-01               | Prospective, read-only Workspace matching before Assignment Save requires a backend contract.               |
-| 5        | JOB-01                                   | Define authoritative, durable contextual Job status, terminal outcomes and history.                         |
-| 6        | DC-PACKAGE-QC-01                         | Functional Compilation/QC follows authoritative scope and status semantics. The design preview is accepted. |
-| 7        | Archive import and external integrations | Verify contracts for WorkZone, Notices to Mariners and other integrations.                                  |
-
-ProductCatalogue is a reference for general refresh. DataCatalogue's interval,
-scope and behavior still require a separate decision.
+| 1        | DC-MAIN-MAP-AUTO-REFRESH-01              | Local acceptance for coordinated live catalogue refresh, freshness and Workspace claim wording.             |
+| 2        | Package Editor                           | Next pending approval. Discover supported metadata and Severity mutations and the safe geometry contract.   |
+| 3        | DC-ASSIGN-MATCH-PREVIEW-01               | Prospective, read-only Workspace matching before Assignment Save requires a backend contract.               |
+| 4        | JOB-01                                   | Define authoritative, durable contextual Job status, terminal outcomes and history.                         |
+| 5        | DC-PACKAGE-QC-01                         | Functional Compilation/QC follows authoritative scope and status semantics. The design preview is accepted. |
+| 6        | Archive import and external integrations | Verify contracts for WorkZone, Notices to Mariners and other integrations.                                  |
 
 Parallel backend work covers STORE-01, Source URI, BIND-02 and the authoritative
 Job/QC model. PAGE-02 remains measurement-driven after acceptance of Main Map
@@ -237,9 +239,10 @@ follow the existing event store.
 ## OWNER-01-FE-01 - Live Main Map Workspace lock candidate (2026-12-02)
 
 **Baseline:** `e30788b9b985611c65d365b12d9cc364b958dccc`.
-**Status:** Implementation candidate. Local browser, SSO and IIS acceptance pending.
+**Status:** This entry records the original implementation candidate. The
+user-reported test, deployment and commit above supersede its pending status.
 
-- The existing Workspace popup offers Take workspace, Take over with
+- At delivery, the existing Workspace popup offered Take workspace, Take over with
   confirmation, or Release workspace, based on the dedicated lock read.
 - Opening, polling after 30 seconds, explicit Package Refresh and mutation
   reconciliation use the narrow lock resource for the active popup. Opening
@@ -612,7 +615,7 @@ see the later DC-PACKAGE-TIMELINE-01 design preview entry.
 
 ### Accepted work and meeting priorities (historical)
 
-- `DC-MAP-POPUP` / `DC-MAP-POPUP-05`: user accepted the rebuilt native Workspace popup and the v6 header contrast correction in both themes, then reported the commit above. The earlier candidate-only status and pending visual acceptance statements below are superseded. Local checks are accepted on the basis of the reported commit; no new test run is claimed here. At that milestone, the disabled `Take workspace` action and visual `unlock` / `None` placeholder were non-authoritative. See OWNER-01-DISPLAY for the subsequent display slice and OWNER-01-FE-01 for the current candidate.
+- `DC-MAP-POPUP` / `DC-MAP-POPUP-05`: user accepted the rebuilt native Workspace popup and the v6 header contrast correction in both themes, then reported the commit above. The earlier candidate-only status and pending visual acceptance statements below are superseded. Local checks are accepted on the basis of the reported commit; no new test run is claimed here. At that milestone, the disabled `Take workspace` action and visual `unlock` / `None` placeholder were non-authoritative. See OWNER-01-DISPLAY for the subsequent display slice and OWNER-01-FE-01 for the subsequently accepted lock workflow.
 - `DC-MAP-POLISH-01`: accepted in user-reported commit `ce9e71effe8b240625158853b9d4ed6adab98acf`. The Main Map legend is usable for now; its size/placement may be revisited later. The Package Assignment legend and solid orange saved auto-match geometry are accepted. The earlier source-coverage limitation for Package geometry symbols is not a claim of renderer-level verification. `DC-ASSIGN-MATCH-PREVIEW-01` remains open; gray dashed geometry is reserved for a read-only prospective match result from a verified backend contract.
 - `DC-ASSIGN-AUTOMATCH` and `DC-PERF-03` remain closed. Do not reopen them merely to introduce the new Package UI. Historical acceptance and candidate evidence below are retained for traceability.
 

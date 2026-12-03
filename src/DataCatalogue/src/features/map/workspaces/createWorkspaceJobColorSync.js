@@ -7,12 +7,13 @@ export function createWorkspaceJobColorSync({ publishCounts }) {
   let catalogueKey = null;
 
   return {
-    setCatalogue(workspaces) {
+    setCatalogue(workspaces, { hasCurrentJobs = false } = {}) {
       const key = JSON.stringify([...new Set(workspaces.map(workspaceSelectionKey))].sort());
       if (key === catalogueKey) return;
       catalogueKey = key;
-      // Previous counts may belong to Workspaces that are no longer in the catalogue.
-      publishCounts(null);
+      // When the catalogue and Jobs arrive together, publish the new counts
+      // directly. A transient unknown count would rewrite healthy popup graphics.
+      if (!hasCurrentJobs) publishCounts(null);
     },
     onJobsChanged(snapshot) {
       if (snapshot.isLoading || snapshot.error) return;

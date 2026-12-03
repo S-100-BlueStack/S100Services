@@ -316,3 +316,102 @@ test("inconsistent overview metadata fails instead of publishing a seemingly emp
   adapter.setWorkspaces([workspace], { overview: overviewFor(changed, memberPage([])) });
   await assert.rejects(adapter.loadJobs(), /identity changed/);
 });
+
+test("Periodic catalogue reads are canceled for simulated status writes and dirty membership", async (t) => {
+  const catalogue = fixture();
+  const ws = scope("enc", "east");
+  const workspaceReads = [];
+  let metadataReads = 0;
+  let membershipReads = 0;
+  let statusWrites = 0;
+  let holdCatalogue;
+  let holdStatus;
+  let failMetadata = false;
+  const snapshot = {
+    workspaces: [ws],
+    overview: overviewFor(ws, memberPage([{ packageId: "pkg" }])),
+  };
+  catalogue.package = async (id) => {
+    metadataReads++;
+    if (failMetadata) throw new Error("Metadata unavailable");
+    return { id, title: id, severity: "18446744073709551615" };
+  };
+  catalogue.workspacePackages = async () => {
+    membershipReads++;
+    throw new Error("The embedded membership is complete");
+  };
+  const adapter = createLiveJobServiceAdapter({
+    catalogue,
+    async readWorkspaceCatalogue({ signal }) {
+      workspaceReads.push(signal);
+      if (holdCatalogue) await holdCatalogue.promise;
+      return snapshot;
+    },
+  });
+  const api = createJobService({ adapter });
+  const store = createJobStore({
+    coordinateLiveRefresh: true,
+    service: {
+      ...api,
+      async updateJobStatus(id, status) {
+        statusWrites++;
+        if (holdStatus) await holdStatus.promise;
+        return api.updateJobStatus(id, status);
+      },
+    },
+  });
+  adapter.setWorkspaces(snapshot.workspaces, snapshot);
+  await store.loadJobs({ clear: true });
+  assert.equal(workspaceReads.length, 0, "Startup consumes the embedded Overview");
+  const before = store.getSnapshot();
+  const id = before.jobs[0].id;
+
+  holdCatalogue = deferred();
+  const preStatusRead = store.loadJobs({ source: "auto", cancelOnLeave: true });
+  assert.equal(store.loadJobs({ source: "manual" }), preStatusRead);
+  await Promise.resolve();
+  holdStatus = deferred();
+  const updated = store.updateJobStatus(id, "done");
+  assert.equal(workspaceReads[0].aborted, true);
+  assert.equal(store.hasPendingStatusUpdate(), true);
+  assert.equal((await store.loadJobs({ source: "auto" })).skipped, true);
+  holdStatus.resolve();
+  assert.equal((await updated).ok, true);
+  holdCatalogue.resolve();
+  assert.equal((await preStatusRead).stale, true);
+  assert.equal(store.getSnapshot().jobs[0].status, "done");
+  assert.equal(store.getSnapshot().lastSuccessfulLoadAt, before.lastSuccessfulLoadAt);
+
+  holdCatalogue = deferred();
+  const old = store.loadJobs({ source: "auto", cancelOnLeave: true });
+  const oldGate = holdCatalogue;
+  await Promise.resolve();
+  holdCatalogue = null;
+  store.invalidateMembership();
+  assert.equal(workspaceReads[1].aborted, true);
+  const dirty = store.loadJobs({ source: "assignment-return" });
+  assert.equal(store.loadJobs({ source: "panel-open" }), dirty);
+  assert.equal((await dirty).ok, true);
+  oldGate.resolve();
+  assert.equal((await old).stale, true);
+  assert.equal(store.hasPendingMembershipRefresh(), false);
+  assert.equal(store.getSnapshot().jobs[0].status, "done");
+
+  const lastGood = store.getSnapshot();
+  failMetadata = true;
+  assert.equal((await store.loadJobs({ source: "auto" })).ok, false);
+  assert.equal(store.getSnapshot().lastSuccessfulLoadAt, lastGood.lastSuccessfulLoadAt);
+  assert.deepEqual(store.getSnapshot().jobs, lastGood.jobs);
+  failMetadata = false;
+  assert.equal((await store.loadJobs({ source: "manual" })).ok, true);
+  assert.equal(store.getSnapshot().error, null);
+  assert.equal(store.getSnapshot().jobs[0].severity, "18446744073709551615");
+  assert.deepEqual(
+    [workspaceReads.length, membershipReads, metadataReads, statusWrites],
+    [5, 0, 4, 1]
+  );
+  t.diagnostic(
+    "Controlled adapter: 5 fresh Overview chains (2 aborted), 0 fallback membership reads, 4 metadata reads including startup, 1 explicit simulated status write"
+  );
+  store.destroy();
+});

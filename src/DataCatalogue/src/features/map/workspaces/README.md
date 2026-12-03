@@ -165,8 +165,9 @@ header. Recheck the native header in both themes after SDK upgrades.
 The live Main Map popup derives its action from the scoped lock GET. Explicit
 null means Unlocked. An unavailable or malformed response leaves actions
 inert and offers Retry. The backend caller flag controls Release workspace.
-Take over opens a fixed Calcite popover for the observed B-number. Confirm
-uses that exact controller token. Cancel and Escape dismiss it and restore
+Claim workspace opens a fixed Calcite popover when another user owns the
+Workspace. The prompt shows the observed owner, and Confirm uses that exact
+controller token. Cancel and Escape dismiss it and restore
 focus to the current opener. Recreating the content retires the token.
 The public popup selection and visibility determine when lock reads are active,
 including when collapsed content or a feature menu hides the action. The
@@ -181,7 +182,10 @@ OWNER-01-DISPLAY used Overview for read-only ownership and claim time.
 
 Manual Package Refresh keeps healthy coverage and reads current ownership
 through the same lock controller when a Workspace popup is open. Overview
-and fallback geometry do not set popup ownership. Assignment and mock modes
+and fallback geometry do not set popup ownership. Automatic catalogue refresh
+keeps valid coverage and its native popup, including while unrelated Workspace
+geometry changes. The scheduled catalogue request adds no lock or profile read.
+Assignment and mock modes
 have no Workspace lock reader. See the [lock contract](../../../../docs/BACKEND_CONTRACTS.md#owner-01---workspace-responsibility).
 
 The live Workspace renderer supplies the existing coverage layer and exact

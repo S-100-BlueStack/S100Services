@@ -2783,17 +2783,19 @@ that catalogue to `liveJobServiceAdapter` and the map controller. The first Jobs
 load consumes the embedded membership once and joins in-flight startup catalogue
 work. API normalization remains in `shared/api`.
 
-For subsequent live loads, including manual Refresh and panel opens that need a
-read, the Jobs adapter calls the same bounded loader for a new catalogue. An
+For subsequent live loads, including manual Refresh, panel opens that need a
+read and scheduled Main Map refresh, the Jobs adapter calls the same bounded
+loader for a new catalogue. An
 embedded membership page covers up to 200 members. A null page falls back to
 the existing membership route, and overflow continues from page two. The Job
 store cancels superseded reads and publishes the fresh catalogue alongside the
 successful Jobs result. App composition adopts that catalogue without reentering
 the startup callback, preserves valid Work Scope choices, updates counts and
 requests one AOI reload for the current Workstream union. Uncommitted live
-refreshes are canceled on leaving Main Map. Startup can still finish in the
-background. Returning via Home starts a read only when a binding change
-invalidated the live Main Map, as described in DC-MAIN-MAP-SYNC-01 above.
+refreshes are canceled on leaving Main Map. The initial catalogue read can
+still finish in the background. On return, a dirty membership revision owns
+the next read. Otherwise the panel reuse policy and the automatic due time
+continue from the last successful catalogue read.
 
 The Workspace geometry source reads matching polygons from that catalogue and
 falls back to Workspace detail independently for missing polygons or mismatched
@@ -2801,6 +2803,23 @@ references. The map keeps healthy, identical coverage and its popup through
 membership-only changes. The existing Workspace and Package AOI overlays own
 geometry cancellation, rendering and disposal. Package Assignment remains a
 separate workflow.
+
+The Main Map refresh coordinator adapts ProductCatalogue's active 120-second
+schedule. It arms after the first catalogue attempt settles and pauses while
+hidden or outside Main Map. One overdue read can run on return. The Store
+coalesces equivalent catalogue requests and retires older reads for navigation,
+membership invalidation or a contextual status write. The overlay's existing
+completion event carries explicit Refresh feedback when a user joins a read.
+The navbar reports the last successful catalogue read in local time and
+retains that time when a later read fails.
+
+The timer skips while its catalogue read, a user status operation, Workspace
+coverage or the Package AOI overview is still loading. Equivalent AOI reads
+share one operation and keep healthy, identical graphics and labels. Valid
+coverage remains mounted when an unrelated Workspace changes. Scheduled
+catalogue reads use the existing visible-list comment availability path.
+Details, History and the active popup's 30-second lock reads keep their
+independent lifecycles.
 
 Preferences are application-owned (`features/preferences/state` and `ui`), with
 independent localStorage permissions for theme, basemap selection, and map position.

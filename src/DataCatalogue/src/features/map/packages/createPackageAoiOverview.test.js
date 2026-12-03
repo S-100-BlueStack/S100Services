@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { createPackageAoiOverview } from "./createPackageAoiOverview.js";
 import { MAP_LABEL_STYLES } from "../labels/createMapLabelLayers.js";
 
-function fixture({ pages } = {}) {
+function fixture({ pages, beforeAddMany = () => {} } = {}) {
   const calls = [];
   const map = {
     layers: [],
@@ -31,6 +31,7 @@ function fixture({ pages } = {}) {
       this.replacements = 0;
     }
     addMany(graphics) {
+      beforeAddMany(graphics);
       this.graphics.push(...graphics);
       this.replacements++;
     }
@@ -405,4 +406,111 @@ test("Catalogue refresh sends one AOI read per selected Pipeline", async () => {
   } finally {
     state.overview.destroy();
   }
+});
+
+test("Periodic AOI refresh joins same-scope work and keeps identical graphics and label layers", async () => {
+  let release;
+  let calls = 0;
+  const spatialReference = { toJSON: () => ({ wkid: 4326 }) };
+  const items = [
+    {
+      packageId: "pkg",
+      shortId: "NM1",
+      aoi: { spatialReference, extent: { center: { spatialReference, x: 10, y: 54 } } },
+    },
+  ];
+  const state = fixture({
+    pages: async () => {
+      if (++calls === 2) await new Promise((resolve) => (release = resolve));
+      return { page: 0, total: 1, items };
+    },
+  });
+  state.overview.setView(state.view);
+  state.overview.setPipelineId("enc");
+  await flush();
+  const [layer, labels] = state.map.layers;
+  const [graphic] = layer.graphics;
+  assert.ok(labels);
+  const reading = state.overview.refresh();
+  assert.equal(state.overview.refresh(), reading);
+  await flush();
+  assert.equal(calls, 2);
+  release();
+  await reading;
+  assert.equal(layer.graphics[0], graphic);
+  assert.equal(state.map.layers[1], labels);
+  assert.equal(layer.replacements, 1);
+});
+
+test("Leaving Main Map aborts its AOI generation and a late response cannot publish", async () => {
+  let release;
+  let signal;
+  const state = fixture({
+    pages: async (args) => {
+      signal = args.signal;
+      await new Promise((resolve) => (release = resolve));
+      return { page: 0, total: 1, items: [{ packageId: "late", aoi: {} }] };
+    },
+  });
+  state.overview.setView(state.view);
+  state.overview.setPipelineId("enc");
+  await flush();
+  state.overview.setActive(false);
+  assert.equal(signal.aborted, true);
+  assert.equal(state.overview.isLoading(), false);
+  assert.equal(state.overview.refresh(), undefined);
+  release();
+  await flush();
+  assert.deepEqual(state.map.layers, []);
+});
+
+test("The same changed AOI snapshot recovers after transient graphics publication failure", async () => {
+  let shortId = "NM1";
+  let failPublication = false;
+  const spatialReference = { toJSON: () => ({ wkid: 4326 }) };
+  const state = fixture({
+    pages: () => ({
+      page: 0,
+      total: 1,
+      items: [
+        {
+          packageId: "pkg",
+          shortId,
+          aoi: { spatialReference, extent: { center: { spatialReference, x: 10, y: 54 } } },
+        },
+      ],
+    }),
+    beforeAddMany() {
+      if (!failPublication) return;
+      failPublication = false;
+      throw new Error("AOI graphics publication failed");
+    },
+  });
+  state.overview.setView(state.view);
+  state.overview.setPipelineId("enc");
+  await state.overview.refresh();
+  const [layer, initialLabels] = state.map.layers;
+  assert.equal(layer.graphics[0].attributes.shortId, "NM1");
+  assert.ok(initialLabels);
+
+  shortId = "NM2";
+  failPublication = true;
+  await state.overview.refresh();
+  assert.equal(state.errors[0]?.message, "AOI graphics publication failed");
+  assert.equal(layer.graphics.length, 0);
+
+  await state.overview.refresh();
+  assert.equal(layer.graphics.length, 1, "The identical snapshot must repopulate the layer");
+  const [graphic] = layer.graphics;
+  const [, labels] = state.map.layers;
+  assert.equal(graphic.attributes.shortId, "NM2");
+  assert.equal(labels.source[0].attributes.labelText, "NM2");
+  assert.equal(initialLabels.destroyed, true);
+
+  await state.overview.refresh();
+  assert.equal(layer.graphics[0], graphic);
+  assert.equal(state.map.layers[1], labels);
+  assert.equal(layer.replacements, 2);
+  assert.equal(state.calls.filter((call) => call.startsWith("page:")).length, 4);
+  state.overview.destroy();
 });

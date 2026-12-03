@@ -94,3 +94,15 @@ test("A status update failure does not overwrite the last successful counts", ()
   );
   assert.equal(published.length, 2);
 });
+
+test("A catalogue published with current Jobs skips transient unknown colors", () => {
+  const { published, sync } = fixture();
+  const east = workspace("enc", "east");
+  const jobs = snapshot([job("j1", "enc", "east")], JOB_STORE_CHANGE_TYPE.JOBS_LOADED);
+  sync.setCatalogue([east, workspace("enc", "west")]);
+  sync.onJobsChanged(jobs);
+  sync.setCatalogue([east], { hasCurrentJobs: true });
+  assert.equal(published.length, 2);
+  sync.onJobsChanged(jobs);
+  assert.equal(published.at(-1).get(workspaceSelectionKey(east)), 1);
+});

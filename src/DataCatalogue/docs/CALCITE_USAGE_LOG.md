@@ -159,7 +159,10 @@ confirmation is active. The app restores focus for explicit dismissal and
 retires the prompt on scope, owner or content changes. Public placement and
 style APIs keep the overlay outside the row's layout, with square corners and
 the existing popup theme. The OWNER-01-FE-01 entry above describes the earlier
-inline interaction.
+inline interaction. DC-MAIN-MAP-AUTO-REFRESH-01 retains this component and
+interaction when the prompt uses Claim workspace wording. The existing navbar
+text and native list Refresh remain the catalogue freshness and explicit action
+surfaces.
 
 ## DC-MAP-POPUP-05 - Native header compatibility exception (2026-11-24)
 

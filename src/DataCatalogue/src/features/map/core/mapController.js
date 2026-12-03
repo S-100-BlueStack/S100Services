@@ -1,6 +1,7 @@
 import {
   createWorkspaceGeometrySource,
   hasSameWorkspaceOverviewGeometry,
+  matchingWorkspaceOverviewGeometryKeys,
 } from "../workspaces/createWorkspaceGeometrySource.js";
 import { createPackageGeometrySource } from "../packages/createPackageGeometrySource.js";
 import { createPackageGraphics } from "../packages/createPackageGraphics.js";
@@ -54,6 +55,8 @@ export function createMapController({
 } = {}) {
   let mapResult = null;
   let workspaceOverlay = null;
+  let automaticCoverage = false;
+  let resumeCoverageOnReturn = false;
   let workspaceRenderer = null;
   let mainMapActive = true;
   const workspaceLock =
@@ -187,10 +190,14 @@ export function createMapController({
         }
         workspaceOverlay.setOpenJobCounts(openJobCounts);
         workspaceOverlay.setVisibleWorkspaces(visibleWorkspaces);
-        void workspaceOverlay.setContext(
-          { id: "workspace-catalog", workspaces: workspaceCatalog },
-          catalogOptions
-        );
+        if (mainMapActive || !automaticCoverage) {
+          void workspaceOverlay.setContext(
+            { id: "workspace-catalog", workspaces: workspaceCatalog },
+            catalogOptions
+          );
+        } else {
+          resumeCoverageOnReturn = true;
+        }
         return { ok: true, data: mapResult };
       }
 
@@ -317,13 +324,19 @@ export function createMapController({
     }
   }
 
-  function setWorkspaceCatalog(workspaces, { overview = null, reuseUnchanged = false } = {}) {
+  function setWorkspaceCatalog(
+    workspaces,
+    { overview = null, reuseUnchanged = false, automatic = false } = {}
+  ) {
     workspaceRenderer?.clearHover();
     const status = workspaceOverlay?.getStatus();
-    const reuseGeometry =
-      reuseUnchanged &&
-      (status === "ready" || status === "empty") &&
-      hasSameWorkspaceOverviewGeometry(workspaceOverview, overview);
+    const retainKeys = reuseUnchanged
+      ? matchingWorkspaceOverviewGeometryKeys(workspaceOverview, overview)
+      : null;
+    const sameGeometry =
+      reuseUnchanged && hasSameWorkspaceOverviewGeometry(workspaceOverview, overview);
+    const reuseGeometry = sameGeometry && (status === "ready" || status === "empty");
+    const alreadyLoading = sameGeometry && status === "loading";
     workspaceCatalog = [...workspaces];
     // The map needs only coverage, so it does not retain membership pages.
     workspaceOverview = overview
@@ -332,7 +345,10 @@ export function createMapController({
         )
       : null;
     // Keep identical healthy graphics (and their popup) through membership-only refreshes.
-    catalogOptions = { autoFocus: false, reload: !reuseGeometry };
+    catalogOptions = { autoFocus: false, reload: !reuseGeometry, retainKeys };
+    if (alreadyLoading) return;
+    automaticCoverage = automatic;
+    resumeCoverageOnReturn = false;
     return workspaceOverlay?.setContext(
       { id: "workspace-catalog", workspaces: workspaceCatalog },
       catalogOptions
@@ -393,6 +409,8 @@ export function createMapController({
     workspaceCoverageStatus = null;
     workspaceOverlay?.destroy();
     workspaceOverlay = null;
+    automaticCoverage = false;
+    resumeCoverageOnReturn = false;
     workspaceRenderer = null;
     packageOverlay?.destroy();
     packageOverlay = null;
@@ -1043,10 +1061,22 @@ export function createMapController({
     focusWorkspace,
     start,
     destroy,
-    setMainMapActive(active) {
+    isWorkspaceCoverageLoading: () => workspaceOverlay?.getStatus() === "loading",
+    setMainMapActive(active, { resumeCoverage = true } = {}) {
       mainMapActive = active;
       workspaceRenderer?.setMainMapActive(active);
       workspaceLock?.setEnabled(active);
+      if (!active && automaticCoverage && workspaceOverlay?.cancelPendingLoad()) {
+        resumeCoverageOnReturn = true;
+      }
+      if (active && resumeCoverage && resumeCoverageOnReturn) {
+        resumeCoverageOnReturn = false;
+        automaticCoverage = false;
+        void workspaceOverlay?.setContext(
+          { id: "workspace-catalog", workspaces: workspaceCatalog },
+          { ...catalogOptions, reload: true }
+        );
+      }
     },
     clearWorkspaceHover: () => workspaceRenderer?.clearHover(),
     refreshWorkspaceLock: () => workspaceLock?.refresh(),
