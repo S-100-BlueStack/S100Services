@@ -6,7 +6,11 @@
     <Nullable>enable</Nullable>
     <IsTestProject>true</IsTestProject>
     <IsPackable>false</IsPackable>
-    <Platforms>AnyCPU;x64</Platforms>
+    <Platforms Condition="'$(PortableTests)' != 'true'">x64</Platforms>
+    <Platforms Condition="'$(PortableTests)' == 'true'">AnyCPU;x64</Platforms>
+    <PlatformTarget Condition="'$(PortableTests)' != 'true'">x64</PlatformTarget>
+    <!-- Use MSBuild's dependency tracking instead of the IDE's shortcut for tests of Scheduler internals. -->
+    <DisableFastUpToDateCheck>true</DisableFastUpToDateCheck>
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
   </PropertyGroup>
 
@@ -40,4 +44,8 @@
     <Using Include="Microsoft.Extensions.Logging" />
     <Using Include="Microsoft.Extensions.Configuration" />
   </ItemGroup>
+  <!-- Report the actual assembly consumed by Csc, not merely the declared project reference. -->
+  <Target Name="ReportSchedulerCompilerReferences" BeforeTargets="CoreCompile" Condition="'$(PortableTests)' != 'true' And '$(DesignTimeBuild)' != 'true'">
+    <Message Importance="High" Text="Scheduler.Tests compiler reference: %(ReferencePathWithRefAssemblies.Identity)" Condition="'%(ReferencePathWithRefAssemblies.Filename)' == 'Scheduler' Or '%(ReferencePathWithRefAssemblies.Filename)' == 'Scheduler.Core'" />
+  </Target>
 </Project>

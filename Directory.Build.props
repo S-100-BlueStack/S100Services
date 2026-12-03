@@ -1,0 +1,27 @@
+<Project>
+  <!-- Retain any build conventions inherited from outside this checkout. -->
+  <PropertyGroup>
+    <ProductCatalogueParentBuildProps>$([MSBuild]::GetPathOfFileAbove('Directory.Build.props', '$(MSBuildThisFileDirectory)../'))</ProductCatalogueParentBuildProps>
+  </PropertyGroup>
+  <Import Project="$(ProductCatalogueParentBuildProps)" Condition="'$(ProductCatalogueParentBuildProps)' != ''" />
+
+  <!-- Isolate restore, generated sources and compiler metadata before Microsoft.Common.props consumes these paths. -->
+  <PropertyGroup Condition="'$(MSBuildProjectName)' == 'Scheduler' Or '$(MSBuildProjectName)' == 'Scheduler.Tests' Or '$(MSBuildProjectName)' == 'Scheduler.Core' Or '$(MSBuildProjectName)' == 'ProductCatalogue.Core'">
+    <BaseIntermediateOutputPath>obj/$(MSBuildProjectName)/</BaseIntermediateOutputPath>
+    <BaseIntermediateOutputPath Condition="'$(MSBuildProjectName)' == 'Scheduler.Tests' And '$(PortableTests)' == 'true'">obj/Scheduler.Tests.Portable/</BaseIntermediateOutputPath>
+    <MSBuildProjectExtensionsPath>$(BaseIntermediateOutputPath)</MSBuildProjectExtensionsPath>
+    <!-- Older obj/bin trees must not be picked up by SDK default source or resource globs. -->
+    <DefaultItemExcludes>$(DefaultItemExcludes);obj/**;bin/**</DefaultItemExcludes>
+  </PropertyGroup>
+
+  <!-- The two Core projects are colocated but have different dependency versions. Their DLLs must not share an output directory. -->
+  <PropertyGroup Condition="'$(MSBuildProjectName)' == 'Scheduler.Core' Or '$(MSBuildProjectName)' == 'ProductCatalogue.Core'">
+    <BaseOutputPath>bin/$(MSBuildProjectName)/</BaseOutputPath>
+  </PropertyGroup>
+
+  <!-- Scheduler tests use internals of both projects. Compile against the current implementation DLLs rather than a separate reference assembly. -->
+  <PropertyGroup Condition="'$(MSBuildProjectName)' == 'Scheduler' Or '$(MSBuildProjectName)' == 'Scheduler.Core'">
+    <ProduceReferenceAssembly>false</ProduceReferenceAssembly>
+    <DisableFastUpToDateCheck>true</DisableFastUpToDateCheck>
+  </PropertyGroup>
+</Project>
