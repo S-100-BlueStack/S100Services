@@ -96,6 +96,10 @@ byte-for-byte in this export. See the [validation viewer contract](../src/featur
 
 ## Current open, blocked and deferred work
 
+**PC-TOOLTIP-REVIEW-01** is delivered as a candidate based on `8d74a723e211fc5a13ceb221f2b7c21661428a3c`.
+Architect review and developer acceptance are pending. See the [tooltip contract](../src/shared/ui/tooltips/README.md).
+The separate Introduction review follows tooltip acceptance.
+
 | ID                   | Status                                                                              | Next action or blocker                                                                                                                                                                                                                                                                                      |
 | -------------------- | ----------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **FI-043**           | Accepted at `9280c650`; DSA-04 accepted at `69b0d329`                               | Preserve accepted route onboarding; review current step copy and targets after the tooltip review. See [FI-043 contract](fi-043-onboarding-refresh.md).                                                                                                                                                     |

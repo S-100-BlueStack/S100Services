@@ -1,14 +1,19 @@
-import { VISIBLE_FOCUS_CLASS } from "../focus/visibleFocus.js";
+import { VISIBLE_FOCUS_CLASS, VISIBLE_FOCUS_EVENT } from "../focus/visibleFocus.js";
 
 let nextHelpId = 0;
 let activeHelp = null;
 
 /** Shared, non-interactive help for application-owned controls, including the map popup. */
-export function bindHelpTooltip(anchor, initialText = "", { popup = false } = {}) {
+export function bindHelpTooltip(
+  anchor,
+  initialText = "",
+  { popup = false, delegated = false } = {}
+) {
   const id = `pc-help-tooltip-${++nextHelpId}`;
   let text = normalizeHelpText(initialText);
   let hovered = false;
   let focused = false;
+  let pointerFocus = false;
   let dismissed = false;
   let disposed = false;
   let help = null;
@@ -63,6 +68,9 @@ export function bindHelpTooltip(anchor, initialText = "", { popup = false } = {}
 
   function onPointerEnter(event) {
     hovered = true;
+    if (!pointerFocus && anchor.contains(document.activeElement)) {
+      focused = isVisibleFocus(anchor, document.activeElement);
+    }
     dismissed = false;
     pointerPosition = readPointerPosition(event);
     show();
@@ -70,11 +78,9 @@ export function bindHelpTooltip(anchor, initialText = "", { popup = false } = {}
   }
 
   function onPointerMove(event) {
-    // Delegated help can be bound after pointerenter has already fired.
-    if (!help || disposed || dismissed) return;
+    if (!help || !hovered) return;
     const nextPosition = readPointerPosition(event);
     if (!nextPosition) return;
-    hovered = true;
     pointerPosition = nextPosition;
     positionHelp(anchor, help, pointerPosition);
   }
@@ -86,10 +92,14 @@ export function bindHelpTooltip(anchor, initialText = "", { popup = false } = {}
     else if (help) positionHelp(anchor, help);
   }
 
-  function onFocus() {
-    // Focus restored after a pointer-activated dialog must not pin hover help.
-    // Keyboard focus still presents the same help and remains accessible.
-    focused = !popup || isVisibleFocus(anchor);
+  function onFocus(event) {
+    if (event?.relatedTarget && anchor.contains(event.relatedTarget)) return;
+    if (event?.type === VISIBLE_FOCUS_EVENT) {
+      if (!anchor.contains(document.activeElement)) return;
+      pointerFocus = false;
+    }
+    // A native text field may match :focus-visible even after a pointer press.
+    focused = !pointerFocus && isVisibleFocus(anchor, event?.target);
     if (!focused) {
       if (!hovered) hide();
       return;
@@ -99,11 +109,14 @@ export function bindHelpTooltip(anchor, initialText = "", { popup = false } = {}
   }
 
   function onPointerDown() {
-    // Limit this behavior to popup help; other controls retain their focus policy.
-    if (popup) focused = false;
+    pointerFocus = true;
+    focused = false;
+    if (!hovered) hide();
   }
 
-  function onBlur() {
+  function onBlur(event) {
+    if (event?.relatedTarget && anchor.contains(event.relatedTarget)) return;
+    pointerFocus = false;
     focused = false;
     if (!hovered) hide();
   }
@@ -127,24 +140,38 @@ export function bindHelpTooltip(anchor, initialText = "", { popup = false } = {}
     hide();
   }
 
-  anchor.addEventListener("pointerdown", onPointerDown);
-  anchor.addEventListener("pointerenter", onPointerEnter);
+  const directListeners = {
+    pointerdown: onPointerDown,
+    pointerenter: onPointerEnter,
+    pointerleave: onPointerLeave,
+    focus: onFocus,
+    focusin: onFocus,
+    [VISIBLE_FOCUS_EVENT]: onFocus,
+    blur: onBlur,
+    focusout: onBlur,
+  };
+  if (!delegated) {
+    for (const [type, handle] of Object.entries(directListeners)) {
+      anchor.addEventListener(type, handle);
+    }
+  }
   anchor.addEventListener("pointermove", onPointerMove);
-  anchor.addEventListener("pointerleave", onPointerLeave);
-  anchor.addEventListener("focus", onFocus);
-  anchor.addEventListener("focusin", onFocus);
-  anchor.addEventListener("blur", onBlur);
-  anchor.addEventListener("focusout", onBlur);
   if (popup) anchor.setAttribute("data-popup-help", "");
 
   return {
     show,
+    onPointerEnter,
+    onPointerLeave,
+    onPointerDown,
+    onFocus,
+    onBlur,
     update(nextText) {
+      const previousText = text;
       text = normalizeHelpText(nextText);
       // A browser-native title must never coexist with application-owned help.
       anchor.removeAttribute("title");
       if (!text) hide();
-      else if (help) {
+      else if (help && text !== previousText) {
         help.textContent = text;
         positionHelp(anchor, help, hovered ? pointerPosition : null);
       }
@@ -154,25 +181,23 @@ export function bindHelpTooltip(anchor, initialText = "", { popup = false } = {}
       if (disposed) return;
       disposed = true;
       hide();
-      anchor.removeEventListener("pointerdown", onPointerDown);
-      anchor.removeEventListener("pointerenter", onPointerEnter);
+      if (!delegated) {
+        for (const [type, handle] of Object.entries(directListeners)) {
+          anchor.removeEventListener(type, handle);
+        }
+      }
       anchor.removeEventListener("pointermove", onPointerMove);
-      anchor.removeEventListener("pointerleave", onPointerLeave);
-      anchor.removeEventListener("focus", onFocus);
-      anchor.removeEventListener("focusin", onFocus);
-      anchor.removeEventListener("blur", onBlur);
-      anchor.removeEventListener("focusout", onBlur);
       if (popup) anchor.removeAttribute("data-popup-help");
     },
   };
 }
 
-function isVisibleFocus(anchor) {
-  // :focus-visible distinguishes keyboard focus from pointer-driven restoration.
-  // Honor the application's explicit visible-focus class for its programmatic controls.
+function isVisibleFocus(anchor, target) {
+  // Native keyboard focus and the app's public programmatic focus indicator.
   return (
-    (typeof anchor.matches === "function" ? anchor.matches(":focus-visible") : true) ||
-    anchor.classList?.contains(VISIBLE_FOCUS_CLASS) === true
+    anchor.matches?.(":focus-visible") ||
+    target?.matches?.(":focus-visible") ||
+    anchor.classList?.contains(VISIBLE_FOCUS_CLASS)
   );
 }
 

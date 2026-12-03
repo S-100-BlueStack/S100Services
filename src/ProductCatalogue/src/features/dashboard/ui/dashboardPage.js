@@ -1505,15 +1505,6 @@ function createActivityRow(activity, timeZone) {
 
   const activityCell = document.createElement("td");
   activityCell.className = `pc-dashboard-activity-table__activity tone-${getDashboardOperationTone(activity.type)}`;
-  activityCell.title = [
-    activity.title,
-    activity.description,
-    ...(activity.details ?? []).map((item) =>
-      item.label ? `${item.label}: ${item.value}` : item.value
-    ),
-  ]
-    .filter(Boolean)
-    .join(" | ");
   activityCell.append(
     createActivityTitle(activity),
     createActivityDescription(activity),
@@ -1699,12 +1690,14 @@ function createDashboardReportButton(activity, reportType) {
     "aria-pressed",
     String(isDashboardReportActivitySelected(activity, reportType))
   );
+  const unavailableReason = `${label} reports are not available for this activity`;
   button.setAttribute(
     "aria-label",
     canOpen
       ? `${isDashboardReportActivitySelected(activity, reportType) ? "Close" : "Open"} ${label} reports for ${activity.datasetName || "this activity"}`
-      : `${label} reports are not available for this activity`
+      : unavailableReason
   );
+  if (!canOpen) button.title = unavailableReason;
   if (canOpen) {
     button.addEventListener("click", () => {
       void openDashboardReports(activity, reportType);
@@ -2323,7 +2316,7 @@ function createDashboardReportLink(report, label) {
   link.target = "_blank";
   link.rel = "noopener noreferrer";
   link.textContent = label;
-  link.title = report.title || label;
+  if (report.title) link.setAttribute("aria-label", `${label} ${report.title}`);
   return link;
 }
 

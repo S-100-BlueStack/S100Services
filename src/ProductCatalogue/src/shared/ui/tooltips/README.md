@@ -2,17 +2,30 @@
 
 `helpTooltip.js` provides one application-owned visual tooltip for compact controls across the Main Map, navbar, Dashboard, Analyze, Review and supporting panels.
 
-`globalHelpTooltips.js` supplies concise control text and delegates hover/focus handling for application-owned controls. It converts authored HTML `title` attributes to `data-app-original-title` to prevent duplicate browser-native help. It observes later `title` updates without replacing the target control or its handlers. The `Last updated` presentation can read this stored text when it needs to restore a previous state.
+`globalHelpTooltips.js` delegates help for application-owned controls. Inferred help is
+limited to icon-only actions. Visible text, field names and ordinary choices provide their
+own labels. Producers author a `title` when users need additional information, such as a
+full refresh timestamp, a next sort direction or an unavailable-action reason. The global
+owner captures useful authored titles in `data-app-original-title` and removes the native
+`title`. The Last updated presentation can read this stored value after a failed refresh.
+A producer can set a new title to replace it. The owner retires redundant titles and
+detached targets, preserves accessible names and updates open help in place.
 
-Popup actions keep their established local session and Escape rules through `popupActionHelp.js`, which now uses the same shared visual tooltip. The popup does not register a second delegated tooltip on `data-popup-help` targets.
+Popup actions keep local bindings and Escape rules through `popupActionHelp.js`.
+Enabled Tools entries use their visible text. A consequential or unavailable entry
+can still supply help; unavailable entries use the menu node for hover and the
+button's accessible description. Product-error triggers own a separate selectable
+overlay.
 
-Displayed help removes a trailing full stop. Tooltip width follows its content up to a viewport-aware maximum. Mouse help follows the pointer with an offset and flips away from viewport edges; keyboard-visible focus help is anchored to the focused control. For popup action help, mouse-restored focus after a confirmation dialog must not pin help, even when the trigger remains focused. Pointer leave dismisses popup hover help; keyboard-visible focus keeps that help available until blur, Escape, or a change to pointer interaction. Other application controls retain their existing focus-help behavior. The visual tooltip has `pointer-events: none`, so it cannot cover or capture another menu item. Dynamic author-provided detail is retained where removing it would hide meaningful context.
+Mouse help follows the pointer within the viewport and disappears on leave unless
+the anchor has visible keyboard focus. A click leaves native focus intact without
+pinning hover help. Native `:focus-visible` and the application's programmatic
+visible-focus state keep keyboard help available. Ordinary help dismisses on Escape
+without consuming it. Popup and explicit metric help keep their existing priority.
 
-An `aria-label` on a non-interactive table heading or action-row container is only an accessible name, not hover help. Controls still receive delegated help, and authored `title` help (such as Last updated) remains supported. Popup Product-error triggers are excluded from delegated tooltips: their existing selectable error overlay opens on hover/focus and pins on click. Do not create a second tooltip over that overlay.
-
-Do not attach custom tooltips to ArcGIS-owned map chrome or reach into ArcGIS/Calcite shadow DOM. The application-owned popup header actions remain explicitly bound through their existing public host controls. Keep accessible labels, `aria-describedby` relationships, keyboard behavior, Escape, focus and reduced-motion behavior intact.
-
-The separate popup Product-error overlay remains selectable and copyable; it is not a short action tooltip.
+The one visual overlay is pointer-transparent and shares the existing theme tokens.
+Use public component hosts and keep ArcGIS-owned map chrome outside the delegated
+system.
 
 ## Historical R05 onboarding isolation and self-describing controls (candidate record)
 

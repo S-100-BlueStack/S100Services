@@ -109,7 +109,6 @@ function createProductReviewColumn(productItem, product) {
   const title = document.createElement("h2");
   title.className = "pc-review-column__title";
   title.textContent = productItem.datasetName;
-  title.title = productItem.datasetName;
   // The selected content is already visible in the cards and sidebar controls.
   header.appendChild(title);
   if (product.workUnit?.kind === "package") {

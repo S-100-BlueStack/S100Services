@@ -1,5 +1,5 @@
 import { bindPopupActionHelp, hideActivePopupActionHelp } from "./popupActionHelp.js";
-import { getPopupActionHelpText } from "./popupActionHelpText.js";
+import { getPopupMenuItemHelpText } from "./popupActionHelpText.js";
 import { focusWithVisibleState } from "../../../shared/ui/focus/visibleFocus.js";
 
 let activeDropdown = null;
@@ -138,13 +138,14 @@ function createDropdownItem(itemConfig, level = 0) {
   }
 
   if (disabled) item.setAttribute("aria-disabled", "true");
-  const helpText = getPopupActionHelpText(itemConfig);
+  const helpText = getPopupMenuItemHelpText(itemConfig);
   // Native disabled buttons do not reliably emit pointer events across browsers.
   // The menu node owns hover help for disabled entries, without changing menu eligibility.
   const tooltipAnchor = disabled ? node : item;
-  const tooltip = bindPopupActionHelp(tooltipAnchor, helpText);
-  item.popupHelp = tooltip;
-  if (disabled) item.setAttribute("aria-description", helpText);
+  if (helpText) {
+    item.popupHelp = bindPopupActionHelp(tooltipAnchor, helpText);
+    if (disabled) item.setAttribute("aria-description", helpText);
+  }
 
   item.appendChild(createDropdownLeadingVisual(itemConfig));
 

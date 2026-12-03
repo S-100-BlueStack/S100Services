@@ -145,7 +145,6 @@ export function initPreferencesPanel({
               class="pc-preferences-panel__introduction-action"
               data-preference-action="start-introduction"
               aria-label="Start introduction"
-              title="Start introduction"
             >
               <calcite-icon icon="information" scale="s" aria-hidden="true"></calcite-icon>
               <span>Start introduction</span>

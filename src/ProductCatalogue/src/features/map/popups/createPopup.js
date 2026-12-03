@@ -831,6 +831,8 @@ function createValidationArtifactLinks(artifacts, datasetName) {
     const actions = document.createElement("div");
     actions.className = "popup-validation-file__actions";
     const viewAction = datasetName ? createValidationViewerAction(artifact, datasetName) : null;
+    // A single previewable report omits the filename from the visible row.
+    if (viewAction && vldCount === 1 && artifact.fileName) viewAction.title = fileName;
     const isZip = /\.zip$/i.test(fileName);
     const link = document.createElement("a");
     link.href = artifact.url;

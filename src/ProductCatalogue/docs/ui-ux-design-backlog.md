@@ -65,6 +65,14 @@ screens while keeping the actions visible. Developer-accepted at
 `7898a0b110e9e7ff7d67d9127bec82ed849979f1`, including the committed SevenCs split-sizing
 correction. PC-UX-POLISH-01A–01F are complete.
 
+### PC-TOOLTIP-REVIEW-01 – Focused hover guidance (candidate)
+
+Visible labels carry ordinary control names. Icon-only actions, contextual help,
+unavailable-action reasons and explicit metric help remain available. Click focus
+leaves native control focus intact without pinning hover help on pointer leave.
+See the [tooltip contract](../src/shared/ui/tooltips/README.md). Local acceptance
+is pending before the separate Introduction review.
+
 ### Historical PC-UX-R04 – Analyze/Review information hierarchy (candidate record)
 
 This candidate keeps the accepted R01–R03 workflows and changes only presentation:

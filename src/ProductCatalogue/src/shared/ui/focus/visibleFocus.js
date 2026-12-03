@@ -1,4 +1,5 @@
 export const VISIBLE_FOCUS_CLASS = "is-visible-focused";
+export const VISIBLE_FOCUS_EVENT = "pc-visible-focus";
 
 let globalInputListenersRegistered = false;
 let lastInteractionWasKeyboard = false;
@@ -47,6 +48,8 @@ export async function focusWithVisibleState(element) {
 
   if (isConnectedFocusableElement(element)) {
     element.classList.add(VISIBLE_FOCUS_CLASS);
+    // Custom controls can settle focus after the native focus event has fired.
+    element.dispatchEvent?.(new Event(VISIBLE_FOCUS_EVENT, { bubbles: true, composed: true }));
   }
 }
 
