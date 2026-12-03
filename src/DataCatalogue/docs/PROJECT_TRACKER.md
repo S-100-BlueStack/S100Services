@@ -87,20 +87,25 @@ integration details.
   DC-MAIN-MAP-AUTO-REFRESH-01. The accepted hover uses serialized pointer
   coalescing. A lock read that invalidates a focused confirmation returns
   focus to the current opener.
-- DC-MAIN-MAP-AUTO-REFRESH-01 is implemented as a candidate awaiting local
-  npm and authenticated browser acceptance. Live Main Map shares its existing
-  catalogue load with a two-minute, visibility-aware schedule. The navbar
-  reports successful catalogue read time. Both Workspace claim actions use
-  **Claim workspace**. The scoped lock cadence remains independent.
+- The user reported local acceptance and commit of DC-MAIN-MAP-AUTO-REFRESH-01
+  v2 and the **Claim workspace** wording at
+  `4b3fec616e9f92132e6d85cf04d85446cc70a36b` on 2026-12-03. The verified source
+  includes the two-minute, visibility-aware catalogue schedule and separate
+  scoped lock cadence. The exact local gate output and deployment are unverified.
+- DC-WORKSPACE-LOCK-UX-01 delivers the primary Claim workspace action, outlined
+  Release workspace action and a Calcite confirmation hosted outside ArcGIS
+  CustomContent. Local authenticated browser acceptance remains pending.
+- Package Editor discovery was completed in the preceding architect chat.
+  The user parked implementation.
 - Dated candidate and demo entries retain the state at delivery. Read newer
   acceptance records above those entries for current status.
 
-### Current functional priorities (2026-12-02)
+### Current functional priorities (2026-12-03)
 
 | Priority | Task                                     | Current planning status                                                                                     |
 | -------- | ---------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| 1        | DC-MAIN-MAP-AUTO-REFRESH-01              | Local acceptance for coordinated live catalogue refresh, freshness and Workspace claim wording.             |
-| 2        | Package Editor                           | Next pending approval. Discover supported metadata and Severity mutations and the safe geometry contract.   |
+| 1        | DC-WORKSPACE-LOCK-UX-01                  | Local browser acceptance of the Workspace lock presentation and confirmation layout.                        |
+| 2        | Package Editor                           | Discovery completed. Implementation parked by the user.                                                     |
 | 3        | DC-ASSIGN-MATCH-PREVIEW-01               | Prospective, read-only Workspace matching before Assignment Save requires a backend contract.               |
 | 4        | JOB-01                                   | Define authoritative, durable contextual Job status, terminal outcomes and history.                         |
 | 5        | DC-PACKAGE-QC-01                         | Functional Compilation/QC follows authoritative scope and status semantics. The design preview is accepted. |

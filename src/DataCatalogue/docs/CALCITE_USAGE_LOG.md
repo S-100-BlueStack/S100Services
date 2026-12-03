@@ -164,6 +164,21 @@ interaction when the prompt uses Claim workspace wording. The existing navbar
 text and native list Refresh remain the catalogue freshness and explicit action
 surfaces.
 
+## DC-WORKSPACE-LOCK-UX-01 - Workspace claim presentation (2026-12-03)
+
+Native buttons keep the existing focusable action across ownership states.
+Calcite brand, inverse text and focus tokens distinguish the filled Claim
+workspace and Confirm actions. Release workspace, Cancel and Retry use the
+outlined native style. The hammer-lock icon still uses the public Calcite icon.
+
+The existing Calcite Popover now mounts on the document body, independent of
+ArcGIS CustomContent sizing and clipping. Public element anchoring, fixed
+placement and flipping remain active. The app owns composed-path outside
+click dismissal and capture-phase Escape for the current token. The opener
+and prompt may have different focus roots. Both follow the document color
+scheme. The specific interaction during popup motion, at viewport edges and
+during focus changes requires local ArcGIS browser acceptance.
+
 ## DC-MAP-POPUP-05 - Native header compatibility exception (2026-11-24)
 
 The rebuilt Workspace popup uses the native ArcGIS `PopupTemplate` title and

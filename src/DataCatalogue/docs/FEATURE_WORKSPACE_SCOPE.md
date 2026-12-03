@@ -64,9 +64,11 @@ does not restrict Package, Job or Workspace actions. The native Workspace popup
 uses the [scoped lock contract](BACKEND_CONTRACTS.md#owner-01---workspace-responsibility)
 for claim, confirmed takeover, release and active-popup refresh. Explicit null
 ownership appears as `Unlocked`. An unverified owner appears as `Unavailable`.
-The popup offers **Claim workspace** for an unlocked Workspace or a Workspace
-owned by another user. In the latter case the anchored **Claim workspace?**
-prompt identifies the observed owner and uses that owner as the precondition.
+The popup offers a primary **Claim workspace** action for an unlocked
+Workspace or a Workspace owned by another user and a secondary **Release
+workspace** action for the caller's own lock. The anchored **Claim workspace?**
+prompt for another user's Workspace identifies the observed owner and uses
+that owner as the precondition.
 Main Map hover follows currently visible Workspace polygons and leaves native
 popup selection intact.
 

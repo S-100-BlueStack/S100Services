@@ -165,10 +165,18 @@ header. Recheck the native header in both themes after SDK upgrades.
 The live Main Map popup derives its action from the scoped lock GET. Explicit
 null means Unlocked. An unavailable or malformed response leaves actions
 inert and offers Retry. The backend caller flag controls Release workspace.
-Claim workspace opens a fixed Calcite popover when another user owns the
-Workspace. The prompt shows the observed owner, and Confirm uses that exact
-controller token. Cancel and Escape dismiss it and restore
-focus to the current opener. Recreating the content retires the token.
+The compact ownership row reserves one action slot for the filled **Claim
+workspace** and outlined **Release workspace** buttons, beside the owner
+identity and optional photo. Claim workspace opens a fixed Calcite popover
+when another user owns the Workspace. The popover is attached to the document
+body so native popup content sizing and scrolling exclude the prompt. The
+existing button is its element anchor. Confirm uses the exact controller token
+for the observed owner. Cancel receives initial focus when the opener still
+has focus. Cancel, Escape and Confirm restore focus to the current visible
+opener. Outside click respects the click target. Recreating content, hiding
+or clipping the anchor out of view, or losing the overlay retires the prompt.
+Equivalent ownership reads keep the same prompt and update the observed name
+in place.
 The public popup selection and visibility determine when lock reads are active,
 including when collapsed content or a feature menu hides the action. The
 controller retires work on closure, workflow departure or map reset. It polls

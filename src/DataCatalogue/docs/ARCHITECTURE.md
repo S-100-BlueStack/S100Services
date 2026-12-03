@@ -106,9 +106,12 @@ active lock read. Closing, hiding, leaving Main Map or changing selection
 retires reads, profile publication, polling and takeover confirmation.
 CustomContent can be recreated without starting another read. The latest
 content binding owns button input. Profile enrichment uses a bounded,
-short-lived in-memory cache indexed by scope and owner. The fixed, anchored
-Calcite confirmation presents one exact controller token. Recreation or
-detachment retires that token without extending the lock-read lifecycle.
+short-lived in-memory cache indexed by scope and owner. The fixed Calcite
+confirmation is attached to the document body and references the CustomContent
+action by element. The content binding owns the overlay and its listeners.
+Recreation, detachment or an invalid anchor retires the exact confirmation
+token without extending the lock-read lifecycle. Dismissal uses the event's
+composed path and focus checks use the root of each control.
 
 The controller keeps an in-flight write guard per scoped Workspace across
 popup closure and MapView reset. It reconciles a settled write only if that
