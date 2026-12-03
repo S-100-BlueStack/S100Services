@@ -109,8 +109,14 @@ internal sealed class SchedulerWorker(ProductCatalogueClient client, IServicePro
                 failures = Math.Min(10, failures + 1);
                 var cap = Math.Min(settings.ConnectionBackoffSeconds, settings.PollSeconds * Math.Pow(2, failures - 1));
                 var delay = TimeSpan.FromSeconds(cap * (0.5 + 0.5 * Random.Shared.NextDouble()));
-                logger.LogWarning("Scheduler request cycle failed. Capability: {Capability}. RetryDelay: {RetryDelay}. Diagnostic: {Diagnostic}.",
-                    capability, delay, DescribeFailure(exception));
+                if (IsApiConnectionRefused(exception)) {
+                    logger.LogWarning("Cannot connect to ProductCatalogue API at {ApiBaseUrl}. Connection refused. Verify that the API is running and listening on this address. Capability: {Capability}. Retrying in {RetrySeconds:F1} seconds.",
+                        settings.GetApiBaseUri(), capability, delay.TotalSeconds);
+                }
+                else {
+                    logger.LogWarning("Scheduler request cycle failed. Capability: {Capability}. RetryDelay: {RetryDelay}. Diagnostic: {Diagnostic}.",
+                        capability, delay, DescribeFailure(exception));
+                }
                 try { await Task.Delay(delay, stoppingToken); }
                 catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { return; }
             }
@@ -261,8 +267,29 @@ internal sealed class SchedulerWorker(ProductCatalogueClient client, IServicePro
         _ => throw new NotImplementedException("The Scheduler does not advertise this job type.")
     };
 
+    /// <summary>Distinguishes a refused API connection from HTTP responses, timeouts and other transport failures.</summary>
+    /// <param name="exception">Failure raised by the request or execution cycle.</param>
+    /// <returns>Whether an HTTP request without a response was rejected at the socket level.</returns>
+    private static bool IsApiConnectionRefused(Exception exception) {
+        var isHttpFailure = false;
+        for (Exception? current = exception; current is not null; current = current.InnerException) {
+            if (current is HttpRequestException http) {
+                if (http.StatusCode.HasValue)
+                    return false;
+                isHttpFailure = true;
+            }
+            if (isHttpFailure && current is SocketException { SocketErrorCode: SocketError.ConnectionRefused })
+                return true;
+        }
+        return false;
+    }
+
     /// <summary>Reports transport and exception classifications without logging raw messages that may contain connection credentials.</summary>
-    private static string DescribeFailure(Exception exception) {
+    /// <param name="exception">Failure to describe without exposing raw exception messages.</param>
+    /// <returns>A sanitized diagnostic with an actionable explanation for a refused API connection.</returns>
+    private string DescribeFailure(Exception exception) {
+        if (IsApiConnectionRefused(exception))
+            return $"Cannot connect to ProductCatalogue API at {settings.GetApiBaseUri()}. Connection refused. Verify that the API is running and listening on this address";
         var details = new List<string>();
         for (Exception? current = exception; current is not null; current = current.InnerException) {
             details.Add(current switch {
