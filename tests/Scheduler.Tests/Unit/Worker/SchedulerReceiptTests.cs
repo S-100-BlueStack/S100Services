@@ -1,9 +1,14 @@
+using System.IO.Compression;
 using System.Net;
 using System.Net.Http.Json;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using ProductCatalogue.Contracts;
 using ProductCatalogue.Scheduler;
+using ProductCatalogue.Scheduler.Execution;
+using ProductCatalogue.Scheduler.Jobs;
+using ProductCatalogueAPI.Data.Models;
 
 namespace ProductCatalogue.Scheduler.Tests;
 
@@ -93,6 +98,102 @@ public sealed class SchedulerReceiptTests
         });
         var result = new JobExecutionResult(Request: new(job.Lease));
         Assert.Equal(ScheduledJobState.Succeeded, (await result.SubmitAsync(new ProductCatalogueClient(http), job, default))!.State);
+    }
+
+    /// <summary>A committed receipt can invalidate its lease before the response arrives; that must not cancel the successful transfer.</summary>
+    [Fact]
+    public async Task RejectedHeartbeatDuringReceiptDoesNotCancelTransfer() {
+        const string dataset = "101DK001";
+        var jobId = Guid.NewGuid();
+        var leaseId = Guid.NewGuid();
+        var root = EncMemberExecutor.GetWorkspacePath(leaseId);
+        var log = new ReceiptRaceLogger();
+        var claimed = false;
+        var submitting = 0;
+        var failureRequests = 0;
+        using var buffer = new MemoryStream();
+        using (var zip = new ZipArchive(buffer, ZipArchiveMode.Create, leaveOpen: true)) {
+            using var entry = zip.CreateEntry($"S100_ROOT/S-101/DATASET_FILES/{dataset}.000").Open();
+            entry.WriteByte(1);
+        }
+        var archive = buffer.ToArray();
+        using var http = CreateClient(async (message, token) => {
+            var path = message.RequestUri!.AbsolutePath;
+            if (path == "/jobs/claim") {
+                if (claimed)
+                    return new(HttpStatusCode.NoContent);
+                claimed = true;
+                var claim = (await message.Content!.ReadFromJsonAsync<ClaimJobRequest>(cancellationToken: token))!;
+                var job = new ClaimedJob(jobId, claim.Capability, new(claim.InstanceId, Guid.NewGuid(), leaseId), TimeSpan.FromMinutes(2), 1) {
+                    EncMember = new(Guid.NewGuid(), dataset, dataset, "S101", Guid.NewGuid(), 1, 0, 2, 0, "version", DateTimeOffset.UtcNow, Guid.NewGuid())
+                };
+                return new(HttpStatusCode.OK) { Content = JsonContent.Create(job) };
+            }
+            if (path == $"/jobs/{jobId:D}/verify") {
+                var verify = (await message.Content!.ReadFromJsonAsync<VerifyJobRequest>(cancellationToken: token))!;
+                return verify.Renew && Volatile.Read(ref submitting) != 0
+                    ? new(HttpStatusCode.Conflict)
+                    : new(HttpStatusCode.OK) { Content = JsonContent.Create(new JobLeaseStatus(TimeSpan.FromMinutes(2))) };
+            }
+            if (path == $"/jobs/{jobId:D}/input")
+                return new(HttpStatusCode.OK) { Content = new ByteArrayContent(archive) };
+            if (path == $"/jobs/{jobId:D}/receipt") {
+                Volatile.Write(ref submitting, 1);
+                await log.RenewalRejected.Task.WaitAsync(token);
+                token.ThrowIfCancellationRequested();
+                Assert.True(File.Exists(Path.Combine(root, "exchange-set.zip")));
+                return new(HttpStatusCode.OK) { Content = JsonContent.Create(new JobReceipt(ScheduledJobState.Succeeded)) };
+            }
+            Assert.Equal($"/jobs/{jobId:D}/fail", path);
+            Interlocked.Increment(ref failureRequests);
+            return new(HttpStatusCode.OK) { Content = JsonContent.Create(new JobReceipt(ScheduledJobState.Pending)) };
+        });
+        var client = new ProductCatalogueClient(http);
+        using var services = new ServiceCollection().AddSingleton(new EncMemberExecutor(client,
+            new IsoIec8211ExportEngine(NullLogger<IsoIec8211ExportEngine>.Instance, "unused"), new SuccessfulValidator(),
+            NullLogger<EncMemberExecutor>.Instance)).BuildServiceProvider();
+        using var worker = new SchedulerWorker(client, services,
+            new SchedulerSettings { ApiBaseUrl = "https://test.invalid/", EncExecutionEnabled = true, HeartbeatSeconds = 1, PollSeconds = 1 }, log);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        await worker.StartAsync(timeout.Token);
+        try {
+            await log.AttemptEnded.Task.WaitAsync(timeout.Token);
+            Assert.True(log.ReceiptAccepted);
+            Assert.Equal(0, Volatile.Read(ref failureRequests));
+            Assert.False(Directory.Exists(root));
+        }
+        finally {
+            await worker.StopAsync(CancellationToken.None);
+            if (Directory.Exists(root))
+                Directory.Delete(root, recursive: true);
+        }
+    }
+
+    private sealed class SuccessfulValidator : ISevenCsService
+    {
+        public Task<SevenCsValidationResult> ValidateDatasetAsync(string datasetName, int edition, int update, string outputPath, CancellationToken cancellationToken = default) =>
+            ValidateDatasetAsync(datasetName, ProductSpecification.S101, edition, update, outputPath, cancellationToken);
+
+        public Task<SevenCsValidationResult> ValidateDatasetAsync(string datasetName, ProductSpecification productSpecification, int edition, int update, string outputPath, CancellationToken cancellationToken = default) =>
+            Task.FromResult(new SevenCsValidationResult(new SevenCsService.SummaryResponse { Critical = 0, DSNM = datasetName }, []));
+    }
+
+    private sealed class ReceiptRaceLogger : ILogger<SchedulerWorker>
+    {
+        internal TaskCompletionSource<bool> RenewalRejected { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal TaskCompletionSource<bool> AttemptEnded { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal bool ReceiptAccepted { get; private set; }
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => true;
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) {
+            var message = formatter(state, exception);
+            if (logLevel == LogLevel.Debug && message.StartsWith("Job lease renewal rejected during receipt submission.", StringComparison.Ordinal))
+                RenewalRejected.TrySetResult(true);
+            if (message.StartsWith("Job result receipt accepted.", StringComparison.Ordinal))
+                ReceiptAccepted = true;
+            if (message.StartsWith("Job attempt ended.", StringComparison.Ordinal))
+                AttemptEnded.TrySetResult(true);
+        }
     }
 
     private static HttpClient CreateClient(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> send) =>

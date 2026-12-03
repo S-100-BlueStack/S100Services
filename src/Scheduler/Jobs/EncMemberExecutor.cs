@@ -21,48 +21,64 @@ internal sealed class EncMemberExecutor(ProductCatalogueClient client, IsoIec821
             plan.Specification is not ("S101" or "S57"))
             throw new InvalidDataException("Unsupported or incomplete ENC execution plan.");
 
-        var root = Path.Combine(Path.GetTempPath(), "ProductCatalogueScheduler", job.Lease.LeaseId.ToString("N"));
+        var root = GetWorkspacePath(job.Lease.LeaseId);
         Directory.CreateDirectory(root);
-        try {
-            var input = Path.Combine(root, "input");
-            logger.LogInformation("Downloading job input. JobId: {JobId}. DatasetName: {DatasetName}. Specification: {Specification}.", job.JobId, plan.DatasetName, plan.Specification);
-            await client.DownloadInputAsync(job, input, token);
-            logger.LogInformation("Job input downloaded. JobId: {JobId}. Bytes: {Bytes}.", job.JobId, new FileInfo(input).Length);
-            if (job.JobType == ScheduledJobType.ExportDataset) {
-                var yaml = await File.ReadAllTextAsync(input, Encoding.Unicode, token);
-                if (string.IsNullOrWhiteSpace(yaml) || plan.ExchangeSetId.HasValue)
-                    throw new InvalidDataException("Compiler input must identify only the verified ENC snapshot.");
+        logger.LogInformation("ENC job workspace created. JobId: {JobId}. Attempt: {Attempt}. WorkspacePath: {WorkspacePath}.", job.JobId, job.Attempt, root);
+        var input = Path.Combine(root, job.JobType == ScheduledJobType.ExportDataset ? "source.yaml" : "exchange-set.zip");
+        logger.LogInformation("Downloading job input. JobId: {JobId}. DatasetName: {DatasetName}. Specification: {Specification}.", job.JobId, plan.DatasetName, plan.Specification);
+        await client.DownloadInputAsync(job, input, token);
+        logger.LogInformation("Job input downloaded. JobId: {JobId}. Bytes: {Bytes}.", job.JobId, new FileInfo(input).Length);
+        if (job.JobType == ScheduledJobType.ExportDataset) {
+            var yaml = await File.ReadAllTextAsync(input, Encoding.Unicode, token);
+            if (string.IsNullOrWhiteSpace(yaml) || plan.ExchangeSetId.HasValue)
+                throw new InvalidDataException("Compiler input must identify only the verified ENC snapshot.");
 
-                logger.LogInformation("Compiler execution started. JobId: {JobId}. DatasetName: {DatasetName}. Edition: {Edition}. Update: {Update}.", job.JobId, plan.DatasetName, plan.Edition, plan.Update);
-                var result = await compiler.ExportAsync(new(plan.DatasetName, Enum.Parse<ProductSpecification>(plan.Specification),
-                    plan.Edition, plan.Update, root, yaml, SourceDatasetName: plan.SourceDatasetName), token);
-                var parts = result.Artifacts.Select(a => new ProductCatalogueClient.EncPart(a.Kind.ToString(), a.FileName, a.Content)).ToArray();
-                logger.LogInformation("Compiler execution completed. JobId: {JobId}. ArtifactCount: {ArtifactCount}.", job.JobId, parts.Length);
-                return new(Parts: parts);
-            }
-
-            if (job.JobType != ScheduledJobType.ValidateDataset || plan.Specification != "S101" || !plan.ExchangeSetId.HasValue)
-                throw new InvalidDataException("Validation requires an exact S-101 exchange set.");
-
-            logger.LogInformation("Restoring validation input. JobId: {JobId}. DatasetName: {DatasetName}.", job.JobId, plan.DatasetName);
-            await RestoreValidationDatasetAsync(plan, root, input, token);
-            // The input route rechecks S-128. Confirm the local lease again before transferring bytes to the provider.
-            if (await client.CheckAsync(job, renew: false, token) is not { LeaseLifetime.Ticks: > 0 })
-                return null;
-            logger.LogInformation("SevenCs validation started. JobId: {JobId}. DatasetName: {DatasetName}.", job.JobId, plan.DatasetName);
-            var validation = await validator.ValidateDatasetAsync(plan.DatasetName, ProductSpecification.S101, plan.Edition, plan.Update, root, token);
-            var diagnostics = validation.Diagnostics.Where(a => a.Content.Length > 0)
-                .Select(a => new ProductCatalogueClient.EncPart("ValidationDiagnostic", a.FileName, a.Content)).ToList();
-            var passed = validation.Summary.Critical == 0;
-            diagnostics.Add(new("ValidationDiagnostic", $"{plan.DatasetName}-validation-summary.json", JsonSerializer.SerializeToUtf8Bytes(validation.Summary)));
-            logger.LogInformation("SevenCs validation completed. JobId: {JobId}. CriticalErrors: {CriticalErrors}. Passed: {Passed}. DiagnosticCount: {DiagnosticCount}.", job.JobId, validation.Summary.Critical, passed, diagnostics.Count);
-            return new(Parts: diagnostics, ValidationPassed: passed);
+            logger.LogInformation("Compiler execution started. JobId: {JobId}. DatasetName: {DatasetName}. Edition: {Edition}. Update: {Update}.", job.JobId, plan.DatasetName, plan.Edition, plan.Update);
+            var result = await compiler.ExportAsync(new(plan.DatasetName, Enum.Parse<ProductSpecification>(plan.Specification),
+                plan.Edition, plan.Update, root, yaml, SourceDatasetName: plan.SourceDatasetName), token);
+            var parts = result.Artifacts.Select(a => new ProductCatalogueClient.EncPart(a.Kind.ToString(), a.FileName, a.Content)).ToArray();
+            logger.LogInformation("Compiler execution completed. JobId: {JobId}. ArtifactCount: {ArtifactCount}.", job.JobId, parts.Length);
+            return new(Parts: parts);
         }
-        finally {
-            try { Directory.Delete(root, recursive: true); }
-            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) {
-                logger.LogWarning("Execution workspace could not be removed. JobId: {JobId}. FailureType: {FailureType}.", job.JobId, exception.GetType().Name);
-            }
+
+        if (job.JobType != ScheduledJobType.ValidateDataset || plan.Specification != "S101" || !plan.ExchangeSetId.HasValue)
+            throw new InvalidDataException("Validation requires an exact S-101 exchange set.");
+
+        logger.LogInformation("Restoring validation input. JobId: {JobId}. DatasetName: {DatasetName}.", job.JobId, plan.DatasetName);
+        await RestoreValidationDatasetAsync(plan, root, input, token);
+        // The input route rechecks S-128. Confirm the local lease again before transferring bytes to the provider.
+        if (await client.CheckAsync(job, renew: false, token) is not { LeaseLifetime.Ticks: > 0 })
+            return null;
+        logger.LogInformation("SevenCs validation started. JobId: {JobId}. DatasetName: {DatasetName}.", job.JobId, plan.DatasetName);
+        var validation = await validator.ValidateDatasetAsync(plan.DatasetName, ProductSpecification.S101, plan.Edition, plan.Update, root, token);
+        var diagnostics = validation.Diagnostics.Where(a => a.Content.Length > 0)
+            .Select(a => new ProductCatalogueClient.EncPart("ValidationDiagnostic", a.FileName, a.Content)).ToList();
+        var passed = validation.Summary.Critical == 0;
+        diagnostics.Add(new("ValidationDiagnostic", $"{plan.DatasetName}-validation-summary.json", JsonSerializer.SerializeToUtf8Bytes(validation.Summary)));
+        logger.LogInformation("SevenCs validation completed. JobId: {JobId}. CriticalErrors: {CriticalErrors}. Passed: {Passed}. DiagnosticCount: {DiagnosticCount}.", job.JobId, validation.Summary.Critical, passed, diagnostics.Count);
+        return new(Parts: diagnostics, ValidationPassed: passed);
+    }
+
+    /// <summary>Returns the private workspace for a single API-issued execution attempt.</summary>
+    /// <param name="leaseId">Unique lease identifier; retries never share local output.</param>
+    /// <returns>Absolute workspace path under the current account's temporary directory.</returns>
+    internal static string GetWorkspacePath(Guid leaseId) => Path.Combine(Path.GetTempPath(), "ProductCatalogueScheduler", leaseId.ToString("N"));
+
+    /// <summary>Removes a workspace only after the API confirms a successful outcome.</summary>
+    /// <param name="root">Private workspace belonging to this attempt.</param>
+    /// <param name="completed">True only for a confirmed success without critical validation findings.</param>
+    /// <param name="logger">Reports retention or cleanup without reading file contents.</param>
+    /// <param name="jobId">Job associated with the workspace.</param>
+    internal static void FinalizeWorkspace(string root, bool completed, ILogger logger, Guid jobId) {
+        if (!Directory.Exists(root))
+            return;
+        if (!completed) {
+            logger.LogWarning("ENC job workspace retained for inspection. JobId: {JobId}. WorkspacePath: {WorkspacePath}.", jobId, root);
+            return;
+        }
+        try { Directory.Delete(root, recursive: true); }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) {
+            logger.LogWarning("Execution workspace could not be removed. JobId: {JobId}. WorkspacePath: {WorkspacePath}. FailureType: {FailureType}.", jobId, root, exception.GetType().Name);
         }
     }
 

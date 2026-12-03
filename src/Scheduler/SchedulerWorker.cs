@@ -134,6 +134,8 @@ internal sealed class SchedulerWorker(ProductCatalogueClient client, IServicePro
         var failure = JobFailureCode.ExecutionFailed;
         var stage = "Verify";
         var terminate = false;
+        var receiptInProgress = 0;
+        var completed = false;
         try {
             logger.LogInformation("Verifying job. JobId: {JobId}.", job.JobId);
             var verified = await client.CheckAsync(job, renew: false, lifetime.Token, prepare: true);
@@ -142,7 +144,7 @@ internal sealed class SchedulerWorker(ProductCatalogueClient client, IServicePro
                 return;
             }
             lifetime.CancelAfter(verified.LeaseLifetime);
-            heartbeat = MaintainLeaseAsync(job, verified.LeaseLifetime, lifetime, stopHeartbeat.Token);
+            heartbeat = MaintainLeaseAsync(job, verified.LeaseLifetime, lifetime, stopHeartbeat.Token, () => Volatile.Read(ref receiptInProgress) != 0);
             logger.LogInformation("Job verified. JobId: {JobId}. DatasetName: {DatasetName}. Edition: {Edition}. Update: {Update}. LeaseLifetime: {LeaseLifetime}.",
                 job.JobId, job.EncMember?.DatasetName ?? verified.Snapshot?.DatasetName, job.EncMember?.Edition ?? verified.Snapshot?.Edition, job.EncMember?.Update, verified.LeaseLifetime);
 
@@ -179,12 +181,17 @@ internal sealed class SchedulerWorker(ProductCatalogueClient client, IServicePro
         }
         finally {
             try {
-                if (!terminate)
-                    await SubmitReceiptAsync(job, result, failure, lifetime.Token);
+                if (!terminate) {
+                    // A completion receipt can invalidate its lease before the response reaches this worker.
+                    Volatile.Write(ref receiptInProgress, 1);
+                    completed = await SubmitReceiptAsync(job, result, failure, lifetime.Token);
+                }
             }
             finally {
                 await stopHeartbeat.CancelAsync();
                 await heartbeat;
+                if (job.EncMember is not null)
+                    EncMemberExecutor.FinalizeWorkspace(EncMemberExecutor.GetWorkspacePath(job.Lease.LeaseId), completed && result?.ValidationPassed != false, logger, job.JobId);
                 logger.LogInformation("Job attempt ended. JobId: {JobId}. JobType: {JobType}. Attempt: {Attempt}. Elapsed: {Elapsed}.",
                     job.JobId, job.JobType, job.Attempt, Stopwatch.GetElapsedTime(started));
                 if (terminate)
@@ -198,14 +205,15 @@ internal sealed class SchedulerWorker(ProductCatalogueClient client, IServicePro
     /// <param name="result">Completed work, or null when no success receipt can be submitted.</param>
     /// <param name="failure">Failure classification used if completion cannot be confirmed.</param>
     /// <param name="token">The remaining execution and lease lifetime for result transfer.</param>
-    private async Task SubmitReceiptAsync(ClaimedJob job, JobExecutionResult? result, JobFailureCode failure, CancellationToken token) {
+    /// <returns>True only when the API confirms a successful result receipt.</returns>
+    private async Task<bool> SubmitReceiptAsync(ClaimedJob job, JobExecutionResult? result, JobFailureCode failure, CancellationToken token) {
         if (result is not null && !token.IsCancellationRequested) {
             try {
                 logger.LogInformation("Submitting job result receipt. JobId: {JobId}.", job.JobId);
                 var receipt = await result.SubmitAsync(client, job, token);
                 if (receipt is not null) {
                     logger.LogInformation("Job result receipt accepted. JobId: {JobId}. State: {State}.", job.JobId, receipt.State);
-                    return;
+                    return receipt.State == ScheduledJobState.Succeeded;
                 }
                 logger.LogWarning("Job result receipt rejected by API. JobId: {JobId}. Attempt may no longer be current.", job.JobId);
             }
@@ -227,6 +235,7 @@ internal sealed class SchedulerWorker(ProductCatalogueClient client, IServicePro
         catch (Exception exception) {
             logger.LogError("Job failure receipt could not be confirmed. JobId: {JobId}. API lease recovery required. Diagnostic: {Diagnostic}.", job.JobId, DescribeFailure(exception));
         }
+        return false;
     }
 
     private async Task AwaitOrTerminateAsync(Task execution, Guid? jobId, CancellationToken token) {
@@ -266,7 +275,7 @@ internal sealed class SchedulerWorker(ProductCatalogueClient client, IServicePro
         return string.Join(" -> ", details);
     }
 
-    private async Task MaintainLeaseAsync(ClaimedJob job, TimeSpan remaining, CancellationTokenSource lifetime, CancellationToken stopToken) {
+    private async Task MaintainLeaseAsync(ClaimedJob job, TimeSpan remaining, CancellationTokenSource lifetime, CancellationToken stopToken, Func<bool> isFinalizing) {
         var started = Stopwatch.GetTimestamp();
         var heartbeat = TimeSpan.FromSeconds(settings.HeartbeatSeconds);
         var delay = Min(heartbeat, remaining / 3);
@@ -274,7 +283,14 @@ internal sealed class SchedulerWorker(ProductCatalogueClient client, IServicePro
             try {
                 await Task.Delay(delay, stopToken);
                 var renewal = await client.CheckAsync(job, renew: true, stopToken);
+                if (stopToken.IsCancellationRequested)
+                    return;
                 if (renewal is null || renewal.LeaseLifetime <= TimeSpan.Zero) {
+                    if (isFinalizing()) {
+                        // No executor is running now. The receipt response, not a racing heartbeat, decides the outcome.
+                        logger.LogDebug("Job lease renewal rejected during receipt submission. JobId: {JobId}.", job.JobId);
+                        return;
+                    }
                     logger.LogWarning("Job lease renewal rejected. JobId: {JobId}. Cancelling execution.", job.JobId);
                     await lifetime.CancelAsync();
                     return;
@@ -288,6 +304,8 @@ internal sealed class SchedulerWorker(ProductCatalogueClient client, IServicePro
                 return;
             }
             catch (Exception exception) {
+                if (stopToken.IsCancellationRequested)
+                    return;
                 // A connectivity error is not proof of a lease loss. The independently enforced deadline still applies.
                 logger.LogWarning("Scheduler heartbeat could not be confirmed. JobId: {JobId}. Diagnostic: {Diagnostic}.",
                     job.JobId, DescribeFailure(exception));

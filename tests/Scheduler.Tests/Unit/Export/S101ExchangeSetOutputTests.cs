@@ -27,7 +27,7 @@ public sealed class S101ExchangeSetOutputTests : IDisposable
         await File.WriteAllTextAsync(previousIndex, "previous index");
         var compilerIndex = await WriteIndexAsync(outputDirectory, update: 0);
 
-        var result = await IsoIec8211ExportEngine.ReadS101ExportResultAsync(request, compilerIndex, previousIndex);
+        var result = await IsoIec8211ExportEngine.ReadS101ExportResultAsync(request, compilerIndex);
 
         Assert.Equal(outputDirectory, result.OutputDirectory);
         Assert.Equal(3, result.Artifacts.Count);
@@ -55,8 +55,8 @@ public sealed class S101ExchangeSetOutputTests : IDisposable
         Assert.Equal(sourceBytes, buffer.ToArray());
 
         Assert.True(File.Exists(inputYaml));
-        Assert.False(File.Exists(compilerIndex));
-        Assert.False(File.Exists(previousIndex));
+        Assert.True(File.Exists(compilerIndex));
+        Assert.True(File.Exists(previousIndex));
     }
 
     [Theory]
@@ -76,7 +76,7 @@ public sealed class S101ExchangeSetOutputTests : IDisposable
         await File.WriteAllTextAsync(previousIndex, "previous index");
 
         var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            IsoIec8211ExportEngine.ReadS101ExportResultAsync(request, indexPath, previousIndex));
+            IsoIec8211ExportEngine.ReadS101ExportResultAsync(request, indexPath));
 
         Assert.Contains($"non-empty dataset for '{DatasetName}'", error.Message, StringComparison.Ordinal);
         Assert.True(File.Exists(indexPath));
@@ -94,7 +94,7 @@ public sealed class S101ExchangeSetOutputTests : IDisposable
         var indexPath = await WriteIndexAsync(outputDirectory, update: 0);
 
         var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            IsoIec8211ExportEngine.ReadS101ExportResultAsync(request, indexPath, Path.Combine(outputDirectory, "prev.idx")));
+            IsoIec8211ExportEngine.ReadS101ExportResultAsync(request, indexPath));
 
         Assert.Contains("non-empty dataset", error.Message, StringComparison.Ordinal);
         Assert.True(File.Exists(indexPath));
@@ -111,7 +111,7 @@ public sealed class S101ExchangeSetOutputTests : IDisposable
         await File.WriteAllTextAsync(GetSignaturePath(request), "signature");
         var indexPath = await WriteIndexAsync(outputDirectory, update: 1);
 
-        var result = await IsoIec8211ExportEngine.ReadS101ExportResultAsync(request, indexPath, Path.Combine(outputDirectory, "prev.idx"));
+        var result = await IsoIec8211ExportEngine.ReadS101ExportResultAsync(request, indexPath);
 
         var exchangeSetArtifact = Assert.Single(result.Artifacts, artifact => artifact.Kind == ProductArtifactKind.ExchangeSet);
         using var archive = new ZipArchive(new MemoryStream(exchangeSetArtifact.Content), ZipArchiveMode.Read);
@@ -135,7 +135,7 @@ public sealed class S101ExchangeSetOutputTests : IDisposable
         var indexPath = await WriteIndexAsync(outputDirectory, update: 1);
 
         var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            IsoIec8211ExportEngine.ReadS101ExportResultAsync(request, indexPath, Path.Combine(outputDirectory, "prev.idx")));
+            IsoIec8211ExportEngine.ReadS101ExportResultAsync(request, indexPath));
 
         Assert.Contains("non-empty base dataset", error.Message, StringComparison.Ordinal);
         Assert.True(File.Exists(indexPath));

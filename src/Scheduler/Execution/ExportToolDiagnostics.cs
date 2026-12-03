@@ -23,29 +23,74 @@ internal static class ExportToolDiagnostics
     /// <returns>Sanitized output and the original character count.</returns>
     internal static async Task<CapturedOutput> CaptureOutputAsync(TextReader reader, CancellationToken cancellationToken) {
         var buffer = new char[4096];
-        var tail = new StringBuilder(MaximumOutputCharacters + buffer.Length);
+        var line = new StringBuilder();
+        var tail = new Queue<string>();
+        var tailLength = 0;
         long characterCount = 0;
-        var sensitive = false;
-        int read;
-        while ((read = await reader.ReadAsync(buffer.AsMemory(), cancellationToken)) > 0) {
-            characterCount += read;
-            tail.Append(buffer, 0, read);
-            // Inspect before trimming so a recognized credential marker in discarded output still suppresses the stream.
-            if (!sensitive && SensitiveText.IsMatch(tail.ToString()))
-                sensitive = true;
-            if (tail.Length > MaximumOutputCharacters)
-                tail.Remove(0, tail.Length - MaximumOutputCharacters);
+        var truncated = false;
+        var overlong = false;
+        var inPrivateKey = false;
+
+        void FinishLine(bool newline) {
+            var value = line.ToString();
+            if (value.Contains("PRIVATE KEY-----", StringComparison.OrdinalIgnoreCase) && value.Contains("-----BEGIN", StringComparison.OrdinalIgnoreCase))
+                inPrivateKey = true;
+            var safe = inPrivateKey ? "[diagnostic suppressed: possible credentials]" :
+                overlong ? "[overlong diagnostic line omitted]" : SafeText(value);
+            if (inPrivateKey && value.Contains("PRIVATE KEY-----", StringComparison.OrdinalIgnoreCase) && value.Contains("-----END", StringComparison.OrdinalIgnoreCase))
+                inPrivateKey = false;
+            if (overlong)
+                truncated = true;
+            if (newline)
+                safe += "\n";
+            tail.Enqueue(safe);
+            tailLength += safe.Length;
+            while (tailLength > MaximumOutputCharacters && tail.TryDequeue(out var removed)) {
+                tailLength -= removed.Length;
+                truncated = true;
+            }
+            line.Clear();
+            overlong = false;
         }
 
-        if (sensitive)
-            return new("[diagnostic suppressed: possible credentials]", characterCount);
-        var text = tail.ToString();
-        if (characterCount > MaximumOutputCharacters) {
-            // The retained prefix may start in the middle of a line, including a sensitive value.
-            var firstNewline = text.IndexOf('\n');
-            text = "[earlier output truncated]\n" + (firstNewline < 0 ? string.Empty : text[(firstNewline + 1)..]);
+        try {
+            int read;
+            while ((read = await reader.ReadAsync(buffer.AsMemory(), cancellationToken)) > 0) {
+                characterCount += read;
+                for (var i = 0; i < read; i++) {
+                    var ch = buffer[i];
+                    if (ch == '\n')
+                        FinishLine(newline: true);
+                    else if (line.Length < MaximumOutputCharacters)
+                        line.Append(ch);
+                    else
+                        overlong = true;
+                }
+            }
         }
-        return new(SafeText(text), characterCount);
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) {
+            // Return the diagnostics already read; the process runner still owns cancellation and termination.
+        }
+        if (line.Length > 0 || overlong)
+            FinishLine(newline: false);
+        return new((truncated ? "[truncated]\n" : string.Empty) + string.Concat(tail), characterCount);
+    }
+
+    /// <summary>Bounded output from one tool, retained until the complete export succeeds or fails.</summary>
+    /// <param name="CompilerName">Executable file name.</param>
+    /// <param name="Stdout">Filtered standard output.</param>
+    /// <param name="Stderr">Filtered standard error.</param>
+    internal readonly record struct ToolOutput(string CompilerName, CapturedOutput Stdout, CapturedOutput Stderr);
+
+    /// <summary>Logs captured streams only when the export fails, including failures after a zero exit code.</summary>
+    /// <param name="logger">Local Scheduler logger.</param>
+    /// <param name="datasetName">Dataset being exported.</param>
+    /// <param name="tools">Captured tool invocations belonging to this export attempt.</param>
+    internal static void LogFailedTools(ILogger logger, string datasetName, IEnumerable<ToolOutput> tools) {
+        foreach (var tool in tools) {
+            LogOutput(logger, tool.CompilerName, datasetName, "stdout", tool.Stdout, LogLevel.Error);
+            LogOutput(logger, tool.CompilerName, datasetName, "stderr", tool.Stderr, LogLevel.Error);
+        }
     }
 
     /// <summary>Suppresses diagnostics with common credential markers and bounds other diagnostic text.</summary>
@@ -60,24 +105,24 @@ internal static class ExportToolDiagnostics
         return clean.Length > MaximumOutputCharacters ? clean[..MaximumOutputCharacters] + " [truncated]" : clean;
     }
 
-    /// <summary>Reports non-empty stdout or stderr even when the external tool exits successfully.</summary>
+    /// <summary>Reports a non-empty captured stream when the enclosing export has failed.</summary>
     /// <param name="logger">Local Scheduler logger.</param>
     /// <param name="compilerName">Executable file name.</param>
     /// <param name="datasetName">Dataset associated with this invocation.</param>
     /// <param name="streamName">The stdout or stderr stream label.</param>
     /// <param name="output">Previously captured and filtered output.</param>
-    /// <param name="level">Severity determined by the process exit code and stream.</param>
+    /// <param name="level">Severity assigned to the failed export diagnostics.</param>
     internal static void LogOutput(ILogger logger, string compilerName, string datasetName, string streamName, CapturedOutput output, LogLevel level) {
         if (!string.IsNullOrWhiteSpace(output.Text))
             logger.Log(level, "Export tool {StreamName}. CompilerName: {CompilerName}. DatasetName: {DatasetName}. Output: {CompilerOutput}",
                 streamName, compilerName, datasetName, output.Text);
     }
 
-    /// <summary>Logs local compiler failures and inventories generated files before workspace cleanup.</summary>
+    /// <summary>Logs local compiler failures and inventories generated files for a retained workspace.</summary>
     /// <remarks>Only file names and sizes are inspected, not source YAML or generated file contents.</remarks>
     /// <param name="logger">Local Scheduler logger.</param>
     /// <param name="exception">Original compiler or output verification exception.</param>
-    /// <param name="outputDirectory">Private candidate workspace to inspect before deletion.</param>
+    /// <param name="outputDirectory">Private candidate workspace to inspect.</param>
     /// <param name="datasetName">Dataset being exported.</param>
     internal static void LogFailure(ILogger logger, Exception exception, string outputDirectory, string datasetName) {
         logger.LogError("Export tool or output verification failed. DatasetName: {DatasetName}. OutputDirectory: {OutputDirectory}. FailureType: {FailureType}. ExceptionMessage: {ExceptionMessage}. StackTrace: {StackTrace}.",
@@ -90,7 +135,7 @@ internal static class ExportToolDiagnostics
                     files.Add($"{Path.GetRelativePath(outputDirectory, file)} ({new FileInfo(file).Length} bytes)");
             }
             var truncated = files.Count > MaximumInventoryFiles;
-            logger.LogWarning("Export output inventory before cleanup. DatasetName: {DatasetName}. OutputDirectory: {OutputDirectory}. FilesListed: {FilesListed}. Truncated: {Truncated}. Files: {GeneratedFiles}",
+            logger.LogWarning("Export output inventory at failure. DatasetName: {DatasetName}. OutputDirectory: {OutputDirectory}. FilesListed: {FilesListed}. Truncated: {Truncated}. Files: {GeneratedFiles}",
                 datasetName, outputDirectory, Math.Min(files.Count, MaximumInventoryFiles), truncated, SafeText(string.Join("\n", files.Take(MaximumInventoryFiles))));
         }
         catch (Exception inventoryError) when (inventoryError is IOException or UnauthorizedAccessException or System.Security.SecurityException) {

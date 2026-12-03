@@ -66,19 +66,26 @@ public sealed class ExportToolDiagnosticsTests
         Assert.Empty(logger.Entries);
     }
 
-    /// <summary>Successful tools still surface diagnostics written to either redirected stream.</summary>
-    [Theory]
-    [InlineData("stdout", LogLevel.Information)]
-    [InlineData("stderr", LogLevel.Warning)]
-    public async Task OutputIsLoggedRegardlessOfSuccessfulExit(string streamName, LogLevel level) {
-        using var reader = new StringReader("compiler diagnostic");
-        var output = await ExportToolDiagnostics.CaptureOutputAsync(reader, CancellationToken.None);
+    /// <summary>Both streams are logged only through the enclosing export failure path.</summary>
+    [Fact]
+    public async Task FailedExportLogsBothStreams() {
+        using var stdout = new StringReader("compiler diagnostic");
+        using var stderr = new StringReader("parser error");
+        var output = await ExportToolDiagnostics.CaptureOutputAsync(stdout, CancellationToken.None);
+        var error = await ExportToolDiagnostics.CaptureOutputAsync(stderr, CancellationToken.None);
         var logger = new RecordingLogger();
-        ExportToolDiagnostics.LogOutput(logger, "s100compiler.exe", "101DK001", streamName, output, level);
-        var entry = Assert.Single(logger.Entries);
-        Assert.Equal(level, entry.Level);
-        Assert.Equal(streamName, entry.Properties["StreamName"]);
-        Assert.Equal("compiler diagnostic", entry.Properties["CompilerOutput"]);
+        ExportToolDiagnostics.LogFailedTools(logger, "101DK001", [new("s100compiler.exe", output, error)]);
+        Assert.Collection(logger.Entries,
+            entry => {
+                Assert.Equal(LogLevel.Error, entry.Level);
+                Assert.Equal("stdout", entry.Properties["StreamName"]);
+                Assert.Equal("compiler diagnostic", entry.Properties["CompilerOutput"]);
+            },
+            entry => {
+                Assert.Equal(LogLevel.Error, entry.Level);
+                Assert.Equal("stderr", entry.Properties["StreamName"]);
+                Assert.Equal("parser error", entry.Properties["CompilerOutput"]);
+            });
     }
 
     /// <summary>Large output is drained but bounded, retaining the final complete diagnostic line.</summary>
@@ -93,12 +100,14 @@ public sealed class ExportToolDiagnosticsTests
         Assert.True(output.Text.Length <= ExportToolDiagnostics.MaximumOutputCharacters + 12);
     }
 
-    /// <summary>A credential marker suppresses the stream even if its line falls outside the retained tail.</summary>
+    /// <summary>Credential lines are redacted without hiding subsequent parser diagnostics.</summary>
     [Fact]
     public async Task CredentialDiagnosticIsSuppressed() {
-        using var reader = new StringReader("Password=secret-value\n" + new string('x', ExportToolDiagnostics.MaximumOutputCharacters * 3) + "\ncompiler error");
+        using var reader = new StringReader("Picked up JAVA_TOOL_OPTIONS: -Dpassword=secret-value\ncompiler error");
         var output = await ExportToolDiagnostics.CaptureOutputAsync(reader, CancellationToken.None);
-        Assert.Equal("[diagnostic suppressed: possible credentials]", output.Text);
+        Assert.Contains("[diagnostic suppressed: possible credentials]", output.Text);
+        Assert.DoesNotContain("secret-value", output.Text);
+        Assert.EndsWith("compiler error", output.Text);
     }
 
     /// <summary>Failure inventory identifies unexpected output layouts without inspecting generated contents.</summary>
