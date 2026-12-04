@@ -519,6 +519,7 @@ namespace DataCatalague.Api.Repositories
         public ValueTask<EventHandlingStatus> HandleEvent(IMessageConsumeContext context) {
             var status = context.Message switch {
                 PackagesEvents.V1.PackageCreated evt => this.Handle_PackageCreated(evt),
+                PackagesEvents.V1.MetadataUpdated evt => this.Handle_PackageUpdated(context.Stream.GetId(), evt),
                 PackagesEvents.V1.SeverityUpdated evt => this.Handle_PackageUpdated(context.Stream.GetId(), evt),
                 PackagesEvents.V1.DetailedGeometryAdded evt => this.Handle_PackageUpdated(context.Stream.GetId(), evt),
                 PackagesEvents.V1.GeometryReplaced evt => this.Handle_PackageUpdated(context.Stream.GetId(), evt),

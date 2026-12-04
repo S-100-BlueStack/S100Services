@@ -92,11 +92,14 @@ integration details.
   `4b3fec616e9f92132e6d85cf04d85446cc70a36b` on 2026-12-03. The verified source
   includes the two-minute, visibility-aware catalogue schedule and separate
   scoped lock cadence. The exact local gate output and deployment are unverified.
-- DC-WORKSPACE-LOCK-UX-01 delivers the primary Claim workspace action, outlined
-  Release workspace action and a Calcite confirmation hosted outside ArcGIS
-  CustomContent. Local authenticated browser acceptance remains pending.
-- Package Editor discovery was completed in the preceding architect chat.
-  The user parked implementation.
+- The user reported acceptance and commit of DC-WORKSPACE-LOCK-UX-01 at
+  `2ad50b25ed34c285f05f8769dd3e45654bc29db1`. The verified baseline contains
+  the primary Claim and outlined Release actions and the external confirmation.
+- The user resumed Package Editor and approved the metadata/Severity backend
+  slice. DC-PACKAGE-EDITOR-BE-01 is a candidate for architect review and Windows
+  acceptance. EDITOR-FE-01 must add History compatibility in both existing
+  consumers before shared mutations. Geometry and production retention remain
+  separate.
 - Dated candidate and demo entries retain the state at delivery. Read newer
   acceptance records above those entries for current status.
 
@@ -104,8 +107,8 @@ integration details.
 
 | Priority | Task                                     | Current planning status                                                                                     |
 | -------- | ---------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| 1        | DC-WORKSPACE-LOCK-UX-01                  | Local browser acceptance of the Workspace lock presentation and confirmation layout.                        |
-| 2        | Package Editor                           | Discovery completed. Implementation parked by the user.                                                     |
+| 1        | DC-PACKAGE-EDITOR-BE-01                  | Review the backend candidate and run Windows acceptance of the edit, original comparison and History.       |
+| 2        | EDITOR-FE-01                             | Add the editor, original comparison and compatible History in both existing consumers after BE acceptance.  |
 | 3        | DC-ASSIGN-MATCH-PREVIEW-01               | Prospective, read-only Workspace matching before Assignment Save requires a backend contract.               |
 | 4        | JOB-01                                   | Define authoritative, durable contextual Job status, terminal outcomes and history.                         |
 | 5        | DC-PACKAGE-QC-01                         | Functional Compilation/QC follows authoritative scope and status semantics. The design preview is accepted. |

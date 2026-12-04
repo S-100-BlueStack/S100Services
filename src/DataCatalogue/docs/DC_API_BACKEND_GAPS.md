@@ -33,6 +33,23 @@ authoritative completed or archived Package. Durable Package identity,
 retention and history across restarts remain tied to STORE-01 and an agreed
 lifecycle and retention policy.
 
+## DC-PACKAGE-EDITOR-BE-01 - Edit deployment and original source retention
+
+The [backend candidate](BACKEND_CONTRACTS.md#dc-package-editor-be-01---edit-package-metadata-and-severity)
+compares original/current metadata and Severity and records committed deltas.
+Before using mutations in a shared environment, accept EDITOR-FE-01 with
+History support in Main Map Package Details and Package Assignment. Both baseline
+consumers reject the new `metadataUpdated` type. Geometry editing and original
+geometry comparison require a separate authoritative contract.
+
+STORE-01 must supply restart-safe event persistence, including committed versions,
+event IDs, creation-batch evidence, and actor/time/correlation data under an
+agreed retention policy. Attachment-backed imports and reference-only sources
+need an immutable source retention and authorized retrieval policy, including
+source bytes, version/identity, access and availability guarantees. A reference
+may point outside retained storage. The edit API preserves existing references
+and attachments and performs no access or retention probe.
+
 ## DC-CREATOR-EDITOR-02 - Create verification and reconciliation
 
 An absolute source reference remains required. A case-number-only workflow
@@ -49,8 +66,8 @@ Verify the native target with the Creator's WGS 84 XY polygon, including
 multipart coverage and holes. If the target rejects valid geometry, capture
 the API error and native class spatial reference and dimensions. Projection
 lag may require normal list or Main Map Refresh, including when an ambiguous
-write completes after the first return read. Public existing-Package
-metadata/Severity editing and version-guarded AOI editing remain follow-up work.
+write completes after the first return read. The metadata and Severity edit candidate is described above. Version-guarded
+AOI editing remains separate.
 
 ## DC-CREATOR-EDITOR-03 - Native round-trip acceptance
 

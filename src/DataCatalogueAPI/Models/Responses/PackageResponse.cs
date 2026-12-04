@@ -35,6 +35,10 @@ namespace DataCatalague.Api.Models.V1
         /// <summary>True when the package has at least one active pipeline assignment.</summary>
         public bool HasPipeline => this.PipelineBindings.Count > 0;
 
+        /// <summary>Present only when includeEditContext=true or an edit succeeds.</summary>
+        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        public PackageEditContextResponse? EditContext { get; init; }
+
         public string AssignmentStatus { get; init; } = "notAssigned";
     }
 

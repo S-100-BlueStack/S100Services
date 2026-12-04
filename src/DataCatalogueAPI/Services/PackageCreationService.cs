@@ -31,14 +31,14 @@ public sealed class PackageCreationService(IEventStore eventStore, StreamNameMap
         // Initialization calls controllers directly, so validation must also run here.
         var validationErrors = new List<ValidationResult>();
         if (!Validator.TryValidateObject(request, new ValidationContext(request), validationErrors, validateAllProperties: true)
-            || !Uri.TryCreate(request.AbsoluteUri, UriKind.Absolute, out _)) {
+            || !Uri.TryCreate(request.AbsoluteUri, UriKind.Absolute, out var sourceUri)) {
             throw new PackageCreationException(PackageCreationError.Validation, "Invalid package request.", string.Join(" ", validationErrors.Select(error => error.ErrorMessage)));
         }
 
-        string? archiveFileName = null;
+        var sourceFileName = PackageSourceReference.GetReferenceFileName(sourceUri);
         if (request.ImportFromArchive) {
             try {
-                var id = Guid.Parse(new Uri(request.AbsoluteUri).Host);
+                var id = Guid.Parse(sourceUri.Host);
                 var maximumBytes = request.Category switch {
                     "WorkZone" => WorkZoneArchive.MaximumArchiveBytes,
                     "MarineAggregateExtraction" => MarineAggregateArchive.MaximumArchiveBytes,
@@ -62,7 +62,7 @@ public sealed class PackageCreationService(IEventStore eventStore, StreamNameMap
                     var submission = await ChartSubmissionArchive.ReadAsync(request.Category, input, cancellationToken);
                     (geometry, metadata, descriptions) = (submission.Geometry, submission.MetaData, submission.Descriptions);
                 }
-                archiveFileName = stored.Value.FileName;
+                sourceFileName = stored.Value.FileName;
                 request = new CreatePackageRequest {
                     Category = request.Category,
                     AbsoluteUri = request.AbsoluteUri,
@@ -143,10 +143,9 @@ public sealed class PackageCreationService(IEventStore eventStore, StreamNameMap
             });
 
             geometryCommitted = true;
-            var filename = archiveFileName ?? IO.Path.GetFileName(request.AbsoluteUri);
 
             // Once geometry commits, finish recording its references even if the caller disconnects.
-            var command = new PackagesCommands.CreatePackage(streamId, category.State.Id, filename, request.AbsoluteUri, references.Aoi, request.Severity, metadata, request.DisplayScale, references.Details, request.Descriptions, request.Charts, actor);
+            var command = new PackagesCommands.CreatePackage(streamId, category.State.Id, sourceFileName, request.AbsoluteUri, references.Aoi, request.Severity, metadata, request.DisplayScale, references.Details, request.Descriptions, request.Charts, actor);
             try {
                 if (category.State.AutomaticPipelineIds.Count > 0) {
                     return await CreateWithBindingsAsync(command, category.State.AutomaticPipelineIds);

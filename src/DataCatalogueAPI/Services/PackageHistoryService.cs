@@ -4,6 +4,7 @@ using DataCatalague.Api.Domain.Events;
 using DataCatalague.Api.Models.V1;
 using DataCatalague.Api.Repositories;
 using Eventuous;
+using static DataCatalague.Api.Domain.Events.PackagesEvents.V1;
 
 namespace DataCatalague.Api.Services;
 
@@ -17,17 +18,16 @@ public sealed class PackageHistoryService(InMemoryEventStore store, StreamNameMa
         ArgumentException.ThrowIfNullOrWhiteSpace(packageId);
         ArgumentOutOfRangeException.ThrowIfLessThan(pageSize, 1);
         ArgumentOutOfRangeException.ThrowIfGreaterThan(pageSize, MaximumPageSize);
-        var events = store.ReadPackageEvents(packageId, streams.GetStreamName(new PackageId(packageId)), cancellationToken);
+        var events = store.ReadPackageEvents(packageId, streams.GetStreamName(new PackageId(packageId)), cancellationToken, out var initialSeverityId);
         if (events is null || !events.Any(item => item.Payload is PackagesEvents.V1.PackageCreated created && created.PackageId == packageId)) { return null; }
 
         // Domain timestamps reflect the operation order even when creation and automatic
         // binding streams are committed in a different order within one atomic append.
-        var ordered = events.Select(item => (Event: item, History: Map(item, packageId)))
-            .Where(item => item.History is not null)
-            .OrderByDescending(item => item.History!.OccurredAtUtc)
+        var ordered = Project(events, packageId, initialSeverityId, cancellationToken)
+            .OrderByDescending(item => item.History.OccurredAtUtc)
             .ThenByDescending(item => (ulong)item.Event.Revision)
-            .ThenByDescending(item => item.History!.Id)
-            .Select(item => item.History!).ToArray();
+            .ThenByDescending(item => item.History.Id)
+            .Select(item => item.History).ToArray();
         var offset = 0;
         if (before.HasValue) {
             var cursorIndex = Array.FindIndex(ordered, item => item.Id == before.Value);
@@ -55,6 +55,54 @@ public sealed class PackageHistoryService(InMemoryEventStore store, StreamNameMa
         return null;
     }
 
+    private static IEnumerable<(StreamEvent Event, PackageHistoryEventResponse History)> Project(
+        IReadOnlyList<StreamEvent> events, string packageId, Guid? initialSeverityId, CancellationToken token) {
+        PackageMetaData? metadata = null;
+        string? severity = null;
+        var metadataKnown = false;
+        var severityKnown = false;
+
+        // The store returns package events in revision order before adding retained binding streams.
+        // Derive prior values in that order, independently of sorting and cursor pagination.
+        foreach (var item in events) {
+            token.ThrowIfCancellationRequested();
+            var entry = Map(item, packageId);
+            if (entry is null) { continue; }
+
+            switch (item.Payload) {
+                case PackageCreated created:
+                    metadata = created.MetaData;
+                    metadataKnown = true;
+                    severity = null;
+                    severityKnown = false;
+                    break;
+                case MetadataUpdated update:
+                    var current = PackageMetadataEdit.Apply(metadata, update);
+                    entry = entry with {
+                        Changes = PackageMetadataEdit.Fields
+                            .Where(field => field != PackageMetadataEdit.Severity && update.Changes.ContainsKey(field))
+                            .Select(field => new PackageHistoryFieldChangeResponse(field, metadataKnown,
+                                PackageMetadataEdit.Value(metadata, field), PackageMetadataEdit.Value(current, field)))
+                            .Where(change => !change.PreviousValueAvailable || change.Before != change.After)
+                            .ToArray()
+                    };
+                    metadata = current;
+                    break;
+                case SeverityUpdated:
+                    if (item.Id != initialSeverityId && (!severityKnown || severity != entry.Severity)) {
+                        entry = entry with {
+                            Changes = [new(PackageMetadataEdit.Severity, severityKnown, severity, entry.Severity)]
+                        };
+                    }
+                    severity = entry.Severity;
+                    severityKnown = true;
+                    break;
+            }
+
+            yield return (item, entry);
+        }
+    }
+
     private static PackageHistoryEventResponse? Map(StreamEvent item, string packageId) {
         // The original committed event is authoritative; the current request identity
         // and current Workspace ownership must never be used to fill missing actors.
@@ -63,7 +111,9 @@ public sealed class PackageHistoryService(InMemoryEventStore store, StreamNameMa
 
         return item.Payload switch {
             PackagesEvents.V1.PackageCreated created when created.PackageId == packageId => Entry("packageCreated", created.UTC, created.Actor),
-            PackagesEvents.V1.SeverityUpdated updated => Entry("severityUpdated", updated.UTC, updated.Actor, severity: updated.Severity.ToString(CultureInfo.InvariantCulture)),
+            MetadataUpdated updated => Entry("metadataUpdated", updated.UTC, updated.Actor) with { EditOperationId = updated.EditOperationId },
+            SeverityUpdated updated => Entry("severityUpdated", updated.UTC, updated.Actor, severity: updated.Severity.ToString(CultureInfo.InvariantCulture))
+                with { EditOperationId = updated.EditOperationId },
             PackagesEvents.V1.DetailedGeometryAdded added => Entry("detailedGeometryAdded", added.UTC, added.Actor),
             PackagesEvents.V1.GeometryReplaced replaced => Entry("geometryReplaced", replaced.UTC, replaced.Actor),
             PackagesEvents.V1.PackageDiscarded discarded => Entry("packageDiscarded", discarded.UTC, discarded.Actor, commentText: discarded.Reason) with { OperationId = discarded.OperationId },

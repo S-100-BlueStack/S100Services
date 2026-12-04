@@ -20,7 +20,7 @@ namespace DataCatalague.Api.Controllers
     [ApiVersion(ApiVersions.V1Text)]
     [Route("v{version:apiVersion}/packages")]
     [Produces("application/json")]
-    public sealed class PackageController(IEventStore eventstore, PackageRepository packageRepository, PackageGeometryService geometryService, PackageCreationService creationService, DispatcherResourceService resources, PipelineAssignmentIndex assignments, IOptions<PackagesOptions> options, ILogger<PackageController> logger) : ControllerBase
+    public sealed class PackageController(IEventStore eventstore, PackageRepository packageRepository, PackageGeometryService geometryService, PackageCreationService creationService, DispatcherResourceService resources, PipelineAssignmentIndex assignments, PackageEditorService editor, IOptions<PackagesOptions> options, ILogger<PackageController> logger) : ControllerBase
     {
         private const int DefaultPageSize = 20;
 
@@ -138,13 +138,32 @@ namespace DataCatalague.Api.Controllers
         /// <summary>Gets a package and all its active pipeline assignments, independently of AOI filters.</summary>
         /// <param name="id">The package identifier.</param>
         /// <param name="cancellationToken">Cancels the event-state read.</param>
+        /// <param name="includeEditContext">True adds editContext with the original metadata and severity, revision, and comparison. The response is non-cacheable.</param>
         /// <returns>Current package metadata, assignment status and active pipeline binding identifiers.</returns>
         [HttpGet("{id}", Name = "GetPackage.V1")]
         [ProducesResponseType<PackageResponse>(StatusCodes.Status200OK)]
         [ProducesResponseType<ValidationProblemDetails>(StatusCodes.Status400BadRequest)]
         [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
-        public async Task<ActionResult<PackageResponse>> GetPackage(string id, CancellationToken cancellationToken) {
+        [ProducesResponseType<ProblemDetails>(StatusCodes.Status500InternalServerError)]
+        public async Task<ActionResult<PackageResponse>> GetPackage(string id, CancellationToken cancellationToken, [FromQuery] bool includeEditContext = false) {
             ArgumentNullException.ThrowIfNullOrEmpty(id);
+
+            if (this.Request.Query.TryGetValue(nameof(includeEditContext), out var editFlags) && editFlags.Count != 1) {
+                this.Response.Headers.CacheControl = "no-store";
+                return this.Problem(title: "Supply includeEditContext once.", statusCode: StatusCodes.Status400BadRequest);
+            }
+
+            if (includeEditContext) {
+                this.Response.Headers.CacheControl = "no-store";
+                try {
+                    var snapshot = editor.Read(id, cancellationToken);
+                    return snapshot is null ? this.Problem(title: "Package not found.", statusCode: StatusCodes.Status404NotFound)
+                        : this.Ok(this.Map(snapshot.State, snapshot.Context));
+                }
+                catch (Exception exception) when (exception is not OperationCanceledException) {
+                    return this.PackageEditFailure("read", id, exception);
+                }
+            }
 
             if (!await this._eventStore.StreamExists(this._streamNameMap.GetStreamName(new PackageId(id)), cancellationToken)) {
                 return this.Problem(title: "Package not found.", detail: $"No package exists with identifier {id}.", statusCode: StatusCodes.Status404NotFound);
@@ -161,6 +180,53 @@ namespace DataCatalague.Api.Controllers
                     detail: $"No package exists with identifier {id}.",
                     statusCode: StatusCodes.Status404NotFound);
             }
+        }
+
+        /// <summary>Conditionally edits current Package metadata and severity in one event-store append.</summary>
+        /// <param name="id">Canonical package identifier.</param>
+        /// <param name="request">A required expectedRevision plus a sparse metaData object, exact JSON uint64 severity, or both.</param>
+        /// <param name="cancellationToken">Cancels request work before the append commits.</param>
+        /// <remarks>UTF-8 JSON, maximum 16384 bytes. Use the editRevision from GET with includeEditContext=true. GeneralSubmission permits title, type, source and refId, including null to clear. Other supported categories permit a nonblank title only. Both permit uint64 severity from 0 to 18446744073709551615. Omitted fields are preserved. Unknown or duplicate names are rejected. A valid same-value edit returns 200 without adding events.</remarks>
+        /// <returns>The committed Package and its editContext, including its new revision if values changed.</returns>
+        [HttpPatch("{id}")]
+        [Consumes("application/json")]
+        [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None, Order = -3000)]
+        [ProducesResponseType<PackageResponse>(StatusCodes.Status200OK)]
+        [ProducesResponseType<ProblemDetails>(StatusCodes.Status400BadRequest)]
+        [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+        [ProducesResponseType<ProblemDetails>(StatusCodes.Status403Forbidden)]
+        [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
+        [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict)]
+        [ProducesResponseType<ProblemDetails>(StatusCodes.Status415UnsupportedMediaType)]
+        [ProducesResponseType<ProblemDetails>(StatusCodes.Status500InternalServerError)]
+        public ActionResult<PackageResponse> EditPackage(string id, [FromBody] PackageEditRequest request, CancellationToken cancellationToken) {
+            var actor = PackageHistoryActor.FromPrincipal(this.User);
+            if (actor is null) {
+                return this.Problem(title: "An authenticated named account is required.", statusCode: StatusCodes.Status403Forbidden);
+            }
+
+            try {
+                var snapshot = editor.Edit(id, request, actor, cancellationToken);
+                return snapshot is null ? this.Problem(title: "Package not found.", statusCode: StatusCodes.Status404NotFound)
+                    : this.Ok(this.Map(snapshot.State, snapshot.Context));
+            }
+            catch (PackageEditValidationException exception) {
+                return this.Problem(title: exception.Message, statusCode: StatusCodes.Status400BadRequest);
+            }
+            catch (PackageEditConflictException exception) {
+                var problem = new ProblemDetails { Title = exception.Message, Status = StatusCodes.Status409Conflict };
+                problem.Extensions["reason"] = exception.Reason;
+                return this.Conflict(problem);
+            }
+            catch (Exception exception) when (exception is not OperationCanceledException) {
+                return this.PackageEditFailure("write", id, exception);
+            }
+        }
+
+        private ObjectResult PackageEditFailure(string operation, string id, Exception exception) {
+            this._logger.LogError("Package edit {Operation} failed. PackageId: {PackageId}, ErrorType: {ErrorType}.",
+                operation, id, exception.GetType().Name);
+            return this.Problem(title: "Could not complete the Package edit request.", statusCode: StatusCodes.Status500InternalServerError);
         }
 
         /// <summary>Lists a bounded page of current package AOIs, optionally including every detail group.</summary>
@@ -284,15 +350,21 @@ namespace DataCatalague.Api.Controllers
             });
         }
 
-        private PackageResponse Map(Domain.PackageState state) {
+        private PackageResponse Map(Domain.PackageState state) => this.Map(state, null);
+
+        private PackageResponse Map(Domain.PackageState state, PackageEditContextResponse? editContext) {
             var assignment = state.AssignmentSnapshot ?? assignments.GetSnapshot(state.Id!.Value);
+            if (editContext is not null) {
+                assignment = assignment with { Discarded = state.IsDiscarded };
+            }
             return new() {
                 Id = state.Id,
                 Category = state.Category,
-                FileName = state.FileName,
-                AbsoluteUri = state.AbsoluteUri?.Scheme == "database" ? state.AbsoluteUri.GetLeftPart(UriPartial.Authority) : state.AbsoluteUri?.AbsolutePath,
+                FileName = PackageSourceReference.FileNameForResponse(state.FileName, state.AbsoluteUri),
+                AbsoluteUri = PackageSourceReference.ForResponse(state.AbsoluteUri),
                 Severity = state.Severity,
                 MetaData = state.MetaData,
+                EditContext = editContext,
                 Descriptions = state.Descriptions,
                 Charts = state.Charts,
                 DisplayScale = state.DisplayScale,

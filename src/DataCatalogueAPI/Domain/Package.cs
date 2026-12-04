@@ -134,6 +134,7 @@ namespace DataCatalague.Api.Domain
             this.On<V1.PackageReopened>((state, _) => state with { IsDiscarded = false });
             this.On<V1.PackageCreated>(PackageCreated);
             this.On<V1.GeometryReplaced>((state, e) => state with { GeometryRef = e.Aoi, DetailedGeometry = e.Details, GeometryRequestHash = e.RequestHash, LastUpdatedUtc = e.UTC });
+            this.On<V1.MetadataUpdated>((state, e) => state with { MetaData = PackageMetadataEdit.Apply(state.MetaData, e), LastUpdatedUtc = e.UTC });
             this.On<V1.SeverityUpdated>((state, e) => state with { Severity = e.Severity, LastUpdatedUtc = e.UTC });
             this.On<V1.DetailedGeometryAdded>((state, e) => state with { GeometryRequestHash = null, DetailedGeometry = new(e.PointRef, e.CurveRef, e.SurfaceRef) { PointRefs = e.PointRefs?.ToArray() ?? (e.PointRef is null ? [] : [e.PointRef]) }, LastUpdatedUtc = e.UTC });
         }
@@ -211,12 +212,20 @@ namespace DataCatalague.Api.Domain.Events
             [EventType("V1.PackageReopened")]
             public record PackageReopened(Guid OperationId, string Actor, DateTimeOffset UTC) : IPackageOperation;
 
+            [EventType("V1.MetadataUpdated")]
+            public record MetadataUpdated(
+                IReadOnlyDictionary<string, string?> Changes, DateTimeOffset UTC, string Actor, Guid EditOperationId);
+
             [EventType("V1.SeverityUpdated")]
             public record SeverityUpdated(
                     ulong Severity,
                     DateTimeOffset UTC,
                     string? Actor = null
-                );
+                )
+            {
+                [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+                public Guid? EditOperationId { get; init; }
+            }
         }
     }
 }

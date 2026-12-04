@@ -25,6 +25,25 @@
   Dated notes below describe changes in their delivery context. The preserved
   mock workflow retains its separate Feature/Work stream domain.
 
+## DC-PACKAGE-EDITOR-BE-01 - Authoritative metadata edits
+
+The controller opts into one Package stream snapshot for current metadata,
+creation evidence and revision. The application service applies the category
+policy and submits one conditional event batch. The store checks the expected
+version, head event identity and retained creation prefix under its existing
+append lock. The editor folds the committed events for its response.
+Package search continues to use the current subscription projection.
+
+The creation events establish the original Package. A Severity event counts
+as initial only if it was committed with creation. The in-memory store retains
+this append boundary with its stream records. Edit events share an operation ID
+when one save changes metadata and Severity. History derives field differences
+in revision order using retained events. The original source is represented
+by its pre-existing name/reference, with source bytes managed by the import
+or upload path. Editor operations perform no geometry or attachment I/O.
+See the [edit contract](BACKEND_CONTRACTS.md#dc-package-editor-be-01---edit-package-metadata-and-severity)
+for the deployment gate and storage prerequisites.
+
 ## DC-CREATOR-EDITOR-02 - Manual Package Creator
 
 The shared navigation owner mounts Creator lazily and applies the existing

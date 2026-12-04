@@ -50,19 +50,18 @@ namespace DataCatalague.Api.Repositories
 
             lock (this._gate) {
                 var existing = this._storage.GetOrAdd(stream, static s => new InMemoryStream(s));
-                var appendedEvents = existing.AppendEvents(expectedVersion, events);
-                var streamName = (string)stream;
-
-                foreach (var streamEvent in appendedEvents) {
-                    var globalPosition = (ulong)this._global.Count;
-                    this.RecordCommittedEvent(stream, streamName, streamEvent, globalPosition);
-                }
-
-                return Task.FromResult(
-                    new AppendEventsResult(
-                        (ulong)(this._global.Count - 1),
-                        existing.Version));
+                return Task.FromResult(this.CommitToStream(stream, existing, expectedVersion, events));
             }
+        }
+
+        // The caller holds _gate across the stream append and publication to the global log.
+        private AppendEventsResult CommitToStream(StreamName stream, InMemoryStream existing,
+            ExpectedStreamVersion expectedVersion, IReadOnlyCollection<NewStreamEvent> events) {
+            var appendedEvents = existing.AppendEvents(expectedVersion, events);
+            foreach (var streamEvent in appendedEvents) {
+                this.RecordCommittedEvent(stream, (string)stream, streamEvent, (ulong)this._global.Count);
+            }
+            return new AppendEventsResult((ulong)(this._global.Count - 1), existing.Version);
         }
 
         /// <inheritdoc />
@@ -99,20 +98,7 @@ namespace DataCatalague.Api.Repositories
                         append.StreamName,
                         static s => new InMemoryStream(s));
 
-                    var appendedEvents = existing.AppendEvents(
-                        append.ExpectedVersion,
-                        append.Events);
-
-                    var streamName = (string)append.StreamName;
-
-                    foreach (var streamEvent in appendedEvents) {
-                        var globalPosition = (ulong)this._global.Count;
-                        this.RecordCommittedEvent(append.StreamName, streamName, streamEvent, globalPosition);
-                    }
-
-                    results[index++] = new AppendEventsResult(
-                        (ulong)(this._global.Count - 1),
-                        existing.Version);
+                    results[index++] = this.CommitToStream(append.StreamName, existing, append.ExpectedVersion, append.Events);
                 }
 
                 return Task.FromResult(results);
@@ -153,11 +139,33 @@ namespace DataCatalague.Api.Repositories
             }
         }
 
-        internal IReadOnlyList<StreamEvent>? ReadPackageStream(StreamName name, CancellationToken cancellationToken) {
-            cancellationToken.ThrowIfCancellationRequested();
+        internal IReadOnlyList<StreamEvent>? ReadPackageStream(StreamName name, CancellationToken cancellationToken)
+            => this.ReadPackageStream(name, cancellationToken, out _);
+
+        internal IReadOnlyList<StreamEvent>? ReadPackageStream(
+            StreamName name, CancellationToken cancellationToken, out Guid? initialSeverityId) {
             lock (this._gate) {
-                return this._storage.TryGetValue(name, out var stream)
-                    ? stream.GetEvents(new StreamReadPosition(0), 0) : null;
+                cancellationToken.ThrowIfCancellationRequested();
+                initialSeverityId = null;
+                if (!this._storage.TryGetValue(name, out var stream)) { return null; }
+                initialSeverityId = stream.GetInitialSeverityId();
+                return stream.GetEvents(new StreamReadPosition(0), 0);
+            }
+        }
+
+        internal int AppendPackageEdit(
+            StreamName stream, ExpectedStreamVersion expectedVersion, Guid expectedHeadId,
+            IReadOnlyCollection<NewStreamEvent> events, CancellationToken cancellationToken) {
+            lock (this._gate) {
+                cancellationToken.ThrowIfCancellationRequested();
+                var current = this.FindStream(stream, false);
+                // Version alone cannot guard against deletion/recreation or loss of the creation prefix.
+                if (!current.HasEditHead(expectedHeadId)) {
+                    throw new WrongVersion(expectedVersion, current.Version);
+                }
+                var version = checked(current.Version + events.Count);
+                this.CommitToStream(stream, current, expectedVersion, events);
+                return version;
             }
         }
 
@@ -212,11 +220,17 @@ namespace DataCatalague.Api.Repositories
             }
         }
 
+        internal IReadOnlyList<StreamEvent>? ReadPackageEvents(string packageId, StreamName packageStream, CancellationToken cancellationToken)
+            => this.ReadPackageEvents(packageId, packageStream, cancellationToken, out _);
+
         /// <summary>Captures the existing package and all its historical binding streams together.</summary>
-        internal IReadOnlyList<StreamEvent>? ReadPackageEvents(string packageId, StreamName packageStream, CancellationToken cancellationToken) {
+        internal IReadOnlyList<StreamEvent>? ReadPackageEvents(
+            string packageId, StreamName packageStream, CancellationToken cancellationToken, out Guid? initialSeverityId) {
             cancellationToken.ThrowIfCancellationRequested();
             lock (this._gate) {
+                initialSeverityId = null;
                 if (!this._storage.TryGetValue(packageStream, out var package)) { return null; }
+                initialSeverityId = package.GetInitialSeverityId();
                 var events = new List<StreamEvent>(package.GetEvents(new StreamReadPosition(0), 0));
                 if (this._packageBindingStreams.TryGetValue(packageId, out var streams)) {
                     foreach (var stream in streams) {
@@ -347,7 +361,7 @@ namespace DataCatalague.Api.Repositories
         StreamEvent Event,
         ulong GlobalPosition);
 
-    internal sealed record StoredEvent(StreamEvent Event, int Position);
+    internal sealed record StoredEvent(StreamEvent Event, int Position, bool StartsAppend);
 
     internal sealed class InMemoryStream(StreamName name)
     {
@@ -381,12 +395,23 @@ namespace DataCatalague.Api.Repositories
                     version,
                     DateTime.UtcNow);
 
-                this._events.Add(new StoredEvent(streamEvent, version));
+                this._events.Add(new StoredEvent(streamEvent, version, appendedEvents.Count == 0));
                 appendedEvents.Add(streamEvent);
             }
 
             return appendedEvents;
         }
+
+        // A later severity command may also occupy revision 1. Only a severity event
+        // committed with creation is evidence of an original severity.
+        public Guid? GetInitialSeverityId() =>
+            this._events.Count >= 2 &&
+            this._events[0] is { Position: 0, Event.Payload: PackagesEvents.V1.PackageCreated } &&
+            this._events[1] is { Position: 1, StartsAppend: false, Event.Payload: PackagesEvents.V1.SeverityUpdated { EditOperationId: null } }
+                ? this._events[1].Event.Id : null;
+
+        public bool HasEditHead(Guid eventId) =>
+            this.GetInitialSeverityId() is not null && this._events[^1].Event.Id == eventId;
 
         public StreamEvent? FindPackageOperation(Guid id) {
             for (var index = this._events.Count - 1; index >= 0; index--) {

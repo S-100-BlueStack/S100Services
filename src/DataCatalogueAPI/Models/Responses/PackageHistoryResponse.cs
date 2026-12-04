@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace DataCatalague.Api.Models.V1;
 
 /// <summary>A bounded, newest-first page of recorded events for one canonical package.</summary>
@@ -14,6 +16,17 @@ public sealed record PackageHistoryResponse(string PackageId, IReadOnlyList<Pack
 /// <param name="CommentText">The committed plain text for comment and discard events.</param>
 public sealed record PackageHistoryEventResponse(Guid Id, string EventType, DateTimeOffset OccurredAtUtc, string? Actor, string? PipelineId, string? PipelineName, string? Severity, string? CommentText = null)
 {
-    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public Guid? OperationId { get; init; }
+
+    /// <summary>Correlates the events committed in one metadata or severity edit.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? EditOperationId { get; init; }
+
+    /// <summary>Field changes in stream revision order, calculated before pagination.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<PackageHistoryFieldChangeResponse>? Changes { get; init; }
 }
+
+/// <summary>Raw text or exact decimal severity. Null is a known value only when previousValueAvailable is true.</summary>
+public sealed record PackageHistoryFieldChangeResponse(string Field, bool PreviousValueAvailable, string? Before, string? After);

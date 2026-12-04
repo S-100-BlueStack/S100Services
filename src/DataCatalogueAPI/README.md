@@ -82,6 +82,25 @@ A discarded Package must be reopened before bind/restore. List
 `assignmentStatus` composes with legacy `hasPipeline`.
 See the [wire contract](../DataCatalogue/docs/BACKEND_CONTRACTS.md#comment-03---package-discard-decisions-and-reasons).
 
+## Edit Package metadata and Severity
+
+Read `GET /api/v1/packages/{id}?includeEditContext=true` and require an
+`editContext` acknowledgment. Use its opaque `editRevision` as
+`expectedRevision` in `PATCH /api/v1/packages/{id}`. Exact current and original
+Severity use JSON uint64 numbers. The [edit wire contract](../DataCatalogue/docs/BACKEND_CONTRACTS.md#dc-package-editor-be-01---edit-package-metadata-and-severity)
+defines the category policy, bounded sparse request, nullable values,
+comparison scope, and conflict recovery. A changed write appends one atomic
+Package-stream batch. The response is derived from the committed snapshot.
+The Package catalogue projection catches up asynchronously. Edit operations
+preserve existing source references and leave attachment bytes untouched.
+
+**Deployment gate.** Use isolated local data until EDITOR-FE-01 supports
+the new `metadataUpdated` History event in both Main Map Package Details and
+Package Assignment. Baseline frontend validators reject that event type.
+Durable event storage (STORE-01) and immutable original source retention
+with authorized access remain production prerequisites. A reference does
+not verify that source bytes are retained or accessible.
+
 ## Read individual Package history
 
 `GET /api/v1/packages/{id}/history` returns actual committed Package and binding
@@ -92,7 +111,11 @@ events, including removed/restored Pipeline assignments, through the existing
 contains `packageId`, `items` and `nextBefore`; entries expose `id`, `eventType`,
 `occurredAtUtc`, nullable `actor`, `pipelineId`, `pipelineName`, `severity`,
 and `commentText` for committed binding comment events.
-Severity is an exact decimal string for severity events. Pipeline names are
+Severity is an exact decimal string for severity events. A metadata edit
+adds `metadataUpdated`. Metadata and changed Severity entries expose
+`changes` with before/after values and prior-value availability. The
+initial Severity entry retains its original shape. New edit events carry
+`editOperationId`. Pipeline names are
 current names, not historical names. The nullable `actor` field projects the
 account captured from the authenticated principal at mutation time; explicit
 sample initialization records `System`, and older events without attribution
@@ -110,7 +133,7 @@ write. The store is process-local; retention follows the planned future event
 store, and this read must be adapted during that migration. No separate durable
 history persistence is needed. See
 [frontend backend contracts](../DataCatalogue/docs/BACKEND_CONTRACTS.md) for
-the complete history contract. Deploy this API before the matching frontend.
+the complete history contract and the metadata-edit rollout gate.
 
 Focused tests on the existing Windows/.NET/ArcGIS Pro environment:
 

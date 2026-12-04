@@ -53,6 +53,117 @@ search. Legacy no-`q` calls retain their contract. Individual Package History
 in Assignment uses the same canonical paths as Main Map History.
 Dated page-local search notes below describe their original deliveries.
 
+## DC-PACKAGE-EDITOR-BE-01 - Edit Package metadata and Severity
+
+The API paths below are application relative. IIS supplies `/api` when mounted
+there. Both routes require `datacatalogue:access`. Writes additionally require a
+named authenticated principal. The server captures the account using
+`PackageHistoryActor.FromPrincipal`. AD enrichment remains optional, scoped to
+an actual History event, and outside the write.
+
+### Read and compare
+
+`GET /v1/packages/{id}?includeEditContext=true` returns the existing Package
+detail with an `editContext` object and `Cache-Control: no-store`. Use the
+canonical `id`. Clients must require the object as acknowledgment of the opt-in.
+An omitted object means the edit contract is unavailable. The context compares
+the original Package established during creation or import with the current
+Package. Read raw current text in the normal response's `metaData` and
+Severity in its `severity`. An absent metadata object has null field values
+for comparison. Use the existing precision-safe JSON path for both numeric
+Severity fields. Browser `Number` is insufficient.
+
+| Member | Exact meaning |
+| --- | --- |
+| `comparisonScope` | Always `"metadataAndSeverity"`. |
+| `editRevision` | Opaque server-issued string for this Package and committed stream head, or `null` if unverifiable. |
+| `editableFields` | Ordered array of exact patch field paths under current policy. An empty array indicates read-only. |
+| `readOnlyReason` | `null`, `"discarded"`, `"unsupportedCategory"`, or `"originalUnavailable"`. |
+| `original` | Creation evidence, with `metaData` containing nullable `title`, `type`, `source`, `refId`, plus `severity`, `severityAvailable`, `fileName`, nullable `absoluteUri`, and `createdAtUtc` from the creation event. `null` indicates no independently established creation snapshot for an otherwise readable Package. |
+| `original.severity` | Exact JSON uint64 number when established by a retained creation batch, or `null` with `severityAvailable: false` when evidence is unavailable. The current creation contract always writes a numeric initial Severity. |
+| `modifiedFields` | All differing fields in order `metaData.title`, `metaData.type`, `metaData.source`, `metaData.refId`, `severity`, including a difference on a now-protected field. `[]` confirms no differences in this scope. `null` means comparison is unavailable. |
+
+Comparisons preserve null, case, whitespace, Unicode representation and exact
+unsigned value. A revert clears the corresponding marker and both edits remain
+in History. Geometry and Workstream bindings are outside the comparison. A
+retained stream that cannot establish current Package identity returns an
+unavailable-response error. The original source fields use the same mapping as current source fields in
+REST and MCP. Reference-based creation derives the filename from
+the URI path, using the host for a bare database reference. Legacy filenames
+derived from the complete URI are projected without query, fragment or
+credentials. Stored archive names and bytes are preserved. Database references
+expose the scheme, host and port. Other URIs use the existing absolute path
+mapping. Source availability and retention cannot be inferred from these
+references.
+
+### Write
+
+`PATCH /v1/packages/{id}` accepts UTF-8 `application/json` up to 16,384 bytes.
+Send the exact `editContext.editRevision` as `expectedRevision`. At least one
+field is required. Root keys are `expectedRevision`, `metaData`, and `severity`.
+`metaData`, when present, is an object containing any allowed subset of
+`title`, `type`, `source`, and `refId`. Omit a field to preserve its value.
+Keys are case-sensitive and duplicates, including casing variants, are
+rejected. Unknown fields such as actor, Package or source identifiers,
+geometry and assignments are rejected.
+
+| Category | Editable fields |
+| --- | --- |
+| `GeneralSubmission` | `metaData.title`, `metaData.type`, `metaData.source`, `metaData.refId`, `severity`. A text field may be cleared with explicit JSON null. |
+| `NoticeToMariners`, `MarineAggregateExtraction`, `WorkZone`, `ENC`, `Landdata`, `CoastAndRock` | `metaData.title` (nonblank local catalogue label) and `severity`. |
+| Unknown category, discarded Package or unverifiable original | Read-only. |
+
+Assignment is independent of edit eligibility. Any supplied non-null text
+must contain valid Unicode with no control characters, and cannot be blank.
+Title and Source are bounded at 512, Type at 128 and RefId at 256 UTF-16 code
+units. The API preserves exact supplied text. Treat it as untrusted plain
+text when rendering. Omitted legacy values remain unchanged.
+
+`severity` is an exact JSON integer from `0` to `18446744073709551615`, inclusive.
+Null, strings, negative numbers, fractions, and exponent forms are invalid.
+Omission preserves the current value, including any legacy null.
+
+| Result | Meaning |
+| --- | --- |
+| `200` | The committed Package and its `editContext`, with `Cache-Control: no-store`. A valid unchanged patch retains the revision and timestamp and appends zero events. |
+| `400` | Malformed request or precondition, missing fields, limits exceeded, or a prohibited field/value. |
+| `401`, `403` | Existing access policy or missing named authenticated account. |
+| `404` | Package does not exist. |
+| `409` | `reason` in ProblemDetails is `staleRevision`, `discarded`, `unsupportedCategory`, or `originalUnavailable`. Reload current state before deciding how to continue. |
+| `415`, `500` | Unsupported content type or unexpected persistence/read failure. An interrupted or failed response can leave the outcome uncertain. |
+
+Both changes append together to one Package stream. A write intervening on
+that stream, including discard/reopen, geometry replacement or an internal
+Severity update, invalidates the revision. Workstream bindings use separate
+streams. On a lost response, read authoritative detail and History, retain
+the draft on uncertainty, and avoid automatic retries. Reusing the old
+revision cannot duplicate a committed edit. Matching values alone cannot
+prove which operation wrote them. Catalogue search and list reads use the
+existing eventual projection of current metadata; ordinary detail, list,
+create, geometry and MCP responses omit the edit context.
+
+### History and rollout
+
+History adds `metadataUpdated` and retains `severityUpdated`. For changed
+fields, `changes` contains objects with `field`, `previousValueAvailable`,
+`before`, and `after`. Text values are raw strings or null. Severity changes
+carry exact decimal strings and retain the existing `severity` decimal
+string. Unknown prior values are `before: null` with
+`previousValueAvailable: false`. A true flag distinguishes a known null.
+The initial Severity entry has no `changes`. New edits carry `editOperationId`.
+A combined save shares this operation ID, UTC timestamp and account across
+its events. History IDs and continuations remain the committed event IDs.
+Prior values are derived in stream revision order, before merging binding
+history, sorting and pagination.
+
+**Deployment gate.** The baseline frontend rejects `metadataUpdated` on
+both Main Map Package Details and Package Assignment History. Use isolated
+test data for mutations until EDITOR-FE-01 accepts and renders the new event
+on both consumers. Coordinate deployment before using mutations in a shared
+environment. The in-memory event store and source reference alone do not
+provide production audit retention. STORE-01 and immutable source retention
+and authorized access for reference-only imports remain production requirements.
+
 ## DC-CREATOR-EDITOR-02 - Manual Package creation
 
 - `GET /v1/dispatcher/categories` returns the complete catalogue page. The
@@ -349,6 +460,7 @@ Illustrative wire shape (not actual Package data):
 | ----------------------- | ----------------------- | ---------------------------------------------------------------------- |
 | `packageCreated`        | `PackageCreated`        | None                                                                   |
 | `severityUpdated`       | `SeverityUpdated`       | Exact decimal uint64 string, including the initial severity            |
+| `metadataUpdated`       | `MetadataUpdated`       | Changed metadata fields and edit operation ID                          |
 | `detailedGeometryAdded` | `DetailedGeometryAdded` | None                                                                   |
 | `geometryReplaced`      | `GeometryReplaced`      | None                                                                   |
 | `pipelineAssigned`      | `Binded`                | `pipelineId`, optional current `pipelineName`; also covers restoration |
@@ -356,8 +468,10 @@ Illustrative wire shape (not actual Package data):
 
 Every entry has the stored event GUID and domain UTC timestamp. `actor` is the
 recorded account (e.g. `PROD\B123456`), `System` for explicitly identified sample
-initialization, or null for events without recorded attribution. No Workspace identity, previous severity, source
-file URI, raw geometry, metadata payload or inferred progress is returned.
+initialization, or null for events without recorded attribution. See
+[edit History](#history-and-rollout) for scoped before/after fields added by
+DC-PACKAGE-EDITOR-BE-01. History omits source file URLs, raw event payloads,
+Workspace identity, raw geometry and inferred progress.
 Pipeline names are current projection values; they can be absent. Workstream is
 the frontend label for Pipeline, not a different wire entity.
 

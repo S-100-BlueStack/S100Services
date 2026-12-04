@@ -21,7 +21,7 @@ public static class ApplicationServicesConfiguration
         ArgumentNullException.ThrowIfNull(services);
 
         services
-            .AddControllers()
+            .AddControllers(options => options.InputFormatters.Insert(0, new PackageEditInputFormatter()))
             .AddControllersAsServices()
             .AddJsonOptions(options => {
                 options.JsonSerializerOptions.Converters.Add(new JsonStringEnumConverter());
@@ -35,6 +35,7 @@ public static class ApplicationServicesConfiguration
         services.AddCatalogueMcp();
         services.AddTransient<DataCatalague.Api.Services.PackageGeometryService>();
         services.AddTransient<DataCatalague.Api.Services.PackageHistoryService>();
+        services.AddTransient<DataCatalague.Api.Services.PackageEditorService>();
         services.AddTransient<DataCatalague.Api.Services.PackageCommentService>();
         services.AddSingleton<DataCatalague.Api.Services.IActorProfileDirectory, DataCatalague.Api.Services.ActiveDirectoryActorProfileDirectory>();
         services.AddSingleton<DataCatalague.Api.Services.ActorProfileService>();
