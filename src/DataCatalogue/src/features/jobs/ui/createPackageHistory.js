@@ -1,3 +1,5 @@
+import { PACKAGE_FIELD_LABELS, packageValueLabel } from "../../../shared/domain/packageMetadata.js";
+
 export function createPackageHistory({
   snapshot,
   onRefresh,
@@ -145,6 +147,25 @@ function createHistoryEntries(entries) {
     item.append(time, createTextElement("p", "package-history__event", entry.title), actorRow);
     if (entry.context) {
       item.append(createTextElement("p", "package-history__context", entry.context));
+    }
+    if (entry.related) {
+      item.append(
+        createTextElement("p", "package-history__context", "Part of the same edit operation")
+      );
+    }
+    if (entry.changes?.length) {
+      const changes = document.createElement("dl");
+      changes.className = "package-history__changes";
+      for (const { field, before, after, previousValueAvailable } of entry.changes) {
+        const previous = previousValueAvailable ? packageValueLabel(field, before) : "Unavailable";
+        const current = after === null ? "Cleared" : packageValueLabel(field, after);
+        changes.append(
+          createTextElement("dt", "", PACKAGE_FIELD_LABELS[field]),
+          createTextElement("dd", "", `Before: ${previous}`),
+          createTextElement("dd", "", `After: ${current}`)
+        );
+      }
+      item.append(changes);
     }
     if (entry.commentText) {
       item.append(createTextElement("p", "package-history__comment", entry.commentText));

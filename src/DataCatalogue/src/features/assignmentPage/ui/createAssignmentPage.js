@@ -1,3 +1,9 @@
+import { createPackageEditorDialog } from "../../packageEditor/createPackageEditorDialog.js";
+import {
+  hasPackageModifications,
+  packageEditDisabledReason,
+  textElement,
+} from "../../packageEditor/packageEditorPresentation.js";
 import { mountPackageCommentControls } from "./createPackageCommentControls.js";
 import { assignmentMapLegendMarkup } from "./assignmentMapLegend.js";
 import { formatLastRefreshedTime } from "./formatLastRefreshedTime.js";
@@ -29,10 +35,12 @@ export function createAssignmentPage({
   createMap,
   runtimeConfig,
   onPackageSelected,
+  onPackageMetadataInvalidated,
   getPackageListRevision = () => 0,
   basemapSettings,
 }) {
   const live = services.source === "live";
+  const editService = live ? services.editor : null;
   const entityName = live ? "Package" : "Feature";
   // Live workStreams lists backend Pipelines, not the historical mock Workspace concept.
   const assignmentName = live ? "Workstream" : "Work stream";
@@ -43,6 +51,14 @@ export function createAssignmentPage({
     "aria-label",
     live ? "Package Workstream assignment" : "Feature assignment prototype"
   );
+  const packageNameHeading = '<h2 class="dc-information-panel__name" data-package-name></h2>';
+  const packageHeader = editService
+    ? `<div class="dc-information-panel__header" data-package-header hidden>
+        ${packageNameHeading}
+        <div class="dc-information-panel__actions" data-package-editor-actions></div>
+      </div>
+      <p class="dc-assignment-muted" data-package-edit-status role="status"></p>`
+    : packageNameHeading;
   const markup = `
     <div class="dc-assignment-column dc-assignment-column--left">
       <section class="dc-assignment-panel dc-feature-panel" aria-label="Feature assignment">
@@ -76,12 +92,13 @@ export function createAssignmentPage({
     </div>
     <div class="dc-assignment-column dc-assignment-column--right">
       <section class="dc-assignment-panel dc-information-panel" aria-label="Feature information">
-        <h2 class="dc-information-panel__name" data-package-name></h2>
+        ${packageHeader}
         <div class="dc-information-panel__bindings" data-saved-bindings></div>
         <p data-selection-status role="status">Select a Feature to view its information.</p>
         <button type="button" data-selection-retry hidden>Retry Feature</button>
         ${live ? '<div class="dc-information-tabs" data-information-tabs hidden></div>' : ""}
         <div class="dc-assignment-scroll" data-information></div>
+        ${editService ? '<div class="dc-assignment-scroll dc-information-original" data-package-original hidden></div>' : ""}
         ${live ? '<div class="dc-assignment-scroll dc-information-history" data-package-history hidden></div>' : ""}
       </section>
       <section class="dc-assignment-panel dc-assignment-map-panel" aria-label="Assignment map">
@@ -130,12 +147,103 @@ export function createAssignmentPage({
     ? createAssignmentInformationTabs({
         tablist: element.querySelector("[data-information-tabs]"),
         details: get("information"),
+        originalPanel: editService ? element.querySelector("[data-package-original]") : null,
         historyPanel: element.querySelector("[data-package-history]"),
         fallback: get("search"),
         read: services.readPackageHistory,
         readProfile: services.readPackageHistoryProfile,
       })
     : null;
+  const editorHeader = editService ? element.querySelector("[data-package-header]") : null;
+  const editAction = editService ? document.createElement("button") : null;
+  const comparisonStatus = editService
+    ? textElement("span", "", "dc-information-panel__comparison")
+    : null;
+  const editStatus = editService ? element.querySelector("[data-package-edit-status]") : null;
+  const editHint = editService ? textElement("span", "Edit package") : null;
+  const comparisonHint = editService
+    ? textElement("span", "Metadata or Severity differs from the original Package")
+    : null;
+
+  function editorTooltip(anchor, hint) {
+    const tooltip = document.createElement("calcite-tooltip");
+    tooltip.referenceElement = anchor;
+    tooltip.scale = "s";
+    tooltip.overlayPositioning = "fixed";
+    tooltip.closeOnClick = true;
+    tooltip.append(hint);
+    return tooltip;
+  }
+
+  const editTooltip = editService ? editorTooltip(editAction, editHint) : null;
+  const comparisonTooltip = editService ? editorTooltip(comparisonStatus, comparisonHint) : null;
+  const metadataEditor = editService
+    ? createPackageEditorDialog({
+        host: element,
+        service: editService,
+        onOpenChange(open) {
+          session.setMetadataEditing(open);
+          get("work-stream-panel").inert = open;
+          if (!open && listNeedsRead && !featureRead) void loadFeatures();
+        },
+        onReview(item, reason) {
+          if (!alive || !active) return;
+          editStatus.textContent =
+            reason === "uncertain"
+              ? "A Package edit response was interrupted. Verify the saved state."
+              : "Review the current Package before editing again.";
+          if (reason === "uncertain") {
+            // Until readback succeeds, retain the last observed values as stale.
+            editService.confirm(item);
+            onPackageMetadataInvalidated?.(item);
+          }
+        },
+        onReadback(item, review) {
+          if (!alive || !active || !session.publishMetadata(item)) return;
+          if (review || editService.isGuarded(item.id)) editService.confirm(item);
+          if (review) {
+            onPackageMetadataInvalidated?.(item);
+            informationTabs.invalidateHistory();
+            if (review === "uncertain") {
+              editStatus.textContent =
+                "A Package edit response was interrupted. Verify the saved state.";
+            }
+          }
+        },
+        onConfirmed(item) {
+          if (!alive || !active) return;
+          editService.confirm(item);
+          onPackageMetadataInvalidated?.(item);
+          if (!session.publishMetadata(item)) return;
+          editStatus.textContent = "Package changes saved.";
+          informationTabs.invalidateHistory();
+          retireFeatureRead();
+          listNeedsRead = true;
+          void loadFeatures({ reuseMetadata: item.id });
+        },
+      })
+    : null;
+  if (editorHeader) {
+    const pencil = document.createElement("calcite-icon");
+    pencil.setAttribute("icon", "pencil");
+    pencil.setAttribute("scale", "s");
+    pencil.setAttribute("aria-hidden", "true");
+    editAction.type = "button";
+    editAction.className = "dc-assignment-icon-action dc-information-panel__edit";
+    editAction.setAttribute("aria-label", "Edit package");
+    editAction.append(pencil);
+    editHint.id = "assignment-package-edit-hint";
+    comparisonHint.id = "assignment-package-modified-hint";
+    element.querySelector("[data-package-editor-actions]").append(comparisonStatus, editAction);
+    element.append(editTooltip, comparisonTooltip);
+    listen(editAction, "click", () => {
+      if (!active || editAction.getAttribute("aria-disabled") === "true") return;
+      const { feature } = session.snapshot();
+      editStatus.textContent = "";
+      if (featureRead) retireFeatureRead();
+      metadataEditor.open(feature, editAction);
+    });
+  }
   const packageControls = mountPackageCommentControls({
     live,
     firstExistingControl: get("active-count"),
@@ -189,7 +297,7 @@ export function createAssignmentPage({
   });
 
   function busy() {
-    return resetting || session.snapshot().saving;
+    return resetting || session.snapshot().saving || metadataEditor?.isOpen();
   }
 
   function makeMap() {
@@ -307,7 +415,7 @@ export function createAssignmentPage({
     void loadFeatures();
   }
 
-  async function loadFeatures({ submit = false } = {}) {
+  async function loadFeatures({ submit = false, reuseMetadata = null } = {}) {
     clearTimeout(searchTimer);
     if (!alive || (live && !active)) return;
     const filters = filterQuery();
@@ -329,8 +437,23 @@ export function createAssignmentPage({
     showFeatureLoading();
 
     try {
-      const result = await services.features.search(query);
+      let result = await services.features.search(query);
       if (!isCurrent()) return;
+      let staleMetadata = false;
+      if (editService) {
+        const selected = session.snapshot().feature;
+        const reconciled = await editService.reconcilePage(result, {
+          signal: controller.signal,
+          selected,
+          reuse: reuseMetadata,
+        });
+        if (!isCurrent()) return;
+        result = reconciled.result;
+        if (reconciled.current && !metadataEditor.isOpen()) {
+          session.publishMetadata(reconciled.current);
+        }
+        staleMetadata = Boolean(reconciled.error);
+      }
       featurePage = result.page;
       loadedPage = result;
       // Fresh page summaries supersede previously inspected rows. Keep uncertain
@@ -347,13 +470,17 @@ export function createAssignmentPage({
         }
       }
       renderFeatureRows(result, query);
+      if (staleMetadata) {
+        get("list-status").textContent +=
+          " · Package metadata may be stale. Use Refresh Packages to check again.";
+      }
       acceptedPackageListRevision = revision;
       acceptedListKey = key;
       listNeedsRead = false;
       if (live && result.items.some((item) => item.pipelineIds?.length)) {
         void ensurePipelineNames();
       }
-      if (live) {
+      if (live && !staleMetadata) {
         const refreshed = new Date();
         const display = get("feature-last-refreshed");
         display.dateTime = refreshed.toISOString();
@@ -429,6 +556,7 @@ export function createAssignmentPage({
       button.type = "button";
       button.className = "dc-feature-row";
       button.dataset.featureId = feature.id;
+      if (editService) button.title = feature.title ?? "";
       const top = document.createElement("span");
       top.className = "dc-feature-row__primary";
       const name = document.createElement("span");
@@ -615,7 +743,7 @@ export function createAssignmentPage({
 
   function renderSavedBindings(state) {
     if (!live) return;
-    get("package-name").textContent = state.feature?.name ?? "";
+    get("package-name").textContent = state.feature?.shortId || state.feature?.name || "";
     const container = get("saved-bindings");
     container.replaceChildren();
     if (!state.feature) return;
@@ -659,9 +787,44 @@ export function createAssignmentPage({
     ]);
   }
 
-  const unsubscribe = session.subscribe((state) => {
+  const unsubscribe = session.subscribe((state, change) => {
     packageControls?.update(state);
     informationTabs?.update(state);
+    if (editAction) {
+      editorHeader.hidden = state.loading || !state.feature;
+      const context = state.feature?.editContext;
+      const disabledReason = packageEditDisabledReason(state);
+      editAction.setAttribute(
+        "aria-disabled",
+        String(editorHeader.hidden || Boolean(disabledReason))
+      );
+      editHint.textContent = disabledReason ? `Edit package. ${disabledReason}` : "Edit package";
+      editTooltip.hidden = editorHeader.hidden;
+      if (disabledReason) editAction.setAttribute("aria-describedby", editHint.id);
+      else editAction.removeAttribute("aria-describedby");
+
+      const modified = hasPackageModifications(state.feature);
+      const moveFocus = !modified && document.activeElement === comparisonStatus;
+      comparisonStatus.textContent = modified
+        ? "Modified"
+        : Array.isArray(context?.modifiedFields)
+          ? ""
+          : "Comparison unavailable";
+      comparisonStatus.hidden = !comparisonStatus.textContent;
+      comparisonStatus.tabIndex = modified ? 0 : -1;
+      comparisonTooltip.hidden = editorHeader.hidden || !modified;
+      if (modified) comparisonStatus.setAttribute("aria-describedby", comparisonHint.id);
+      else comparisonStatus.removeAttribute("aria-describedby");
+      if (moveFocus)
+        (editorHeader.hidden ? get("search") : editAction).focus({ preventScroll: true });
+      if (displayedId !== state.feature?.id) editStatus.textContent = "";
+    }
+    if (change?.metadataOnly) {
+      const row = featureRows.get(state.feature.id);
+      if (row) row.title = state.feature.title ?? "";
+      renderInformation(state.feature);
+      return;
+    }
     const save = get("save");
     const saveIcon = get("save-icon");
     const saved = live && state.saveConfirmed;
@@ -956,6 +1119,7 @@ export function createAssignmentPage({
   });
   listen(window, "beforeunload", (event) => {
     if (
+      metadataEditor?.hasUnresolvedDraft() ||
       session.snapshot().dirty ||
       session.snapshot().saving ||
       session.snapshot().reconciliationRequired ||
@@ -1023,10 +1187,12 @@ export function createAssignmentPage({
       return typeof feature.shortId === "string" && feature.shortId.trim() ? feature.shortId : null;
     },
     hasUnsavedDraft() {
-      return session.snapshot().dirty;
+      return Boolean(metadataEditor?.hasUnresolvedDraft() || session.snapshot().dirty);
     },
     async allowLeave() {
-      return !resetting && (await guard.allow());
+      return (
+        !resetting && (!metadataEditor || metadataEditor.allowClose()) && (await guard.allow())
+      );
     },
     destroy() {
       alive = false;
@@ -1038,6 +1204,7 @@ export function createAssignmentPage({
       mapGeneration++;
       abort.abort();
       guard.destroy();
+      metadataEditor?.destroy();
       packageControls?.destroy();
       informationTabs?.destroy();
       unsubscribe();

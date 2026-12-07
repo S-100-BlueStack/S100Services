@@ -347,6 +347,13 @@ export async function createApp(rootElement) {
         basemapSettings,
         onMembershipInvalidated: live ? jobStore.invalidateMembership : undefined,
         onCommentsInvalidated: live ? jobsPanel.invalidateComments : undefined,
+        onPackageMetadataInvalidated: live
+          ? (item) => {
+              liveJobs.invalidateMetadata(item);
+              jobStore.invalidateMetadata(item);
+              jobsPanel.invalidatePackageHistory(item.id);
+            }
+          : undefined,
         getPackageListRevision: live ? () => packageListRevision : undefined,
       }),
     createCreator: live
@@ -375,8 +382,12 @@ export async function createApp(rootElement) {
           mainMapActive = true;
           const dirty = jobStore.hasPendingMembershipRefresh();
           mapController.setMainMapActive(true, { resumeCoverage: !dirty });
-          if (dirty || catalogueSequence === 0) {
-            void jobsPanel.refreshJobs({ afterAssignment: dirty });
+          const afterMetadata = jobStore.hasPendingMetadataRefresh();
+          if (dirty || afterMetadata || catalogueSequence === 0) {
+            void jobsPanel.refreshJobs({
+              afterAssignment: dirty,
+              afterMetadata: afterMetadata && hasLoadedJobCatalogue,
+            });
           }
           jobsPanel.setMainMapActive(true, { openJobs });
           // A dirty publication will request fresh AOIs after its new membership read.
@@ -503,7 +514,7 @@ export async function createApp(rootElement) {
         void mapController.setWorkspaceCatalog(scopeWorkspaces, {
           reuseUnchanged: true,
           overview: workspaceCatalogue.overview,
-          automatic: source === "auto",
+          automatic: source === "auto" || source === "metadata-return",
         });
         const selected = selectedJobStore.getSnapshot().selectedJob;
         if (selected?.jobId && !snapshot.jobs.some((job) => job.id === selected.jobId)) {
@@ -518,7 +529,9 @@ export async function createApp(rootElement) {
       }
       workspaceJobColorSync.onJobsChanged(snapshot);
       applyWorkScopeToMap({
-        reloadPackageAois: Boolean(workspaceCatalogue),
+        reloadPackageAois: Boolean(
+          workspaceCatalogue && (source !== "metadata-return" || membershipChanged)
+        ),
         membershipChanged: Boolean(workspaceCatalogue && membershipChanged),
       });
     }
@@ -650,7 +663,7 @@ export async function createApp(rootElement) {
     (event) => {
       if (live && !mainMapActive) return;
       if (live && event.detail?.source === "manual") mapController.refreshWorkspaceLock();
-      if (live && event.detail?.source === "auto") return;
+      if (live && ["auto", "metadata-return"].includes(event.detail?.source)) return;
       void mapSyncCoordinator.refreshMapAfterJobsRefresh({
         jobs: event.detail?.jobs,
       });

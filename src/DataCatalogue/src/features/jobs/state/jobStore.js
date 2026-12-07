@@ -1,3 +1,4 @@
+import { mergeJobPackageMetadata } from "../../../shared/domain/packageMetadataProjection.js";
 import * as jobService from "../services/jobService.js";
 
 export const JOB_STORE_CHANGE_TYPE = Object.freeze({
@@ -17,6 +18,9 @@ export function createJobStore({ service = jobService, coordinateLiveRefresh = f
   let alive = true;
   let membershipRevision = 0;
   let loadedMembershipRevision = 0;
+  let metadataRevision = 0;
+  let loadedMetadataRevision = 0;
+  const pendingMetadata = new Map();
   let pendingLoad = null;
   let deferredLoad = null;
   let navigationRevision = 0;
@@ -64,9 +68,22 @@ export function createJobStore({ service = jobService, coordinateLiveRefresh = f
     cancelLoad();
   }
 
+  function invalidateMetadata(item) {
+    if (!alive) return;
+    metadataRevision++;
+    pendingMetadata.set(item.id, item);
+    cancelLoad();
+    setState({
+      jobs: state.jobs.map((job) =>
+        job.packageId === item.id ? mergeJobPackageMetadata(job, item) : job
+      ),
+    });
+  }
+
   function loadJobs({ clear = false, cancelOnLeave = false, source = null } = {}) {
     if (!alive) return Promise.resolve({ ok: false, stale: true });
     const freshWorkspaceCatalogue = hasPendingMembershipRefresh();
+    const metadata = metadataRevision;
     if (!clear && pendingLoad && (coordinateLiveRefresh || freshWorkspaceCatalogue)) {
       return pendingLoad;
     }
@@ -74,16 +91,23 @@ export function createJobStore({ service = jobService, coordinateLiveRefresh = f
       if (source === "auto") return Promise.resolve({ ok: false, skipped: true });
       const visit = navigationRevision;
       const revision = membershipRevision;
-      if (deferredLoad?.visit === visit && deferredLoad.revision === revision) {
+      if (
+        deferredLoad?.visit === visit &&
+        deferredLoad.revision === revision &&
+        deferredLoad.metadata === metadata
+      ) {
         return deferredLoad.operation;
       }
       const operation = Promise.allSettled([...pendingStatuses]).then(() => {
         if (deferredLoad?.operation === operation) deferredLoad = null;
-        return alive && visit === navigationRevision && revision === membershipRevision
+        return alive &&
+          visit === navigationRevision &&
+          revision === membershipRevision &&
+          metadata === metadataRevision
           ? loadJobs({ clear, cancelOnLeave, source })
           : { ok: false, stale: true };
       });
-      deferredLoad = { visit, revision, operation };
+      deferredLoad = { visit, revision, metadata, operation };
       return operation;
     }
 
@@ -96,7 +120,7 @@ export function createJobStore({ service = jobService, coordinateLiveRefresh = f
     cancelOnNavigation =
       freshWorkspaceCatalogue || cancelOnLeave || state.lastSuccessfulLoadAt !== null;
     const complete = () =>
-      completeLoad(request, current, revision, freshWorkspaceCatalogue, source);
+      completeLoad(request, current, revision, freshWorkspaceCatalogue, source, metadata);
     // Reserve the shared operation before notifying synchronous subscribers.
     const sharedLoad = coordinateLiveRefresh ? Promise.resolve().then(complete) : null;
     if (sharedLoad) pendingLoad = sharedLoad;
@@ -112,7 +136,14 @@ export function createJobStore({ service = jobService, coordinateLiveRefresh = f
     return pendingLoad;
   }
 
-  async function completeLoad(request, current, revision, freshWorkspaceCatalogue, source) {
+  async function completeLoad(
+    request,
+    current,
+    revision,
+    freshWorkspaceCatalogue,
+    source,
+    metadata
+  ) {
     if (!alive || request.signal.aborted) return { ok: false, stale: true };
     const result = await service.loadJobs({
       signal: request.signal,
@@ -125,6 +156,11 @@ export function createJobStore({ service = jobService, coordinateLiveRefresh = f
     pendingLoad = null;
     if (result.ok) {
       loadedMembershipRevision = revision;
+      loadedMetadataRevision = metadata;
+      pendingMetadata.clear();
+      const membershipChanged =
+        freshWorkspaceCatalogue ||
+        (source === "metadata-return" && membershipDiffers(state.jobs, result.data.jobs));
       setState(
         {
           jobs: result.data.jobs,
@@ -134,9 +170,7 @@ export function createJobStore({ service = jobService, coordinateLiveRefresh = f
           lastChange: createJobStoreChange(JOB_STORE_CHANGE_TYPE.JOBS_LOADED, {
             jobCount: result.data.jobs.length,
             ...(source ? { source } : {}),
-            ...(freshWorkspaceCatalogue && coordinateLiveRefresh
-              ? { membershipChanged: true }
-              : {}),
+            ...(membershipChanged && coordinateLiveRefresh ? { membershipChanged: true } : {}),
           }),
         },
         result.data.workspaceCatalogue
@@ -177,7 +211,10 @@ export function createJobStore({ service = jobService, coordinateLiveRefresh = f
       pendingLoad = null;
       setState({
         isLoading: false,
-        jobs: applyJobMutationResult(state.jobs, result.data),
+        jobs: applyJobMutationResult(state.jobs, result.data).map((job) => {
+          const metadata = pendingMetadata.get(job.packageId);
+          return metadata ? mergeJobPackageMetadata(job, metadata) : job;
+        }),
         error: null,
         lastChange: createJobStoreChange(JOB_STORE_CHANGE_TYPE.JOB_STATUS_UPDATED, {
           jobId: result.data.job.id,
@@ -254,6 +291,8 @@ export function createJobStore({ service = jobService, coordinateLiveRefresh = f
     subscribe,
     loadJobs,
     invalidateMembership,
+    invalidateMetadata,
+    hasPendingMetadataRefresh: () => metadataRevision !== loadedMetadataRevision,
     hasPendingMembershipRefresh,
     hasPendingStatusUpdate: () => pendingStatuses.size > 0,
     cancelNavigationLoad,
@@ -278,4 +317,10 @@ function cloneJob(job) {
 
 function applyJobMutationResult(currentJobs, mutationResult) {
   return currentJobs.map((job) => (job.id === mutationResult.job.id ? mutationResult.job : job));
+}
+
+function membershipDiffers(current, next) {
+  if (current.length !== next.length) return true;
+  const ids = new Set(current.map(({ id }) => id));
+  return next.some(({ id }) => !ids.has(id));
 }

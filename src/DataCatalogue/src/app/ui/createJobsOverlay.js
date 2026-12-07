@@ -242,9 +242,12 @@ export function createJobsOverlay({
     },
     setMainMapActive(active, { openJobs = false } = {}) {
       mainMapActive = active;
-      if (!active && sourceMode === "live") jobList.leaveMainMap();
+      if (sourceMode === "live") jobList.setMainMapActive(active);
       waitingForPanelOpen = active && openJobs;
       syncComments();
+    },
+    invalidatePackageHistory(id) {
+      jobList.invalidatePackageHistory(id);
     },
     invalidateComments(binding) {
       commentAvailability?.invalidate(binding);
@@ -252,7 +255,12 @@ export function createJobsOverlay({
     getWorkScope() {
       return scopeControls?.getScope() ?? null;
     },
-    refreshJobs({ onPanelOpen = false, afterAssignment = false, automatic = false } = {}) {
+    refreshJobs({
+      onPanelOpen = false,
+      afterAssignment = false,
+      automatic = false,
+      afterMetadata = false,
+    } = {}) {
       if (onPanelOpen && sourceMode === "live") {
         const snapshot = jobStore.getSnapshot();
         const loadedAt = snapshot.lastSuccessfulLoadAt;
@@ -263,6 +271,7 @@ export function createJobsOverlay({
         if (
           !snapshot.error &&
           !jobStore.hasPendingMembershipRefresh() &&
+          !jobStore.hasPendingMetadataRefresh?.() &&
           Number.isFinite(loadedAt) &&
           age >= 0 &&
           age < LIVE_PACKAGE_PANEL_REUSE_MS
@@ -270,7 +279,11 @@ export function createJobsOverlay({
           return Promise.resolve({ ok: true, reused: true });
         }
       }
-      return jobList.refreshJobs({ afterAssignment, automatic });
+      return jobList.refreshJobs({
+        afterAssignment,
+        automatic,
+        afterMetadata: afterMetadata || (onPanelOpen && jobStore.hasPendingMetadataRefresh?.()),
+      });
     },
     showJobsForAoi(selectedAoi) {
       return jobList.showJobsForAoi(selectedAoi);

@@ -1,10 +1,13 @@
+import { historyUtcKey } from "../domain/historyPresentation.js";
 import { isPackageOperationId } from "./packageComments.js";
+import { METADATA_FIELDS } from "../domain/packageMetadata.js";
 import { normalizeSeverity } from "../domain/severity.js";
 import { hasBindingCommentText } from "./bindingComments.js";
 
 const EVENT_TYPES = new Set([
   "packageCreated",
   "severityUpdated",
+  "metadataUpdated",
   "detailedGeometryAdded",
   "geometryReplaced",
   "pipelineAssigned",
@@ -16,6 +19,12 @@ const EVENT_TYPES = new Set([
 const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const UTC_TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|\+00:00)$/;
 
+function validTimestamp(value) {
+  if (typeof value !== "string" || !UTC_TIMESTAMP.test(value)) return false;
+  const time = new Date(value);
+  return Number.isFinite(time.getTime()) && time.toISOString().slice(0, 19) === value.slice(0, 19);
+}
+
 function invalidHistory() {
   return new Error("API returned invalid Package history.");
 }
@@ -24,6 +33,50 @@ function optionalText(value) {
   if (value === null || value === undefined) return null;
   if (typeof value !== "string" || !value.trim()) throw invalidHistory();
   return value;
+}
+
+function normalizeEditFields(item, severity, actor) {
+  const { changes, editOperationId } = item;
+  const isMetadata = item.eventType === "metadataUpdated";
+  const allowed = isMetadata ? METADATA_FIELDS : severity !== null ? ["severity"] : [];
+  if (
+    editOperationId !== undefined &&
+    (!allowed.length ||
+      !actor ||
+      !isPackageOperationId(editOperationId) ||
+      editOperationId.toLowerCase() === item.id.toLowerCase())
+  ) {
+    throw invalidHistory();
+  }
+  const normalized = editOperationId ? { editOperationId: editOperationId.toLowerCase() } : {};
+  if (changes === undefined) return normalized;
+  if (
+    !allowed.length ||
+    !Array.isArray(changes) ||
+    changes.length > allowed.length ||
+    (!isMetadata && changes.length !== 1)
+  ) {
+    throw invalidHistory();
+  }
+  const seen = new Set();
+  normalized.changes = changes.map((change) => {
+    const { field, previousValueAvailable, before, after } = change ?? {};
+    if (
+      !allowed.includes(field) ||
+      seen.has(field) ||
+      typeof previousValueAvailable !== "boolean" ||
+      (!previousValueAvailable && before !== null) ||
+      (previousValueAvailable && before === after) ||
+      (before !== null && typeof before !== "string") ||
+      (after !== null && typeof after !== "string") ||
+      (!isMetadata && (after !== severity || normalizeSeverity(before) !== before))
+    ) {
+      throw invalidHistory();
+    }
+    seen.add(field);
+    return { field, previousValueAvailable, before, after };
+  });
+  return normalized;
 }
 
 export function normalizePackageHistoryPage(value, packageId, pageSize, before) {
@@ -45,9 +98,7 @@ export function normalizePackageHistoryPage(value, packageId, pageSize, before) 
       id.toLowerCase() === before?.toLowerCase() ||
       seen.has(id.toLowerCase()) ||
       !EVENT_TYPES.has(item.eventType) ||
-      typeof item.occurredAtUtc !== "string" ||
-      !UTC_TIMESTAMP.test(item.occurredAtUtc) ||
-      !Number.isFinite(Date.parse(item.occurredAtUtc))
+      !validTimestamp(item.occurredAtUtc)
     ) {
       throw invalidHistory();
     }
@@ -70,30 +121,36 @@ export function normalizePackageHistoryPage(value, packageId, pageSize, before) 
           item.operationId.toLowerCase() === id.toLowerCase())) ||
       isBinding !== Boolean(pipelineId) ||
       (!pipelineId && pipelineName) ||
-      (item.eventType === "severityUpdated") !== (severity !== null)
+      (item.eventType === "severityUpdated") !== (severity !== null) ||
+      (severity !== null && typeof item.severity !== "string")
     ) {
       throw invalidHistory();
     }
     return {
-      id: id.toLowerCase(),
+      id,
       eventType: item.eventType,
       occurredAtUtc: item.occurredAtUtc,
       actor,
       pipelineId,
       pipelineName,
       severity,
+      ...normalizeEditFields(item, severity, actor),
       ...(isComment ? { commentText } : {}),
       ...(isOperation ? { operationId: item.operationId.toLowerCase() } : {}),
     };
   });
-  const nextBefore = value.nextBefore?.toLowerCase() ?? null;
-  if (nextBefore && (items.length !== pageSize || nextBefore !== items.at(-1)?.id)) {
+  const nextBefore = value.nextBefore;
+  if (
+    nextBefore &&
+    (items.length !== pageSize || nextBefore.toLowerCase() !== items.at(-1)?.id.toLowerCase())
+  ) {
     throw invalidHistory();
   }
   // The API owns sub-millisecond ordering and ties; do not resort by JS Date.
   if (
     items.some(
-      (item, i) => i > 0 && Date.parse(item.occurredAtUtc) > Date.parse(items[i - 1].occurredAtUtc)
+      (item, i) =>
+        i > 0 && historyUtcKey(item.occurredAtUtc) > historyUtcKey(items[i - 1].occurredAtUtc)
     )
   ) {
     throw invalidHistory();

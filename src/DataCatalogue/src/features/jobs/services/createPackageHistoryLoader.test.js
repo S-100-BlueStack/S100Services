@@ -292,3 +292,55 @@ test("Committed comments use the existing history event profile lookup", async (
   assert.equal(entry.profile.displayName, "Example user");
   loader.destroy();
 });
+
+test("History relates only observed companions and recomputes when paging and refreshing", async () => {
+  const metadata = event("meta", "2026-01-15T14:35:00.1234567Z", {
+    eventType: "metadataUpdated",
+    editOperationId: "edit",
+    actor: "System",
+  });
+  const severity = event("severity", "2026-01-15T14:35:00.1234567+00:00", {
+    eventType: "severityUpdated",
+    editOperationId: "edit",
+    actor: "System",
+    severity: "9007199254740993",
+  });
+  const calls = [];
+  let companion = metadata;
+  const loader = createPackageHistoryLoader({
+    async read(id, { before }) {
+      calls.push([id, before]);
+      return before ? result([companion]) : result([severity], severity.id);
+    },
+  });
+  loader.select("package");
+  await Promise.resolve();
+  assert.equal(loader.getSnapshot().entries[0].related, false);
+  await loader.loadOlder();
+  assert.deepEqual(
+    loader.getSnapshot().entries.map(({ id, related }) => [id, related]),
+    [
+      ["severity", true],
+      ["meta", true],
+    ]
+  );
+  for (const mismatch of [
+    { editOperationId: "other" },
+    { actor: "Other actor" },
+    { occurredAtUtc: "2026-01-15T14:35:00.1234566Z" },
+    { eventType: "severityUpdated" },
+  ]) {
+    companion = { ...metadata, ...mismatch };
+    await loader.refresh();
+    assert.equal(loader.getSnapshot().entries[0].related, false);
+    await loader.loadOlder();
+    assert.ok(loader.getSnapshot().entries.every((entry) => !entry.related));
+  }
+  assert.equal(calls.length, 10);
+  assert.ok(
+    calls.every(
+      ([id, before], index) => id === "package" && before === (index % 2 ? severity.id : null)
+    )
+  );
+  loader.destroy();
+});

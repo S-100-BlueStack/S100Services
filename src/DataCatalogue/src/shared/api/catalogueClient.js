@@ -1,13 +1,15 @@
+import { serializePackageEdit } from "./packageEditor.js";
 import { normalizeSeverity } from "../domain/severity.js";
 
 export class CatalogueApiError extends Error {
-  constructor(message, { status = 0, errors = null, kind = "http", problemMessage } = {}) {
+  constructor(message, { status = 0, errors = null, kind = "http", problemMessage, reason } = {}) {
     super(message);
     this.name = "CatalogueApiError";
     this.status = status;
     this.errors = errors;
     this.kind = kind;
     this.problemMessage = problemMessage;
+    this.reason = reason;
   }
 }
 
@@ -22,6 +24,19 @@ export function parseExactJson(text) {
       return token;
     })
   );
+}
+
+function parseEditorJson(text) {
+  const envelope = JSON.parse(text);
+  if (!Object.hasOwn(envelope ?? {}, "editContext")) return parseExactJson(text);
+  // JSON.parse exposes the original primitive token to the reviver, before a
+  // fractional or exponential token rounded by Number can pass uint64 validation.
+  return JSON.parse(text, (key, value, context) => {
+    if (key !== "severity" || value === null) return value;
+    const token = context?.source ?? "";
+    if (!/^(0|[1-9]\d{0,19})$/.test(token)) throw new Error("Invalid Severity token.");
+    return normalizeSeverity(token);
+  });
 }
 
 export function createCatalogueClient({
@@ -55,7 +70,15 @@ export function createCatalogueClient({
 
   async function request(
     path,
-    { query = {}, method = "GET", json, signal, onResponse, includeEmptyQuery = [] } = {}
+    {
+      query = {},
+      method = "GET",
+      json,
+      signal,
+      onResponse,
+      includeEmptyQuery = [],
+      editResponse = false,
+    } = {}
   ) {
     if (!path.startsWith("/v1/")) throw new Error("Only DataCatalogue v1 routes are supported.");
     const params = new URLSearchParams();
@@ -94,7 +117,7 @@ export function createCatalogueClient({
     let data = null;
     if (text && isJson) {
       try {
-        data = parseExactJson(text);
+        data = editResponse && response.ok ? parseEditorJson(text) : parseExactJson(text);
       } catch {
         throw new CatalogueApiError("API returned invalid JSON.", {
           status: response.status,
@@ -117,6 +140,7 @@ export function createCatalogueClient({
         status: response.status,
         errors,
         problemMessage,
+        reason: typeof data?.reason === "string" ? data.reason : undefined,
       });
     }
     if (!text) return null;
@@ -125,13 +149,22 @@ export function createCatalogueClient({
   }
 
   return {
-    async request(path, { query, method, body, signal, includeEmptyQuery } = {}) {
+    async request(path, { query, method, body, signal, includeEmptyQuery, editResponse } = {}) {
       return request(path, {
         query,
         method,
         signal,
         includeEmptyQuery,
+        editResponse,
         json: JSON.stringify(body),
+      });
+    },
+    patchPackage(path, item, changes, { signal } = {}) {
+      return request(path, {
+        method: "PATCH",
+        json: serializePackageEdit(item, changes),
+        signal,
+        editResponse: true,
       });
     },
     postManualPackage({ severity, ...body }, { signal, onResponse } = {}) {

@@ -5,7 +5,11 @@ const BULK_MAX_ITEMS = 200;
 const BULK_MAX_OVERFETCH = 4;
 const TARGETED_READ_CONCURRENCY = 6;
 
-export async function loadLivePackageMetadata(catalogue, packageIds, { signal } = {}) {
+export async function loadLivePackageMetadata(
+  catalogue,
+  packageIds,
+  { signal, metadataGuard } = {}
+) {
   const ids = [...new Set(packageIds)];
   if (!ids.length) return new Map();
   signal?.throwIfAborted();
@@ -39,7 +43,7 @@ export async function loadLivePackageMetadata(catalogue, packageIds, { signal } 
       signal?.throwIfAborted();
       if (page.page !== 0 || page.total !== probe.total || page.items.length !== page.total) {
         // Concurrent catalogue changes must not publish a partially joined view.
-        return loadTargetedPackages(catalogue, ids, signal);
+        return loadTargetedPackages(catalogue, ids, signal, metadataGuard);
       }
       const listed = new Map();
       for (const item of page.items) {
@@ -49,16 +53,41 @@ export async function loadLivePackageMetadata(catalogue, packageIds, { signal } 
         listed.set(item.id, item);
       }
       if (ids.every((id) => listed.has(id))) {
-        return new Map(ids.map((id) => [id, listed.get(id)]));
+        const packages = new Map(ids.map((id) => [id, listed.get(id)]));
+        if (metadataGuard) {
+          const guarded = ids.filter(metadataGuard.pending);
+          let index = 0;
+          await Promise.all(
+            Array.from(
+              { length: Math.min(TARGETED_READ_CONCURRENCY, guarded.length) },
+              async () => {
+                while (index < guarded.length) {
+                  signal?.throwIfAborted();
+                  const id = guarded[index++];
+                  const { item, error } = await metadataGuard.reconcile(listed.get(id), {
+                    signal,
+                    read: catalogue.package,
+                  });
+                  if (error)
+                    throw new Error("Could not verify changed Package metadata. Retry Packages.", {
+                      cause: error,
+                    });
+                  packages.set(id, item);
+                }
+              }
+            )
+          );
+        }
+        return packages;
       }
       // The subscription projection may lag Workspace membership; do not mix
       // partial projection data and targeted Package detail reads.
     }
   }
-  return loadTargetedPackages(catalogue, ids, signal);
+  return loadTargetedPackages(catalogue, ids, signal, metadataGuard);
 }
 
-async function loadTargetedPackages(catalogue, ids, signal) {
+async function loadTargetedPackages(catalogue, ids, signal, metadataGuard) {
   const packages = new Map();
   let index = 0;
   await Promise.all(
@@ -71,7 +100,10 @@ async function loadTargetedPackages(catalogue, ids, signal) {
         if (item?.id !== id) {
           throw new Error("Package identity does not match the Workspace member.");
         }
-        packages.set(id, item);
+        const checked = metadataGuard?.pending(id)
+          ? await metadataGuard.reconcile(item, { signal, authoritative: true })
+          : { item };
+        packages.set(id, checked.item);
       }
     })
   );

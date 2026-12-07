@@ -35,11 +35,11 @@ lifecycle and retention policy.
 
 ## DC-PACKAGE-EDITOR-BE-01 - Edit deployment and original source retention
 
-The [backend candidate](BACKEND_CONTRACTS.md#dc-package-editor-be-01---edit-package-metadata-and-severity)
+The [accepted backend contract](BACKEND_CONTRACTS.md#dc-package-editor-be-01---edit-package-metadata-and-severity)
 compares original/current metadata and Severity and records committed deltas.
 Before using mutations in a shared environment, accept EDITOR-FE-01 with
-History support in Main Map Package Details and Package Assignment. Both baseline
-consumers reject the new `metadataUpdated` type. Geometry editing and original
+History support in Main Map Package Details and Package Assignment and
+coordinate deployment of compatible clients. Geometry editing and original
 geometry comparison require a separate authoritative contract.
 
 STORE-01 must supply restart-safe event persistence, including committed versions,

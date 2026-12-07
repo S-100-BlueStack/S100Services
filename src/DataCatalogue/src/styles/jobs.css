@@ -1033,6 +1033,17 @@
   display: none;
 }
 
+.package-history__changes {
+  margin: 0.15rem 0 0;
+  font-size: 0.77rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.package-history__changes dd {
+  margin: 0;
+}
+
 .package-history__comment {
   margin: 0;
   white-space: pre-wrap;

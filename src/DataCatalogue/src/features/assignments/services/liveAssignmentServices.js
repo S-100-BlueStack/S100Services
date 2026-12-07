@@ -1,3 +1,4 @@
+import { createPackageEditorServices } from "./packageEditorServices.js";
 import { hasBindingCommentText } from "../../../shared/api/bindingComments.js";
 import { PACKAGE_STATUS_LABELS } from "../../../shared/api/packageComments.js";
 import { readConfirmedPackageOperations } from "./packageOperationConfirmation.js";
@@ -80,6 +81,12 @@ export function createLiveAssignmentServices(
       timeoutMs: bindingRequestTimeoutMs,
       signal,
     });
+
+  const editor =
+    typeof catalogue.packageEditContext === "function" &&
+    typeof catalogue.savePackageEdit === "function"
+      ? createPackageEditorServices(catalogue, request)
+      : null;
 
   async function readBindings(id, signal, baselineActiveIds) {
     const bindings = await request(
@@ -595,6 +602,7 @@ export function createLiveAssignmentServices(
 
   return {
     source: "live",
+    ...(editor ? { editor } : {}),
     categories: catalogue.categories,
     readPackageHistory: catalogue.packageHistory,
     readPackageHistoryProfile: catalogue.packageHistoryProfile,
@@ -623,8 +631,18 @@ export function createLiveAssignmentServices(
           })),
         };
       },
+      ...(editor
+        ? {
+            async readSelection(id) {
+              const { item, acceptMetadata } = await editor.readSelection(id);
+              return { feature: { ...item, type: item.category }, acceptMetadata };
+            },
+          }
+        : {}),
       async get(id, options) {
-        const item = await catalogue.package(id, options);
+        const item = editor
+          ? await editor.read(id, { ...options, forDisplay: true })
+          : await catalogue.package(id, options);
         return { ...item, type: item.category };
       },
     },

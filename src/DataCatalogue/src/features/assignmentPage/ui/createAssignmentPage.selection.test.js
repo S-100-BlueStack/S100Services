@@ -1,6 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { createPackageEditorServices } from "../../assignments/services/packageEditorServices.js";
 import { createAssignmentPage } from "./createAssignmentPage.js";
+import { packageEditDisabledReason } from "../../packageEditor/packageEditorPresentation.js";
 import { CatalogueApiError } from "../../../shared/api/catalogueClient.js";
 import { REQUIRED_ASSIGNMENT_PAGE_TARGETS } from "./assignmentPageContract.js";
 
@@ -47,6 +49,9 @@ function fakeDom() {
     }
     getAttribute(name) {
       return this.attributes.get(name) ?? null;
+    }
+    removeAttribute(name) {
+      this.attributes.delete(name);
     }
     addEventListener(type, handler) {
       this.listeners ??= new Map();
@@ -125,6 +130,10 @@ function fakeDom() {
         for (const key of REQUIRED_ASSIGNMENT_PAGE_TARGETS) targets.set(key, new Node("div"));
         targets.set("information-tabs", new Node("div"));
         targets.set("package-history", new Node("div"));
+        targets.set("package-original", new Node("div"));
+        targets.set("package-header", new Node("div"));
+        targets.set("package-editor-actions", new Node("div"));
+        targets.set("package-edit-status", new Node("p"));
         targets.get("type").previousSibling = { textContent: "Type" };
         targets.get("status").previousSibling = { textContent: "Status" };
         targets.get("search").previousSibling = { textContent: "Feature name" };
@@ -1524,12 +1533,52 @@ test("Assignment History is lazy and canonical across categories, supports pagin
     assert.equal(header.children.length, 1);
     assert.match(status.textContent, /Loading Package history/);
 
-    historyReads[0].response.resolve(result([event("event-a", "GST\\author")], "cursor-a"));
+    historyReads[0].response.resolve(
+      result(
+        [
+          {
+            ...event("event-a", "GST\\author"),
+            eventType: "metadataUpdated",
+            editOperationId: "edit",
+            changes: [
+              {
+                field: "metaData.title",
+                previousValueAvailable: false,
+                before: null,
+                after: "<b>  A </b>",
+              },
+            ],
+          },
+          {
+            ...event("event-b", "GST\\author"),
+            eventType: "severityUpdated",
+            editOperationId: "edit",
+            severity: "18446744073709551615",
+            changes: [
+              {
+                field: "severity",
+                previousValueAvailable: true,
+                before: null,
+                after: "18446744073709551615",
+              },
+            ],
+          },
+        ],
+        "cursor-a"
+      )
+    );
     await flush();
     assert.equal(profileReads.length, 1);
     profileReads[0].response.reject(new Error("Optional directory unavailable"));
     await flush();
     assert.equal(events.hidden, false);
+    const historyText = nodeText(events);
+    assert.match(historyText, /Metadata updated/);
+    assert.match(historyText, /Before: Unavailable/);
+    assert.match(historyText, /Before: Unspecified/);
+    assert.match(historyText, /After: Not prioritized \(18446744073709551615\)/);
+    assert.match(historyText, /Part of the same edit operation/);
+    assert.match(historyText, /<b> {2}A <\/b>/);
     assert.equal(status.textContent, "");
     continuation.click();
     assert.equal(historyReads[1].before, "cursor-a");
@@ -1663,4 +1712,453 @@ test("Cancel keeps the dirty Package and its History; confirmed Save marks Histo
     page?.destroy();
     dom.restore();
   }
+});
+
+function nodeText(node) {
+  return [node.textContent ?? node.label ?? "", ...(node.children ?? []).map(nodeText)].join(" ");
+}
+
+function descendants(node, tagName) {
+  return (node.children ?? []).flatMap((child) => [
+    ...(child.tagName === tagName ? [child] : []),
+    ...descendants(child, tagName),
+  ]);
+}
+
+test("A confirmed Title edit keeps selection and draft across stale and empty server pages", async (t) => {
+  const dom = fakeDom();
+  window.confirm = () => false;
+  const calls = [];
+  const maps = [];
+  const field = "metaData.title";
+  const makePackage = (title, modified = false) => ({
+    ...packageData("canonical-a"),
+    title,
+    shortId: "GS-042",
+    category: "GeneralSubmission",
+    type: "GeneralSubmission",
+    severity: "9007199254740993",
+    lastUpdatedUtc: "2026-12-01T10:00:00.1234567Z",
+    metadataValues: { title },
+    editContext: {
+      editRevision: (modified ? "b" : "a").repeat(64),
+      editableFields: [field],
+      current: { [field]: title, severity: "9007199254740993" },
+      original: null,
+      readOnlyReason: null,
+      modifiedFields: modified ? [field] : [],
+    },
+  });
+  const original = makePackage("Harbour");
+  const receipt = makePackage("Island", true);
+  let mode = "lagging";
+  const editor = createPackageEditorServices(
+    {
+      async packageEditContext(id) {
+        calls.push(["detail", id]);
+        return mode === "lagging" ? original : receipt;
+      },
+      async savePackageEdit(item, changes) {
+        calls.push(["patch", item.id, changes]);
+        return receipt;
+      },
+    },
+    (_stage, operation, signal) => operation({ signal })
+  );
+  let page;
+  try {
+    page = createAssignmentPage({
+      services: {
+        editor,
+        source: "live",
+        categories: async () => [],
+        features: {
+          get: editor.read,
+          async search(query) {
+            calls.push(["list", query.search, query.page]);
+            return {
+              items: mode === "lagging" ? [original] : [],
+              page: query.page,
+              pageSize: 25,
+              total: mode === "lagging" ? 1 : 0,
+            };
+          },
+        },
+        workStreams: { list: async () => ({ items: [{ id: "ENC", name: "ENC" }], total: 1 }) },
+        assignments: {
+          async load(id) {
+            calls.push(["bindings", id]);
+            return record(false);
+          },
+          async save(id, draft) {
+            calls.push(["binding-save", id, [...draft.activeIds]]);
+            return record(true);
+          },
+        },
+        readPackageHistory: async (id) => {
+          calls.push(["history", id]);
+          return { items: [], nextBefore: null };
+        },
+      },
+      createMap: () => ({
+        view: null,
+        selectContext: (feature) => maps.push(feature?.id),
+        destroy() {},
+      }),
+    });
+    page.activate();
+    assert.equal(await page.selectPackage("canonical-a"), true);
+    await flush();
+    const [detailsTab, originalTab, historyTab] = dom.get("information-tabs").children;
+    assert.equal(originalTab.hidden, true);
+    assert.equal(detailsTab.getAttribute("aria-selected"), "true");
+    const check = dom.get("work-streams").children[0].children[0].children[0].children[0];
+    check.checked = true;
+    check.listeners.get("change")({ target: check });
+    assert.equal(page.hasUnsavedDraft(), true);
+    dom.get("search").value = "Harbour";
+    dom.get("filter-form").listeners.get("submit")({ preventDefault() {} });
+    await flush();
+    historyTab.click();
+    await flush();
+    const before = calls.length;
+    dom.get("package-editor-actions").children[1].click();
+    await flush();
+    const dialog = page.element.children.find((child) =>
+      child.className?.includes("dc-package-editor")
+    );
+    assert.ok(dialog.open);
+    const mapsBefore = maps.length;
+    const form = dialog.children[3];
+    const [input] = descendants(form, "INPUT");
+    input.value = "Island";
+    input.listeners.get("input")();
+    dialog.listeners.get("cancel")({ preventDefault() {} });
+    assert.equal(dialog.open, true, "Cancel without explicit discard retains the draft");
+    assert.equal(await page.allowLeave(), false);
+    const submit = () => form.listeners.get("submit")({ preventDefault() {} });
+    submit();
+    submit();
+    await flush();
+    assert.equal(dialog.open, false);
+    assert.deepEqual(calls.slice(before), [
+      ["detail", "canonical-a"],
+      ["patch", "canonical-a", { [field]: "Island" }],
+      ["history", "canonical-a"],
+      ["list", "Harbour", 0],
+    ]);
+    assert.equal(maps.length, mapsBefore);
+    assert.equal(page.hasUnsavedDraft(), true);
+    assert.match(nodeText(dom.get("information")), /Island/);
+    assert.equal(historyTab.getAttribute("aria-selected"), "true");
+    assert.equal(originalTab.hidden, false);
+    assert.equal(dom.get("package-editor-actions").children[0].textContent, "Modified");
+    assert.match(nodeText(page.element), /Metadata or Severity differs from the original/);
+
+    mode = "caught-up";
+    dom.get("feature-retry").click();
+    await flush();
+    assert.equal(dom.get("features").children.length, 0);
+    assert.match(dom.get("list-status").textContent, /No Packages match/);
+    assert.match(dom.get("selection-status").textContent, /not on this results page/);
+    assert.equal(page.getSelectedPackageShortId("canonical-a"), "GS-042");
+    assert.equal(page.hasUnsavedDraft(), true);
+    const leave = page.selectPackage("another");
+    const guard = page.element.children.find(
+      (child) => child.className === "dc-assignment-dialog" && child.open
+    );
+    guard.returnValue = "cancel";
+    guard.close();
+    assert.equal(await leave, false);
+    dom.get("save").click();
+    await flush();
+    assert.equal(page.hasUnsavedDraft(), false);
+    assert.ok(
+      calls.some(
+        ([kind, id, active]) =>
+          kind === "binding-save" && id === "canonical-a" && active.includes("ENC")
+      )
+    );
+    t.diagnostic(
+      "Save: 1 open GET, 1 PATCH, 1 mounted History read, 1 list refresh, 0 geometry or binding reads; the next empty page requires 0 detail reads."
+    );
+  } finally {
+    page?.destroy();
+    dom.restore();
+  }
+});
+
+test("Original follows authoritative comparison and returns focus to Details when it disappears", async () => {
+  const dom = fakeDom();
+  let selectedMetadata = [];
+  let historyReads = 0;
+  let editorReads = 0;
+  const feature = (id, modifiedFields = selectedMetadata) => ({
+    ...packageData(id),
+    category: "ENC",
+    severity: "9007199254740993",
+    editContext: {
+      editRevision: "a".repeat(64),
+      editableFields: ["metaData.title", "severity"],
+      current: { "metaData.title": `Package ${id}`, severity: "9007199254740993" },
+      original: null,
+      readOnlyReason: null,
+      modifiedFields,
+    },
+  });
+  const result = () => ({ items: [], total: 0, page: 0, pageSize: 25 });
+  const page = createAssignmentPage({
+    services: {
+      source: "live",
+      categories: async () => [],
+      features: { get: async (id) => feature(id), search: async () => result() },
+      editor: {
+        async read(id) {
+          editorReads++;
+          return feature(id);
+        },
+        async reconcilePage(list, { selected } = {}) {
+          return { result: list, current: selected ? feature(selected.id) : null };
+        },
+      },
+      assignments: { load: async () => record(false) },
+      workStreams: { list: async () => ({ items: [], total: 0 }) },
+      async readPackageHistory() {
+        historyReads++;
+        return { items: [], nextBefore: null };
+      },
+    },
+    createMap: () => ({ view: null, selectContext() {}, destroy() {} }),
+  });
+  try {
+    page.activate();
+    assert.equal(await page.selectPackage("A"), true);
+    await flush();
+    const [details, original, history] = dom.get("information-tabs").children;
+    const panel = dom.get("package-original");
+    const [indicator] = dom.get("package-editor-actions").children;
+    assert.deepEqual([details.hidden, original.hidden, history.hidden], [false, true, false]);
+    assert.equal(original.tabIndex, -1);
+    assert.equal(indicator.hidden, true);
+
+    selectedMetadata = ["severity"];
+    dom.get("feature-retry").click();
+    await flush();
+    assert.equal(original.hidden, false);
+    assert.equal(indicator.textContent, "Modified");
+    assert.equal(indicator.getAttribute("aria-describedby"), "assignment-package-modified-hint");
+    original.click();
+    assert.equal(original.getAttribute("aria-selected"), "true");
+    assert.equal(panel.hidden, false);
+    assert.match(nodeText(panel), /Metadata and Severity comparison/);
+    assert.equal(historyReads, 0);
+    panel.focus();
+
+    selectedMetadata = [];
+    dom.get("feature-retry").click();
+    await flush();
+    assert.equal(details.getAttribute("aria-selected"), "true");
+    assert.equal(document.activeElement, details);
+    assert.equal(original.hidden, true);
+    assert.equal(panel.hidden, true);
+    assert.equal(indicator.hidden, true);
+    assert.equal(historyReads, 0);
+
+    history.click();
+    await flush();
+    assert.equal(historyReads, 1);
+    selectedMetadata = ["metaData.title"];
+    dom.get("feature-retry").click();
+    await flush();
+    assert.equal(original.hidden, false);
+    assert.equal(history.getAttribute("aria-selected"), "true");
+    selectedMetadata = null;
+    dom.get("feature-retry").click();
+    await flush();
+    assert.equal(original.hidden, true);
+    assert.equal(indicator.textContent, "Comparison unavailable");
+    assert.equal(history.getAttribute("aria-selected"), "true");
+    assert.equal(historyReads, 1);
+    assert.equal(editorReads, 0);
+  } finally {
+    page.destroy();
+    dom.restore();
+  }
+});
+
+test("The header pencil explains read-only eligibility while the modal keeps protected context out of PATCH", async () => {
+  const dom = fakeDom();
+  let detailReads = 0;
+  const writes = [];
+  const field = "metaData.title";
+  const item = (id) => {
+    const readOnly = id === "discarded";
+    return {
+      ...packageData(id),
+      shortId: "NM-014",
+      category: "NoticeToMariners",
+      title: "Havneindsejling",
+      severity: "9007199254740993",
+      details: "Færdselsbegrænsning i inderhavnen",
+      nauticalCharts: "DK 104 / INT 1404",
+      editContext:
+        id === "unavailable"
+          ? null
+          : {
+              editRevision: "a".repeat(64),
+              editableFields: readOnly ? [] : [field, "severity"],
+              current: {
+                [field]: "Havneindsejling",
+                "metaData.type": " Efterretning ",
+                "metaData.source": "Søfartsstyrelsen",
+                "metaData.refId": "2026-014",
+                severity: "9007199254740993",
+              },
+              source: { fileName: "NM-014.xml", absoluteUri: "database://private-origin" },
+              readOnlyReason: readOnly ? "discarded" : null,
+              modifiedFields: [],
+            },
+    };
+  };
+  const page = createAssignmentPage({
+    services: {
+      source: "live",
+      categories: async () => [],
+      features: {
+        get: async (id) => item(id),
+        search: async () => ({ items: [], total: 0, page: 0, pageSize: 25 }),
+      },
+      editor: {
+        async read(id) {
+          detailReads++;
+          return item(id);
+        },
+        async save(base, changes) {
+          writes.push(changes);
+          return {
+            ...base,
+            title: changes[field],
+            editContext: {
+              ...base.editContext,
+              current: { ...base.editContext.current, ...changes },
+              modifiedFields: Object.keys(changes),
+            },
+          };
+        },
+        async reconcilePage(result) {
+          return { result };
+        },
+        isGuarded: () => false,
+        confirm() {},
+      },
+      assignments: { load: async () => record(false) },
+      workStreams: { list: async () => ({ items: [], total: 0 }) },
+    },
+    createMap: () => ({ view: null, selectContext() {}, destroy() {} }),
+  });
+  try {
+    page.activate();
+    const [, edit] = dom.get("package-editor-actions").children;
+    const editTooltip = page.element.children.find(
+      ({ referenceElement }) => referenceElement === edit
+    );
+    assert.equal(edit.getAttribute("aria-label"), "Edit package");
+    assert.equal(edit.children[0].getAttribute("icon"), "pencil");
+    assert.equal(edit.children[0].getAttribute("aria-hidden"), "true");
+
+    assert.equal(await page.selectPackage("discarded"), true);
+    assert.equal(dom.get("package-header").hidden, false);
+    assert.equal(dom.get("package-name").textContent, "NM-014");
+    assert.equal(edit.getAttribute("aria-disabled"), "true");
+    assert.equal(edit.getAttribute("aria-describedby"), "assignment-package-edit-hint");
+    assert.match(nodeText(editTooltip), /discarded/);
+    edit.focus();
+    edit.click();
+    assert.equal(document.activeElement, edit);
+    assert.equal(detailReads, 0);
+
+    assert.equal(await page.selectPackage("unavailable"), true);
+    assert.equal(edit.getAttribute("aria-disabled"), "true");
+    edit.click();
+    assert.equal(detailReads, 0);
+
+    assert.equal(await page.selectPackage("editable"), true);
+    assert.equal(edit.getAttribute("aria-disabled"), "false");
+    assert.equal(editTooltip.children[0].textContent, "Edit package");
+    edit.click();
+    await flush();
+    const dialog = page.element.children.find((child) =>
+      child.className?.includes("dc-package-editor")
+    );
+    assert.ok(dialog.open);
+    assert.equal(document.activeElement.id, "dc-package-editor-title");
+    const form = dialog.children[3];
+    assert.deepEqual(
+      descendants(form, "H3").map(({ textContent }) => textContent),
+      ["General", "Package details", "Source information"]
+    );
+    const visibleContext = nodeText(form);
+    for (const value of [
+      "NoticeToMariners",
+      "Færdselsbegrænsning i inderhavnen",
+      "DK 104 / INT 1404",
+      " Efterretning ",
+      "Søfartsstyrelsen",
+      "2026-014",
+      "NM-014.xml",
+    ])
+      assert.ok(visibleContext.includes(value), value);
+    assert.doesNotMatch(visibleContext, /private-origin/);
+    const [titleInput, severityInput] = descendants(form, "INPUT");
+    assert.equal(descendants(form, "INPUT").length, 2);
+    assert.equal(severityInput.value, "9007199254740993");
+    titleInput.value = "Ny havneindsejling";
+    titleInput.listeners.get("input")();
+    severityInput.value = "18446744073709551614";
+    severityInput.listeners.get("input")();
+    form.listeners.get("submit")({ preventDefault() {} });
+    await flush();
+    assert.deepEqual(writes, [{ [field]: "Ny havneindsejling", severity: "18446744073709551614" }]);
+    assert.equal(detailReads, 1);
+  } finally {
+    page.destroy();
+    dom.restore();
+  }
+});
+
+test("Edit entry uses a confirmed Discard or Reopen while the dialog still verifies fresh eligibility", () => {
+  const active = {
+    editContext: {
+      editRevision: "a".repeat(64),
+      readOnlyReason: null,
+      editableFields: ["severity"],
+    },
+  };
+  const discarded = {
+    assignmentStatus: "discarded",
+    editContext: { readOnlyReason: "discarded", editableFields: [] },
+  };
+  assert.match(
+    packageEditDisabledReason({ feature: active, record: { assignmentStatus: "discarded" } }),
+    /discarded/
+  );
+  assert.equal(
+    packageEditDisabledReason({ feature: discarded, record: { assignmentStatus: "notAssigned" } }),
+    ""
+  );
+  assert.match(
+    packageEditDisabledReason({
+      feature: { ...discarded, assignmentStatus: "notAssigned" },
+      record: { assignmentStatus: "notAssigned" },
+    }),
+    /discarded/
+  );
+  assert.match(
+    packageEditDisabledReason({
+      feature: discarded,
+      record: { assignmentStatus: "notAssigned" },
+      pendingDecision: {},
+    }),
+    /Resolve pending/
+  );
 });

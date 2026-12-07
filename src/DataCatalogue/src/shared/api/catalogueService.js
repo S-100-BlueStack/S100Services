@@ -1,3 +1,4 @@
+import { normalizePackageEdit, validatePackageEditReceipt } from "./packageEditor.js";
 import { CatalogueApiError } from "./catalogueClient.js";
 import { normalizePackageSearchQuery, requirePackageSearchPage } from "./packageSearch.js";
 import {
@@ -46,6 +47,12 @@ export function normalizePackage(value) {
     type: metadata.type ?? null,
     category: value.category ?? null,
     title: metadata.title ?? value.fileName ?? id,
+    metadataValues: {
+      title: metadata.title ?? null,
+      type: metadata.type ?? null,
+      source: metadata.source ?? null,
+      refId: metadata.refId ?? null,
+    },
     references: metadata.refId ?? null,
     descriptionEntries: Array.isArray(value.descriptions)
       ? value.descriptions.map((entry) => ({
@@ -175,6 +182,17 @@ export function createCatalogueService(client) {
   const segment = (id) => encodeURIComponent(requiredId(id));
   const workspacePath = (pipelineId, workspaceId) =>
     `/v1/pipelines/${segment(pipelineId)}/workspaces/${segment(workspaceId)}`;
+  function packageDetail(raw, id) {
+    const item = normalizePackage(raw);
+    if (item.id !== id) throw new Error("API returned a different Package identity.");
+    return item;
+  }
+
+  function editDetail(raw, id) {
+    const item = packageDetail(raw, id);
+    return { ...item, editContext: normalizePackageEdit(raw, item) };
+  }
+
   return {
     workspaceLocks: createWorkspaceLockService(client),
     async packages({
@@ -255,11 +273,40 @@ export function createCatalogueService(client) {
     },
     async package(id, { signal, includeSource = false } = {}) {
       const raw = await client.request(`/v1/packages/${segment(id)}`, { signal });
-      const item = normalizePackage(raw);
-      if (item.id !== id) throw new Error("API returned a different Package identity.");
+      const item = packageDetail(raw, id);
       return includeSource
         ? { ...item, sourceReadback: raw.absoluteUri, title: raw.metaData?.title ?? null }
         : item;
+    },
+    async packageEditContext(id, { signal, forDisplay = false } = {}) {
+      const path = `/v1/packages/${segment(id)}`;
+      let raw;
+      try {
+        raw = await client.request(path, {
+          query: { includeEditContext: true },
+          editResponse: true,
+          signal,
+        });
+      } catch (error) {
+        const canFallback =
+          [400, 409, 501].includes(error.status) ||
+          (error.status === 200 && error.kind === "contract");
+        if (!forDisplay || signal?.aborted || !canFallback) throw error;
+        return { ...packageDetail(await client.request(path, { signal }), id), editContext: null };
+      }
+      const item = packageDetail(raw, id);
+      try {
+        return { ...item, editContext: normalizePackageEdit(raw, item) };
+      } catch (error) {
+        if (!forDisplay) throw error;
+        return { ...item, editContext: null };
+      }
+    },
+    async savePackageEdit(item, changes, { signal } = {}) {
+      const raw = await client.patchPackage(`/v1/packages/${segment(item.id)}`, item, changes, {
+        signal,
+      });
+      return validatePackageEditReceipt(item, editDetail(raw, item.id), changes);
     },
     async packageComments(id, { pageSize = 50, before = null, signal } = {}) {
       validateHistoryRequest(pageSize, before);

@@ -10,6 +10,7 @@ export function createAssignmentWorkflow(
   catalogue,
   {
     onPackageSelected,
+    onPackageMetadataInvalidated,
     basemapSettings,
     onMembershipInvalidated,
     onCommentsInvalidated,
@@ -33,6 +34,7 @@ export function createAssignmentWorkflow(
     runtimeConfig,
     basemapSettings,
     onPackageSelected,
+    onPackageMetadataInvalidated,
     getPackageListRevision,
   });
 }

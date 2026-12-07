@@ -118,3 +118,72 @@ test("Committed binding comments retain plain text, recorded actor and Workstrea
     assert.throws(() => normalizePackageHistoryPage(page([invalid]), PKG, 50));
   }
 });
+
+test("Metadata history preserves raw before and after values and rejects malformed changes", () => {
+  const change = {
+    field: "metaData.title",
+    previousValueAvailable: true,
+    before: " <b>Old</b> ",
+    after: null,
+  };
+  const entry = event({
+    eventType: "metadataUpdated",
+    actor: "PROD\\B123456",
+    severity: null,
+    editOperationId: B,
+    changes: [change],
+  });
+  assert.deepEqual(normalizePackageHistoryPage(page([entry]), PKG, 50).items[0].changes, [change]);
+  for (const invalid of [
+    { ...entry, editOperationId: A },
+    { ...entry, editOperationId: "invalid" },
+    { ...entry, actor: null },
+    { ...entry, changes: [change, change] },
+    { ...entry, changes: [{ ...change, field: "severity" }] },
+    { ...entry, changes: [{ ...change, previousValueAvailable: false }] },
+    { ...entry, changes: [{ ...change, after: 12 }] },
+    { ...entry, changes: [{ ...change, after: change.before }] },
+  ])
+    assert.throws(() => normalizePackageHistoryPage(page([invalid]), PKG, 50));
+});
+
+test("Severity history distinguishes a known null from unavailable and retains initial events", () => {
+  for (const previousValueAvailable of [true, false]) {
+    const change = {
+      field: "severity",
+      previousValueAvailable,
+      before: null,
+      after: "18446744073709551615",
+    };
+    assert.deepEqual(
+      normalizePackageHistoryPage(page([event({ changes: [change] })]), PKG, 50).items[0].changes,
+      [change]
+    );
+    assert.throws(() =>
+      normalizePackageHistoryPage(
+        page([event({ changes: [{ ...change, after: "9007199254740993" }] })]),
+        PKG,
+        50
+      )
+    );
+  }
+  assert.equal(normalizePackageHistoryPage(page([event()]), PKG, 50).items[0].changes, undefined);
+});
+
+test("History retains cursor casing, server row identity and sub-millisecond wire order", () => {
+  const upper = "CAFE0000-0000-4000-8000-000000000001";
+  const first = event({ id: upper, occurredAtUtc: "2026-01-15T10:00:00.1234567Z" });
+  const second = event({ id: B, occurredAtUtc: "2026-01-15T10:00:00.1234566+00:00" });
+  const result = normalizePackageHistoryPage(page([first], upper), PKG, 1);
+  assert.equal(result.items[0].id, upper);
+  assert.equal(result.nextBefore, upper);
+  assert.deepEqual(
+    normalizePackageHistoryPage(page([first, second]), PKG, 2).items.map(({ id }) => id),
+    [upper, B]
+  );
+  assert.throws(() => normalizePackageHistoryPage(page([second, first]), PKG, 2));
+  assert.throws(() => normalizePackageHistoryPage(page([first]), PKG, 2, upper.toLowerCase()));
+  assert.throws(() =>
+    normalizePackageHistoryPage(page([event({ occurredAtUtc: "2026-02-31T10:00:00Z" })]), PKG, 1)
+  );
+});

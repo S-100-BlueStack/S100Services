@@ -68,6 +68,7 @@ export function createJobList({
   const pendingMutationJobIds = new Set();
   const collapsedPackageIds = new Set();
   let historyView = null;
+  let mainMapActive = true;
   let commentViewer = null;
   let currentRefresh = null;
   const history = createPackageHistoryLoader({
@@ -87,7 +88,12 @@ export function createJobList({
       );
     }
 
-    if (source !== "auto" && !currentState.isLoading && !store.hasPendingMembershipRefresh?.()) {
+    if (
+      source !== "auto" &&
+      source !== "metadata-return" &&
+      !currentState.isLoading &&
+      !store.hasPendingMembershipRefresh?.()
+    ) {
       visibleCompletedJobIds.clear();
     }
     const load = store.loadJobs({ cancelOnLeave, source });
@@ -221,7 +227,9 @@ export function createJobList({
       viewMode === JOB_LIST_VIEW_MODE.DETAILS ? getJobById(currentState.jobs, selectedJobId) : null;
     historyView = null;
     history.select(
-      selectedJob?.source === "live" && selectedJob.packageId ? selectedJob.packageId : null
+      mainMapActive && selectedJob?.source === "live" && selectedJob.packageId
+        ? selectedJob.packageId
+        : null
     );
     historyView = renderJobList({
       rootElement,
@@ -297,9 +305,15 @@ export function createJobList({
 
   return {
     element: rootElement,
-    leaveMainMap() {
-      mainMapVisit++;
-      currentRefresh = null;
+    setMainMapActive(active) {
+      if (mainMapActive === active) return;
+      mainMapActive = active;
+      if (!active) {
+        mainMapVisit++;
+        currentRefresh = null;
+        history.select(null);
+        historyView = null;
+      } else if (viewMode === JOB_LIST_VIEW_MODE.DETAILS) render();
     },
     setCommentViewer(viewer) {
       commentViewer = viewer;
@@ -318,15 +332,25 @@ export function createJobList({
       );
       render();
     },
-    refreshJobs({ manual = false, afterAssignment = false, automatic = false } = {}) {
+    invalidatePackageHistory(id) {
+      if (history.getSnapshot().packageId === id) void history.invalidate();
+    },
+    refreshJobs({
+      manual = false,
+      afterAssignment = false,
+      automatic = false,
+      afterMetadata = false,
+    } = {}) {
       return runJobsRefresh({
         source: automatic
           ? "auto"
           : afterAssignment
             ? "assignment-return"
-            : manual
-              ? "manual"
-              : "panel-open",
+            : afterMetadata
+              ? "metadata-return"
+              : manual
+                ? "manual"
+                : "panel-open",
         showSuccessNoticeOnSuccess: manual,
       });
     },

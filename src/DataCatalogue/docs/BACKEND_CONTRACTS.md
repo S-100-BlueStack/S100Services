@@ -73,15 +73,15 @@ Severity in its `severity`. An absent metadata object has null field values
 for comparison. Use the existing precision-safe JSON path for both numeric
 Severity fields. Browser `Number` is insufficient.
 
-| Member | Exact meaning |
-| --- | --- |
-| `comparisonScope` | Always `"metadataAndSeverity"`. |
-| `editRevision` | Opaque server-issued string for this Package and committed stream head, or `null` if unverifiable. |
-| `editableFields` | Ordered array of exact patch field paths under current policy. An empty array indicates read-only. |
-| `readOnlyReason` | `null`, `"discarded"`, `"unsupportedCategory"`, or `"originalUnavailable"`. |
-| `original` | Creation evidence, with `metaData` containing nullable `title`, `type`, `source`, `refId`, plus `severity`, `severityAvailable`, `fileName`, nullable `absoluteUri`, and `createdAtUtc` from the creation event. `null` indicates no independently established creation snapshot for an otherwise readable Package. |
-| `original.severity` | Exact JSON uint64 number when established by a retained creation batch, or `null` with `severityAvailable: false` when evidence is unavailable. The current creation contract always writes a numeric initial Severity. |
-| `modifiedFields` | All differing fields in order `metaData.title`, `metaData.type`, `metaData.source`, `metaData.refId`, `severity`, including a difference on a now-protected field. `[]` confirms no differences in this scope. `null` means comparison is unavailable. |
+| Member              | Exact meaning                                                                                                                                                                                                                                                                                                       |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `comparisonScope`   | Always `"metadataAndSeverity"`.                                                                                                                                                                                                                                                                                     |
+| `editRevision`      | Opaque server-issued string for this Package and committed stream head, or `null` if unverifiable.                                                                                                                                                                                                                  |
+| `editableFields`    | Ordered array of exact patch field paths under current policy. An empty array indicates read-only.                                                                                                                                                                                                                  |
+| `readOnlyReason`    | `null`, `"discarded"`, `"unsupportedCategory"`, or `"originalUnavailable"`.                                                                                                                                                                                                                                         |
+| `original`          | Creation evidence, with `metaData` containing nullable `title`, `type`, `source`, `refId`, plus `severity`, `severityAvailable`, `fileName`, nullable `absoluteUri`, and `createdAtUtc` from the creation event. `null` indicates no independently established creation snapshot for an otherwise readable Package. |
+| `original.severity` | Exact JSON uint64 number when established by a retained creation batch, or `null` with `severityAvailable: false` when evidence is unavailable. The current creation contract always writes a numeric initial Severity.                                                                                             |
+| `modifiedFields`    | All differing fields in order `metaData.title`, `metaData.type`, `metaData.source`, `metaData.refId`, `severity`, including a difference on a now-protected field. `[]` confirms no differences in this scope. `null` means comparison is unavailable.                                                              |
 
 Comparisons preserve null, case, whitespace, Unicode representation and exact
 unsigned value. A revert clears the corresponding marker and both edits remain
@@ -107,11 +107,11 @@ Keys are case-sensitive and duplicates, including casing variants, are
 rejected. Unknown fields such as actor, Package or source identifiers,
 geometry and assignments are rejected.
 
-| Category | Editable fields |
-| --- | --- |
-| `GeneralSubmission` | `metaData.title`, `metaData.type`, `metaData.source`, `metaData.refId`, `severity`. A text field may be cleared with explicit JSON null. |
-| `NoticeToMariners`, `MarineAggregateExtraction`, `WorkZone`, `ENC`, `Landdata`, `CoastAndRock` | `metaData.title` (nonblank local catalogue label) and `severity`. |
-| Unknown category, discarded Package or unverifiable original | Read-only. |
+| Category                                                                                       | Editable fields                                                                                                                          |
+| ---------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `GeneralSubmission`                                                                            | `metaData.title`, `metaData.type`, `metaData.source`, `metaData.refId`, `severity`. A text field may be cleared with explicit JSON null. |
+| `NoticeToMariners`, `MarineAggregateExtraction`, `WorkZone`, `ENC`, `Landdata`, `CoastAndRock` | `metaData.title` (nonblank local catalogue label) and `severity`.                                                                        |
+| Unknown category, discarded Package or unverifiable original                                   | Read-only.                                                                                                                               |
 
 Assignment is independent of edit eligibility. Any supplied non-null text
 must contain valid Unicode with no control characters, and cannot be blank.
@@ -123,14 +123,14 @@ text when rendering. Omitted legacy values remain unchanged.
 Null, strings, negative numbers, fractions, and exponent forms are invalid.
 Omission preserves the current value, including any legacy null.
 
-| Result | Meaning |
-| --- | --- |
-| `200` | The committed Package and its `editContext`, with `Cache-Control: no-store`. A valid unchanged patch retains the revision and timestamp and appends zero events. |
-| `400` | Malformed request or precondition, missing fields, limits exceeded, or a prohibited field/value. |
-| `401`, `403` | Existing access policy or missing named authenticated account. |
-| `404` | Package does not exist. |
-| `409` | `reason` in ProblemDetails is `staleRevision`, `discarded`, `unsupportedCategory`, or `originalUnavailable`. Reload current state before deciding how to continue. |
-| `415`, `500` | Unsupported content type or unexpected persistence/read failure. An interrupted or failed response can leave the outcome uncertain. |
+| Result       | Meaning                                                                                                                                                            |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `200`        | The committed Package and its `editContext`, with `Cache-Control: no-store`. A valid unchanged patch retains the revision and timestamp and appends zero events.   |
+| `400`        | Malformed request or precondition, missing fields, limits exceeded, or a prohibited field/value.                                                                   |
+| `401`, `403` | Existing access policy or missing named authenticated account.                                                                                                     |
+| `404`        | Package does not exist.                                                                                                                                            |
+| `409`        | `reason` in ProblemDetails is `staleRevision`, `discarded`, `unsupportedCategory`, or `originalUnavailable`. Reload current state before deciding how to continue. |
+| `415`, `500` | Unsupported content type or unexpected persistence/read failure. An interrupted or failed response can leave the outcome uncertain.                                |
 
 Both changes append together to one Package stream. A write intervening on
 that stream, including discard/reopen, geometry replacement or an internal
@@ -156,13 +156,26 @@ its events. History IDs and continuations remain the committed event IDs.
 Prior values are derived in stream revision order, before merging binding
 history, sorting and pagination.
 
-**Deployment gate.** The baseline frontend rejects `metadataUpdated` on
-both Main Map Package Details and Package Assignment History. Use isolated
-test data for mutations until EDITOR-FE-01 accepts and renders the new event
-on both consumers. Coordinate deployment before using mutations in a shared
-environment. The in-memory event store and source reference alone do not
-provide production audit retention. STORE-01 and immutable source retention
-and authorized access for reference-only imports remain production requirements.
+### Frontend integration
+
+The Assignment candidate uses opt-in detail for selection and a fresh opt-in
+detail for the editor. Older responses without the edit acknowledgment can
+still supply Details. The Editor submits the permitted changed fields and
+opaque revision and validates the acknowledged snapshot before publication.
+A conflict retains the original draft and requires explicit reapplication
+against freshly read values, followed by a separate Save action.
+
+Both candidate History consumers display the new event and changes within the
+existing cursor order. They relate compatible events only when both events
+have been loaded. The cursor and event-scoped profile paths continue to use
+the original server identifiers.
+
+**Deployment gate.** Use isolated test data until Main Map Package Details
+and Package Assignment History are both accepted and the matching client and
+backend rollout is coordinated, including retirement of incompatible client
+versions. The in-memory event store and source reference alone do not provide
+production audit retention. STORE-01 and immutable source retention and
+authorized access for reference-only imports remain production requirements.
 
 ## DC-CREATOR-EDITOR-02 - Manual Package creation
 

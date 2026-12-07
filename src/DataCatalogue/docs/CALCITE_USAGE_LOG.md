@@ -661,3 +661,12 @@ Done/No update toggles continue using public `calcite-button` `kind`,
 form inputs and structural CSS for precise desktop layout; no private
 Calcite internals or new components are introduced. The permanent Pipeline
 reload control is replaced by an accessible error-only Retry action.
+
+### DC-PACKAGE-EDITOR-FE-01 — Native modal and exact-value inputs (candidate, 2026-12-04)
+
+The Editor uses the Assignment workflow's native modal pattern so browser
+focus containment and Escape flow through the same workflow guard. Native
+text inputs preserve the exact Severity string and raw text draft; explicit
+Clear and Reset controls keep null and omission distinct. The Original and
+revision-review comparisons use native table semantics and application
+theme tokens.

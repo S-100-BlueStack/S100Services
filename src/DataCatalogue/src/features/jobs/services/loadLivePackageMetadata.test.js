@@ -309,3 +309,119 @@ test("Bulk and targeted metadata preserve the fields required by Package informa
   assert.equal(item.publication, "Publication");
   assert.deepEqual(requests, ["/v1/packages", "/v1/packages", `/v1/packages/${selected[0]}`]);
 });
+
+test("Metadata protection matches only authoritative details and retires when the bulk projection catches up", async (t) => {
+  const { createPackageMetadataGuard } =
+    await import("../../../shared/domain/packageMetadataProjection.js");
+  const guard = createPackageMetadataGuard();
+  const members = Array.from({ length: 12 }, (_, index) => `pkg-${index}`);
+  const timestamp = "2026-12-01T10:00:00.1234567Z";
+  const item = (title, severity, lastUpdatedUtc = timestamp, extras = {}) => ({
+    id: members[0],
+    title,
+    severity,
+    lastUpdatedUtc,
+    ...extras,
+  });
+  const old = item("Old projection", "0");
+  const receipt = item("Saved title", "18446744073709551614");
+  const external = item("Different user's title", "9007199254740993");
+  const reverted = item("Old projection", "0", "2026-12-01T10:00:00.1234568Z");
+  let projection = old;
+  let authoritative = receipt;
+  let fail = false;
+  const calls = [];
+  const catalogue = {
+    async packages({ pageSize }) {
+      calls.push(["list", pageSize]);
+      return {
+        total: members.length,
+        page: 0,
+        items: [projection, ...members.slice(1).map((id) => ({ id }))].slice(0, pageSize),
+      };
+    },
+    async package(id) {
+      calls.push(["detail", id]);
+      if (fail) throw new Error("Readback unavailable");
+      return { id, ...authoritative };
+    },
+  };
+  guard.confirm(receipt);
+  const read = () =>
+    loadLivePackageMetadata(catalogue, [...members, members[0]], {
+      metadataGuard: guard,
+    });
+  assert.equal((await read()).get(members[0]).title, receipt.title);
+  assert.equal(guard.pending(members[0]), true);
+  authoritative = external;
+  projection = receipt;
+  assert.equal((await read()).get(members[0]).title, external.title);
+  assert.equal(guard.pending(members[0]), true, "Equal timestamps are insufficient");
+  fail = true;
+  await assert.rejects(read(), /Could not verify changed Package metadata/);
+  assert.equal(guard.pending(members[0]), true);
+  fail = false;
+  projection = external;
+  assert.equal((await read()).get(members[0]).severity, external.severity);
+  assert.equal(guard.pending(members[0]), false);
+  projection = reverted;
+  assert.equal((await read()).get(members[0]).severity, "0");
+  assert.deepEqual(calls, [
+    ["list", 1],
+    ["list", 12],
+    ["detail", members[0]],
+    ["list", 1],
+    ["list", 12],
+    ["detail", members[0]],
+    ["list", 1],
+    ["list", 12],
+    ["detail", members[0]],
+    ["list", 1],
+    ["list", 12],
+    ["detail", members[0]],
+    ["list", 1],
+    ["list", 12],
+  ]);
+  t.diagnostic(
+    "Each guarded bulk refresh: 2 existing list GETs plus 1 detail GET for the affected canonical ID; after proof of catch-up: 2 list GETs, 0 details."
+  );
+});
+
+test("Existing targeted metadata loads reuse their single detail and skip Packages outside scope", async () => {
+  const { createPackageMetadataGuard } =
+    await import("../../../shared/domain/packageMetadataProjection.js");
+  const guard = createPackageMetadataGuard();
+  guard.confirm({ id: "A", title: "Receipt" });
+  const calls = [];
+  const catalogue = {
+    async package(id) {
+      calls.push(id);
+      return { id, title: "External" };
+    },
+  };
+  await loadLivePackageMetadata(catalogue, ["B"], { metadataGuard: guard });
+  const result = await loadLivePackageMetadata(catalogue, ["A", "A"], { metadataGuard: guard });
+  assert.equal(result.get("A").title, "External");
+  assert.deepEqual(calls, ["B", "A"]);
+});
+
+test("A second receipt retires older detail publication while a projection check is in flight", async () => {
+  const { createPackageMetadataGuard } =
+    await import("../../../shared/domain/packageMetadataProjection.js");
+  const guard = createPackageMetadataGuard();
+  guard.confirm({ id: "A", title: "First receipt" });
+  let complete;
+  const older = guard.reconcile(
+    { id: "A", title: "Projection" },
+    {
+      read: () =>
+        new Promise((resolve) => {
+          complete = resolve;
+        }),
+    }
+  );
+  guard.confirm({ id: "A", title: "Second receipt" });
+  complete({ id: "A", title: "Late older detail" });
+  assert.equal((await older).item.title, "Second receipt");
+  assert.equal(guard.pending("A"), true);
+});

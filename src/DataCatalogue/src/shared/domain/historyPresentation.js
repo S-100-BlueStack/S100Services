@@ -4,6 +4,14 @@ const TIME = new Intl.DateTimeFormat("en-GB", {
   timeZone: "UTC",
 });
 
+export function historyUtcKey(timestamp) {
+  // Retain every fractional digit for event order and operation correlation.
+  return timestamp
+    .replace(/(?:Z|\+00:00)$/, "")
+    .replace(/(\.\d*?)0+$/, "$1")
+    .replace(/\.$/, "");
+}
+
 export function historyTimeLabel(occurredAtUtc) {
   return `${TIME.format(new Date(occurredAtUtc))} UTC`;
 }

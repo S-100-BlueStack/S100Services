@@ -44,6 +44,27 @@ or upload path. Editor operations perform no geometry or attachment I/O.
 See the [edit contract](BACKEND_CONTRACTS.md#dc-package-editor-be-01---edit-package-metadata-and-severity)
 for the deployment gate and storage prerequisites.
 
+## DC-PACKAGE-EDITOR-FE-01 - Assignment edit ownership
+
+The Package Editor owns a fresh raw edit context, a sparse draft and the
+lifecycle of a conditional write. Assignment retains its committed binding
+baseline and draft. A validated edit receipt updates metadata on the existing
+selection in place and leaves spatial selection with the Assignment map
+owner. Search retains server-owned pages, ordering and counts even when the
+selected Package is absent. The Original tab uses the selected edit context.
+
+Both History consumers share the event parser, loader and renderer. Recorded
+before/after values render as text. Matching operation identity, actor and
+full-precision UTC time establish a relationship only when the two distinct
+events are loaded. Each consumer owns its normal cursor and profile lifecycle.
+
+Assignment and Main Map protect confirmed metadata from a lagging list per
+canonical Package. An affected listed Package can use one bounded detail
+confirmation in the existing refresh. A successful detail may supersede a
+receipt. Agreement between a projection and a subsequent authoritative read
+retires the guard. Metadata return joins the existing Jobs refresh owner;
+membership invalidation remains owned by binding changes.
+
 ## DC-CREATOR-EDITOR-02 - Manual Package Creator
 
 The shared navigation owner mounts Creator lazily and applies the existing

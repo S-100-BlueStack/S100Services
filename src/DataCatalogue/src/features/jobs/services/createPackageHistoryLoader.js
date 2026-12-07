@@ -1,9 +1,14 @@
 import { severityLabel } from "../../../shared/domain/severity.js";
 import { isDirectoryActor } from "../../../shared/api/actorProfile.js";
-import { historyActorLabel, historyTimeLabel } from "../../../shared/domain/historyPresentation.js";
+import {
+  historyActorLabel,
+  historyTimeLabel,
+  historyUtcKey,
+} from "../../../shared/domain/historyPresentation.js";
 
 const TITLES = Object.freeze({
   packageCreated: "Package created",
+  metadataUpdated: "Metadata updated",
   severityUpdated: "Severity recorded",
   detailedGeometryAdded: "Detailed geometry added",
   geometryReplaced: "Package geometry replaced",
@@ -19,7 +24,13 @@ function presentEvent(event) {
     id: event.id,
     dateTime: event.occurredAtUtc,
     timeLabel: historyTimeLabel(event.occurredAtUtc),
-    title: TITLES[event.eventType],
+    title:
+      event.eventType === "severityUpdated" && event.changes
+        ? "Severity updated"
+        : TITLES[event.eventType],
+    editOperationId: event.editOperationId,
+    eventType: event.eventType,
+    changes: event.changes,
     actor: historyActorLabel(event.actor),
     actorIdentity: event.actor,
     ...(event.commentText ? { commentText: event.commentText } : {}),
@@ -29,6 +40,30 @@ function presentEvent(event) {
         ? severityLabel(event.severity)
         : null,
   };
+}
+
+function relateEditEvents(entries) {
+  const operations = new Map();
+  for (const entry of entries) {
+    if (!entry.editOperationId) continue;
+    const peers = operations.get(entry.editOperationId) ?? [];
+    peers.push(entry);
+    operations.set(entry.editOperationId, peers);
+  }
+
+  return entries.map((entry) => {
+    const peers = operations.get(entry.editOperationId);
+    if (!peers) return entry;
+    const other = peers.find((peer) => peer.id !== entry.id);
+    // Compare the wire time at its recorded precision, including fractional seconds.
+    const related =
+      peers.length === 2 &&
+      other?.eventType !== entry.eventType &&
+      other?.actorIdentity === entry.actorIdentity &&
+      entry.actorIdentity !== null &&
+      historyUtcKey(other.dateTime) === historyUtcKey(entry.dateTime);
+    return { ...entry, related };
+  });
 }
 
 function initialState(packageId = null, available = false) {
@@ -126,25 +161,25 @@ export function createPackageHistoryLoader({ read, readProfile, onChange = () =>
       if (!alive || owner !== generation || request.signal.aborted) return;
       const entries = result.items.map(presentEvent);
       const previous = before ? state.entries : [];
-      const ids = new Set(previous.map((entry) => entry.id));
+      const ids = new Set(previous.map((entry) => entry.id.toLowerCase()));
       for (const entry of entries) {
-        if (ids.has(entry.id))
+        if (ids.has(entry.id.toLowerCase()))
           throw new Error("Package history changed during paging. Reload history.");
-        ids.add(entry.id);
+        ids.add(entry.id.toLowerCase());
       }
-      if (before && result.nextBefore === before) {
+      if (before && result.nextBefore?.toLowerCase() === before.toLowerCase()) {
         throw new Error("Package history continuation did not advance. Reload history.");
       }
       if (
         previous.length &&
         entries.length &&
-        Date.parse(entries[0].dateTime) > Date.parse(previous.at(-1).dateTime)
+        historyUtcKey(entries[0].dateTime) > historyUtcKey(previous.at(-1).dateTime)
       ) {
         throw new Error("Package history changed during paging. Reload history.");
       }
       pending = null;
       publish({
-        entries: [...previous, ...entries].map(withProfile),
+        entries: relateEditEvents([...previous, ...entries]).map(withProfile),
         nextBefore: result.nextBefore,
         isLoading: false,
         hasLoaded: true,
@@ -180,6 +215,12 @@ export function createPackageHistoryLoader({ read, readProfile, onChange = () =>
     getSnapshot: () => state,
     select,
     refresh: () => load(),
+    invalidate() {
+      generation++;
+      pending?.abort();
+      pending = null;
+      return load();
+    },
     loadOlder: () => state.nextBefore && load(state.nextBefore),
     retry: () => load(failedBefore),
     destroy() {

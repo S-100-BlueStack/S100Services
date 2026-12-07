@@ -1,3 +1,7 @@
+import {
+  createPackageMetadataGuard,
+  mergeJobPackageMetadata,
+} from "../../../shared/domain/packageMetadataProjection.js";
 import { collectPages } from "../../../shared/api/catalogueService.js";
 import { workspaceGeometryContextKey } from "../../../shared/api/workspaceGeometry.js";
 import { compareSeverity } from "../../../shared/domain/severity.js";
@@ -12,6 +16,7 @@ export function createLiveJobServiceAdapter({
 }) {
   // Null means the catalogue has not loaded; [] means a verified empty catalogue.
   let scopes = null;
+  const metadataGuard = createPackageMetadataGuard();
   let jobs = new Map();
   let pendingOverview = null;
   let loadGeneration = 0;
@@ -38,6 +43,12 @@ export function createLiveJobServiceAdapter({
   return {
     source: "live",
     setWorkspaces,
+    invalidateMetadata(item) {
+      metadataGuard.confirm(item);
+      for (const [id, job] of jobs) {
+        if (job.packageId === item.id) jobs.set(id, mergeJobPackageMetadata(job, item));
+      }
+    },
     // Compatible with the original Workspace-scoped adapter callers.
     setScope(value) {
       setWorkspaces(value ? [value] : []);
@@ -105,7 +116,10 @@ export function createLiveJobServiceAdapter({
       );
       signal?.throwIfAborted();
       const packageIds = memberships.map(({ member }) => member.packageId);
-      const packages = await loadLivePackageMetadata(catalogue, packageIds, { signal });
+      const packages = await loadLivePackageMetadata(catalogue, packageIds, {
+        signal,
+        metadataGuard,
+      });
       signal?.throwIfAborted();
       const loaded = memberships.map(({ member, workspace }) => {
         const item = packages.get(member.packageId);

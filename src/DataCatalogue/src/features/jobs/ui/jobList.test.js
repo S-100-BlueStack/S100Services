@@ -1237,7 +1237,35 @@ test("Live History reads only the canonical Package after opening Details", asyn
             pipelineId: "enc",
             pipelineName: "ENC",
           }),
-          recordedHistoryEvent("created", { occurredAtUtc: "2026-01-14T10:00:00Z" }),
+          recordedHistoryEvent("metadata", {
+            occurredAtUtc: "2026-01-14T10:00:00Z",
+            eventType: "metadataUpdated",
+            editOperationId: "operation",
+            actor: "System",
+            changes: [
+              {
+                field: "metaData.title",
+                previousValueAvailable: true,
+                before: null,
+                after: "<Title>",
+              },
+            ],
+          }),
+          recordedHistoryEvent("changed", {
+            occurredAtUtc: "2026-01-14T10:00:00Z",
+            eventType: "severityUpdated",
+            editOperationId: "operation",
+            actor: "System",
+            severity: "18446744073709551614",
+            changes: [
+              {
+                field: "severity",
+                previousValueAvailable: true,
+                before: "9007199254740993",
+                after: "18446744073709551614",
+              },
+            ],
+          }),
         ],
         nextBefore: null,
       });
@@ -1249,10 +1277,16 @@ test("Live History reads only the canonical Package after opening Details", asyn
       assert.equal(scroll.tabIndex, 0);
       assert.equal(scroll.attributes.get("role"), "region");
       assert.equal(scroll.attributes.get("aria-label"), "Package history, newest first");
-      assert.equal(findByTag(history, "li").length, 2);
+      assert.equal(findByTag(history, "li").length, 3);
       assert.match(elementText(history), /Workstream assigned/);
       assert.match(elementText(history), /Workstream: ENC/);
       assert.match(elementText(history), /Actor not recorded/);
+      assert.match(elementText(history), /Severity updated/);
+      assert.match(elementText(history), /Before: Severity 9007199254740993/);
+      assert.match(elementText(history), /After: Severity 18446744073709551614/);
+      assert.match(elementText(history), /Metadata updated/);
+      assert.match(elementText(history), /After: "<Title>"/);
+      assert.match(elementText(history), /Part of the same edit operation/);
       assert.doesNotMatch(elementText(history), /Design preview|fictional|Example user/);
       assert.equal(findByClass(overlay.packageInformationElement, "package-history").length, 0);
       overlay.clearSelectedJob();

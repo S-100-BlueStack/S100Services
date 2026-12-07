@@ -95,24 +95,26 @@ integration details.
 - The user reported acceptance and commit of DC-WORKSPACE-LOCK-UX-01 at
   `2ad50b25ed34c285f05f8769dd3e45654bc29db1`. The verified baseline contains
   the primary Claim and outlined Release actions and the external confirmation.
-- The user resumed Package Editor and approved the metadata/Severity backend
-  slice. DC-PACKAGE-EDITOR-BE-01 is a candidate for architect review and Windows
-  acceptance. EDITOR-FE-01 must add History compatibility in both existing
-  consumers before shared mutations. Geometry and production retention remain
-  separate.
+- The user reported local acceptance and commit of DC-PACKAGE-EDITOR-BE-01 v5 at
+  `95aca675fc76dbe377d81806f71e63e4e3ab1d62`. Deployment remains unverified.
+- DC-PACKAGE-EDITOR-FE-01 is a candidate for isolated acceptance. Package
+  Assignment adds the metadata/Severity editor and Original comparison, and
+  both existing History consumers display before/after details. Metadata
+  refresh is scoped by canonical Package identity. Keep shared writes gated
+  through coordinated client rollout. Geometry editing, STORE-01 and
+  immutable source retention remain separate work.
 - Dated candidate and demo entries retain the state at delivery. Read newer
   acceptance records above those entries for current status.
 
-### Current functional priorities (2026-12-03)
+### Current functional priorities (2026-12-04)
 
-| Priority | Task                                     | Current planning status                                                                                     |
-| -------- | ---------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| 1        | DC-PACKAGE-EDITOR-BE-01                  | Review the backend candidate and run Windows acceptance of the edit, original comparison and History.       |
-| 2        | EDITOR-FE-01                             | Add the editor, original comparison and compatible History in both existing consumers after BE acceptance.  |
-| 3        | DC-ASSIGN-MATCH-PREVIEW-01               | Prospective, read-only Workspace matching before Assignment Save requires a backend contract.               |
-| 4        | JOB-01                                   | Define authoritative, durable contextual Job status, terminal outcomes and history.                         |
-| 5        | DC-PACKAGE-QC-01                         | Functional Compilation/QC follows authoritative scope and status semantics. The design preview is accepted. |
-| 6        | Archive import and external integrations | Verify contracts for WorkZone, Notices to Mariners and other integrations.                                  |
+| Priority | Task                                     | Current planning status                                                                                      |
+| -------- | ---------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| 1        | DC-PACKAGE-EDITOR-FE-01                  | Review the candidate and verify both History consumers and Editor behavior with isolated Windows acceptance. |
+| 3        | DC-ASSIGN-MATCH-PREVIEW-01               | Prospective, read-only Workspace matching before Assignment Save requires a backend contract.                |
+| 4        | JOB-01                                   | Define authoritative, durable contextual Job status, terminal outcomes and history.                          |
+| 5        | DC-PACKAGE-QC-01                         | Functional Compilation/QC follows authoritative scope and status semantics. The design preview is accepted.  |
+| 6        | Archive import and external integrations | Verify contracts for WorkZone, Notices to Mariners and other integrations.                                   |
 
 Parallel backend work covers STORE-01, Source URI, BIND-02 and the authoritative
 Job/QC model. PAGE-02 remains measurement-driven after acceptance of Main Map
