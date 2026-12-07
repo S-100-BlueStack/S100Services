@@ -94,12 +94,31 @@ Package-stream batch. The response is derived from the committed snapshot.
 The Package catalogue projection catches up asynchronously. Edit operations
 preserve existing source references and leave attachment bytes untouched.
 
-**Deployment gate.** Use isolated local data until EDITOR-FE-01 supports
-the new `metadataUpdated` History event in both Main Map Package Details and
-Package Assignment. Baseline frontend validators reject that event type.
-Durable event storage (STORE-01) and immutable original source retention
-with authorized access remain production prerequisites. A reference does
-not verify that source bytes are retained or accessible.
+FE-01 metadata/Severity support in both History consumers was accepted at
+`db1564183e0dd7d390e68c3be13856ccf3d04271`, per the user. Verify coordinated
+deployments before allowing shared metadata/Severity writes.
+
+## Edit GeneralSubmission descriptions (contract version 2)
+
+Select exactly one `contractVersion=2` in the query on the existing edit
+context, PATCH and History routes. Detail also requires
+`includeEditContext=true`. The existing version 1 is the default.
+Version 2 adds an ordered, revision-bound description array to PATCH.
+Retain with `currentIndex`, restore with `originalIndex`, or supply
+`language` and new plain `text`. Omit the array to preserve or send `[]`
+to clear. Only supplied text is escaped. Retained HTML remains exact.
+The conditional append can include a dedicated `DescriptionsUpdated` event
+alongside metadata and Severity changes, sharing actor, UTC and edit
+operation ID. History exposes raw before/after snapshots with prior-value
+availability. Affected version 1 History streams return 409 with
+`historyContractUpgradeRequired` on every valid page.
+
+See the [version 2 wire contract](../DataCatalogue/docs/BACKEND_CONTRACTS.md#dc-package-editor-descriptions-be-01---version-2)
+for bounds, legacy data policy and negotiation. Use isolated data until
+DESCRIPTIONS-FE-01 and both updated History consumers are accepted and
+compatible clients deployed. Retire incompatible clients before shared
+description writes. Durable event storage (STORE-01) and immutable original
+source retention and authorized access remain production prerequisites.
 
 ## Read individual Package history
 

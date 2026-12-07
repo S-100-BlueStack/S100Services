@@ -61,7 +61,7 @@ public sealed class DataCatalogueReadService(PackageRepository packages, IPipeli
             AbsoluteUri = PackageSourceReference.ForResponse(state.AbsoluteUri),
             Severity = state.Severity,
             MetaData = state.MetaData,
-            Descriptions = state.Descriptions,
+            Descriptions = state.Descriptions?.ToArray(),
             Charts = state.Charts,
             DisplayScale = state.DisplayScale,
             LastUpdatedUtc = state.LastUpdatedUtc,

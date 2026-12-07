@@ -55,6 +55,10 @@ Dated page-local search notes below describe their original deliveries.
 
 ## DC-PACKAGE-EDITOR-BE-01 - Edit Package metadata and Severity
 
+This section defines version 1 (the default) of the edit representation.
+[Version 2](#dc-package-editor-descriptions-be-01---version-2) extends it
+through explicit negotiation on the same API routes.
+
 The API paths below are application relative. IIS supplies `/api` when mounted
 there. Both routes require `datacatalogue:access`. Writes additionally require a
 named authenticated principal. The server captures the account using
@@ -158,24 +162,118 @@ history, sorting and pagination.
 
 ### Frontend integration
 
-The Assignment candidate uses opt-in detail for selection and a fresh opt-in
+The accepted Assignment Editor uses opt-in detail for selection and a fresh opt-in
 detail for the editor. Older responses without the edit acknowledgment can
 still supply Details. The Editor submits the permitted changed fields and
 opaque revision and validates the acknowledged snapshot before publication.
 A conflict retains the original draft and requires explicit reapplication
 against freshly read values, followed by a separate Save action.
 
-Both candidate History consumers display the new event and changes within the
+Both accepted version 1 History consumers display metadata/Severity changes within the
 existing cursor order. They relate compatible events only when both events
 have been loaded. The cursor and event-scoped profile paths continue to use
 the original server identifiers.
 
-**Deployment gate.** Use isolated test data until Main Map Package Details
-and Package Assignment History are both accepted and the matching client and
-backend rollout is coordinated, including retirement of incompatible client
-versions. The in-memory event store and source reference alone do not provide
-production audit retention. STORE-01 and immutable source retention and
-authorized access for reference-only imports remain production requirements.
+**Deployment gate.** The user reported acceptance and commit of FE-01 at
+`db1564183e0dd7d390e68c3be13856ccf3d04271`. Shared metadata/Severity
+writes require coordinated compatible deployments including both History
+consumers. Deployment remains unverified. STORE-01 and immutable source
+retention and authorized access remain production requirements.
+
+## DC-PACKAGE-EDITOR-DESCRIPTIONS-BE-01 - Version 2
+
+Select the representation with exactly one `contractVersion=2` on
+`GET /v1/packages/{id}?includeEditContext=true`, `PATCH /v1/packages/{id}`
+or `GET /v1/packages/{id}/history`. Omit the query parameter or use
+`contractVersion=1` for the established representation. An explicit version
+on detail requires `includeEditContext=true`. Empty, repeated and
+noncanonical versions fail with 400. Version 2 acknowledges `contractVersion: 2`
+inside `editContext` and in the History page envelope. Preserve no-store
+on edit context, PATCH and History. Ordinary REST and MCP reads retain
+their response shape and project current descriptions.
+
+**Permission and comparison.** Active GeneralSubmission supports ordered
+descriptions regardless of manual or ZIP provenance or current assignment.
+The six supported imported categories retain local Title and Severity edits.
+Version 2 reports `descriptionEdit: { "readOnlyReason": null }` when editable.
+A global `discarded`, `unsupportedCategory` or `originalUnavailable` reason
+takes precedence. Otherwise the description-specific reasons are
+`importedCategory`, `descriptionDataUnavailable` and
+`descriptionLimitExceeded`. Metadata/Severity remain independently editable
+when only descriptions are unavailable. Structurally valid GeneralSubmission
+uses `comparisonScope: "metadataSeverityAndDescriptions"` and includes
+`original.descriptionSnapshot.entries` when original evidence exists, even
+when entries are known null or exceed the edit limit. Malformed strings or
+entries and other categories retain metadata/Severity scope.
+`editableFields` appends `descriptions` after `severity` only when permitted.
+`modifiedFields` adds it when exact ordered entries differ. Null and empty
+lists compare equal. Null and empty languages differ. Unavailable original
+or revision evidence retains the existing null comparison semantics.
+
+**Write.** Supply the exact expected revision and at least one editable
+field. Version 2 accepts up to 65,536 raw UTF-8 bytes and preserves sparse
+metadata and exact JSON uint64 Severity rules. An omitted `descriptions`
+list preserves every value. Explicit null fails with 400. An array is the
+complete desired order and `[]` removes all existing entries.
+
+| Entry | Meaning |
+| ----- | ------- |
+| `{"currentIndex":0}` | Retain that entry from the current revision. Optional `language` and `text` replace only the supplied values. |
+| `{"originalIndex":0}` | Restore the exact creation entry. The index must appear alone. |
+| `{"language":null,"text":"A & B"}` | Add a new entry. Both properties are required. |
+
+Use zero-based decimal JSON integer indices. Each index can appear once in
+its own reference set. The server validates the revision before resolving
+indices. Duplicate values at distinct indices are allowed. The request
+rejects unknown and duplicate object keys. A supplied language is null or
+a valid nonblank string of up to 64 UTF-16 code units without Unicode
+whitespace or control characters. New or replacement text is nonblank valid
+Unicode up to 4,096 UTF-16 code units, with TAB, LF and CR allowed. The
+server escapes only `&`, `<` and `>` once. It preserves all other characters,
+whitespace and line endings. Language-only edits and references preserve
+retained HTML exactly. Consumers must handle stored markup as untrusted data.
+
+Original, current and resulting snapshots for description writes are limited
+to 16 entries and 8,192 bytes each using Web JSON camelCase, default escaping
+and explicit null language. Valid larger legacy lists remain readable and
+comparable. Malformed retained lists remain readable under the existing
+ordinary read contract. The command rejects supplied descriptions for these
+snapshots, including an empty list. Clear writes persist an empty array
+when entries were present. Equivalent lists retain the current representation
+and append no event. Exact restoration clears only its Modified marker.
+
+**Atomicity and audit.** One conditional append records changed kinds in
+order `MetadataUpdated`, `SeverityUpdated`, `DescriptionsUpdated`. All
+changed events use the same authenticated actor, UTC instant and
+`editOperationId`, with distinct committed GUIDs. The response folds the
+committed events on the captured preimage. Other Package writes invalidate
+the revision. Bindings retain their separate streams and the metadata-only
+version 1 PATCH remains available with a fresh revision.
+
+Version 2 History preserves sorting, GUID cursors, page sizes and profile
+scope. A `descriptionsUpdated` item contains a `descriptionChange` object with
+`previousValueAvailable`, nullable `before` and non-null `after`. The latter
+two preserve raw entries in stream revision order, including a known null
+before and an empty array after clearing. Scalar `changes` remain exclusive
+to metadata and Severity. An unrepresentable event or known previous
+snapshot on the requested page fails with 500. The 8,192-byte per-snapshot
+limit adds at most 819,200 bytes for 50 events and 1,638,400 bytes for 100,
+plus fixed change and envelope overhead.
+
+For any valid version 1 History request on a Package with a retained
+description update, including after a revert or on a different page, the
+API returns 409 ProblemDetails with `reason: "historyContractUpgradeRequired"`.
+The same event GUID remains available to version 2 cursors and the existing
+scoped profile route. Both History consumers must adopt the version 2
+contract and correlate up to three distinct compatible events.
+
+**Rollout.** Keep description writes on isolated data until DESCRIPTIONS-FE-01
+and both History consumers are accepted, compatible versions are deployed and
+incompatible clients retired. This is an operational gate. Coordinate the
+backend-first rollout. The edit preserves original normalized creation
+evidence and existing source references. It performs no attachment or
+geometry writes. STORE-01 and immutable source retention and authorized
+retrieval are separate production dependencies.
 
 ## DC-CREATOR-EDITOR-02 - Manual Package creation
 

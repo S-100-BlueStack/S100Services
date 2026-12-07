@@ -1,3 +1,6 @@
+using System.Text.Json.Serialization;
+using DataCatalague.Api.Domain;
+
 namespace DataCatalague.Api.Models.V1;
 
 /// <summary>Original/current comparison for the selected Package stream snapshot.</summary>
@@ -10,7 +13,15 @@ public sealed record PackageEditContextResponse(
     string? EditRevision, IReadOnlyList<string> EditableFields, string? ReadOnlyReason,
     PackageOriginalResponse? Original, IReadOnlyList<string>? ModifiedFields)
 {
-    public string ComparisonScope => "metadataAndSeverity";
+    public string ComparisonScope { get; init; } = "metadataAndSeverity";
+
+    /// <summary>Present only when the caller selects version 2.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? ContractVersion { get; init; }
+
+    /// <summary>Version 2 description permission, independently of metadata and Severity permissions.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public PackageDescriptionEditResponse? DescriptionEdit { get; init; }
 }
 
 /// <summary>Original Package values established by creation or import.</summary>
@@ -22,6 +33,15 @@ public sealed record PackageEditContextResponse(
 /// <param name="CreatedAtUtc">UTC timestamp of the original creation event.</param>
 public sealed record PackageOriginalResponse(
     PackageOriginalMetadataResponse MetaData, ulong? Severity, bool SeverityAvailable,
-    string FileName, string? AbsoluteUri, DateTimeOffset CreatedAtUtc);
+    string FileName, string? AbsoluteUri, DateTimeOffset CreatedAtUtc)
+{
+    /// <summary>Original raw entries in creation order. Omitted outside the description comparison scope.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public PackageDescriptionSnapshotResponse? DescriptionSnapshot { get; init; }
+}
+
+public sealed record PackageDescriptionEditResponse(string? ReadOnlyReason);
+
+public sealed record PackageDescriptionSnapshotResponse(IReadOnlyList<PackageDescription>? Entries);
 
 public sealed record PackageOriginalMetadataResponse(string? Title, string? Type, string? Source, string? RefId);

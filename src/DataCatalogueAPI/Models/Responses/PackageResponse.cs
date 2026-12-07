@@ -17,7 +17,7 @@ namespace DataCatalague.Api.Models.V1
 
         public PackageMetaData? MetaData { get; init; }
 
-        /// <summary>Source description entries with optional part index/language and unchanged HTML.</summary>
+        /// <summary>Current ordered description entries, with optional language and stored HTML.</summary>
         public PackageDescription[]? Descriptions { get; init; }
 
         /// <summary>Related chart numbers; null when no chart information is supplied.</summary>

@@ -44,6 +44,24 @@ or upload path. Editor operations perform no geometry or attachment I/O.
 See the [edit contract](BACKEND_CONTRACTS.md#dc-package-editor-be-01---edit-package-metadata-and-severity)
 for the deployment gate and storage prerequisites.
 
+## DC-PACKAGE-EDITOR-DESCRIPTIONS-BE-01 - Ordered description snapshots
+
+The editor formatter negotiates the request version and reads strict raw JSON.
+The description policy checks category and snapshot eligibility, then resolves
+indices within the revision-protected Package snapshot. New text encoding
+runs only for supplied text. The same conditional append can commit metadata,
+Severity and the immutable description event in order. State replay and
+the Package catalogue subscription project the current raw descriptions.
+The creation event remains authoritative for Original.
+
+Package History records a reference to prior description evidence in stream
+revision order. It sorts and pages with retained bindings, then bounds and
+materializes the selected description changes. Actor profile scope still
+uses the real event identity. Version 1 History explicitly conflicts on
+affected streams while the version 1 metadata/Severity edit remains valid.
+See the [version 2 contract](BACKEND_CONTRACTS.md#dc-package-editor-descriptions-be-01---version-2)
+for error shapes, size rules and isolated rollout.
+
 ## DC-PACKAGE-EDITOR-FE-01 - Assignment edit ownership
 
 The Package Editor owns a fresh raw edit context, a sparse draft and the

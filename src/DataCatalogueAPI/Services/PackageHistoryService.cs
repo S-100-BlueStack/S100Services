@@ -14,10 +14,14 @@ public sealed class PackageHistoryService(InMemoryEventStore store, StreamNameMa
     public const int DefaultPageSize = 50;
     public const int MaximumPageSize = 100;
 
-    public async Task<PackageHistoryResponse?> GetAsync(string packageId, Guid? before, int pageSize, CancellationToken cancellationToken) {
+    private sealed record ProjectedEvent(StreamEvent Event, PackageHistoryEventResponse History, object? PreviousDescriptionSource);
+
+    public async Task<PackageHistoryResponse?> GetAsync(string packageId, Guid? before, int pageSize,
+        CancellationToken cancellationToken, int contractVersion = 1) {
         ArgumentException.ThrowIfNullOrWhiteSpace(packageId);
         ArgumentOutOfRangeException.ThrowIfLessThan(pageSize, 1);
         ArgumentOutOfRangeException.ThrowIfGreaterThan(pageSize, MaximumPageSize);
+        if (contractVersion is not (1 or 2)) { throw new ArgumentOutOfRangeException(nameof(contractVersion)); }
         var events = store.ReadPackageEvents(packageId, streams.GetStreamName(new PackageId(packageId)), cancellationToken, out var initialSeverityId);
         if (events is null || !events.Any(item => item.Payload is PackagesEvents.V1.PackageCreated created && created.PackageId == packageId)) { return null; }
 
@@ -27,21 +31,32 @@ public sealed class PackageHistoryService(InMemoryEventStore store, StreamNameMa
             .OrderByDescending(item => item.History.OccurredAtUtc)
             .ThenByDescending(item => (ulong)item.Event.Revision)
             .ThenByDescending(item => item.History.Id)
-            .Select(item => item.History).ToArray();
+            .ToArray();
         var offset = 0;
         if (before.HasValue) {
-            var cursorIndex = Array.FindIndex(ordered, item => item.Id == before.Value);
+            var cursorIndex = Array.FindIndex(ordered, item => item.History.Id == before.Value);
             if (cursorIndex < 0) { throw new InvalidDataException("History continuation does not belong to the current Package history. Reload history."); }
             offset = cursorIndex + 1;
         }
-        var page = ordered.Skip(offset).Take(pageSize).ToArray();
+        cancellationToken.ThrowIfCancellationRequested();
+        if (contractVersion == 1 && ordered.Any(item => item.Event.Payload is DescriptionsUpdated)) {
+            throw new PackageHistoryUpgradeException();
+        }
+
+        // Check and materialize only the selected page. Adjacent events can share a snapshot,
+        // which needs just one bounds check even when it occurs on both sides of a change.
+        var validated = new HashSet<IReadOnlyList<PackageDescription>>(ReferenceEqualityComparer.Instance);
+        var page = ordered.Skip(offset).Take(pageSize)
+            .Select(item => WithDescriptionChange(item, validated, cancellationToken)).ToArray();
         if (page.Any(item => item.PipelineId is not null)) {
             var names = (await pipelines.GetPipelinesAsync(cancellationToken)).ToDictionary(item => item.Id!.Value, item => item.DisplayName, StringComparer.Ordinal);
             page = page.Select(item => item.PipelineId is not null && names.TryGetValue(item.PipelineId, out var name)
                 ? item with { PipelineName = name } : item).ToArray();
         }
         cancellationToken.ThrowIfCancellationRequested();
-        return new PackageHistoryResponse(packageId, page, offset + page.Length < ordered.Length ? page[^1].Id : null);
+        return new PackageHistoryResponse(packageId, page, offset + page.Length < ordered.Length ? page[^1].Id : null) {
+            ContractVersion = contractVersion == 2 ? 2 : null,
+        };
     }
 
     /// <summary>Resolves the actor of an actual history event; no caller-provided account is trusted.</summary>
@@ -55,26 +70,42 @@ public sealed class PackageHistoryService(InMemoryEventStore store, StreamNameMa
         return null;
     }
 
-    private static IEnumerable<(StreamEvent Event, PackageHistoryEventResponse History)> Project(
+    private static IEnumerable<ProjectedEvent> Project(
         IReadOnlyList<StreamEvent> events, string packageId, Guid? initialSeverityId, CancellationToken token) {
         PackageMetaData? metadata = null;
         string? severity = null;
         var metadataKnown = false;
         var severityKnown = false;
+        object? lastDescriptionSource = null;
+        ulong nextPackageRevision = 0;
 
         // The store returns package events in revision order before adding retained binding streams.
         // Derive prior values in that order, independently of sorting and cursor pagination.
         foreach (var item in events) {
             token.ThrowIfCancellationRequested();
+            if (item.Payload is not (DispatcherEvents.V1.Binded or DispatcherEvents.V1.Unbound or DispatcherEvents.V1.BindingCommentAdded)) {
+                if ((ulong)item.Revision != nextPackageRevision ||
+                    item.Payload is not (PackageCreated or MetadataUpdated or SeverityUpdated or PackageDiscarded
+                        or PackageReopened or GeometryReplaced or DetailedGeometryAdded or DescriptionsUpdated)) {
+                    lastDescriptionSource = null;
+                }
+                nextPackageRevision = (ulong)item.Revision + 1;
+            }
+
             var entry = Map(item, packageId);
             if (entry is null) { continue; }
 
+            var previousDescriptionSource = lastDescriptionSource;
             switch (item.Payload) {
                 case PackageCreated created:
                     metadata = created.MetaData;
                     metadataKnown = true;
                     severity = null;
                     severityKnown = false;
+                    lastDescriptionSource = (ulong)item.Revision == 0 ? created : null;
+                    break;
+                case DescriptionsUpdated updated:
+                    lastDescriptionSource = updated;
                     break;
                 case MetadataUpdated update:
                     var current = PackageMetadataEdit.Apply(metadata, update);
@@ -99,7 +130,36 @@ public sealed class PackageHistoryService(InMemoryEventStore store, StreamNameMa
                     break;
             }
 
-            yield return (item, entry);
+            yield return new ProjectedEvent(item, entry, item.Payload is DescriptionsUpdated ? previousDescriptionSource : null);
+        }
+    }
+
+    private static PackageHistoryEventResponse WithDescriptionChange(ProjectedEvent item,
+        HashSet<IReadOnlyList<PackageDescription>> validated, CancellationToken token) {
+        token.ThrowIfCancellationRequested();
+        if (item.Event.Payload is not DescriptionsUpdated updated) { return item.History; }
+
+        var source = item.PreviousDescriptionSource;
+        var before = source switch {
+            PackageCreated created => created.Descriptions,
+            DescriptionsUpdated previous => previous.Descriptions,
+            _ => null,
+        };
+        if (updated.Descriptions is not { } after || updated.EditOperationId == Guid.Empty ||
+            (source is DescriptionsUpdated && before is null)) {
+            throw new PackageHistoryDescriptionException();
+        }
+        Validate(before);
+        Validate(after);
+        // Creation used a mutable array. Keep that preimage private to the retained event.
+        if (before is PackageDescription[] creationEntries) { before = Array.AsReadOnly(creationEntries.ToArray()); }
+        return item.History with { DescriptionChange = new(source is not null, before, after) };
+
+        void Validate(IReadOnlyList<PackageDescription>? entries) {
+            if (entries is not null && validated.Add(entries) &&
+                PackageDescriptionEdit.Inspect(entries, token) != PackageDescriptionEdit.SnapshotStatus.Valid) {
+                throw new PackageHistoryDescriptionException();
+            }
         }
     }
 
@@ -111,6 +171,7 @@ public sealed class PackageHistoryService(InMemoryEventStore store, StreamNameMa
 
         return item.Payload switch {
             PackagesEvents.V1.PackageCreated created when created.PackageId == packageId => Entry("packageCreated", created.UTC, created.Actor),
+            DescriptionsUpdated updated => Entry("descriptionsUpdated", updated.UTC, updated.Actor) with { EditOperationId = updated.EditOperationId },
             MetadataUpdated updated => Entry("metadataUpdated", updated.UTC, updated.Actor) with { EditOperationId = updated.EditOperationId },
             SeverityUpdated updated => Entry("severityUpdated", updated.UTC, updated.Actor, severity: updated.Severity.ToString(CultureInfo.InvariantCulture))
                 with { EditOperationId = updated.EditOperationId },
@@ -126,3 +187,9 @@ public sealed class PackageHistoryService(InMemoryEventStore store, StreamNameMa
         };
     }
 }
+
+internal sealed class PackageHistoryUpgradeException()
+    : Exception("The requested History contract cannot represent all retained events. Use contractVersion=2.") { }
+
+internal sealed class PackageHistoryDescriptionException()
+    : Exception("The retained description history could not be represented.") { }

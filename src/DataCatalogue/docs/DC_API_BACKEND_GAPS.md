@@ -37,10 +37,11 @@ lifecycle and retention policy.
 
 The [accepted backend contract](BACKEND_CONTRACTS.md#dc-package-editor-be-01---edit-package-metadata-and-severity)
 compares original/current metadata and Severity and records committed deltas.
-Before using mutations in a shared environment, accept EDITOR-FE-01 with
-History support in Main Map Package Details and Package Assignment and
-coordinate deployment of compatible clients. Geometry editing and original
-geometry comparison require a separate authoritative contract.
+The user reported acceptance of EDITOR-FE-01 at
+`db1564183e0dd7d390e68c3be13856ccf3d04271`, including both metadata/Severity
+History consumers. Shared writes require compatible deployments, which remain
+unverified. Geometry editing and original geometry comparison require a
+separate authoritative contract.
 
 STORE-01 must supply restart-safe event persistence, including committed versions,
 event IDs, creation-batch evidence, and actor/time/correlation data under an
@@ -49,6 +50,24 @@ need an immutable source retention and authorized retrieval policy, including
 source bytes, version/identity, access and availability guarantees. A reference
 may point outside retained storage. The edit API preserves existing references
 and attachments and performs no access or retention probe.
+
+## DC-PACKAGE-EDITOR-DESCRIPTIONS-BE-01 - Rollout and retained data
+
+The [version 2 contract](BACKEND_CONTRACTS.md#dc-package-editor-descriptions-be-01---version-2)
+is a candidate for isolated local acceptance. Shared description writes
+require accepted DESCRIPTIONS-FE-01, both upgraded History consumers,
+coordinated backend/client rollout and retirement of incompatible clients.
+Once a description edit is retained, version 1 History explicitly returns
+409 on every valid page for that Package. Version 1 edits retain the
+metadata/Severity scope with the same revision mechanism.
+
+Structurally valid legacy lists beyond 16 entries or 8,192 default Web JSON
+bytes remain readable and comparable. Their description writes are disabled.
+Malformed descriptions are unavailable for comparison and description
+writes. Existing metadata/Severity permissions apply to both cases. The
+prevalence of larger or malformed stored values remains unmeasured. Editing
+them requires a separate bounded audit contract. STORE-01 and immutable
+source retention and authorized retrieval remain independent requirements.
 
 ## DC-CREATOR-EDITOR-02 - Create verification and reconciliation
 

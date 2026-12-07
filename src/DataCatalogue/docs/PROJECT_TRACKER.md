@@ -97,24 +97,40 @@ integration details.
   the primary Claim and outlined Release actions and the external confirmation.
 - The user reported local acceptance and commit of DC-PACKAGE-EDITOR-BE-01 v5 at
   `95aca675fc76dbe377d81806f71e63e4e3ab1d62`. Deployment remains unverified.
-- DC-PACKAGE-EDITOR-FE-01 is a candidate for isolated acceptance. Package
-  Assignment adds the metadata/Severity editor and Original comparison, and
-  both existing History consumers display before/after details. Metadata
-  refresh is scoped by canonical Package identity. Keep shared writes gated
-  through coordinated client rollout. Geometry editing, STORE-01 and
-  immutable source retention remain separate work.
+- DC-PACKAGE-EDITOR-FE-01 v4, including the local lint-related history
+  assertion correction, was accepted and committed at
+  `db1564183e0dd7d390e68c3be13856ccf3d04271`, as reported by the user on
+  2026-12-07. The verified source contains the corrected assertion. The
+  modal, pencil action, conditional Original tab, compact Modified indicator,
+  both History consumers and Package-scoped metadata freshness are accepted.
+  Exact final local test output and deployment remain unverified.
+- The editing policy follows category across manual and ZIP provenance.
+  GeneralSubmission may progressively edit catalogue metadata, Severity,
+  descriptions and geometry. Imported professional categories retain local
+  Title and Severity edits. Source bytes and references, canonical identity
+  and retained History are protected for all categories. Charts and Display
+  scale are deferred pending a concrete need. Geometry is a separate save
+  in the existing Editor workflow.
+- DC-PACKAGE-EDITOR-DESCRIPTIONS-BE-01 is a candidate for isolated local
+  acceptance. Shared description writes require accepted DESCRIPTIONS-FE-01,
+  both upgraded History consumers, coordinated deployments and retirement of
+  incompatible clients. STORE-01 and immutable source retention and authorized
+  retrieval remain production dependencies.
 - Dated candidate and demo entries retain the state at delivery. Read newer
   acceptance records above those entries for current status.
 
-### Current functional priorities (2026-12-04)
+### Current functional priorities (2026-12-07)
 
-| Priority | Task                                     | Current planning status                                                                                      |
-| -------- | ---------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| 1        | DC-PACKAGE-EDITOR-FE-01                  | Review the candidate and verify both History consumers and Editor behavior with isolated Windows acceptance. |
-| 3        | DC-ASSIGN-MATCH-PREVIEW-01               | Prospective, read-only Workspace matching before Assignment Save requires a backend contract.                |
-| 4        | JOB-01                                   | Define authoritative, durable contextual Job status, terminal outcomes and history.                          |
-| 5        | DC-PACKAGE-QC-01                         | Functional Compilation/QC follows authoritative scope and status semantics. The design preview is accepted.  |
-| 6        | Archive import and external integrations | Verify contracts for WorkZone, Notices to Mariners and other integrations.                                   |
+| Priority | Task | Current planning status |
+| -------- | ---- | ----------------------- |
+| 1a | DC-PACKAGE-EDITOR-DESCRIPTIONS-BE-01 | Versioned GeneralSubmission description editing and audit candidate for isolated local acceptance. |
+| 1b | DC-PACKAGE-EDITOR-DESCRIPTIONS-FE-01 | Follow accepted backend. Update Editor, Original/Modified, both History consumers and description freshness guards. Coordinate rollout before shared writes. |
+| 2a | DC-PACKAGE-EDITOR-BE-02 | Separate revision-protected GeneralSubmission geometry contract, native persistence, original/current and History. |
+| 2b | DC-PACKAGE-EDITOR-FE-02 | Follow accepted geometry backend. Reuse Creator tools with initialized drafts and a separate Save. |
+| 3 | DC-ASSIGN-MATCH-PREVIEW-01 | Prospective, read-only Workspace matching for unsaved Workstream bindings. |
+| 4 | JOB-01 | Durable contextual Job status, terminal outcomes and history. |
+| 5 | DC-PACKAGE-QC-01 | Functional Compilation/QC after authoritative scope and status semantics. The design preview is accepted. |
+| 6 | Archive import and external integrations | Verify deferred contracts for WorkZone, Notices to Mariners and other integrations. |
 
 Parallel backend work covers STORE-01, Source URI, BIND-02 and the authoritative
 Job/QC model. PAGE-02 remains measurement-driven after acceptance of Main Map

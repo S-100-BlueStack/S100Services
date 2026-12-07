@@ -139,13 +139,15 @@ namespace DataCatalague.Api.Controllers
         /// <param name="id">The package identifier.</param>
         /// <param name="cancellationToken">Cancels the event-state read.</param>
         /// <param name="includeEditContext">True adds editContext with the original metadata and severity, revision, and comparison. The response is non-cacheable.</param>
+        /// <param name="contractVersion">Exact query value 1 (default) or 2. Requires includeEditContext=true. Version 2 adds descriptionEdit and, in scope, the retained original descriptionSnapshot and descriptions comparison.</param>
         /// <returns>Current package metadata, assignment status and active pipeline binding identifiers.</returns>
+        [PackageEditContractAttribute(requiresEditContext: true)]
         [HttpGet("{id}", Name = "GetPackage.V1")]
         [ProducesResponseType<PackageResponse>(StatusCodes.Status200OK)]
         [ProducesResponseType<ValidationProblemDetails>(StatusCodes.Status400BadRequest)]
         [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
         [ProducesResponseType<ProblemDetails>(StatusCodes.Status500InternalServerError)]
-        public async Task<ActionResult<PackageResponse>> GetPackage(string id, CancellationToken cancellationToken, [FromQuery] bool includeEditContext = false) {
+        public async Task<ActionResult<PackageResponse>> GetPackage(string id, CancellationToken cancellationToken, [FromQuery] bool includeEditContext = false, [FromQuery] string? contractVersion = null) {
             ArgumentNullException.ThrowIfNullOrEmpty(id);
 
             if (this.Request.Query.TryGetValue(nameof(includeEditContext), out var editFlags) && editFlags.Count != 1) {
@@ -156,7 +158,7 @@ namespace DataCatalague.Api.Controllers
             if (includeEditContext) {
                 this.Response.Headers.CacheControl = "no-store";
                 try {
-                    var snapshot = editor.Read(id, cancellationToken);
+                    var snapshot = editor.Read(id, cancellationToken, PackageEditContract.Read(this.Request.Query)!.Value);
                     return snapshot is null ? this.Problem(title: "Package not found.", statusCode: StatusCodes.Status404NotFound)
                         : this.Ok(this.Map(snapshot.State, snapshot.Context));
                 }
@@ -182,13 +184,15 @@ namespace DataCatalague.Api.Controllers
             }
         }
 
-        /// <summary>Conditionally edits current Package metadata and severity in one event-store append.</summary>
+        /// <summary>Conditionally edits current Package metadata, Severity and opt-in descriptions in one event-store append.</summary>
         /// <param name="id">Canonical package identifier.</param>
-        /// <param name="request">A required expectedRevision plus a sparse metaData object, exact JSON uint64 severity, or both.</param>
+        /// <param name="request">A required expectedRevision plus at least one editable field: sparse metaData, exact JSON uint64 severity or an ordered descriptions array (version 2 only).</param>
+        /// <param name="contractVersion">Exact query value 1 (default) or 2. Version 2 acknowledges the version in the edit context.</param>
         /// <param name="cancellationToken">Cancels request work before the append commits.</param>
-        /// <remarks>UTF-8 JSON, maximum 16384 bytes. Use the editRevision from GET with includeEditContext=true. GeneralSubmission permits title, type, source and refId, including null to clear. Other supported categories permit a nonblank title only. Both permit uint64 severity from 0 to 18446744073709551615. Omitted fields are preserved. Unknown or duplicate names are rejected. A valid same-value edit returns 200 without adding events.</remarks>
+        /// <remarks>UTF-8 JSON, maximum 16384 bytes for version 1 or 65536 for version 2. Use the editRevision from GET with includeEditContext=true. GeneralSubmission permits title, type, source and refId, including null to clear. Other supported categories permit a nonblank title and Severity only. Both permit uint64 severity from 0 to 18446744073709551615. Version 2 permits GeneralSubmission descriptions (16 entries, 8192 serialized bytes per snapshot). Entries may reference a zero-based currentIndex with optional language and plain text, restore an originalIndex alone, or supply both language and plain text. Omit descriptions to preserve, send [] to clear, or omit language/text on a currentIndex to retain its exact value. Unknown or duplicate names are rejected. A valid same-value edit returns 200 without adding events.</remarks>
         /// <returns>The committed Package and its editContext, including its new revision if values changed.</returns>
         [HttpPatch("{id}")]
+        [PackageEditContractAttribute]
         [Consumes("application/json")]
         [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None, Order = -3000)]
         [ProducesResponseType<PackageResponse>(StatusCodes.Status200OK)]
@@ -199,7 +203,7 @@ namespace DataCatalague.Api.Controllers
         [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict)]
         [ProducesResponseType<ProblemDetails>(StatusCodes.Status415UnsupportedMediaType)]
         [ProducesResponseType<ProblemDetails>(StatusCodes.Status500InternalServerError)]
-        public ActionResult<PackageResponse> EditPackage(string id, [FromBody] PackageEditRequest request, CancellationToken cancellationToken) {
+        public ActionResult<PackageResponse> EditPackage(string id, [FromBody] PackageEditRequest request, CancellationToken cancellationToken, [FromQuery] string? contractVersion = null) {
             var actor = PackageHistoryActor.FromPrincipal(this.User);
             if (actor is null) {
                 return this.Problem(title: "An authenticated named account is required.", statusCode: StatusCodes.Status403Forbidden);
@@ -365,7 +369,7 @@ namespace DataCatalague.Api.Controllers
                 Severity = state.Severity,
                 MetaData = state.MetaData,
                 EditContext = editContext,
-                Descriptions = state.Descriptions,
+                Descriptions = state.Descriptions?.ToArray(),
                 Charts = state.Charts,
                 DisplayScale = state.DisplayScale,
                 LastUpdatedUtc = state.LastUpdatedUtc,

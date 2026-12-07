@@ -1,9 +1,15 @@
 using System.Text.Json.Serialization;
+using DataCatalague.Api.Domain;
 
 namespace DataCatalague.Api.Models.V1;
 
 /// <summary>A bounded, newest-first page of recorded events for one canonical package.</summary>
-public sealed record PackageHistoryResponse(string PackageId, IReadOnlyList<PackageHistoryEventResponse> Items, Guid? NextBefore);
+public sealed record PackageHistoryResponse(string PackageId, IReadOnlyList<PackageHistoryEventResponse> Items, Guid? NextBefore)
+{
+    /// <summary>Present only when the caller selects version 2.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? ContractVersion { get; init; }
+}
 
 /// <summary>A safe history projection. Actor is null when the stored event did not record one.</summary>
 /// <param name="Id">The stored event identifier, also used as the continuation cursor.</param>
@@ -19,14 +25,21 @@ public sealed record PackageHistoryEventResponse(Guid Id, string EventType, Date
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public Guid? OperationId { get; init; }
 
-    /// <summary>Correlates the events committed in one metadata or severity edit.</summary>
+    /// <summary>Correlates the changed metadata, Severity and descriptions committed in one edit.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public Guid? EditOperationId { get; init; }
 
     /// <summary>Field changes in stream revision order, calculated before pagination.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<PackageHistoryFieldChangeResponse>? Changes { get; init; }
+
+    /// <summary>Exact ordered snapshots, present only for a descriptionsUpdated event in version 2.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public PackageHistoryDescriptionChangeResponse? DescriptionChange { get; init; }
 }
+
+public sealed record PackageHistoryDescriptionChangeResponse(
+    bool PreviousValueAvailable, IReadOnlyList<PackageDescription>? Before, IReadOnlyList<PackageDescription> After);
 
 /// <summary>Raw text or exact decimal severity. Null is a known value only when previousValueAvailable is true.</summary>
 public sealed record PackageHistoryFieldChangeResponse(string Field, bool PreviousValueAvailable, string? Before, string? After);

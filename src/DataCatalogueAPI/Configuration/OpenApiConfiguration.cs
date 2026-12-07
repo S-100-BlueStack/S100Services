@@ -1,4 +1,7 @@
+using DataCatalague.Api.Domain;
+using DataCatalague.Api.Models.V1;
 using DataCatalague.Api.OpenApi;
+using Microsoft.OpenApi;
 
 namespace DataCatalague.Api.Configuration;
 
@@ -29,9 +32,42 @@ public static class OpenApiConfiguration
                     string.Equals(description.GroupName, name, StringComparison.OrdinalIgnoreCase);
 
                 options.AddDocumentTransformer<ApiVersionDocumentTransformer>();
+                options.AddSchemaTransformer((schema, context, _) => {
+                    if (context.JsonTypeInfo.Type == typeof(PackageDescriptionEditEntryRequest) && schema.Properties is { } entries) {
+                        schema.AdditionalPropertiesAllowed = false;
+                        // The formatter keeps the original number token to distinguish integers
+                        // from fractional/exponent forms and defer reference bounds to the revision check.
+                        entries["currentIndex"] = IndexSchema("Current snapshot index. May include language or text replacements.");
+                        entries["originalIndex"] = IndexSchema("Creation snapshot index. Use this property alone.");
+                        entries["text"] = new OpenApiSchema {
+                            Type = JsonSchemaType.String, MinLength = 1, MaxLength = PackageDescriptionEdit.MaximumTextLength,
+                            Description = "Nonblank plain text. Optional with currentIndex. Null is invalid.",
+                        };
+                    }
+                    if (context.JsonTypeInfo.Type == typeof(PackageEditRequest)) {
+                        schema.AdditionalPropertiesAllowed = false;
+                        if (schema.Properties is { } fields && fields.TryGetValue("descriptions", out var description) &&
+                            description is OpenApiSchema collection) {
+                            var items = collection.Items ?? collection.OneOf?.OfType<OpenApiSchema>()
+                                .FirstOrDefault(option => option.Type == JsonSchemaType.Array)?.Items;
+                            if (items is not null) {
+                                fields["descriptions"] = new OpenApiSchema {
+                                    Type = JsonSchemaType.Array, Items = items, MaxItems = PackageDescriptionEdit.MaximumEntries,
+                                    Description = "Version 2 only. The entire ordered desired list. Omit to preserve; use [] to clear. Null is invalid.",
+                                };
+                            }
+                        }
+                    }
+                    return Task.CompletedTask;
+                });
             });
         }
 
         return services;
     }
+
+    private static OpenApiSchema IndexSchema(string description) => new() {
+        Type = JsonSchemaType.Integer,
+        Description = $"Zero-based nonnegative JSON integer. {description}",
+    };
 }

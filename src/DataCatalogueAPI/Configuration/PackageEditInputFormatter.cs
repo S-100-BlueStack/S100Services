@@ -11,6 +11,8 @@ namespace DataCatalague.Api.Configuration;
 internal sealed class PackageEditInputFormatter : InputFormatter
 {
     internal const int MaximumBodyBytes = 16 * 1024;
+    internal const int MaximumVersion2BodyBytes = 64 * 1024;
+    private static readonly JsonSerializerOptions EntryJson = new(JsonSerializerDefaults.Web);
     private static readonly UTF8Encoding StrictUtf8 = new(false, true);
 
     public PackageEditInputFormatter() {
@@ -21,21 +23,24 @@ internal sealed class PackageEditInputFormatter : InputFormatter
 
     public override async Task<InputFormatterResult> ReadRequestBodyAsync(InputFormatterContext context) {
         var request = context.HttpContext.Request;
-        var body = new byte[MaximumBodyBytes + 1];
         try {
-            if (request.ContentLength > MaximumBodyBytes) {
-                throw new InvalidDataException("Package edit requests are limited to 16384 bytes.");
+            var version = PackageEditContract.Read(request.Query)
+                ?? throw new InvalidDataException("Supply contractVersion once as 1 or 2.");
+            var limit = version == 2 ? MaximumVersion2BodyBytes : MaximumBodyBytes;
+            if (request.ContentLength > limit) {
+                throw new InvalidDataException($"Package edit requests are limited to {limit} bytes.");
             }
 
+            var body = new byte[limit + 1];
             var size = await request.Body.ReadAtLeastAsync(body, body.Length, throwOnEndOfStream: false, cancellationToken: request.HttpContext.RequestAborted);
-            if (size > MaximumBodyBytes) {
-                throw new InvalidDataException("Package edit requests are limited to 16384 bytes.");
+            if (size > limit) {
+                throw new InvalidDataException($"Package edit requests are limited to {limit} bytes.");
             }
 
             // Reject invalid UTF-8 before JSON decoding can substitute replacement characters.
             StrictUtf8.GetCharCount(body.AsSpan(0, size));
             using var json = JsonDocument.Parse(body.AsMemory(0, size), new JsonDocumentOptions { MaxDepth = 4 });
-            return await InputFormatterResult.SuccessAsync(Parse(json.RootElement));
+            return await InputFormatterResult.SuccessAsync(Parse(json.RootElement, version));
         }
         catch (InvalidDataException exception) {
             context.ModelState.TryAddModelError(context.ModelName, exception.Message);
@@ -47,10 +52,11 @@ internal sealed class PackageEditInputFormatter : InputFormatter
         return await InputFormatterResult.FailureAsync();
     }
 
-    private static PackageEditRequest Parse(JsonElement root) {
+    private static PackageEditRequest Parse(JsonElement root, int version) {
         string? revision = null;
         var metadata = new PackageEditMetadataRequest();
         ulong? severity = null;
+        IReadOnlyList<PackageDescriptionEditEntryRequest>? descriptions = null;
         foreach (var property in ObjectProperties(root)) {
             switch (property.Name) {
                 case "expectedRevision":
@@ -67,18 +73,41 @@ internal sealed class PackageEditInputFormatter : InputFormatter
                     }
                     severity = number;
                     break;
+                case "descriptions" when version == 2:
+                    descriptions = ReadDescriptions(property.Value);
+                    break;
                 default:
-                    throw new InvalidDataException("Supply only expectedRevision, metaData and severity.");
+                    throw new InvalidDataException(version == 2
+                        ? "Supply only expectedRevision, metaData, severity and descriptions."
+                        : "Supply only expectedRevision, metaData and severity.");
             }
         }
 
         if (revision is not { Length: 64 } || revision.Any(character => character is not (>= '0' and <= '9' or >= 'A' and <= 'F'))) {
             throw new InvalidDataException("Supply a valid expectedRevision.");
         }
-        if (metadata.Changes.Count == 0 && severity is null) {
+        if (metadata.Changes.Count == 0 && severity is null && descriptions is null) {
             throw new InvalidDataException("Supply at least one editable field.");
         }
-        return new PackageEditRequest { ExpectedRevision = revision, MetaData = metadata, SeverityChange = severity };
+        return new PackageEditRequest(descriptions) {
+            ExpectedRevision = revision, MetaData = metadata, SeverityChange = severity, ContractVersion = version,
+        };
+    }
+
+    private static IReadOnlyList<PackageDescriptionEditEntryRequest> ReadDescriptions(JsonElement value) {
+        if (value.ValueKind != JsonValueKind.Array || value.GetArrayLength() > PackageDescriptionEdit.MaximumEntries) {
+            throw new InvalidDataException($"Supply a descriptions array of at most {PackageDescriptionEdit.MaximumEntries} entries.");
+        }
+        var entries = new List<PackageDescriptionEditEntryRequest>(value.GetArrayLength());
+        foreach (var item in value.EnumerateArray()) {
+            foreach (var property in ObjectProperties(item)) {
+                if (property.Name is not ("currentIndex" or "originalIndex" or "language" or "text")) {
+                    throw new InvalidDataException("Supply only currentIndex, originalIndex, language and text in a description entry.");
+                }
+            }
+            entries.Add(item.Deserialize<PackageDescriptionEditEntryRequest>(EntryJson)!);
+        }
+        return entries;
     }
 
     private static PackageEditMetadataRequest ReadMetadata(JsonElement element) {
