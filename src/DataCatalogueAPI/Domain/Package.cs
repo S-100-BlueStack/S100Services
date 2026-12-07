@@ -197,7 +197,11 @@ namespace DataCatalague.Api.Domain.Events
 
             /// <summary>The complete geometry reference set committed by a replacement request.</summary>
             [EventType("V1.GeometryReplaced")]
-            public record GeometryReplaced(string Aoi, DetailedGeometry Details, DateTimeOffset UTC, string? RequestHash = null, string? Actor = null);
+            public record GeometryReplaced(string Aoi, DetailedGeometry Details, DateTimeOffset UTC, string? RequestHash = null, string? Actor = null)
+            {
+                [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+                public PackageGeometryChange? GeometryChange { get; init; }
+            }
 
             public interface IPackageOperation
             {

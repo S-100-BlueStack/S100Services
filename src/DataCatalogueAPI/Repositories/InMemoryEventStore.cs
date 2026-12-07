@@ -153,6 +153,26 @@ namespace DataCatalague.Api.Repositories
             }
         }
 
+        internal IReadOnlyList<StreamEvent>? ReadPackageGeometryStream(
+            StreamName name, CancellationToken token, out Guid? initialSeverityId, out int creationBatchSize) {
+            lock (this._gate) {
+                token.ThrowIfCancellationRequested();
+                initialSeverityId = null;
+                creationBatchSize = 0;
+                if (!this._storage.TryGetValue(name, out var stream)) { return null; }
+                initialSeverityId = stream.GetInitialSeverityId();
+                creationBatchSize = stream.GetGeometryCreationBatchSize();
+                return stream.GetEvents(new StreamReadPosition(0), 0);
+            }
+        }
+
+        internal bool HasPackageGeometryHead(StreamName name, int version, Guid head, CancellationToken token) {
+            lock (this._gate) {
+                token.ThrowIfCancellationRequested();
+                return this._storage.TryGetValue(name, out var stream) && stream.Version == version && stream.HasEditHead(head);
+            }
+        }
+
         internal int AppendPackageEdit(
             StreamName stream, ExpectedStreamVersion expectedVersion, Guid expectedHeadId,
             IReadOnlyCollection<NewStreamEvent> events, CancellationToken cancellationToken) {
@@ -409,6 +429,13 @@ namespace DataCatalague.Api.Repositories
             this._events[0] is { Position: 0, Event.Payload: PackagesEvents.V1.PackageCreated } &&
             this._events[1] is { Position: 1, StartsAppend: false, Event.Payload: PackagesEvents.V1.SeverityUpdated { EditOperationId: null } }
                 ? this._events[1].Event.Id : null;
+
+        public int GetGeometryCreationBatchSize() {
+            if (this.GetInitialSeverityId() is null || !this._events[0].StartsAppend) { return 0; }
+            if (this._events.Count == 2 || this._events[2].StartsAppend) { return 2; }
+            return this._events[2] is { Position: 2, Event.Payload: PackagesEvents.V1.DetailedGeometryAdded } &&
+                (this._events.Count == 3 || this._events[3].StartsAppend) ? 3 : 0;
+        }
 
         public bool HasEditHead(Guid eventId) =>
             this.GetInitialSeverityId() is not null && this._events[^1].Event.Id == eventId;

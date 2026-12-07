@@ -62,6 +62,25 @@ affected streams while the version 1 metadata/Severity edit remains valid.
 See the [version 2 contract](BACKEND_CONTRACTS.md#dc-package-editor-descriptions-be-01---version-2)
 for error shapes, size rules and isolated rollout.
 
+## DC-PACKAGE-EDITOR-BE-02 - Sparse geometry edit ownership
+
+The Geometry Editor captures current and creation references from one
+Package stream and uses the same revision generator as Details. The native
+dispatcher owns geometry reads, topology checks, replacement planning,
+transaction-local readback and staged-row removal for equivalent content.
+Reference-only clear and restore reuse the retained reference set. The shared
+geometry write gate serializes PATCH with public legacy PUT. The conditional
+append checks the exact stream head and version. The PATCH receipt uses the
+acknowledged event and readback coordinates. The subscription retains its
+existing ownership of catalogue and Workspace projection.
+
+Native rows and events commit in separate stores. The API records bounded
+diagnostics for staged rows on uncertain or rejected appends. History v3
+projects compact evidence from the event without native reads. Read the
+[geometry contract](BACKEND_CONTRACTS.md#dc-package-editor-be-02---sparse-geometry-editing)
+for provider restrictions and local acceptance. The future split map/Details
+Editor retains independent drafts and Saves with explicit revision review.
+
 ## DC-PACKAGE-EDITOR-FE-01 - Assignment edit ownership
 
 The Package Editor owns a fresh raw edit context, a sparse draft and the

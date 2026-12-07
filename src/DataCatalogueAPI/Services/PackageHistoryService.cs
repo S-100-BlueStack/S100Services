@@ -21,7 +21,7 @@ public sealed class PackageHistoryService(InMemoryEventStore store, StreamNameMa
         ArgumentException.ThrowIfNullOrWhiteSpace(packageId);
         ArgumentOutOfRangeException.ThrowIfLessThan(pageSize, 1);
         ArgumentOutOfRangeException.ThrowIfGreaterThan(pageSize, MaximumPageSize);
-        if (contractVersion is not (1 or 2)) { throw new ArgumentOutOfRangeException(nameof(contractVersion)); }
+        if (contractVersion is not (1 or 2 or 3)) { throw new ArgumentOutOfRangeException(nameof(contractVersion)); }
         var events = store.ReadPackageEvents(packageId, streams.GetStreamName(new PackageId(packageId)), cancellationToken, out var initialSeverityId);
         if (events is null || !events.Any(item => item.Payload is PackagesEvents.V1.PackageCreated created && created.PackageId == packageId)) { return null; }
 
@@ -47,7 +47,14 @@ public sealed class PackageHistoryService(InMemoryEventStore store, StreamNameMa
         // which needs just one bounds check even when it occurs on both sides of a change.
         var validated = new HashSet<IReadOnlyList<PackageDescription>>(ReferenceEqualityComparer.Instance);
         var page = ordered.Skip(offset).Take(pageSize)
-            .Select(item => WithDescriptionChange(item, validated, cancellationToken)).ToArray();
+            .Select(item => {
+                var response = WithDescriptionChange(item, validated, cancellationToken);
+                if (contractVersion != 3 || item.Event.Payload is not GeometryReplaced { GeometryChange: { } evidence }) {
+                    return response;
+                }
+                if (!evidence.IsValid()) { throw new PackageHistoryGeometryException(); }
+                return response with { GeometryChange = evidence };
+            }).ToArray();
         if (page.Any(item => item.PipelineId is not null)) {
             var names = (await pipelines.GetPipelinesAsync(cancellationToken)).ToDictionary(item => item.Id!.Value, item => item.DisplayName, StringComparer.Ordinal);
             page = page.Select(item => item.PipelineId is not null && names.TryGetValue(item.PipelineId, out var name)
@@ -55,7 +62,7 @@ public sealed class PackageHistoryService(InMemoryEventStore store, StreamNameMa
         }
         cancellationToken.ThrowIfCancellationRequested();
         return new PackageHistoryResponse(packageId, page, offset + page.Length < ordered.Length ? page[^1].Id : null) {
-            ContractVersion = contractVersion == 2 ? 2 : null,
+            ContractVersion = contractVersion == 1 ? null : contractVersion,
         };
     }
 
@@ -190,6 +197,8 @@ public sealed class PackageHistoryService(InMemoryEventStore store, StreamNameMa
 
 internal sealed class PackageHistoryUpgradeException()
     : Exception("The requested History contract cannot represent all retained events. Use contractVersion=2.") { }
+
+internal sealed class PackageHistoryGeometryException : Exception { }
 
 internal sealed class PackageHistoryDescriptionException()
     : Exception("The retained description history could not be represented.") { }

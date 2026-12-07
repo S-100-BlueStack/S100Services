@@ -170,11 +170,20 @@ public sealed class PackageDescriptionEndpointTests(CatalogueFixture runtime) : 
             using var badGet = await this.Client.GetAsync(path + EditQuery + "&contractVersion=" + value);
             using var badHistory = await this.Client.GetAsync(path + "/history?contractVersion=" + value);
             using var badPatch = await this.Patch(path + "?contractVersion=" + value, list);
-            foreach (var response in new[] { badGet, badHistory, badPatch }) {
+            foreach (var response in new[] { badGet, badPatch }) {
                 Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
                 Assert.True(response.Headers.CacheControl?.NoStore == true);
             }
+            Assert.Equal(value == "3" ? HttpStatusCode.OK : HttpStatusCode.BadRequest, badHistory.StatusCode);
+            Assert.True(badHistory.Headers.CacheControl?.NoStore == true);
+            if (value == "3") {
+                using var historyV3 = JsonDocument.Parse(await badHistory.Content.ReadAsStringAsync());
+                Assert.Equal(3, historyV3.RootElement.GetProperty("contractVersion").GetInt32());
+            }
         }
+        using var invalidHistoryVersion = await this.Client.GetAsync(path + "/history?contractVersion=4");
+        Assert.Equal(HttpStatusCode.BadRequest, invalidHistoryVersion.StatusCode);
+        Assert.True(invalidHistoryVersion.Headers.CacheControl?.NoStore == true);
         using var noOptIn = await this.Client.GetAsync(path + V2);
         Assert.Equal(HttpStatusCode.BadRequest, noOptIn.StatusCode);
         using var legacy = await this.Patch(path, list);

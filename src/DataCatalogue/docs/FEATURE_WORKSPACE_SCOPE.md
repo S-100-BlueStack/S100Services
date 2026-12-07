@@ -11,12 +11,17 @@ additional detailed geometry, not missing Package identity or failed bindings.
 Manual Workspace overrides were considered in an earlier prototype but are not
 part of the current 2026-11-12 auto-match-only requirement.
 
+The Geometry Editor PATCH candidate retains the saved AOI when only detail
+groups change. Explicit AOI replacement, calculation and restoration continue
+to derive spatial membership from the current projected AOI and active
+Workstream binding. Later projection catches up to the committed event.
+
 ## Manual Creator AOIs
 
 Creator submits the drawn simplified polygon with optional details. Explicit
 creation stores the supplied simplified polygon.
 Only explicit opt-in with missing AOI calculates the previous rectangular
-extent envelope. Import, sample initialization and geometry replacement retain
+extent envelope. Import, sample initialization and legacy geometry PUT retain
 calculation. An envelope can intersect a Workspace in a gap between details.
 A supplied polygon may be nonrectangular or multipart and may have holes.
 The unchanged backend rule uses the active Workstream binding and intersection

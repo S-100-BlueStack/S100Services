@@ -212,7 +212,7 @@ public sealed class PackageEditorService(InMemoryEventStore store, StreamNameMap
     private static PackageEditConflictException UnavailableOriginal() =>
         new("originalUnavailable", "The retained stream cannot establish the original Package.");
 
-    private static string Revision(string packageId, long version, Guid headId) {
+    internal static string Revision(string packageId, long version, Guid headId) {
         var identity = FormattableString.Invariant($"package-edit-v1\n{version}\n{headId:N}\n{packageId}");
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(identity)));
     }

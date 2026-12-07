@@ -20,10 +20,10 @@ public sealed class PackageHistoryController(PackageHistoryService history) : Co
     /// <param name="cancellationToken">Cancels the read.</param>
     /// <param name="before">Optional event identifier from the previous page's nextBefore.</param>
     /// <param name="pageSize">Maximum events to return, from 1 to 100.</param>
-    /// <param name="contractVersion">Exact query value 1 (default) or 2. Version 2 includes descriptionsUpdated and acknowledges the version in the page envelope.</param>
+    /// <param name="contractVersion">Exact query value 1 (default), 2 or 3. Version 3 adds compact geometry change evidence to version 2.</param>
     /// <remarks>Events are read from the current in-memory event store. Actors are taken from committed events. Older events without an actor remain unattributed. Metadata and Severity changes expose scalar before and after values. Severity values are exact decimal strings. Version 2 description changes carry ordered snapshots in descriptionChange. Events from one edit share editOperationId. Version 1 fails with 409 historyContractUpgradeRequired on all pages of a Package with a retained description edit.</remarks>
     [HttpGet]
-    [PackageEditContractAttribute]
+    [PackageHistoryContractAttribute]
     [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
     [ProducesResponseType<PackageHistoryResponse>(StatusCodes.Status200OK)]
     [ProducesResponseType<ValidationProblemDetails>(StatusCodes.Status400BadRequest)]
@@ -38,7 +38,7 @@ public sealed class PackageHistoryController(PackageHistoryService history) : Co
             return this.ValidationProblem(this.ModelState);
         }
         try {
-            var result = await history.GetAsync(id, before, pageSize, cancellationToken, PackageEditContract.Read(this.Request.Query)!.Value);
+            var result = await history.GetAsync(id, before, pageSize, cancellationToken, PackageHistoryContractAttribute.Read(this.Request.Query)!.Value);
             if (result is null) { return this.Problem(title: "Package not found.", statusCode: StatusCodes.Status404NotFound); }
             return this.Ok(result);
         }
@@ -46,6 +46,9 @@ public sealed class PackageHistoryController(PackageHistoryService history) : Co
             var problem = new ProblemDetails { Title = exception.Message, Status = StatusCodes.Status409Conflict };
             problem.Extensions["reason"] = "historyContractUpgradeRequired";
             return this.Conflict(problem);
+        }
+        catch (PackageHistoryGeometryException) {
+            return this.Problem(title: "Could not retrieve package geometry history.", statusCode: StatusCodes.Status500InternalServerError);
         }
         catch (PackageHistoryDescriptionException exception) {
             return this.Problem(title: exception.Message, statusCode: StatusCodes.Status500InternalServerError);

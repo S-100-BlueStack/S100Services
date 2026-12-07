@@ -6,7 +6,7 @@ namespace DataCatalague.Api.Models.V1;
 /// <summary>A bounded, newest-first page of recorded events for one canonical package.</summary>
 public sealed record PackageHistoryResponse(string PackageId, IReadOnlyList<PackageHistoryEventResponse> Items, Guid? NextBefore)
 {
-    /// <summary>Present only when the caller selects version 2.</summary>
+    /// <summary>Present only when the caller selects version 2 or 3.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public int? ContractVersion { get; init; }
 }
@@ -36,6 +36,9 @@ public sealed record PackageHistoryEventResponse(Guid Id, string EventType, Date
     /// <summary>Exact ordered snapshots, present only for a descriptionsUpdated event in version 2.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public PackageHistoryDescriptionChangeResponse? DescriptionChange { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public PackageGeometryChange? GeometryChange { get; init; }
 }
 
 public sealed record PackageHistoryDescriptionChangeResponse(

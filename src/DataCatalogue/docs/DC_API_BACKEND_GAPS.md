@@ -40,8 +40,7 @@ compares original/current metadata and Severity and records committed deltas.
 The user reported acceptance of EDITOR-FE-01 at
 `db1564183e0dd7d390e68c3be13856ccf3d04271`, including both metadata/Severity
 History consumers. Shared writes require compatible deployments, which remain
-unverified. Geometry editing and original geometry comparison require a
-separate authoritative contract.
+unverified. The separate Geometry Editor candidate is documented below.
 
 STORE-01 must supply restart-safe event persistence, including committed versions,
 event IDs, creation-batch evidence, and actor/time/correlation data under an
@@ -56,9 +55,10 @@ and attachments and performs no access or retention probe.
 The [version 2 contract](BACKEND_CONTRACTS.md#dc-package-editor-descriptions-be-01---version-2)
 was locally accepted and committed at
 `7ba2e9a412b61c42a41a7f4cf556cf7dab06c96c`. Deployment remains unverified.
-Shared description writes
-require accepted DESCRIPTIONS-FE-01, both upgraded History consumers,
-coordinated backend/client rollout and retirement of incompatible clients.
+The user reported local visual acceptance and commit of DESCRIPTIONS-FE-01
+Correction 02 v3 at `32d85c612fab18d7f9a59181fc7172a06bbbea33`. Shared
+description writes still require coordinated backend/client rollout and
+retirement of incompatible clients.
 Once a description edit is retained, version 1 History explicitly returns
 409 on every valid page for that Package. Version 1 edits retain the
 metadata/Severity scope with the same revision mechanism.
@@ -70,6 +70,38 @@ writes. Existing metadata/Severity permissions apply to both cases. The
 prevalence of larger or malformed stored values remains unmeasured. Editing
 them requires a separate bounded audit contract. STORE-01 and immutable
 source retention and authorized retrieval remain independent requirements.
+
+## DC-PACKAGE-EDITOR-BE-02 - Legacy geometry writes and native/event-store boundary
+
+The [geometry Editor contract](BACKEND_CONTRACTS.md#dc-package-editor-be-02---sparse-geometry-editing)
+uses a revision-protected PATCH for active GeneralSubmission Packages with
+verified Original evidence. Legacy PUT retains its request fingerprint,
+replacement policy and tests. Its external consumers and intended use are
+unknown. An intervening legacy event invalidates the revision used by PATCH.
+A later unguarded legacy PUT can overwrite a successful PATCH or change
+geometry outside the new Editor category/discarded policy. Coordinate any
+future revision protection or migration with the backend owner.
+
+Native geodatabase writes and the event store have separate transaction
+boundaries. Known append rejection after native commit may leave unreferenced
+new rows. Server logs identify only the bounded newly allocated set along
+with correlation and phase. Retain all potentially referenced rows on
+uncertain native or append outcomes. An operator must establish that rows
+are newly allocated and unreferenced by any current or historical consumer
+under guarded or quiesced writes before separately authorized cleanup.
+Missing durable retention evidence blocks deletion. STORE-01 still owns
+durable event, creation-batch, head and historical reference retention.
+Original Package geometry is the normalized stored creation geometry.
+Original source bytes and authorized access remain separate dependencies.
+
+This candidate requires verification on the local Windows x64 mobile template.
+Staged native writes are limited to local geodatabases and reject changes
+whose persisted precision or structure differs from the prepared shape.
+Readable unsupported or oversized groups can be retained or edited by
+permitted reference-only operations. History v3 is explicit opt-in.
+Coordinates, storage references and private source URIs are outside History
+evidence. Coordinate client rollout for History v3 and preserve existing
+description deployment gates before using either workflow on shared data.
 
 ## DC-CREATOR-EDITOR-02 - Create verification and reconciliation
 

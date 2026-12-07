@@ -144,7 +144,7 @@ the draft on uncertainty, and avoid automatic retries. Reusing the old
 revision cannot duplicate a committed edit. Matching values alone cannot
 prove which operation wrote them. Catalogue search and list reads use the
 existing eventual projection of current metadata; ordinary detail, list,
-create, geometry and MCP responses omit the edit context.
+create, geometry and MCP responses omit the metadata edit context.
 
 ### History and rollout
 
@@ -329,6 +329,77 @@ indices only when both raw preimages still match.
   response exposes a canonical ID. Creation records the authenticated actor.
   There is no create operation receipt or replay key.
 
+## DC-PACKAGE-EDITOR-BE-02 - Sparse geometry editing
+
+The source-review candidate adds `PATCH /v1/packages/{id}/geometry` and an
+opt-in geometry context on individual GET. `includeEditContext=true` adds
+`geometryEditContext` (version 1, scope `geometry`). Use
+`includeOriginal=true` to include exact stored creation geometry, or null if
+unavailable. The flags accept one literal Boolean each. Any `includeOriginal`
+value requires a true edit context flag. Opt-in requests reject
+`contractVersion`. The ordinary response contains `aoi` and
+`detailedGeometry` with its existing null and point ordering semantics.
+
+PATCH accepts JSON with an uppercase 64-hex `expectedRevision` from the
+shared Package stream. Specify at least one operation. An omitted field
+retains its complete references.
+
+| Field | Operations |
+| --- | --- |
+| `aoi` | `replace` with polygon `geometry`, `calculate`, `restoreOriginal` |
+| `detailedGeometry.points` | `replace` with ordered point/multipoint `geometries`, `clear`, `restoreOriginal` |
+| `detailedGeometry.curves` | `replace` with polyline `geometry`, `clear`, `restoreOriginal` |
+| `detailedGeometry.surfaces` | `replace` with polygon `geometry`, `clear`, `restoreOriginal` |
+
+Supply explicit `mode` in each operation. Only `replace` carries a
+coordinate payload. New input is linear WGS84 Esri JSON with finite XY values
+and exactly `spatialReference: {"wkid":4326}`. The route accepts UTF-8 JSON
+up to 8,000,000 bytes and depth 12, rejects unknown and duplicate keys,
+and permits at most 150,000 positions and 10,000 parts plus point features.
+Counts include ring closures and native pointset expansion. Known oversized
+geometry remains readable. Sparse native writes must prove the edited subset
+fits and any excess is retained by omission at a nonincreasing total.
+Reference-only clear and restore can select larger proven reference sets.
+
+The active GeneralSubmission policy applies equally to manual and ZIP
+Packages. The read-only reasons in order are `discarded`,
+`unsupportedCategory` and `originalUnavailable`. Original comes from a
+proven creation append and its readable referenced rows. Comparison uses
+stored structural values and preserves unknown comparisons. The context
+reports `editRevision`, UTC `lastUpdatedUtc`, `originalAvailable`,
+`readOnlyReason`, ordered `editableFields`, `modifiedFields` (null if
+any comparison is unknown), four `fields` in route order, and
+`currentComplexity`. Each field exposes its modes, replacement restriction,
+comparison and compact current/original summaries. Exact stored coordinates
+are returned in their native spatial references.
+
+Explicit calculation uses the resulting details projected to the AOI class
+reference. Only a collapsed axis may extend using the captured current AOI.
+The final AOI must be a valid polygon. Native writes require local
+geodatabase transactional staging and exact structure and readback
+agreement. Geometry requiring unproven projection or provider precision
+normalization can be ineligible or rejected.
+
+| Status | Geometry Editor response |
+| --- | --- |
+| 200 | Captured read, acknowledged committed event, or verified no-op receipt. |
+| 400 | `invalidGeometryRequest`, `invalidGeometry`, or `geometryLimitExceeded`. |
+| 401 / 403 | Existing access policy and named actor for PATCH. |
+| 404 | Unknown canonical Package. |
+| 409 | `staleRevision`, a Package read-only reason, or `geometryFieldReadOnly` with `field`. |
+| 413 / 415 | Oversized request or unsupported media type. |
+| 500 | Generic `geometryPersistenceFailed` or `geometryOutcomeUnknown`. |
+
+Use separate Details and geometry Saves. A stale or uncertain response
+requires a fresh authoritative read and review before any further Save.
+History `contractVersion=3` retains v2 semantics and adds compact before
+and after geometry summaries to new PATCH-produced `geometryReplaced`
+events. Existing History v1/v2 retain their response shape, including the
+v1 upgrade error for description streams. Legacy PUT retains its prior
+calculated replacement policy and can still overwrite later geometry.
+See the [backend gap register](DC_API_BACKEND_GAPS.md#dc-package-editor-be-02---legacy-geometry-writes-and-nativeevent-store-boundary)
+for write asymmetry, cross-store failure and coordinated deployment.
+
 ## DC-CREATOR-EDITOR-03 - Detailed geometry input
 
 The existing explicit `POST /v1/packages` accepts optional
@@ -350,7 +421,7 @@ and valid nested `aoi` fallback. Blank or invalid supplied AOI is rejected. An e
 the existing nested `aoi` shape is retained, but is used as geometry only for
 calculation. A persisted simplified polygon is mandatory; details are optional.
 The calculated path keeps the previous projected extent union and collapsed-axis
-fallback. Archive import, sample initialization and geometry replacement retain
+fallback. Archive import, sample initialization and legacy geometry PUT retain
 that calculated policy explicitly. No change to source URI, identity, authorization,
 Workspace matching or geometry GET. See the API README for the validation matrix.
 Windows and native acceptance of the combined candidate remain pending.

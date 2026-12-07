@@ -247,7 +247,7 @@ event-after-geometry ordering are retained; they are not a cross-store transacti
 Archive import remains its own authoritative mode: external requests need not
 supply the flag, and its value does not affect archive derivation. The normalized
 internal archive request and Notice/GeneralSubmission sample readers explicitly
-opt in without supplying top-level AOI. Geometry replacement keeps its existing
+opt in without supplying top-level AOI. Legacy geometry PUT keeps its existing
 calculation policy and request/event contracts. The calculated policy unions the
 projected detail extents and uses the projected fallback only on collapsed axes.
 
@@ -287,7 +287,7 @@ so retained historical rows are excluded and concurrent replacements cannot
 mix reference sets. Unknown packages return 404. Missing or unusable referenced
 geometry returns a generic 500 problem response; details are logged server-side.
 Package metadata responses omit internal geometry references. Geometry reads retain
-their coordinate response shape; geometry replacement still returns updated metadata.
+their coordinate response shape. Legacy geometry PUT returns updated metadata.
 
 Focused integration coverage is in
 `tests/DataCatalogueAPI.Tests/Integration/PackageGeometryReadTests.cs`. Run on
@@ -295,6 +295,81 @@ Windows x64 with .NET 10, licensed ArcGIS Pro and the `s100ed17.zip` template:
 
 ```powershell
 dotnet test tests/DataCatalogueAPI.Tests/DataCatalogueAPI.Tests.csproj -p:Platform=x64 --filter FullyQualifiedName~PackageGeometryReadTests
+```
+
+## Sparse Package geometry edits
+
+`GET /api/v1/packages/{id}/geometry?includeEditContext=true&includeOriginal=true`
+adds the version 1 geometry context and exact stored Original geometry.
+Omit `includeOriginal` to keep only Current coordinates and Original summaries.
+The context uses the same Package stream revision as Details.
+`PATCH /api/v1/packages/{id}/geometry` accepts this independent Save:
+
+```json
+{
+  "expectedRevision": "0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF",
+  "aoi": { "mode": "calculate" },
+  "detailedGeometry": {
+    "points": {
+      "mode": "replace",
+      "geometries": [
+        { "x": 12, "y": 55, "spatialReference": { "wkid": 4326 } }
+      ]
+    },
+    "curves": { "mode": "clear" }
+  }
+}
+```
+
+The example keeps surfaces and calculates from all resulting details. Omit
+the AOI operation to retain existing coverage. `restoreOriginal` reuses proven
+creation refs. Active GeneralSubmission and a named Windows actor are required
+for mutation. Input geometry is WGS84 XY Esri JSON, with 8,000,000 UTF-8 bytes,
+depth 12, 150,000 positions, and 10,000 parts plus point features as the edit
+limits. The exact [geometry contract](../DataCatalogue/docs/BACKEND_CONTRACTS.md#dc-package-editor-be-02---sparse-geometry-editing)
+covers request validation, per-field capabilities and retained size exceptions.
+
+The receipt contains actual stored geometry and the acknowledged revision.
+Read `GET /api/v1/packages/{id}/history?contractVersion=3` for compact PATCH
+change evidence. History v1/v2 and existing PUT retain their previous
+contracts. A later legacy PUT may overwrite a successful PATCH.
+
+Use an isolated copy of the `s100ed17.zip` mobile geodatabase template with
+licensed ArcGIS Pro/CoreHost and .NET 10 on Windows x64. Inspect native shape
+types, coordinate reference, dimensions, expansion of pointsets, precision,
+transaction-local readback and rollback. Staged writes use local geodatabases
+and fail on unproven native precision or structure changes.
+
+The v1 Windows x64 run built the production project and then compiled the
+test project with the local History v3 variable-name correction. It recorded
+30 passing tests and four failures on Point replacements. The available log
+does not identify the differing native property. Correction 01 retains
+exact readback validation and records sanitized `GeometryPatchReadback`
+diagnostics (event 4201) for readback errors or rejected staged geometry.
+The diagnostics distinguish shape type, class dimension flags, native
+spatial reference identity, XY equality, scale, ordered vertex dimensions
+and topology without outputting coordinates or private references.
+The targeted v2 Windows test subsequently confirmed differing X, Y and Z
+ordinates with the same Point shape, class dimensions and spatial reference.
+Correction 02 verifies changed ordinates against the unique nearest node of
+the destination class grid before accepting readback. The grid uses the
+class false origins and reciprocal XY/Z scales. Unsupported or ambiguous
+representations fail closed. Only the exact canonical zero-grid node can
+represent nonzero neutral Z. Diagnostics report differences in grid steps
+and expected-node flags without coordinate values. Exact stored comparisons
+and the native coverage containment check remain authoritative.
+Local CoreHost verification remains required for Correction 02.
+
+The mobile geodatabase staging guard and connection both resolve relative
+paths against the application base directory. After a successful native
+commit, append completion remains independent of request cancellation even
+if all staged replacement rows were identical and removed in the transaction.
+
+```powershell
+dotnet test tests/DataCatalogueAPI.Tests/DataCatalogueAPI.Tests.csproj -p:Platform=x64 --filter 'FullyQualifiedName~Relative_mobile_geodatabase_and_point_readback_report_safe_diagnostics' --logger 'console;verbosity=detailed'
+dotnet test tests/DataCatalogueAPI.Tests/DataCatalogueAPI.Tests.csproj -p:Platform=x64 --filter 'FullyQualifiedName~PackageGeometryEdit' --logger 'console;verbosity=detailed'
+dotnet test tests/DataCatalogueAPI.Tests/DataCatalogueAPI.Tests.csproj -p:Platform=x64
+dotnet test tests/DataCatalogueAPI.Tests/DataCatalogueAPI.Tests.csproj -p:Platform=x64
 ```
 
 ## Filtered package geometry pages
