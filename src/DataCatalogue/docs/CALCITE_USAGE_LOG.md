@@ -14,6 +14,24 @@ by its tab. The History view reuses the public Calcite icon and continuation
 action with the heading suppressed in Assignment and one panel scrollbar.
 The existing native search field retains its form and keyboard semantics.
 
+## DC-PACKAGE-EDITOR-DESCRIPTIONS-FE-01 - Ordered draft and evidence controls
+
+The existing native dialog uses labelled textareas, a fieldset and text
+buttons for keyboard editing, explicit replacement, reordering and restoration.
+Native input controls keep their identity while the draft changes. Native
+details/summary disclosures keep raw Original and History evidence compact
+and keyboard accessible. The stored markup preview uses the existing
+sanitizer. The shared audit disclosure renders raw strings as text. The
+Editor pencil, tooltip and History refresh icon continue to use existing
+public Calcite components. The new controls use the existing light and dark
+theme tokens.
+
+Correction 02 uses a definition list with native inputs and prefilled textareas.
+The remove action uses the public Calcite trash icon in a labelled native
+button. A secondary reorder action exposes keyboard-accessible move buttons
+only while arranging the list. The persistent footer keeps the existing native
+Cancel and Save behaviors.
+
 ## DC-CREATOR-EDITOR-02 - Native form and sketch controls
 
 The compact Creator uses labelled native form controls, buttons and status

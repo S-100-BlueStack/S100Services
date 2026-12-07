@@ -1,3 +1,7 @@
+import {
+  DESCRIPTION_FIELD,
+  sameDescriptionSnapshot,
+} from "../../shared/domain/packageDescriptions.js";
 import { validatePackageEditDraft } from "../../shared/api/packageEditor.js";
 
 export function createPackageEditorSession({
@@ -16,6 +20,20 @@ export function createPackageEditorSession({
     onChange(state);
   }
 
+  function canReapplyDescriptions() {
+    const { changes } = validatePackageEditDraft(state.base, state.draft);
+    if (!Object.hasOwn(changes, DESCRIPTION_FIELD)) return true;
+    const base = state.base?.editContext;
+    const fresh = state.fresh?.editContext;
+    return (
+      state.fresh?.id === state.id &&
+      Boolean(fresh?.editRevision) &&
+      fresh.editableFields.includes(DESCRIPTION_FIELD) &&
+      sameDescriptionSnapshot(base.currentDescriptions, fresh.currentDescriptions) &&
+      sameDescriptionSnapshot(base.original?.descriptions, fresh.original?.descriptions)
+    );
+  }
+
   function snapshot() {
     if (!state) return null;
     const { changes, errors } = validatePackageEditDraft(state.base, state.draft);
@@ -24,6 +42,7 @@ export function createPackageEditorSession({
       changes,
       errors,
       dirty: Object.keys(changes).length > 0 || Object.keys(errors).length > 0,
+      descriptionReapplyBlocked: Boolean(state.review && state.fresh) && !canReapplyDescriptions(),
     };
   }
 
@@ -126,15 +145,39 @@ export function createPackageEditorSession({
       else draft[field] = value;
       publish({ draft, message: "" });
     },
+    discardDescriptionDraft() {
+      if (
+        !state?.review ||
+        state.pending ||
+        state.loading ||
+        !Object.hasOwn(state.draft, DESCRIPTION_FIELD)
+      )
+        return false;
+      const draft = { ...state.draft };
+      delete draft[DESCRIPTION_FIELD];
+      publish({
+        draft,
+        message:
+          state.review === "uncertain"
+            ? "Local description changes discarded. The server may have saved the earlier edit. Review the current values before continuing."
+            : "Local description changes discarded. Review the current values before continuing.",
+      });
+      return true;
+    },
     reapply() {
       if (
         !state?.review ||
         state.pending ||
         state.loading ||
-        state.fresh?.editContext?.readOnlyReason !== null
+        state.fresh?.editContext?.readOnlyReason !== null ||
+        !state.fresh.editContext.editRevision ||
+        !canReapplyDescriptions()
       )
         return false;
-      const { errors } = validatePackageEditDraft(state.fresh, state.draft);
+      const draft = { ...state.draft };
+      const previous = validatePackageEditDraft(state.base, draft);
+      if (!Object.hasOwn(previous.changes, DESCRIPTION_FIELD)) delete draft[DESCRIPTION_FIELD];
+      const { errors } = validatePackageEditDraft(state.fresh, draft);
       // A prohibited field must be resolved by discarding this draft. Invalid
       // input in an otherwise editable field can be corrected after review.
       if (
@@ -143,6 +186,7 @@ export function createPackageEditorSession({
         return false;
       publish({
         base: state.fresh,
+        draft,
         fresh: null,
         review: null,
         message: "Draft reapplied. Review it and select Save changes to submit.",

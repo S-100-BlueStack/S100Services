@@ -387,6 +387,90 @@ test("Metadata protection matches only authoritative details and retires when th
   );
 });
 
+test("Bulk and targeted reads protect ordered descriptions with equal scalars and timestamps", async (t) => {
+  const { createPackageMetadataGuard, mergeJobPackageMetadata } =
+    await import("../../../shared/domain/packageMetadataProjection.js");
+  const guard = createPackageMetadataGuard();
+  const members = ids(12);
+  const target = members[0];
+  const html = "<b>Stored</b>\r\n";
+  const entry = (language) => ({ language, description: html });
+  const item = (descriptions) => ({
+    id: target,
+    title: "Same title",
+    severity: "0",
+    lastUpdatedUtc: "2026-12-01T10:00:00.1234567Z",
+    descriptionEntries: descriptions,
+    details: html,
+  });
+  const receipt = item([entry("en"), entry(null)]);
+  const external = item([entry(null), entry("en")]);
+  let projection = receipt;
+  let authoritative = external;
+  const calls = [];
+  const catalogue = {
+    async packages({ pageSize }) {
+      calls.push(["list", pageSize]);
+      return {
+        total: members.length,
+        page: 0,
+        items: [projection, ...members.slice(1).map((id) => ({ id }))].slice(0, pageSize),
+      };
+    },
+    async package(id) {
+      calls.push(["detail", id]);
+      return structuredClone(authoritative);
+    },
+  };
+  guard.confirm(receipt);
+  const jobs = [
+    { id: "job-east", status: "Open" },
+    { id: "job-west", status: "Done" },
+  ].map((job) => ({ ...job, packageId: target, workspaceId: job.id, geometry: null }));
+  assert.deepEqual(
+    jobs.map((job) => {
+      const next = mergeJobPackageMetadata(job, receipt);
+      return [next.id, next.status, next.workspaceId, next.geometry, next.descriptionEntries];
+    }),
+    jobs.map((job) => [job.id, job.status, job.workspaceId, null, receipt.descriptionEntries])
+  );
+
+  const bulk = () => loadLivePackageMetadata(catalogue, members, { metadataGuard: guard });
+  assert.deepEqual((await bulk()).get(target).descriptionEntries, external.descriptionEntries);
+  assert.equal(
+    guard.pending(target),
+    true,
+    "Identical display text and scalars cannot prove catch-up"
+  );
+  projection = structuredClone(external);
+  assert.deepEqual((await bulk()).get(target).descriptionEntries, external.descriptionEntries);
+  assert.equal(
+    guard.pending(target),
+    false,
+    "Fresh arrays with equal ordered values can retire a guard"
+  );
+  await bulk();
+  authoritative = receipt;
+  const targeted = await loadLivePackageMetadata(catalogue, [target, target], {
+    metadataGuard: guard,
+  });
+  assert.deepEqual(targeted.get(target).descriptionEntries, receipt.descriptionEntries);
+  assert.deepEqual(calls, [
+    ["list", 1],
+    ["list", 12],
+    ["detail", target],
+    ["list", 1],
+    ["list", 12],
+    ["detail", target],
+    ["list", 1],
+    ["list", 12],
+    ["detail", target],
+  ]);
+  t.diagnostic(
+    "Description-only Main Map guard: 2 list GETs plus 1 detail GET until catch-up; 2 list GETs and 0 details thereafter. Duplicated targeted membership uses 1 detail GET."
+  );
+});
+
 test("Existing targeted metadata loads reuse their single detail and skip Packages outside scope", async () => {
   const { createPackageMetadataGuard } =
     await import("../../../shared/domain/packageMetadataProjection.js");

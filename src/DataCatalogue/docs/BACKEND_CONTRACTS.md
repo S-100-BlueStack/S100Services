@@ -169,8 +169,8 @@ opaque revision and validates the acknowledged snapshot before publication.
 A conflict retains the original draft and requires explicit reapplication
 against freshly read values, followed by a separate Save action.
 
-Both accepted version 1 History consumers display metadata/Severity changes within the
-existing cursor order. They relate compatible events only when both events
+The version 1 History consumers accepted with FE-01 displayed metadata/Severity changes
+within the existing cursor order. They relate compatible events only when both events
 have been loaded. The cursor and event-scoped profile paths continue to use
 the original server identifiers.
 
@@ -216,11 +216,11 @@ metadata and exact JSON uint64 Severity rules. An omitted `descriptions`
 list preserves every value. Explicit null fails with 400. An array is the
 complete desired order and `[]` removes all existing entries.
 
-| Entry | Meaning |
-| ----- | ------- |
-| `{"currentIndex":0}` | Retain that entry from the current revision. Optional `language` and `text` replace only the supplied values. |
-| `{"originalIndex":0}` | Restore the exact creation entry. The index must appear alone. |
-| `{"language":null,"text":"A & B"}` | Add a new entry. Both properties are required. |
+| Entry                              | Meaning                                                                                                       |
+| ---------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| `{"currentIndex":0}`               | Retain that entry from the current revision. Optional `language` and `text` replace only the supplied values. |
+| `{"originalIndex":0}`              | Restore the exact creation entry. The index must appear alone.                                                |
+| `{"language":null,"text":"A & B"}` | Add a new entry. Both properties are required.                                                                |
 
 Use zero-based decimal JSON integer indices. Each index can appear once in
 its own reference set. The server validates the revision before resolving
@@ -274,6 +274,27 @@ backend-first rollout. The edit preserves original normalized creation
 evidence and existing source references. It performs no attachment or
 geometry writes. STORE-01 and immutable source retention and authorized
 retrieval are separate production dependencies.
+
+### Version 2 frontend integration
+
+The Assignment Editor and both History views opt into version 2 on the
+existing `/v1` routes and require a numeric version 2 acknowledgement.
+Ordinary Package details may still be displayed with unavailable comparison
+when edit context is unavailable. History errors remain visible, including
+an incompatible backend. Pagination and scoped profile routes keep their
+existing event identities.
+
+The Editor stores exact raw entries and sends sparse, revision-bound
+commands. It validates the 65,536-byte UTF-8 request limit locally.
+The Editor and History use the UTF-8 byte length of compact JavaScript JSON
+as a conservative lower bound for ordered snapshots. The backend provides
+the exact 8,192-byte default Web JSON snapshot check, including additional
+escapes, and can report an over-limit edit snapshot as read-only and
+comparable. A 400 keeps the local draft available for correction. The client
+validates exact acknowledged results, including the content and order
+of omitted and retained entries. An invalid or interrupted response
+triggers one read-only review attempt. Reapply can reuse description
+indices only when both raw preimages still match.
 
 ## DC-CREATOR-EDITOR-02 - Manual Package creation
 

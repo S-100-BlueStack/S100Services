@@ -4,6 +4,15 @@ import {
   PACKAGE_FIELD_LABELS,
 } from "../domain/packageMetadata.js";
 import { normalizeSeverity } from "../domain/severity.js";
+import {
+  DESCRIPTION_FIELD,
+  DESCRIPTION_SCOPE,
+  equivalentDescriptions,
+  exceedsDescriptionSnapshotBound,
+  isDescriptionSnapshot,
+  sameDescriptionSnapshot,
+  validateDescriptionDraft,
+} from "../domain/packageDescriptions.js";
 
 const SCOPE = "metadataAndSeverity";
 const IMPORTED = new Set([
@@ -23,11 +32,8 @@ function invalidContext() {
 
 const isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 const nullableText = (value) => value === null || typeof value === "string";
-const validRevision = (value) =>
-  typeof value === "string" &&
-  value.length === 64 &&
-  value.trim().length > 0 &&
-  !/\p{Cc}/u.test(value);
+const validRevision = (value) => typeof value === "string" && /^[0-9A-F]{64}$/.test(value);
+
 function utc(value) {
   if (typeof value !== "string" || !UTC.test(value)) return false;
   const time = new Date(value);
@@ -63,14 +69,11 @@ function rawValues(value, original = false) {
   return values;
 }
 
-function orderedFields(value, allowed) {
+function sameFields(actual, expected) {
   return (
-    Array.isArray(value) &&
-    value.every(
-      (field, index) =>
-        allowed.indexOf(field) >= 0 &&
-        (index === 0 || allowed.indexOf(value[index - 1]) < allowed.indexOf(field))
-    )
+    Array.isArray(actual) &&
+    actual.length === expected.length &&
+    expected.every((field, index) => actual[index] === field)
   );
 }
 
@@ -78,7 +81,10 @@ export function normalizePackageEdit(raw, item) {
   const context = raw.editContext;
   if (
     !isObject(context) ||
-    context.comparisonScope !== SCOPE ||
+    context.contractVersion !== 2 ||
+    ![SCOPE, DESCRIPTION_SCOPE].includes(context.comparisonScope) ||
+    !isObject(context.descriptionEdit) ||
+    !Object.hasOwn(context.descriptionEdit, "readOnlyReason") ||
     !nullableText(raw.category) ||
     !utc(item.lastUpdatedUtc) ||
     !item.assignmentStatus
@@ -87,7 +93,12 @@ export function normalizePackageEdit(raw, item) {
   }
   const { editRevision, editableFields, readOnlyReason, modifiedFields } = context;
   const general = item.category === "GeneralSubmission";
-  const allowed = general ? PACKAGE_EDIT_FIELDS : ["metaData.title", "severity"];
+  const comparesDescriptions = context.comparisonScope === DESCRIPTION_SCOPE;
+  const descriptionReason = context.descriptionEdit.readOnlyReason;
+  const currentDescriptions = isDescriptionSnapshot(raw.descriptions)
+    ? raw.descriptions
+    : undefined;
+  const scalarFields = general ? PACKAGE_EDIT_FIELDS : ["metaData.title", "severity"];
   const reason =
     item.assignmentStatus === "discarded"
       ? "discarded"
@@ -98,10 +109,14 @@ export function normalizePackageEdit(raw, item) {
           : null;
   if (
     (editRevision !== null && !validRevision(editRevision)) ||
-    !orderedFields(editableFields, allowed) ||
     readOnlyReason !== reason ||
-    Boolean(editableFields.length) !== (reason === null) ||
-    (modifiedFields !== null && !orderedFields(modifiedFields, PACKAGE_EDIT_FIELDS))
+    (!general && comparesDescriptions) ||
+    (comparesDescriptions && currentDescriptions === undefined) ||
+    (general &&
+      !comparesDescriptions &&
+      currentDescriptions !== undefined &&
+      context.original === null) ||
+    (modifiedFields !== null && !Array.isArray(modifiedFields))
   )
     throw invalidContext();
 
@@ -117,7 +132,15 @@ export function normalizePackageEdit(raw, item) {
       (!evidence.severityAvailable && evidence.severity !== null)
     )
       throw invalidContext();
+    const descriptionSnapshot = evidence.descriptionSnapshot;
+    if (
+      comparesDescriptions
+        ? !isObject(descriptionSnapshot) || !isDescriptionSnapshot(descriptionSnapshot.entries)
+        : Object.hasOwn(evidence, "descriptionSnapshot")
+    )
+      throw invalidContext();
     original = {
+      ...(comparesDescriptions ? { descriptions: descriptionSnapshot.entries } : {}),
       values: rawValues(evidence, true),
       severityAvailable: evidence.severityAvailable,
       source: sourceReference(evidence),
@@ -129,6 +152,29 @@ export function normalizePackageEdit(raw, item) {
     )
       throw invalidContext();
   }
+  const exceedsBound =
+    comparesDescriptions &&
+    (exceedsDescriptionSnapshotBound(currentDescriptions) ||
+      exceedsDescriptionSnapshotBound(original?.descriptions));
+  let expectedDescriptionReason = reason;
+  if (reason === null) {
+    if (!general) expectedDescriptionReason = "importedCategory";
+    else if (!comparesDescriptions) expectedDescriptionReason = "descriptionDataUnavailable";
+    else if (
+      exceedsBound ||
+      (descriptionReason === "descriptionLimitExceeded" &&
+        (currentDescriptions?.length || original?.descriptions?.length))
+    ) {
+      // Only the server knows whether a structurally valid legacy snapshot
+      // exceeded the limit after default Web JSON escaping.
+      expectedDescriptionReason = "descriptionLimitExceeded";
+    }
+  }
+  const allowed = reason === null ? [...scalarFields] : [];
+  if (expectedDescriptionReason === null) allowed.push(DESCRIPTION_FIELD);
+  if (descriptionReason !== expectedDescriptionReason || !sameFields(editableFields, allowed))
+    throw invalidContext();
+
   if (editRevision === null) {
     if (modifiedFields !== null) throw invalidContext();
   } else {
@@ -137,12 +183,18 @@ export function normalizePackageEdit(raw, item) {
       (field) => current[field] !== original.values[field]
     );
     if (
-      differences.length !== modifiedFields.length ||
-      differences.some((field, index) => field !== modifiedFields[index])
-    )
-      throw invalidContext();
+      comparesDescriptions &&
+      !equivalentDescriptions(currentDescriptions, original.descriptions)
+    ) {
+      differences.push(DESCRIPTION_FIELD);
+    }
+    if (!sameFields(modifiedFields, differences)) throw invalidContext();
   }
   return {
+    contractVersion: 2,
+    comparisonScope: context.comparisonScope,
+    descriptionReadOnlyReason: descriptionReason,
+    currentDescriptions,
     current,
     original,
     source,
@@ -160,6 +212,17 @@ export function validatePackageEditDraft(item, values) {
   for (const [field, value] of Object.entries(values)) {
     if (!context?.editableFields.includes(field)) {
       errors[field] = "This field is read-only.";
+      continue;
+    }
+    if (field === DESCRIPTION_FIELD) {
+      const { error, resolved } = validateDescriptionDraft(
+        value,
+        context.currentDescriptions,
+        context.original?.descriptions
+      );
+      if (error) errors[field] = error;
+      else if (!equivalentDescriptions(resolved, context.currentDescriptions))
+        changes[field] = value;
       continue;
     }
     if (value === context.current[field]) continue;
@@ -190,12 +253,20 @@ export function validatePackageEditDraft(item, values) {
     }
     changes[field] = value;
   }
+  if (
+    context?.editRevision &&
+    Object.keys(changes).length &&
+    new TextEncoder().encode(editBody(context.editRevision, changes)).length > 65536
+  ) {
+    errors.descriptions = "The Package edit exceeds the 65536-byte request limit.";
+  }
   return { changes, errors };
 }
 
 export function serializePackageEdit(item, values) {
   const expectedRevision = item?.editContext?.editRevision;
   if (
+    item?.editContext?.contractVersion !== 2 ||
     !validRevision(expectedRevision) ||
     item.editContext.readOnlyReason !== null ||
     !isObject(values)
@@ -205,6 +276,10 @@ export function serializePackageEdit(item, values) {
   if (Object.keys(errors).length || !Object.keys(changes).length) {
     throw new Error("Supply valid changed Package fields.");
   }
+  return editBody(expectedRevision, changes);
+}
+
+function editBody(expectedRevision, changes) {
   const metaData = Object.fromEntries(
     METADATA_FIELDS.filter((field) => Object.hasOwn(changes, field)).map((field) => [
       field.slice(9),
@@ -214,20 +289,34 @@ export function serializePackageEdit(item, values) {
   let json = JSON.stringify({
     expectedRevision,
     ...(Object.keys(metaData).length ? { metaData } : {}),
+    ...(Object.hasOwn(changes, DESCRIPTION_FIELD) ? { descriptions: changes.descriptions } : {}),
   });
   if (Object.hasOwn(changes, "severity"))
     json = `${json.slice(0, -1)},"severity":${changes.severity}}`;
-  if (new TextEncoder().encode(json).length > 16384)
-    throw new Error("Package edit exceeds 16384 bytes.");
   return json;
 }
 
 export function validatePackageEditReceipt(before, receipt, changes) {
   const previous = before.editContext;
   const next = receipt.editContext;
+  const { changes: effective, errors } = validatePackageEditDraft(before, changes);
+  const expectedDescriptions = Object.hasOwn(effective, DESCRIPTION_FIELD)
+    ? validateDescriptionDraft(
+        effective.descriptions,
+        previous.currentDescriptions,
+        previous.original?.descriptions
+      ).resolved
+    : previous.currentDescriptions;
   if (
-    !next ||
-    !next.editRevision ||
+    Object.keys(errors).length ||
+    next?.contractVersion !== 2 ||
+    !validRevision(next.editRevision) ||
+    previous.comparisonScope !== next.comparisonScope ||
+    previous.descriptionReadOnlyReason !== next.descriptionReadOnlyReason ||
+    !sameDescriptionSnapshot(expectedDescriptions, next.currentDescriptions) ||
+    (expectedDescriptions === undefined &&
+      JSON.stringify(before.descriptionProjection) !==
+        JSON.stringify(receipt.descriptionProjection)) ||
     next.readOnlyReason !== null ||
     before.id !== receipt.id ||
     before.category !== receipt.category ||
@@ -240,9 +329,9 @@ export function validatePackageEditReceipt(before, receipt, changes) {
     PACKAGE_EDIT_FIELDS.some(
       (field) =>
         next.current[field] !==
-        (Object.hasOwn(changes, field) ? changes[field] : previous.current[field])
+        (Object.hasOwn(effective, field) ? effective[field] : previous.current[field])
     ) ||
-    (Object.keys(changes).length && previous.editRevision === next.editRevision)
+    (Object.keys(effective).length && previous.editRevision === next.editRevision)
   ) {
     throw new Error("The API returned an invalid Package edit receipt.");
   }

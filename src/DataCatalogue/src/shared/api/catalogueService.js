@@ -37,6 +37,14 @@ export function normalizePackage(value) {
   const id = requiredId(value?.id);
   const metadata = value.metaData ?? {};
   const assignment = normalizePackageAssignmentSummary(value);
+  const descriptionEntries = Array.isArray(value.descriptions)
+    ? value.descriptions
+        .filter((entry) => typeof entry?.description === "string")
+        .map((entry) => ({
+          language: typeof entry.language === "string" ? entry.language : null,
+          description: entry.description,
+        }))
+    : [];
   return {
     id,
     packageId: id,
@@ -54,16 +62,13 @@ export function normalizePackage(value) {
       refId: metadata.refId ?? null,
     },
     references: metadata.refId ?? null,
-    descriptionEntries: Array.isArray(value.descriptions)
-      ? value.descriptions.map((entry) => ({
-          language: entry.language ?? null,
-          description: entry.description ?? "",
-        }))
-      : [],
-    details:
-      value.descriptions
-        ?.map((item) => [item.language, item.description].filter(Boolean).join(": "))
-        .join("\n\n") ?? null,
+    descriptionEntries,
+    descriptionProjection: value.descriptions,
+    details: Array.isArray(value.descriptions)
+      ? descriptionEntries
+          .map((entry) => [entry.language, entry.description].filter(Boolean).join(": "))
+          .join("\n\n")
+      : null,
     nauticalCharts:
       value.charts
         ?.map((item) =>
@@ -283,7 +288,7 @@ export function createCatalogueService(client) {
       let raw;
       try {
         raw = await client.request(path, {
-          query: { includeEditContext: true },
+          query: { includeEditContext: true, contractVersion: 2 },
           editResponse: true,
           signal,
         });
@@ -350,7 +355,7 @@ export function createCatalogueService(client) {
       validateHistoryRequest(pageSize, before);
       return normalizePackageHistoryPage(
         await client.request(`/v1/packages/${segment(id)}/history`, {
-          query: { pageSize, before },
+          query: { pageSize, before, contractVersion: 2 },
           signal,
         }),
         id,

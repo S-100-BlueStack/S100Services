@@ -18,7 +18,13 @@ export function createPackageEditorServices(catalogue, request) {
     async readSelection(id, options) {
       const accept = guard.beginAuthoritativeRead(id);
       const item = await read(id, { ...options, forDisplay: true });
-      return { item, acceptMetadata: accept && (() => accept(item)) };
+      // Display fallback may populate a new selection, but cannot supersede a
+      // confirmed edit while the authoritative guard is active.
+      return {
+        item,
+        acceptMetadata:
+          accept && (() => accept(item, { authoritative: Boolean(item.editContext) })),
+      };
     },
     save: (item, changes) =>
       request("Package edit", (options) => catalogue.savePackageEdit(item, changes, options)),

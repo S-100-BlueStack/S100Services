@@ -1,14 +1,14 @@
+import { DESCRIPTION_SCOPE } from "../../shared/domain/packageDescriptions.js";
+import { createDescriptionEvidence } from "../../shared/ui/createDescriptionEvidence.js";
 import {
   METADATA_FIELDS,
   PACKAGE_EDIT_FIELDS,
   PACKAGE_FIELD_LABELS,
   packageValueLabel,
 } from "../../shared/domain/packageMetadata.js";
-import {
-  getLivePackageInformation,
-  renderLivePackageInformation,
-} from "../assignmentPage/ui/renderInformationFields.js";
+import { getLivePackageInformation } from "../assignmentPage/ui/renderInformationFields.js";
 import { historyTimeLabel } from "../../shared/domain/historyPresentation.js";
+import { renderPackageDescriptions } from "../assignmentPage/ui/renderPackageDescriptions.js";
 
 export function textElement(tag, text, className = "") {
   const element = document.createElement(tag);
@@ -68,68 +68,107 @@ export function hasPackageModifications(item) {
 export function renderPackageEditorContext(
   container,
   item,
-  { createControl, reviewedFields = [] }
+  { createControl, descriptionControl, reviewedFields = [] }
 ) {
-  const { current, editableFields, original, source } = item.editContext;
+  const {
+    current,
+    currentDescriptions,
+    descriptionReadOnlyReason,
+    editableFields,
+    original,
+    source,
+  } = item.editContext;
   const { fields, descriptionEntries } = getLivePackageInformation(item);
-  const hasDescription = descriptionEntries?.some(
-    (entry) => typeof entry?.description === "string" && entry.description.trim()
-  );
   const fileName = source?.fileName;
   // Show the projected file name only. The Editor does not present source paths or URIs.
   const sourceName = typeof fileName === "string" && !/[:/\\?#]/.test(fileName) ? fileName : null;
-  const groups = [
-    {
-      title: "General",
-      metadata: ["metaData.title", "severity"],
-      facts: [
-        ["Category", item.category],
-        ["Created", original ? historyTimeLabel(original.createdAtUtc) : null],
-      ],
-    },
-    {
-      title: "Package details",
-      facts: fields.filter(([label]) => label === "Details" || label === "Nautical charts"),
-      descriptionEntries,
-    },
-    {
-      title: "Source information",
-      metadata: METADATA_FIELDS.filter((field) => field !== "metaData.title"),
-      facts: [["Source file", sourceName]],
-    },
-  ];
+  const values = new Map(fields);
+  const list = document.createElement("dl");
+  list.className = "dc-information-fields dc-package-editor__details";
 
-  for (const { title, metadata = [], facts, descriptionEntries: descriptions } of groups) {
-    const rows = facts.filter(
-      ([label, value]) =>
-        (typeof value === "string" && value.trim()) || (label === "Details" && hasDescription)
-    );
-    const controls = [];
-    for (const field of metadata) {
-      if (createControl && editableFields.includes(field)) {
-        controls.push(...createControl(field));
-      } else if (
-        current[field] != null &&
-        current[field] !== "" &&
-        !reviewedFields.includes(field)
-      ) {
-        const value =
-          field === "severity" ? packageValueLabel(field, current[field]) : current[field];
-        rows.push([PACKAGE_FIELD_LABELS[field], value]);
-      }
-    }
-    if (!rows.length && !controls.length) continue;
-    const section = document.createElement("section");
-    section.className = "dc-package-editor__section";
-    section.append(textElement("h3", title));
-    if (rows.length) {
-      const details = document.createElement("div");
-      renderLivePackageInformation(details, { fields: rows, descriptionEntries: descriptions });
-      section.append(details);
-    }
-    section.append(...controls);
-    container.append(section);
+  function add(label, value, field) {
+    if (field && reviewedFields.includes(field)) return;
+    const editable = field && createControl && editableFields.includes(field);
+    if (!editable && (value == null || value === "")) return;
+    const term = textElement("dt", label);
+    const definition = document.createElement("dd");
+    if (editable) definition.append(...createControl(field, label));
+    else if (typeof value === "string") definition.textContent = value;
+    else definition.append(value);
+    list.append(term, definition);
   }
+
+  add("Title", values.get("Title"), "metaData.title");
+  add("Category", values.get("Category"));
+  add("Severity", values.get("Severity"), "severity");
+  add(
+    "Details",
+    descriptionControl ??
+      readOnlyDescriptions({
+        reason: descriptionReadOnlyReason,
+        entries: descriptionEntries,
+        raw: currentDescriptions,
+        fallback: item.details,
+        reviewed: reviewedFields.includes("descriptions"),
+      })
+  );
+  add("Nautical charts", values.get("Nautical charts"));
+  add("Publication", values.get("Publication") ?? current["metaData.source"], "metaData.source");
+  for (const field of METADATA_FIELDS.filter(
+    (field) => field !== "metaData.title" && field !== "metaData.source"
+  ))
+    add(PACKAGE_FIELD_LABELS[field], current[field], field);
+  add("Created", original ? historyTimeLabel(original.createdAtUtc) : null);
+  add("Source file", sourceName);
+  container.append(list);
+}
+
+function readOnlyDescriptions({ reason, entries, raw, fallback, reviewed }) {
+  if (reviewed) return null;
+  const section = document.createElement("div");
+  const messages = {
+    descriptionDataUnavailable: "These descriptions are unavailable for editing.",
+    descriptionLimitExceeded: "These descriptions are too long to edit here.",
+  };
+  if (Object.hasOwn(messages, reason)) {
+    section.append(textElement("p", messages[reason], "dc-package-editor__note"));
+  }
+  // Large legacy content stays behind a disclosure, with the exact source available separately.
+  if (
+    entries?.length &&
+    (reason === "descriptionLimitExceeded" ||
+      entries.length > 16 ||
+      entries.some(({ description }) => description?.length > 8192))
+  ) {
+    const preview = document.createElement("details");
+    const content = document.createElement("div");
+    preview.append(textElement("summary", "Show descriptions"), content);
+    preview.addEventListener("toggle", () => {
+      if (preview.open && !content.childNodes.length) {
+        renderPackageDescriptions(content, entries, fallback);
+      }
+    });
+    section.append(preview);
+    if (raw?.length) section.append(createDescriptionEvidence("Stored descriptions", raw));
+  } else {
+    const content = document.createElement("div");
+    renderPackageDescriptions(content, entries, fallback);
+    section.append(content);
+  }
+  return section;
+}
+
+export function packageComparisonHint(context) {
+  return context.comparisonScope === DESCRIPTION_SCOPE
+    ? "Metadata, Severity or descriptions differ from the original Package"
+    : "Metadata or Severity differs from the original Package";
+}
+
+function packageComparisonTitle(context) {
+  if (!Array.isArray(context?.modifiedFields)) return "Comparison unavailable";
+  return context.comparisonScope === DESCRIPTION_SCOPE
+    ? "Metadata, Severity and descriptions comparison"
+    : "Metadata and Severity comparison";
 }
 
 export function comparisonTable(headings, rows) {
@@ -158,11 +197,8 @@ export function comparisonTable(headings, rows) {
 
 export function renderOriginalPackage(panel, item) {
   const context = item?.editContext;
-  panel.replaceChildren(textElement("h3", "Metadata and Severity comparison"));
-  if (!context?.modifiedFields) {
-    panel.append(textElement("p", "Comparison unavailable."));
-  }
-  if (!context) return;
+  panel.replaceChildren(textElement("h3", packageComparisonTitle(context)));
+  if (!Array.isArray(context?.modifiedFields)) return;
   const { original, current } = context;
   panel.append(
     comparisonTable(
@@ -179,6 +215,19 @@ export function renderOriginalPackage(panel, item) {
       }))
     )
   );
+  if (context.comparisonScope === DESCRIPTION_SCOPE) {
+    const descriptions = document.createElement("section");
+    const modified = context.modifiedFields.includes("descriptions");
+    descriptions.append(
+      textElement("h4", modified ? "Descriptions changed" : "Descriptions"),
+      createDescriptionEvidence("Original stored descriptions", original?.descriptions),
+      createDescriptionEvidence("Current stored descriptions", context.currentDescriptions)
+    );
+    if (context.descriptionReadOnlyReason === "descriptionLimitExceeded") {
+      descriptions.append(textElement("p", "Stored descriptions exceed the editing limit."));
+    }
+    panel.append(descriptions);
+  }
   if (original) {
     const facts = document.createElement("dl");
     facts.className = "dc-information-fields";

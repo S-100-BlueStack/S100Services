@@ -1,5 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { createDescriptionDraftControls } from "../../packageEditor/createDescriptionDraftControls.js";
+import { validateDescriptionDraft } from "../../../shared/domain/packageDescriptions.js";
 import { createPackageEditorServices } from "../../assignments/services/packageEditorServices.js";
 import { createAssignmentPage } from "./createAssignmentPage.js";
 import { packageEditDisabledReason } from "../../packageEditor/packageEditorPresentation.js";
@@ -16,7 +18,7 @@ function deferred() {
   return { promise, resolve, reject };
 }
 
-function fakeDom() {
+function fakeDom(parsedDescription) {
   const oldDocument = globalThis.document;
   const oldWindow = globalThis.window;
   const oldOption = globalThis.Option;
@@ -25,6 +27,7 @@ function fakeDom() {
 
   class Node {
     constructor(tagName) {
+      this.nodeType = 1;
       this.tagName = tagName.toUpperCase();
       this.children = [];
       this.childNodes = this.children;
@@ -43,6 +46,9 @@ function fakeDom() {
         },
         contains: (name) => this.classes.has(name),
       };
+    }
+    get firstElementChild() {
+      return this.children[0] ?? null;
     }
     setAttribute(name, value) {
       this.attributes.set(name, String(value));
@@ -123,8 +129,29 @@ function fakeDom() {
 
   globalThis.document = {
     activeElement: null,
+    createDocumentFragment() {
+      const fragment = new Node("fragment");
+      fragment.nodeType = 11;
+      return fragment;
+    },
+    createTextNode(value) {
+      const text = new Node("text");
+      text.nodeType = 3;
+      text.textContent = value;
+      return text;
+    },
     createElement(tagName) {
       const node = new Node(tagName);
+      if (tagName === "template") {
+        node.content = new Node("fragment");
+        Object.defineProperty(node, "innerHTML", {
+          set(source) {
+            // The description test supplies the parsed text nodes for its fixture.
+            const parsed = parsedDescription?.get(source);
+            if (parsed !== undefined) node.content.append(document.createTextNode(parsed));
+          },
+        });
+      }
       if (tagName === "main") {
         root = node;
         for (const key of REQUIRED_ASSIGNMENT_PAGE_TARGETS) targets.set(key, new Node("div"));
@@ -1563,6 +1590,19 @@ test("Assignment History is lazy and canonical across categories, supports pagin
               },
             ],
           },
+          {
+            ...event("event-description", "GST\\author"),
+            eventType: "descriptionsUpdated",
+            editOperationId: "edit",
+            descriptionChange: {
+              previousValueAvailable: true,
+              before: null,
+              after: [
+                { language: "", description: " <b>First</b>\r\n" },
+                { language: null, description: "<img src=x onerror=alert(1)>\t" },
+              ],
+            },
+          },
         ],
         "cursor-a"
       )
@@ -1579,6 +1619,21 @@ test("Assignment History is lazy and canonical across categories, supports pagin
     assert.match(historyText, /After: Not prioritized \(18446744073709551615\)/);
     assert.match(historyText, /Part of the same edit operation/);
     assert.match(historyText, /<b> {2}A <\/b>/);
+    assert.match(historyText, /Descriptions updated/);
+    assert.match(historyText, /Before: No descriptions recorded/);
+    assert.match(historyText, /After \(2 entries\)/);
+    const [stored] = descendants(events, "DETAILS");
+    assert.equal(descendants(stored, "PRE").length, 0);
+    stored.open = true;
+    stored.listeners.get("toggle")();
+    assert.deepEqual(
+      descendants(stored, "PRE").map(({ textContent }) => textContent),
+      [" <b>First</b>\r\n", "<img src=x onerror=alert(1)>\t"]
+    );
+    assert.equal(descendants(stored, "IMG").length, 0);
+    assert.match(nodeText(stored), /Empty language/);
+    assert.match(nodeText(stored), /No language/);
+    assert.equal(historyReads.length, 1);
     assert.equal(status.textContent, "");
     continuation.click();
     assert.equal(historyReads[1].before, "cursor-a");
@@ -1829,7 +1884,7 @@ test("A confirmed Title edit keeps selection and draft across stale and empty se
     );
     assert.ok(dialog.open);
     const mapsBefore = maps.length;
-    const form = dialog.children[3];
+    const form = dialog.children[2];
     const [input] = descendants(form, "INPUT");
     input.value = "Island";
     input.listeners.get("input")();
@@ -2092,10 +2147,13 @@ test("The header pencil explains read-only eligibility while the modal keeps pro
     );
     assert.ok(dialog.open);
     assert.equal(document.activeElement.id, "dc-package-editor-title");
-    const form = dialog.children[3];
+    const form = dialog.children[2];
+    assert.deepEqual(descendants(form, "H3"), []);
     assert.deepEqual(
-      descendants(form, "H3").map(({ textContent }) => textContent),
-      ["General", "Package details", "Source information"]
+      descendants(form, "DT")
+        .map(({ textContent }) => textContent)
+        .slice(0, 4),
+      ["Title", "Category", "Severity", "Details"]
     );
     const visibleContext = nodeText(form);
     for (const value of [
@@ -2161,4 +2219,266 @@ test("Edit entry uses a confirmed Discard or Reopen while the dialog still verif
     }),
     /Resolve pending/
   );
+});
+
+test("A description-only Save updates Details and Original without additional selection or map reads", async (t) => {
+  const dom = fakeDom();
+  const calls = [];
+  const maps = [];
+  const item = (entries, modified) => ({
+    ...packageData("canonical-a"),
+    title: "Harbour",
+    shortId: "GS-042",
+    category: "GeneralSubmission",
+    type: "GeneralSubmission",
+    details: entries?.[0]?.description ?? null,
+    editContext: {
+      contractVersion: 2,
+      comparisonScope: "metadataSeverityAndDescriptions",
+      editRevision: (modified ? "b" : "a").repeat(64),
+      editableFields: ["metaData.title", "descriptions"],
+      current: { "metaData.title": "Harbour" },
+      currentDescriptions: entries,
+      original: {
+        values: { "metaData.title": "Harbour" },
+        severityAvailable: false,
+        createdAtUtc: "2026-12-01T10:00:00Z",
+        source: { fileName: "Original.zip" },
+        descriptions: null,
+      },
+      readOnlyReason: null,
+      modifiedFields: modified ? ["descriptions"] : [],
+    },
+  });
+  const original = item(null, false);
+  const added = [{ language: "da", description: "  &lt;b&gt;&amp;&lt;/b&gt;\n" }];
+  const receipt = item(added, true);
+  let current = original;
+  const editor = createPackageEditorServices(
+    {
+      async packageEditContext(id) {
+        calls.push(["detail", id]);
+        return current;
+      },
+      async savePackageEdit(base, changes) {
+        calls.push(["patch", base.id, changes]);
+        current = Object.hasOwn(changes.descriptions[0] ?? {}, "text") ? receipt : item([], false);
+        return current;
+      },
+    },
+    (_stage, operation, signal) => operation({ signal })
+  );
+  const page = createAssignmentPage({
+    services: {
+      source: "live",
+      categories: async () => [],
+      editor,
+      features: {
+        get: editor.read,
+        async search() {
+          calls.push(["list"]);
+          return { items: [original], page: 0, pageSize: 25, total: 1 };
+        },
+      },
+      readPackageHistory: async (id) => {
+        calls.push(["history", id]);
+        return { items: [], nextBefore: null };
+      },
+      assignments: {
+        async load(id) {
+          calls.push(["bindings", id]);
+          return record(false);
+        },
+      },
+      workStreams: { list: async () => ({ items: [{ id: "ENC", name: "ENC" }], total: 1 }) },
+    },
+    createMap: () => ({
+      view: null,
+      selectContext: (feature) => maps.push(feature?.id),
+      destroy() {},
+    }),
+  });
+  try {
+    page.activate();
+    assert.equal(await page.selectPackage("canonical-a"), true);
+    await flush();
+    assert.equal(calls.filter(([kind]) => kind === "history").length, 0);
+    const [detailsTab, originalTab, historyTab] = dom.get("information-tabs").children;
+    assert.equal(originalTab.hidden, true);
+    historyTab.click();
+    await flush();
+
+    const [, edit] = dom.get("package-editor-actions").children;
+    const dialog = page.element.children.find(({ className }) =>
+      className?.includes("dc-package-editor")
+    );
+    const form = dialog.children[2];
+    const button = (label) =>
+      descendants(form, "BUTTON").find(({ textContent }) => textContent === label);
+    const submit = () => form.listeners.get("submit")({ preventDefault() {} });
+    const mapCount = maps.length;
+    const before = calls.length;
+    edit.click();
+    await flush();
+    assert.equal(dialog.open, true);
+    assert.equal(button("Save changes").disabled, true);
+    const title = descendants(form, "INPUT").find(
+      (input) => input.getAttribute("aria-label") === "Title"
+    );
+    title.value = "";
+    title.listeners.get("input")();
+    assert.equal(button("Save changes").disabled, false);
+    title.value = "Harbour";
+    title.listeners.get("input")();
+    assert.equal(button("Save changes").disabled, true);
+    button("Add description").click();
+    const [text] = descendants(form, "TEXTAREA");
+    const language = descendants(form, "INPUT").find(
+      (input) => input.getAttribute("aria-label") === "Language for description 1"
+    );
+    assert.equal(document.activeElement, text);
+    text.value = "  <b>&</b>\n";
+    text.listeners.get("input")();
+    language.value = "da";
+    language.listeners.get("input")();
+    assert.deepEqual(descendants(form, "TEXTAREA"), [text]);
+    assert.equal(document.activeElement, text);
+    assert.equal(button("Save changes").disabled, false);
+    assert.deepEqual(calls.slice(before), [["detail", "canonical-a"]]);
+    submit();
+    await flush();
+    assert.equal(dialog.open, false);
+    assert.deepEqual(calls.slice(before), [
+      ["detail", "canonical-a"],
+      ["patch", "canonical-a", { descriptions: [{ language: "da", text: "  <b>&</b>\n" }] }],
+      ["history", "canonical-a"],
+      ["list"],
+    ]);
+    assert.equal(maps.length, mapCount);
+    assert.equal(originalTab.hidden, false);
+    assert.match(nodeText(dom.get("information")), /&lt;b&gt;&amp;/);
+    assert.equal(dom.get("package-editor-actions").children[0].textContent, "Modified");
+    const callsBeforeOriginal = calls.length;
+    originalTab.click();
+    const panel = dom.get("package-original");
+    assert.match(nodeText(panel), /Metadata, Severity and descriptions comparison/);
+    assert.match(nodeText(panel), /Original stored descriptions: No descriptions recorded/);
+    const [evidence] = descendants(panel, "DETAILS");
+    evidence.open = true;
+    evidence.listeners.get("toggle")();
+    assert.equal(descendants(evidence, "PRE")[0].textContent, added[0].description);
+    assert.equal(calls.length, callsBeforeOriginal);
+    edit.click();
+    await flush();
+    const existingLanguage = descendants(form, "INPUT").find(
+      (input) => input.getAttribute("aria-label") === "Language for description 1"
+    );
+    existingLanguage.value = "";
+    existingLanguage.listeners.get("input")();
+    assert.equal(button("Save changes").disabled, false);
+    existingLanguage.value = "da";
+    existingLanguage.listeners.get("input")();
+    assert.equal(button("Save changes").disabled, true);
+    const [existingText] = descendants(form, "TEXTAREA");
+    const initialText = existingText.value;
+    existingText.value = "Direct edit";
+    existingText.listeners.get("input")();
+    assert.equal(button("Save changes").disabled, false);
+    existingText.value = initialText;
+    existingText.listeners.get("input")();
+    assert.equal(button("Save changes").disabled, true);
+    button("Restore original descriptions").click();
+    assert.match(nodeText(form), /No descriptions/);
+    button("Undo restore").click();
+    assert.equal(button("Save changes").disabled, true);
+    button("Restore original descriptions").click();
+    panel.focus();
+    submit();
+    await flush();
+    assert.deepEqual(calls.slice(callsBeforeOriginal), [
+      ["detail", "canonical-a"],
+      ["patch", "canonical-a", { descriptions: [] }],
+      ["list"],
+    ]);
+    assert.equal(detailsTab.getAttribute("aria-selected"), "true");
+    assert.equal(originalTab.hidden, true);
+  } finally {
+    page.destroy();
+    dom.restore();
+  }
+  t.diagnostic(
+    "Description-only Save: 1 open GET, 1 PATCH, 1 mounted History read, 1 list refresh, 0 binding, geometry or selected detail reads. Original: 0 requests."
+  );
+});
+
+test("Direct description controls preserve raw HTML, undo edits, and keep list actions accessible", () => {
+  const markup = "<p>A &amp; B</p><p>Second line</p>";
+  const original = [
+    { language: "en", description: markup },
+    { language: null, description: "Plain text" },
+  ];
+  const dom = fakeDom(
+    new Map([
+      [markup, "A & B\nSecond line"],
+      ["Plain text", "Plain text"],
+    ])
+  );
+  try {
+    let draft;
+    const { element } = createDescriptionDraftControls(
+      {
+        currentDescriptions: original,
+        original: { descriptions: original },
+        modifiedFields: [],
+      },
+      undefined,
+      (value) => {
+        draft = value;
+      }
+    );
+    const [first, second] = descendants(element, "TEXTAREA");
+    const [language] = descendants(element, "INPUT");
+    const warning = descendants(element, "P").find(
+      (node) => node.className === "dc-description-draft__warning"
+    );
+    const button = (label) =>
+      descendants(element, "BUTTON").find(
+        (node) => node.textContent === label || node.getAttribute("aria-label") === label
+      );
+    const input = (control, value) => {
+      control.value = value;
+      control.listeners.get("input")();
+    };
+    assert.deepEqual([first.value, second.value], ["A & B\nSecond line", "Plain text"]);
+    assert.equal(draft, undefined);
+    assert.equal(warning.hidden, true);
+    assert.equal(button("Restore original descriptions").hidden, true);
+    assert.equal(button("Move up"), undefined);
+    input(language, "");
+    assert.deepEqual(draft, [{ currentIndex: 0, language: null }, { currentIndex: 1 }]);
+    assert.deepEqual(validateDescriptionDraft(draft, original, original).resolved[0], {
+      language: null,
+      description: markup,
+    });
+    assert.equal(warning.hidden, true);
+    input(language, "en");
+    input(first, "Revised");
+    assert.equal(warning.hidden, false);
+    input(first, "A & B\nSecond line");
+    assert.equal(warning.hidden, true);
+    assert.deepEqual(draft, [{ currentIndex: 0 }, { currentIndex: 1 }]);
+    button("Reorder").click();
+    button("Move description 2 up").click();
+    assert.deepEqual(draft, [{ currentIndex: 1 }, { currentIndex: 0 }]);
+    button("Done reordering").click();
+    button("Remove description 2").click();
+    button("Remove description 1").click();
+    assert.deepEqual(draft, []);
+    button("Restore original descriptions").click();
+    assert.deepEqual(draft, [{ originalIndex: 0 }, { originalIndex: 1 }]);
+    button("Undo restore").click();
+    assert.deepEqual(draft, []);
+  } finally {
+    dom.restore();
+  }
 });

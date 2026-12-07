@@ -17,7 +17,12 @@ const event = (overrides = {}) => ({
   severity: "18446744073709551615",
   ...overrides,
 });
-const page = (items, nextBefore = null) => ({ packageId: PKG, items, nextBefore });
+const page = (items, nextBefore = null) => ({
+  contractVersion: 2,
+  packageId: PKG,
+  items,
+  nextBefore,
+});
 
 test("Package history uses the canonical encoded v1 route, credentials and continuation", async () => {
   const calls = [];
@@ -36,7 +41,7 @@ test("Package history uses the canonical encoded v1 route, credentials and conti
   const result = await service.packageHistory(PKG, { pageSize: 1, before: B, signal });
   assert.equal(
     calls[0].url,
-    `/api/v1/packages/opaque%20package%2Fid/history?pageSize=1&before=${B}`
+    `/api/v1/packages/opaque%20package%2Fid/history?pageSize=1&before=${B}&contractVersion=2`
   );
   assert.equal(calls[0].options.credentials, "include");
   assert.equal(calls[0].options.signal, signal);
@@ -185,5 +190,105 @@ test("History retains cursor casing, server row identity and sub-millisecond wir
   assert.throws(() => normalizePackageHistoryPage(page([first]), PKG, 2, upper.toLowerCase()));
   assert.throws(() =>
     normalizePackageHistoryPage(page([event({ occurredAtUtc: "2026-02-31T10:00:00Z" })]), PKG, 1)
+  );
+});
+
+test("Version 2 History refuses legacy and malformed empty envelopes", async () => {
+  for (const contractVersion of [undefined, 1, "2", 3]) {
+    const replies = [];
+    const catalogue = createCatalogueService({
+      async request(path, { query }) {
+        replies.push([path, query.contractVersion]);
+        return { ...page([]), contractVersion };
+      },
+    });
+    await assert.rejects(catalogue.packageHistory(PKG), /invalid Package history/);
+    assert.deepEqual(replies, [[`/v1/packages/${encodeURIComponent(PKG)}/history`, 2]]);
+  }
+});
+
+test("Description History keeps exact bounded snapshots and rejects malformed associations", () => {
+  const entry = event({
+    eventType: "descriptionsUpdated",
+    actor: "PROD\\B123456",
+    severity: null,
+    editOperationId: B,
+  });
+  const before = [
+    { language: null, description: " <b>One</b>\r\n" },
+    { language: "", description: "Another\t🚢" },
+  ];
+  const change = { previousValueAvailable: true, before, after: [] };
+  for (const descriptionChange of [
+    change,
+    { previousValueAvailable: false, before: null, after: before },
+    { previousValueAvailable: true, before: null, after: before },
+    { previousValueAvailable: true, before: [], after: before },
+  ]) {
+    const [item] = normalizePackageHistoryPage(
+      page([{ ...entry, descriptionChange }]),
+      PKG,
+      50
+    ).items;
+    assert.deepEqual(item.descriptionChange, descriptionChange);
+    assert.equal(item.editOperationId, B);
+  }
+  for (const invalid of [
+    { ...entry },
+    { ...entry, descriptionChange: { ...change, previousValueAvailable: false } },
+    { ...entry, descriptionChange: { ...change, previousValueAvailable: "true" } },
+    { ...entry, descriptionChange: { ...change, before: undefined } },
+    { ...entry, descriptionChange: { ...change, after: null } },
+    { ...entry, descriptionChange: { ...change, after: [{ description: "Missing language" }] } },
+    { ...entry, descriptionChange: { ...change, after: Array(17).fill(before[0]) } },
+    {
+      ...entry,
+      descriptionChange: { ...change, after: [{ language: null, description: "x".repeat(9000) }] },
+    },
+    {
+      ...entry,
+      descriptionChange: { ...change, before: [{ language: null, description: "\ud800" }] },
+    },
+    { ...entry, descriptionChange: change, changes: [] },
+    { ...entry, descriptionChange: change, operationId: B },
+    { ...entry, descriptionChange: change, actor: null },
+    { ...entry, descriptionChange: change, pipelineId: "ENC" },
+    { ...entry, descriptionChange: change, commentText: "Binding comment" },
+    { ...entry, descriptionChange: change, severity: "0" },
+    { ...entry, descriptionChange: change, editOperationId: A },
+    { ...entry, descriptionChange: change, editOperationId: undefined },
+    event({ descriptionChange: change }),
+  ]) {
+    assert.throws(
+      () => normalizePackageHistoryPage(page([invalid]), PKG, 50),
+      /invalid Package history/
+    );
+  }
+});
+
+test("Description History rejects impossible UTF-8 bytes in either snapshot", () => {
+  const atBound = [{ language: null, description: "🚢".repeat(2039) }];
+  const tooLarge = [{ language: null, description: "🚢".repeat(3000) }];
+  const descriptionEvent = (before, after) =>
+    event({
+      eventType: "descriptionsUpdated",
+      severity: null,
+      actor: "PROD\\B123456",
+      editOperationId: B,
+      descriptionChange: { previousValueAvailable: true, before, after },
+    });
+
+  assert.equal(Buffer.byteLength(JSON.stringify(tooLarge), "utf8"), 12036);
+  for (const entry of [descriptionEvent(tooLarge, []), descriptionEvent(null, tooLarge)]) {
+    assert.throws(
+      () => normalizePackageHistoryPage(page([entry]), PKG, 50),
+      /invalid Package history/
+    );
+  }
+  // The lexical byte boundary exercises the client lower bound independently of Web JSON escaping.
+  assert.deepEqual(
+    normalizePackageHistoryPage(page([descriptionEvent(null, atBound)]), PKG, 50).items[0]
+      .descriptionChange.after,
+    atBound
   );
 });

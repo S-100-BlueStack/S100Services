@@ -13,6 +13,7 @@ export const PACKAGE_FIELD_LABELS = Object.freeze({
   "metaData.source": "Source name",
   "metaData.refId": "Reference ID",
   severity: "Severity",
+  descriptions: "Descriptions",
 });
 
 export function packageValueLabel(field, value) {

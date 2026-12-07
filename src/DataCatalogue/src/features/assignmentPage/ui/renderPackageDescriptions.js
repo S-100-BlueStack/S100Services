@@ -99,7 +99,7 @@ function cleanNode(node, doc) {
   return result;
 }
 
-export function appendSanitizedHtml(target, source, doc = document) {
+function sanitizedDescription(source, doc) {
   const template = doc.createElement("template");
   template.innerHTML = String(source ?? "").slice(0, 200_000);
   const fragment = doc.createDocumentFragment();
@@ -107,7 +107,50 @@ export function appendSanitizedHtml(target, source, doc = document) {
     const clean = cleanNode(child, doc);
     if (clean) fragment.append(clean);
   }
-  target.append(fragment);
+  return fragment;
+}
+
+export function appendSanitizedHtml(target, source, doc = document) {
+  target.append(sanitizedDescription(source, doc));
+}
+
+const TEXT_BLOCKS = new Set(["P", "DIV", "H3", "H4", "LI", "TR", "TABLE", "OL", "UL"]);
+
+export function editableDescriptionText(source, doc = document) {
+  const fragment = sanitizedDescription(source, doc);
+  let text = "";
+  let boundary = false;
+  function append(value) {
+    if (!value) return;
+    if (boundary && text && !text.endsWith("\n") && !value.startsWith("\n")) text += "\n";
+    boundary = false;
+    text += value;
+  }
+  function visit(node) {
+    const tag = node.tagName;
+    if (node.nodeType === 3) {
+      // Ignore indentation between structural elements while retaining plain text whitespace.
+      if (!boundary || node.textContent.trim()) append(node.textContent);
+      return;
+    }
+    if (tag === "BR") {
+      boundary = false;
+      text += "\n";
+      return;
+    }
+    if (TEXT_BLOCKS.has(tag)) boundary = true;
+    if (tag === "LI") append("• ");
+    const children = [...node.childNodes];
+    children.forEach((child, index) => {
+      if (tag === "TR" && index > 0 && ["TD", "TH"].includes(child.tagName)) append("\t");
+      visit(child);
+    });
+    if (TEXT_BLOCKS.has(tag)) boundary = true;
+  }
+  visit(fragment);
+  const normalized = source.replace(/\r\n?/g, "\n");
+  const encoded = text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  return { text, formatting: normalized !== text && normalized !== encoded };
 }
 
 export function renderPackageDescriptions(container, entries, fallback) {

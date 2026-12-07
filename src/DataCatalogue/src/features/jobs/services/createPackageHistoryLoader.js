@@ -6,9 +6,12 @@ import {
   historyUtcKey,
 } from "../../../shared/domain/historyPresentation.js";
 
+const EDIT_EVENT_TYPES = new Set(["metadataUpdated", "severityUpdated", "descriptionsUpdated"]);
+
 const TITLES = Object.freeze({
   packageCreated: "Package created",
   metadataUpdated: "Metadata updated",
+  descriptionsUpdated: "Descriptions updated",
   severityUpdated: "Severity recorded",
   detailedGeometryAdded: "Detailed geometry added",
   geometryReplaced: "Package geometry replaced",
@@ -31,6 +34,7 @@ function presentEvent(event) {
     editOperationId: event.editOperationId,
     eventType: event.eventType,
     changes: event.changes,
+    descriptionChange: event.descriptionChange,
     actor: historyActorLabel(event.actor),
     actorIdentity: event.actor,
     ...(event.commentText ? { commentText: event.commentText } : {}),
@@ -54,14 +58,22 @@ function relateEditEvents(entries) {
   return entries.map((entry) => {
     const peers = operations.get(entry.editOperationId);
     if (!peers) return entry;
-    const other = peers.find((peer) => peer.id !== entry.id);
+    const types = new Set(peers.map((peer) => peer.eventType));
+    const ids = new Set(peers.map((peer) => peer.id.toLowerCase()));
+    const instant = historyUtcKey(entry.dateTime);
     // Compare the wire time at its recorded precision, including fractional seconds.
     const related =
-      peers.length === 2 &&
-      other?.eventType !== entry.eventType &&
-      other?.actorIdentity === entry.actorIdentity &&
-      entry.actorIdentity !== null &&
-      historyUtcKey(other.dateTime) === historyUtcKey(entry.dateTime);
+      peers.length >= 2 &&
+      peers.length <= EDIT_EVENT_TYPES.size &&
+      types.size === peers.length &&
+      ids.size === peers.length &&
+      Boolean(entry.actorIdentity) &&
+      peers.every(
+        (peer) =>
+          EDIT_EVENT_TYPES.has(peer.eventType) &&
+          peer.actorIdentity === entry.actorIdentity &&
+          historyUtcKey(peer.dateTime) === instant
+      );
     return { ...entry, related };
   });
 }

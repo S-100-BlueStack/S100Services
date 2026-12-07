@@ -1,3 +1,5 @@
+import { isDescriptionSnapshot, sameDescriptionSnapshot } from "./packageDescriptions.js";
+
 const DISPLAY_FIELDS = ["title", "sourceId", "references", "publication", "severity"];
 
 export function mergePackageMetadata(item, confirmed) {
@@ -6,6 +8,13 @@ export function mergePackageMetadata(item, confirmed) {
     ...item,
     ...values,
     lastUpdatedUtc: confirmed.lastUpdatedUtc,
+    ...(Object.hasOwn(confirmed, "descriptionEntries")
+      ? {
+          descriptionEntries: confirmed.descriptionEntries,
+          descriptionProjection: confirmed.descriptionProjection,
+          details: confirmed.details,
+        }
+      : {}),
     ...(Object.hasOwn(confirmed, "editContext") ? { editContext: confirmed.editContext } : {}),
     type: confirmed.type,
     ...(Object.hasOwn(confirmed, "metadataValues")
@@ -14,10 +23,19 @@ export function mergePackageMetadata(item, confirmed) {
   };
 }
 
+function sameDescriptionProjection(left, right) {
+  if (isDescriptionSnapshot(left) && isDescriptionSnapshot(right)) {
+    return sameDescriptionSnapshot(left, right);
+  }
+  return JSON.stringify(left) === JSON.stringify(right);
+}
+
 export function samePackageMetadata(left, right) {
   return (
     DISPLAY_FIELDS.every((field) => left[field] === right[field]) &&
-    JSON.stringify(left.metadataValues) === JSON.stringify(right.metadataValues)
+    JSON.stringify(left.metadataValues) === JSON.stringify(right.metadataValues) &&
+    sameDescriptionSnapshot(left.descriptionEntries, right.descriptionEntries) &&
+    sameDescriptionProjection(left.descriptionProjection, right.descriptionProjection)
   );
 }
 
@@ -41,11 +59,11 @@ export function createPackageMetadataGuard() {
 
     // The selection owns this reference until it settles. If reconciliation
     // retires the guard, an outstanding selection can still use its latest detail.
-    return (item) => {
+    return (item, { authoritative = true } = {}) => {
       if (item.id !== id) return;
       const activeGuard = guards.get(id);
       if (activeGuard && activeGuard !== guard) return activeGuard.confirmed;
-      if (order <= guard.accepted) return guard.confirmed;
+      if (!authoritative || order <= guard.accepted) return guard.confirmed;
       if (activeGuard) {
         guard.accepted = order;
         guard.confirmed = item;

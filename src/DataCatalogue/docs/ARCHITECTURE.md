@@ -83,6 +83,34 @@ receipt. Agreement between a projection and a subsequent authoritative read
 retires the guard. Metadata return joins the existing Jobs refresh owner;
 membership invalidation remains owned by binding changes.
 
+## DC-PACKAGE-EDITOR-DESCRIPTIONS-FE-01 - Version 2 consumers
+
+Assignment selection, the Editor and both History views require the version
+2 acknowledgement. The Editor session holds ordered raw current and original
+snapshots independently of Details presentation. Description drafts reference
+entries in the captured revision and send plain text only for explicit
+replacements and additions. A restore drafts the original indices in
+creation order. Snapshot validation and receipt checks belong to the shared
+domain and API layers. The dialog owns input and sanitized previews.
+
+A conflict or interrupted response retains the base, draft and readback
+separately. Explicit Reapply requires matching ordered current and original
+description preimages for dirty description commands. Discard description
+changes lets the user keep their other edits and review the fresh state.
+Changing the revision in the review never submits a write.
+
+Both History views show stored descriptions as inert text and correlate
+two or three distinct compatible events already loaded on their existing
+cursors. History restores expanded evidence before restoring its scroll offsets
+during paging and profile enrichment. Main Map carries the reading position
+across store renders for the same contextual Job and Package, using the existing
+keyboard focus recovery for the equivalent disclosure control. Assignment and
+Main Map metadata guards compare ordered entries and raw projection values
+alongside the wire timestamp. These updates preserve
+the existing binding and map owners. See the
+[Assignment README](../src/features/assignmentPage/README.md) for user-facing
+draft and comparison behavior.
+
 ## DC-CREATOR-EDITOR-02 - Manual Package Creator
 
 The shared navigation owner mounts Creator lazily and applies the existing

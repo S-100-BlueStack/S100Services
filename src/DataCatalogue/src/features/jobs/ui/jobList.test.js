@@ -1266,6 +1266,17 @@ test("Live History reads only the canonical Package after opening Details", asyn
               },
             ],
           }),
+          recordedHistoryEvent("descriptions", {
+            occurredAtUtc: "2026-01-14T10:00:00Z",
+            eventType: "descriptionsUpdated",
+            editOperationId: "operation",
+            actor: "System",
+            descriptionChange: {
+              previousValueAvailable: true,
+              before: [{ language: null, description: " <b>Raw</b>\r\n" }],
+              after: [],
+            },
+          }),
         ],
         nextBefore: null,
       });
@@ -1277,7 +1288,7 @@ test("Live History reads only the canonical Package after opening Details", asyn
       assert.equal(scroll.tabIndex, 0);
       assert.equal(scroll.attributes.get("role"), "region");
       assert.equal(scroll.attributes.get("aria-label"), "Package history, newest first");
-      assert.equal(findByTag(history, "li").length, 3);
+      assert.equal(findByTag(history, "li").length, 4);
       assert.match(elementText(history), /Workstream assigned/);
       assert.match(elementText(history), /Workstream: ENC/);
       assert.match(elementText(history), /Actor not recorded/);
@@ -1285,6 +1296,18 @@ test("Live History reads only the canonical Package after opening Details", asyn
       assert.match(elementText(history), /Before: Severity 9007199254740993/);
       assert.match(elementText(history), /After: Severity 18446744073709551614/);
       assert.match(elementText(history), /Metadata updated/);
+      assert.match(elementText(history), /Descriptions updated/);
+      assert.match(elementText(history), /After: Empty list/);
+      const [stored] = findByTag(history, "details");
+      stored.open = true;
+      stored.dispatchEvent({ type: "toggle" });
+      assert.deepEqual(
+        findByTag(stored, "pre").map(({ textContent }) => textContent),
+        [" <b>Raw</b>\r\n"]
+      );
+      assert.equal(findByTag(stored, "b").length, 0);
+      assert.equal(calls.length, 1);
+
       assert.match(elementText(history), /After: "<Title>"/);
       assert.match(elementText(history), /Part of the same edit operation/);
       assert.doesNotMatch(elementText(history), /Design preview|fictional|Example user/);
@@ -1348,6 +1371,197 @@ test("History scroll and keyboard focus survive a same-context store emission on
       view.destroy();
     }
     assert.equal(view.element.children.length, 0);
+  });
+});
+
+const descriptionHistoryEvent = () =>
+  recordedHistoryEvent("descriptions", {
+    eventType: "descriptionsUpdated",
+    actor: "PROD\\B123456",
+    descriptionChange: {
+      previousValueAvailable: true,
+      before: [{ language: "en", description: "<p>Original</p>\n".repeat(90) }],
+      after: [{ language: "da", description: "<p>Revised</p>\n".repeat(90) }],
+    },
+  });
+
+function openHistoryEvidence(disclosure, scrollTop) {
+  disclosure.open = true;
+  disclosure.dispatchEvent({ type: "toggle" });
+  disclosure.lastElementChild.scrollTop = scrollTop;
+}
+
+test("Main Map preserves expanded evidence and keyboard focus during same-Job automatic refresh", async () => {
+  await withAsyncDocument(async () => {
+    const createElement = document.createElement;
+    document.createElement = (tagName) => {
+      const element = createElement(tagName);
+      let scrollTop;
+      // Model the browser clamping an offset when expanded evidence has not been mounted.
+      Object.defineProperty(element, "scrollTop", {
+        get: () => scrollTop,
+        set(value) {
+          scrollTop =
+            element.classList.contains("package-history__scroll") &&
+            !findByTag(element, "pre").length
+              ? 0
+              : value;
+        },
+      });
+      return element;
+    };
+
+    const { job } = fixture("live");
+    const samePackage = { ...job, id: '["package","enc","west"]', workspaceName: "West" };
+    const separatePackage = { ...job, id: "another-job", packageId: "another-package" };
+    const jobs = [job, samePackage, separatePackage];
+    const store = createJobStore({
+      coordinateLiveRefresh: true,
+      service: {
+        async loadJobs() {
+          return { ok: true, data: { jobs } };
+        },
+      },
+    });
+    const panel = new TestElement("div");
+    const calls = [];
+    const view = createJobList({
+      store,
+      sourceMode: "live",
+      scrollContainer: panel,
+      async readPackageHistory(id, { before }) {
+        calls.push([id, before]);
+        return { items: [descriptionHistoryEvent()], nextBefore: null };
+      },
+    });
+    const historyList = () => findByClass(view.element, "package-history__scroll")[0];
+    const disclosures = () => findByTag(historyList(), "details");
+    try {
+      await store.loadJobs();
+      await view.showJobDetails({ jobId: job.id });
+      const [before, after] = disclosures();
+      openHistoryEvidence(before, 42);
+      openHistoryEvidence(after, 19);
+      before.firstElementChild.focus();
+      view.element.dispatchEvent({ type: "keydown" });
+      historyList().scrollTop = 90;
+      panel.scrollTop = 60;
+
+      const assertReadingPosition = () => {
+        const [currentBefore, currentAfter] = disclosures();
+        assert.equal(currentBefore.open, true);
+        assert.equal(currentAfter.open, true);
+        assert.equal(
+          findByTag(currentBefore, "pre").length,
+          1,
+          "Restore materializes evidence synchronously"
+        );
+        assert.equal(currentBefore.lastElementChild.scrollTop, 42);
+        assert.equal(currentAfter.lastElementChild.scrollTop, 19);
+        assert.equal(historyList().scrollTop, 90);
+        assert.equal(panel.scrollTop, 60);
+        return currentBefore;
+      };
+
+      const refresh = view.refreshJobs({ automatic: true });
+      assert.equal(assertReadingPosition().firstElementChild, document.activeElement);
+      assert.equal((await refresh).ok, true);
+      assert.equal(assertReadingPosition().firstElementChild, document.activeElement);
+      assert.deepEqual(calls, [[job.packageId, null]]);
+
+      const unrelated = new TestElement("button");
+      unrelated.focus();
+      await view.refreshJobs({ automatic: true });
+      assertReadingPosition();
+      assert.equal(document.activeElement, unrelated);
+
+      await view.showJobDetails({ jobId: samePackage.id });
+      assert.ok(disclosures().every((disclosure) => !disclosure.open));
+      assert.equal(historyList().scrollTop ?? 0, 0);
+      assert.deepEqual(calls, [[job.packageId, null]]);
+      openHistoryEvidence(disclosures()[0], 24);
+      await view.showJobDetails({ jobId: separatePackage.id });
+      assert.ok(disclosures().every((disclosure) => !disclosure.open));
+      assert.deepEqual(calls, [
+        [job.packageId, null],
+        [separatePackage.packageId, null],
+      ]);
+    } finally {
+      view.destroy();
+      store.destroy();
+    }
+  });
+});
+
+test("History paging and profile enrichment preserve expanded evidence and the focused inner scroll region", async () => {
+  await withAsyncDocument(async () => {
+    const { job, store } = fixture("live");
+    const calls = [];
+    const profileCalls = [];
+    const panel = new TestElement("div");
+    const view = createJobList({
+      store,
+      sourceMode: "live",
+      scrollContainer: panel,
+      async readPackageHistory(id, { before }) {
+        calls.push([id, before]);
+        return before
+          ? {
+              items: [recordedHistoryEvent("older", { occurredAtUtc: "2026-01-14T10:00:00Z" })],
+              nextBefore: null,
+            }
+          : { items: [descriptionHistoryEvent()], nextBefore: "descriptions" };
+      },
+      readPackageHistoryProfile(id, eventId, { signal }) {
+        return new Promise((resolve) => profileCalls.push({ id, eventId, signal, resolve }));
+      },
+    });
+    try {
+      await view.showJobDetails({ jobId: job.id });
+      const history = findByClass(view.element, "package-history")[0];
+      const scroll = findByClass(history, "package-history__scroll")[0];
+      const [before, after] = findByTag(scroll, "details");
+      openHistoryEvidence(before, 33);
+      assert.equal(Boolean(after.open), false);
+      before.lastElementChild.focus();
+      scroll.scrollTop = 73;
+      panel.scrollTop = 63;
+
+      const assertReadingPosition = () => {
+        const [currentBefore, currentAfter] = findByTag(scroll, "details");
+        assert.equal(currentBefore.open, true);
+        assert.equal(Boolean(currentAfter.open), false);
+        assert.equal(findByTag(currentBefore, "pre").length, 1);
+        assert.equal(currentBefore.lastElementChild.scrollTop, 33);
+        assert.equal(document.activeElement, currentBefore.lastElementChild);
+        assert.equal(scroll.scrollTop, 73);
+        assert.equal(panel.scrollTop, 63);
+      };
+
+      const action = findByClass(history, "package-history__more")[0];
+      action.dispatchEvent({ type: "click" });
+      await Promise.resolve();
+      assertReadingPosition();
+      assert.equal(action.hidden, true);
+      assert.deepEqual(calls, [
+        [job.packageId, null],
+        [job.packageId, "descriptions"],
+      ]);
+      assert.equal(profileCalls.length, 2);
+      assert.equal(profileCalls[0].signal.aborted, true);
+      assert.deepEqual(
+        [profileCalls[1].id, profileCalls[1].eventId],
+        [job.packageId, "descriptions"]
+      );
+
+      profileCalls[1].resolve({ displayName: "Example user", photoSrc: null });
+      await Promise.resolve();
+      assertReadingPosition();
+      assert.match(elementText(history), /Example user/);
+      assert.equal(calls.length, 2);
+    } finally {
+      view.destroy();
+    }
   });
 });
 

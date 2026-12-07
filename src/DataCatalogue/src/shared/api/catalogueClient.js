@@ -162,6 +162,7 @@ export function createCatalogueClient({
     patchPackage(path, item, changes, { signal } = {}) {
       return request(path, {
         method: "PATCH",
+        query: { contractVersion: 2 },
         json: serializePackageEdit(item, changes),
         signal,
         editResponse: true,

@@ -1,6 +1,7 @@
 import { createPackageEditorDialog } from "../../packageEditor/createPackageEditorDialog.js";
 import {
   hasPackageModifications,
+  packageComparisonHint,
   packageEditDisabledReason,
   textElement,
 } from "../../packageEditor/packageEditorPresentation.js";
@@ -161,9 +162,7 @@ export function createAssignmentPage({
     : null;
   const editStatus = editService ? element.querySelector("[data-package-edit-status]") : null;
   const editHint = editService ? textElement("span", "Edit package") : null;
-  const comparisonHint = editService
-    ? textElement("span", "Metadata or Severity differs from the original Package")
-    : null;
+  const comparisonHint = editService ? textElement("span", "") : null;
 
   function editorTooltip(anchor, hint) {
     const tooltip = document.createElement("calcite-tooltip");
@@ -813,6 +812,7 @@ export function createAssignmentPage({
       comparisonStatus.hidden = !comparisonStatus.textContent;
       comparisonStatus.tabIndex = modified ? 0 : -1;
       comparisonTooltip.hidden = editorHeader.hidden || !modified;
+      if (modified) comparisonHint.textContent = packageComparisonHint(context);
       if (modified) comparisonStatus.setAttribute("aria-describedby", comparisonHint.id);
       else comparisonStatus.removeAttribute("aria-describedby");
       if (moveFocus)

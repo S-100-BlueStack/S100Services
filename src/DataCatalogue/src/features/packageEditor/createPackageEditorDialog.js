@@ -1,3 +1,6 @@
+import { validateDescriptionDraft } from "../../shared/domain/packageDescriptions.js";
+import { createDescriptionEvidence } from "../../shared/ui/createDescriptionEvidence.js";
+import { createDescriptionDraftControls } from "./createDescriptionDraftControls.js";
 import { createPackageEditorSession } from "./createPackageEditorSession.js";
 import {
   comparisonTable,
@@ -5,7 +8,7 @@ import {
   renderPackageEditorContext,
   textElement,
 } from "./packageEditorPresentation.js";
-import { PACKAGE_FIELD_LABELS, packageValueLabel } from "../../shared/domain/packageMetadata.js";
+import { packageValueLabel } from "../../shared/domain/packageMetadata.js";
 import { UNPRIORITIZED_SEVERITY } from "../../shared/domain/severity.js";
 
 export function createPackageEditorDialog({
@@ -32,8 +35,6 @@ export function createPackageEditorDialog({
   fields.setAttribute("role", "region");
   fields.setAttribute("aria-label", "Package context");
   const form = document.createElement("form");
-  const summary = textElement("p", "");
-  summary.setAttribute("aria-live", "polite");
   const actions = document.createElement("div");
   actions.className = "dc-assignment-toolbar dc-package-editor__actions";
   function button(label, action) {
@@ -45,6 +46,12 @@ export function createPackageEditorDialog({
   }
   const retry = button("Retry read", () => void editor.read());
   const reapply = button("Reapply draft", () => editor.reapply());
+  const discardDescriptions = button("Discard description changes", () => {
+    if (window.confirm("Discard the local description changes and keep other edits?")) {
+      editor.discardDescriptionDraft();
+      (reapply.hidden || reapply.disabled ? cancel : reapply).focus({ preventScroll: true });
+    }
+  });
   const cancel = button("Cancel", () => allowClose());
   const save = button("Save changes", () => {});
   save.type = "submit";
@@ -52,51 +59,37 @@ export function createPackageEditorDialog({
     event.preventDefault();
     void editor.save();
   });
-  form.append(fields, summary, actions);
-  dialog.append(title, identity, notice, form);
+  form.append(fields, actions);
+  const header = document.createElement("header");
+  header.className = "dc-package-editor__header";
+  header.append(title, identity);
+  dialog.append(header, notice, form);
   host.append(dialog);
   let opener = null;
   let base = null;
   let review = null;
   let fresh = null;
+  let reviewedDraft = null;
+  let descriptionControls = null;
   const controls = new Map();
 
-  function writeText(field, value, input) {
-    editor.set(field, value);
-    input.value = value ?? "";
-  }
-
-  function addTextField(field, value, canClear) {
-    const row = document.createElement("div");
-    row.className = "dc-package-editor__field";
-    const label = textElement("label", PACKAGE_FIELD_LABELS[field]);
+  function addTextField(field, label, value, draftValue, canClear) {
     const input = document.createElement("input");
+    input.setAttribute("aria-label", label);
     input.value = value ?? "";
+    const initial = input.value;
+    input.value = draftValue ?? "";
     input.placeholder = "Unspecified";
-    input.addEventListener("input", () => editor.set(field, input.value));
-    label.append(input);
-    row.append(label);
-    const buttons = [];
-    if (canClear) {
-      const clear = textElement("button", "Clear");
-      clear.type = "button";
-      clear.setAttribute("aria-label", `Clear ${PACKAGE_FIELD_LABELS[field]}`);
-      clear.addEventListener("click", () => writeText(field, null, input));
-      buttons.push(clear);
-    }
-    const reset = textElement("button", "Reset");
-    reset.type = "button";
-    reset.setAttribute("aria-label", `Reset ${PACKAGE_FIELD_LABELS[field]}`);
-    reset.addEventListener("click", () => writeText(field, value, input));
-    buttons.push(reset);
-    row.append(...buttons);
-    return { row, input, buttons };
+    input.addEventListener("input", () => {
+      const current = input.value;
+      editor.set(field, current === initial ? value : canClear && current === "" ? null : current);
+    });
+    return { row: input, input, buttons: [] };
   }
 
   function addSeverity(value) {
     const row = document.createElement("div");
     row.className = "dc-package-editor__field";
-    const label = textElement("label", "Severity");
     const mode = document.createElement("select");
     const input = document.createElement("input");
     input.inputMode = "numeric";
@@ -108,12 +101,8 @@ export function createPackageEditorDialog({
       ["none", "Not prioritized"],
     ];
     for (const [key, caption] of kinds) mode.append(new Option(caption, key));
-    label.append(mode);
-    row.append(label, input);
-    const reset = textElement("button", "Reset");
-    reset.type = "button";
-    reset.setAttribute("aria-label", "Reset Severity");
-    row.append(reset);
+    mode.setAttribute("aria-label", "Severity");
+    row.append(mode, input);
     const reflect = (current) => {
       mode.value =
         current === null
@@ -126,10 +115,6 @@ export function createPackageEditorDialog({
       input.hidden = mode.value !== "custom";
       input.value = current ?? "";
     };
-    reset.addEventListener("click", () => {
-      reflect(value);
-      editor.set("severity", value);
-    });
     mode.addEventListener("change", () => {
       input.hidden = mode.value !== "custom";
       const next = { unspecified: null, highest: "0", none: UNPRIORITIZED_SEVERITY }[mode.value];
@@ -137,7 +122,7 @@ export function createPackageEditorDialog({
     });
     input.addEventListener("input", () => editor.set("severity", input.value));
     reflect(value);
-    return { row, input, buttons: [mode, reset], reflect };
+    return { row, input, buttons: [mode], reflect };
   }
 
   function render(snapshot) {
@@ -163,47 +148,77 @@ export function createPackageEditorDialog({
     const state = editor.snapshot();
     const context = item?.editContext;
     const reason = (decision ? latest?.editContext : context)?.readOnlyReason;
-    if (base !== item || review !== decision || fresh !== latest) {
+    if (
+      base !== item ||
+      review !== decision ||
+      fresh !== latest ||
+      (decision && reviewedDraft !== draft)
+    ) {
       base = item;
       review = decision;
       fresh = latest;
+      reviewedDraft = decision ? draft : null;
+      descriptionControls = null;
       controls.clear();
       fields.replaceChildren();
       if (decision && context) {
-        fields.append(
-          comparisonTable(
-            ["Originally edited", "Current", "Your draft"],
-            Object.entries(draft).map(([field, value]) => ({
-              field,
-              changed: Boolean(
-                latest && context.current[field] !== latest.editContext.current[field]
-              ),
-              values: [
-                packageValueLabel(field, context.current[field]),
-                latest
-                  ? packageValueLabel(field, latest.editContext.current[field])
-                  : "Unavailable",
-                packageValueLabel(field, value),
-              ],
-            }))
-          )
-        );
+        const scalars = Object.entries(draft).filter(([field]) => field !== "descriptions");
+        if (scalars.length) {
+          fields.append(
+            comparisonTable(
+              ["Originally edited", "Current", "Your draft"],
+              scalars.map(([field, value]) => ({
+                field,
+                changed: Boolean(
+                  latest && context.current[field] !== latest.editContext.current[field]
+                ),
+                values: [
+                  packageValueLabel(field, context.current[field]),
+                  latest
+                    ? packageValueLabel(field, latest.editContext.current[field])
+                    : "Unavailable",
+                  packageValueLabel(field, value),
+                ],
+              }))
+            )
+          );
+        }
+        if (Object.hasOwn(draft, "descriptions")) {
+          const { resolved } = validateDescriptionDraft(
+            draft.descriptions,
+            context.currentDescriptions,
+            context.original?.descriptions
+          );
+          fields.append(
+            textElement("h3", "Description review"),
+            createDescriptionEvidence("Originally edited", context.currentDescriptions),
+            createDescriptionEvidence("Current", latest?.editContext.currentDescriptions),
+            createDescriptionEvidence("Your draft", resolved)
+          );
+        }
       }
       const displayItem = (decision && latest) || item;
       if (displayItem?.editContext) {
+        if (!decision && context.editableFields.includes("descriptions")) {
+          descriptionControls = createDescriptionDraftControls(
+            context,
+            draft.descriptions,
+            (value) => editor.set("descriptions", value)
+          );
+        }
         renderPackageEditorContext(fields, displayItem, {
           reviewedFields: decision ? Object.keys(draft) : [],
+          descriptionControl: descriptionControls?.element,
           createControl: decision
             ? null
-            : (field) => {
+            : (field, label) => {
                 const old = context.current[field];
                 const value = Object.hasOwn(draft, field) ? draft[field] : old;
                 const control =
                   field === "severity"
                     ? addSeverity(old)
-                    : addTextField(field, old, item.category === "GeneralSubmission");
+                    : addTextField(field, label, old, value, item.category === "GeneralSubmission");
                 if (control.reflect) control.reflect(value);
-                else control.input.value = value ?? "";
                 const error = textElement("p", "", "dc-package-editor__error");
                 error.id = `dc-package-editor-error-${field.replace(".", "-")}`;
                 control.input.setAttribute("aria-describedby", error.id);
@@ -214,31 +229,47 @@ export function createPackageEditorDialog({
       }
     }
     if (item) identity.textContent = item.shortId ?? "";
-    const changed = Object.keys(state.changes).map((field) => PACKAGE_FIELD_LABELS[field]);
+    const changed = Object.keys(state.changes);
     for (const [field, control] of controls) {
-      control.error.textContent = state.errors[field] || "";
+      control.error.textContent = !state.errors[field]
+        ? ""
+        : field === "severity"
+          ? "Enter a whole number from 0 to 18446744073709551615."
+          : "Check this value for blank text or unsupported characters, or shorten it.";
       control.error.hidden = !state.errors[field];
       control.input.setAttribute("aria-invalid", String(Boolean(state.errors[field])));
       for (const input of [control.input, ...control.buttons]) input.disabled = pending || loading;
     }
+    descriptionControls?.update({ pending, loading, errors: state.errors });
     notice.textContent = [
-      pending ? "Saving Package changes…" : loading ? "Reading current Package…" : message,
+      pending
+        ? "Saving Package changes…"
+        : loading
+          ? "Reading current Package…"
+          : !decision && message && /8192|65536|snapshot.*bytes|UTF-16/i.test(message)
+            ? "Shorten the changed text or remove a description, then try again."
+            : message,
       editReadOnlyMessage(reason),
-      readError && `Package edit context unavailable. ${readError}`,
+      state.descriptionReapplyBlocked &&
+        "The stored descriptions or editing permissions changed. Discard local description changes before reapplying.",
+      readError && `Package details could not be loaded. ${readError}`,
     ]
       .filter(Boolean)
       .join(" ");
-    summary.textContent =
-      changed.length && !decision ? `Changed fields: ${changed.join(", ")}` : "";
+    notice.hidden = !notice.textContent;
     retry.hidden = !(readError || (decision && !latest));
     retry.disabled = loading || pending;
     reapply.hidden = !decision || !latest;
     reapply.disabled =
       loading ||
       Boolean(reason) ||
-      Object.keys(draft).some((field) => !latest?.editContext.editableFields.includes(field));
+      state.descriptionReapplyBlocked ||
+      Object.keys(draft).some(
+        (field) => field !== "descriptions" && !latest?.editContext.editableFields.includes(field)
+      );
+    discardDescriptions.hidden = !decision || !Object.hasOwn(draft, "descriptions");
+    discardDescriptions.disabled = loading || pending;
     cancel.disabled = pending;
-    cancel.textContent = state.dirty || decision ? "Discard editor draft" : "Cancel";
     save.disabled = Boolean(
       pending ||
       loading ||

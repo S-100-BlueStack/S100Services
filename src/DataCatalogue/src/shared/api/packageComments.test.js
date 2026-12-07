@@ -23,6 +23,7 @@ test("Package decision sends only reason and operation UUID, with exact event-ba
       if (path.endsWith("/comments")) return { packageId: "pkg", items: [item], nextBefore: null };
       if (path.endsWith("/history"))
         return {
+          contractVersion: 2,
           packageId: "pkg",
           items: [
             {

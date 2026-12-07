@@ -1,3 +1,4 @@
+import { createDescriptionEvidence } from "../../../shared/ui/createDescriptionEvidence.js";
 import { PACKAGE_FIELD_LABELS, packageValueLabel } from "../../../shared/domain/packageMetadata.js";
 
 export function createPackageHistory({
@@ -6,6 +7,7 @@ export function createPackageHistory({
   onLoadOlder,
   onRetry,
   showTitle = true,
+  readingPosition,
 }) {
   const element = document.createElement("section");
   element.className = "job-details__section package-history";
@@ -42,6 +44,7 @@ export function createPackageHistory({
   action.dataset.jobFocus = "history-more";
   let current = snapshot;
   let renderedEntries = null;
+  let disclosures = new Map();
   action.addEventListener("click", () => {
     if (current.isLoading) return;
     if (current.error) onRetry();
@@ -49,13 +52,54 @@ export function createPackageHistory({
   });
   element.append(header, status, scrollElement, action);
 
-  function update(next) {
+  function captureReadingPosition() {
+    const evidence = new Map();
+    for (const [key, { disclosure, contents }] of disclosures) {
+      if (disclosure.open) {
+        evidence.set(key, {
+          top: contents?.scrollTop ?? 0,
+          left: contents?.scrollLeft ?? 0,
+        });
+      }
+    }
+    return {
+      evidence,
+      top: scrollElement.scrollTop ?? 0,
+      left: scrollElement.scrollLeft ?? 0,
+    };
+  }
+
+  function restoreScroll(position) {
+    if (!position) return;
+    for (const [key, offset] of position.evidence) {
+      const contents = disclosures.get(key)?.contents;
+      if (contents) {
+        contents.scrollTop = offset.top;
+        contents.scrollLeft = offset.left;
+      }
+    }
+    scrollElement.scrollTop = position.top;
+    scrollElement.scrollLeft = position.left;
+  }
+
+  function update(next, position = captureReadingPosition()) {
     current = next;
     const hasEntries = next.entries.length > 0;
-    if (renderedEntries !== next.entries) {
-      const scrollTop = scrollElement.scrollTop ?? 0;
-      scrollElement.replaceChildren(createHistoryEntries(next.entries));
-      scrollElement.scrollTop = scrollTop;
+    let focused;
+    let focusContents = false;
+    const renderEntries = renderedEntries !== next.entries;
+    if (renderEntries) {
+      const active = document.activeElement;
+      focused = [...disclosures].find(([, { disclosure }]) => disclosure.contains(active));
+      focusContents = Boolean(focused && active === focused[1].contents);
+      disclosures = new Map();
+      scrollElement.replaceChildren(
+        createHistoryEntries(next.entries, {
+          disclosures,
+          openEvidence: position.evidence,
+          packageId: next.packageId,
+        })
+      );
       renderedEntries = next.entries;
     }
     const message = next.isLoading
@@ -84,9 +128,24 @@ export function createPackageHistory({
     action.setAttribute("aria-disabled", String(next.isLoading));
     action.textContent = next.error ? "Retry" : "Load older events";
     refresh.setAttribute("aria-disabled", String(next.isLoading));
+    if (renderEntries) {
+      restoreScroll(position);
+      if (focused) {
+        const match = disclosures.get(focused[0]);
+        const target = (focusContents && match?.contents) || match?.summary;
+        (target ?? (hasEntries ? scrollElement : refresh)).focus({ preventScroll: true });
+      }
+    }
   }
-  update(snapshot);
-  return { element, scrollElement, update, packageId: snapshot.packageId };
+  update(snapshot, readingPosition);
+  return {
+    element,
+    scrollElement,
+    update,
+    captureReadingPosition,
+    restoreScroll,
+    packageId: snapshot.packageId,
+  };
 }
 
 // Display-ready entries are provided by the owning service, never raw event payloads.
@@ -101,7 +160,7 @@ export function createPackageHistoryList(entries, { label }) {
   return scrollElement;
 }
 
-function createHistoryEntries(entries) {
+function createHistoryEntries(entries, { disclosures, openEvidence, packageId } = {}) {
   const list = document.createElement("ol");
   list.className = "package-history__list";
   for (const entry of entries) {
@@ -166,6 +225,32 @@ function createHistoryEntries(entries) {
         );
       }
       item.append(changes);
+    }
+    if (entry.descriptionChange) {
+      const { before, after, previousValueAvailable } = entry.descriptionChange;
+      for (const [label, snapshot] of [
+        ["Before", previousValueAvailable ? before : undefined],
+        ["After", after],
+      ]) {
+        if (!disclosures || !snapshot?.length) {
+          item.append(createDescriptionEvidence(label, snapshot));
+          continue;
+        }
+        const key = JSON.stringify([packageId, entry.id.toLowerCase(), label]);
+        const controls = {};
+        const evidence = createDescriptionEvidence(label, snapshot, {
+          open: openEvidence.has(key),
+          onListCreated(contents) {
+            controls.contents = contents;
+            contents.dataset.jobFocus = `history-evidence:${key}:contents`;
+          },
+        });
+        controls.disclosure = evidence.firstElementChild;
+        controls.summary = controls.disclosure.firstElementChild;
+        controls.summary.dataset.jobFocus = `history-evidence:${key}:summary`;
+        disclosures.set(key, controls);
+        item.append(evidence);
+      }
     }
     if (entry.commentText) {
       item.append(createTextElement("p", "package-history__comment", entry.commentText));

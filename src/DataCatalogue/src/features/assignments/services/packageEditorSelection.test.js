@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { PACKAGE_EDIT_FIELDS } from "../../../shared/domain/packageMetadata.js";
 import { createCatalogueClient } from "../../../shared/api/catalogueClient.js";
 import { createCatalogueService } from "../../../shared/api/catalogueService.js";
 import { createAssignmentSession } from "../state/createAssignmentSession.js";
@@ -8,21 +9,32 @@ import { createLiveAssignmentServices } from "./liveAssignmentServices.js";
 const TIME = "2026-12-01T10:00:00.1234567Z";
 const ORIGINAL = { title: "Original", type: "Grid ", source: "Source", refId: null };
 const ORIGINAL_SEVERITY = "9007199254740991";
-const RECEIPT = { title: "Local edit", severity: "18446744073709551614", revision: "b" };
-const EXTERNAL = { title: " External change ", severity: "9007199254740993", revision: "c" };
-const RECOVERY = { title: "New external change", severity: "18446744073709551615", revision: "d" };
+const RECEIPT = { title: "Local edit", severity: "18446744073709551614", revision: "B" };
+const EXTERNAL = { title: " External change ", severity: "9007199254740993", revision: "C" };
+const RECOVERY = { title: "New external change", severity: "18446744073709551615", revision: "D" };
 const SHOW_ALL = { type: "ENC", search: "harbour", pageSize: 1, page: 1 };
 
-function packageWire(id, snapshot = {}, { editContext = true, pipelineId = "bound" } = {}) {
-  const { title = ORIGINAL.title, severity = ORIGINAL_SEVERITY, revision = "a" } = snapshot;
+function packageWire(
+  id,
+  snapshot = {},
+  { editContext = true, pipelineId = "bound", general = false } = {}
+) {
+  const {
+    title = ORIGINAL.title,
+    severity = ORIGINAL_SEVERITY,
+    revision = "A",
+    descriptions = null,
+  } = snapshot;
   const source = { fileName: "grid.enc", absoluteUri: "/synthetic/grid.enc" };
   const altered = [];
   if (title !== ORIGINAL.title) altered.push("metaData.title");
   if (severity !== ORIGINAL_SEVERITY) altered.push("severity");
+  if (general && descriptions?.length) altered.push("descriptions");
 
   return {
     id,
-    category: "ENC",
+    category: general ? "GeneralSubmission" : "ENC",
+    descriptions,
     ...source,
     lastUpdatedUtc: TIME,
     metaData: { ...ORIGINAL, title, shortId: id },
@@ -33,7 +45,9 @@ function packageWire(id, snapshot = {}, { editContext = true, pipelineId = "boun
     ...(editContext
       ? {
           editContext: {
-            comparisonScope: "metadataAndSeverity",
+            contractVersion: 2,
+            descriptionEdit: { readOnlyReason: general ? null : "importedCategory" },
+            comparisonScope: general ? "metadataSeverityAndDescriptions" : "metadataAndSeverity",
             editRevision: revision.repeat(64),
             original: {
               metaData: ORIGINAL,
@@ -41,8 +55,11 @@ function packageWire(id, snapshot = {}, { editContext = true, pipelineId = "boun
               severity: ORIGINAL_SEVERITY,
               severityAvailable: true,
               createdAtUtc: TIME,
+              ...(general ? { descriptionSnapshot: { entries: null } } : {}),
             },
-            editableFields: ["metaData.title", "severity"],
+            editableFields: general
+              ? [...PACKAGE_EDIT_FIELDS, "descriptions"]
+              : ["metaData.title", "severity"],
             modifiedFields: altered,
             readOnlyReason: null,
           },
@@ -64,11 +81,12 @@ function held() {
   return { promise, resolve };
 }
 
-function fixture() {
+function fixture({ general = false, saved = RECEIPT } = {}) {
   const calls = [];
+  const wire = (id, value, options) => packageWire(id, value, { ...options, general });
   const server = {
-    detail: (_id) => RECEIPT,
-    projection: RECEIPT,
+    detail: (_id) => saved,
+    projection: saved,
     bindings: (packageId) => [
       { id: "original-binding", packageId, pipelineId: "bound", workspaces: [] },
     ],
@@ -86,9 +104,7 @@ function fixture() {
       if (pathname === "/api/v1/packages") {
         calls.push(["list", searchParams.get("q"), searchParams.get("page")]);
         return packageResponse({
-          items: [
-            packageWire("a", server.projection, { editContext: false, pipelineId: "projected" }),
-          ],
+          items: [wire("a", server.projection, { editContext: false, pipelineId: "projected" })],
           page: 2,
           pageSize: 1,
           totalCount: 3,
@@ -103,15 +119,17 @@ function fixture() {
         return Response.json({ packageId: id, items: [], nextBefore: null });
       }
       if (method === "PATCH") {
+        assert.deepEqual(searchParams.getAll("contractVersion"), ["2"]);
         calls.push(["patch", id, body]);
-        return packageResponse(packageWire(id, RECEIPT));
+        return packageResponse(wire(id, saved));
       }
 
       assert.equal(method, "GET");
       assert.equal(searchParams.get("includeEditContext"), "true");
+      assert.deepEqual(searchParams.getAll("contractVersion"), ["2"]);
       calls.push(["detail", id]);
       const value = await server.detail(id);
-      return value instanceof Response ? value : packageResponse(packageWire(id, value));
+      return value instanceof Response ? value : packageResponse(wire(id, value));
     },
   });
   const services = createLiveAssignmentServices(createCatalogueService(client));
@@ -120,17 +138,26 @@ function fixture() {
   async function establishReceipt() {
     server.detail = () => ({});
     const base = await services.editor.read("a");
-    const receipt = await services.editor.save(base, {
-      "metaData.title": RECEIPT.title,
-      severity: RECEIPT.severity,
-    });
+    const receipt = await services.editor.save(
+      base,
+      general
+        ? {
+            descriptions: saved.descriptions.map(({ language, description }) => ({
+              language,
+              text: description,
+            })),
+          }
+        : { "metaData.title": saved.title, severity: saved.severity }
+    );
     services.editor.confirm(receipt);
-    server.detail = () => RECEIPT;
+    server.detail = () => saved;
     calls.length = 0;
   }
 
   async function refresh(selected = session.snapshot().feature) {
-    const result = await services.features.search(SHOW_ALL);
+    const result = await services.features.search(
+      general ? { ...SHOW_ALL, type: "GeneralSubmission" } : SHOW_ALL
+    );
     return services.editor.reconcilePage(result, { selected });
   }
   return { calls, server, services, session, establishReceipt, refresh };
@@ -438,4 +465,106 @@ test("Selection retains its newer detail if an earlier verification retires the 
   assert.equal(f.session.snapshot().feature.title, EXTERNAL.title);
   assert.equal(f.session.snapshot().feature.severity, EXTERNAL.severity);
   assert.equal(f.services.editor.isGuarded("a"), false);
+});
+
+const descriptionSnapshot = (revision, entries) => ({ revision, descriptions: entries });
+const duplicate = { language: "en", description: "Same text" };
+const savedDescriptions = descriptionSnapshot("B", [duplicate, duplicate]);
+const externalDescriptions = descriptionSnapshot("C", [
+  { language: null, description: duplicate.description },
+  duplicate,
+]);
+
+test("A failed older list verification cannot roll back a newer accepted description-only selection", async (t) => {
+  const f = fixture({ general: true, saved: savedDescriptions });
+  t.after(() => f.session.destroy());
+  await f.establishReceipt();
+  const waiting = held();
+  const entered = held();
+  f.server.detail = () => {
+    entered.resolve();
+    return waiting.promise;
+  };
+  const oldRefresh = f.refresh();
+  await entered.promise;
+  f.server.detail = () => externalDescriptions;
+  assert.equal(await f.session.select("a"), true);
+  waiting.resolve(failure());
+
+  const { result, current, error } = await oldRefresh;
+  assert.equal(current, null);
+  assert.equal(error.status, 503);
+  assert.equal(result.items[0].lastUpdatedUtc, TIME);
+  assert.deepEqual(result.items[0].descriptionEntries, externalDescriptions.descriptions);
+  assert.deepEqual(result.items[0].editContext, f.session.snapshot().feature.editContext);
+  assert.equal(f.services.editor.isGuarded("a"), true);
+  assert.deepEqual(
+    f.calls.filter(([kind]) => kind !== "comments"),
+    [
+      ["list", "harbour", "2"],
+      ["detail", "a"],
+      ["detail", "a"],
+      ["bindings", "a"],
+    ]
+  );
+});
+
+test("Description-only verification retires the guard without losing the latest evidence in a pending selection", async (t) => {
+  const f = fixture({ general: true, saved: savedDescriptions });
+  t.after(() => f.session.destroy());
+  await f.establishReceipt();
+
+  const waiting = held();
+  f.server.bindings = () => waiting.promise;
+  t.after(() => waiting.resolve([]));
+  const detailReady = held();
+  const readSelection = f.services.features.readSelection;
+  f.services.features.readSelection = async (id) => {
+    const loaded = await readSelection(id);
+    detailReady.resolve(loaded.feature);
+    return loaded;
+  };
+  const geometryRef = { featureClass: "AOI", globalId: "selected" };
+  f.server.detail = (id) =>
+    packageResponse({ ...packageWire(id, savedDescriptions, { general: true }), geometryRef });
+  const selection = f.session.select("a");
+  assert.deepEqual((await detailReady.promise).descriptionEntries, savedDescriptions.descriptions);
+
+  f.server.detail = () => externalDescriptions;
+  const lagging = await f.refresh();
+  assert.deepEqual(lagging.result.items[0].descriptionEntries, externalDescriptions.descriptions);
+  assert.equal(
+    f.services.editor.isGuarded("a"),
+    true,
+    "Equal timestamps and scalars cannot prove catch-up"
+  );
+  f.server.projection = externalDescriptions;
+  await f.refresh();
+  assert.equal(f.services.editor.isGuarded("a"), false);
+  waiting.resolve([{ id: "binding-a", packageId: "a", pipelineId: "bound", workspaces: [] }]);
+
+  assert.equal(await selection, true);
+  const { feature, record, draft } = f.session.snapshot();
+  assert.deepEqual(feature.descriptionEntries, externalDescriptions.descriptions);
+  assert.deepEqual(feature.editContext.currentDescriptions, externalDescriptions.descriptions);
+  assert.equal(feature.editContext.editRevision, "C".repeat(64));
+  assert.deepEqual(feature.geometryRef, geometryRef);
+  assert.deepEqual(Object.keys(record.relations), ["bound"]);
+  assert.deepEqual(draft.activeIds, ["bound"]);
+  await f.refresh();
+  assert.deepEqual(
+    f.calls.filter(([kind]) => kind !== "comments"),
+    [
+      ["detail", "a"],
+      ["bindings", "a"],
+      ["list", "harbour", "2"],
+      ["detail", "a"],
+      ["list", "harbour", "2"],
+      ["detail", "a"],
+      ["list", "harbour", "2"],
+    ]
+  );
+  t.diagnostic(
+    "Same-timestamp description lag and catch-up: each uses one list GET and one detail GET; retired guard: one list GET only."
+  );
 });

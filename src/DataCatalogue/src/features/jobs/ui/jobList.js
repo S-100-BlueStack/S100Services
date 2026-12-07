@@ -75,7 +75,10 @@ export function createJobList({
     read: readPackageHistory,
     readProfile: readPackageHistoryProfile,
     onChange(snapshot) {
-      if (historyView?.packageId === snapshot.packageId) historyView.update(snapshot);
+      if (!historyView || historyView.packageId !== snapshot.packageId) return;
+      const scrollTop = scrollContainer?.scrollTop;
+      historyView.update(snapshot);
+      if (Number.isFinite(scrollTop)) scrollContainer.scrollTop = scrollTop;
     },
   });
 
@@ -225,15 +228,18 @@ export function createJobList({
     const scrollTop = scrollContainer?.scrollTop;
     const selectedJob =
       viewMode === JOB_LIST_VIEW_MODE.DETAILS ? getJobById(currentState.jobs, selectedJobId) : null;
+    const packageId =
+      mainMapActive && selectedJob?.source === "live" ? selectedJob.packageId : null;
+    const historyPosition =
+      historyView && historyView.jobId === selectedJob?.id && historyView.packageId === packageId
+        ? historyView.captureReadingPosition()
+        : undefined;
     historyView = null;
-    history.select(
-      mainMapActive && selectedJob?.source === "live" && selectedJob.packageId
-        ? selectedJob.packageId
-        : null
-    );
+    history.select(packageId || null);
     historyView = renderJobList({
       rootElement,
       history,
+      historyPosition,
       commentViewer,
       state: currentState,
       store,
@@ -257,6 +263,7 @@ export function createJobList({
       clearJobMapFocus,
     });
 
+    historyView?.restoreScroll(historyPosition);
     if (sourceMode === "live" && Number.isFinite(scrollTop)) {
       scrollContainer.scrollTop = scrollTop;
     }
@@ -458,6 +465,7 @@ async function loadJobs(
 function renderJobList({
   rootElement,
   history,
+  historyPosition,
   commentViewer,
   state,
   store,
@@ -484,6 +492,7 @@ function renderJobList({
     return renderJobDetailsView({
       rootElement,
       history,
+      historyPosition,
       state,
       store,
       selectedJobId,
@@ -616,6 +625,7 @@ function renderJobList({
 function renderJobDetailsView({
   rootElement,
   history,
+  historyPosition,
   state,
   store,
   selectedJobId,
@@ -709,28 +719,14 @@ function renderJobDetailsView({
           onRefresh: history.refresh,
           onLoadOlder: history.loadOlder,
           onRetry: history.retry,
+          readingPosition: historyPosition,
         })
       : null;
-  let historyScrollTop = 0;
-  if (historySection) {
-    // Reuse the existing contextual focus identity and restore scroll only for the
-    // same Details selection when a store emission replaces the DOM.
-    const previousDetails = [...rootElement.querySelectorAll("[data-job-details-id]")].find(
-      (element) => element.dataset.jobDetailsId === selectedJob.id
-    );
-    const previousHistory = previousDetails
-      ? [...previousDetails.querySelectorAll("[data-job-focus]")].find(
-          (element) => element.dataset.jobFocus === "history"
-        )
-      : null;
-    historyScrollTop = previousHistory?.scrollTop ?? 0;
-    detailsElement.append(historySection.element);
-  }
+  if (historySection) detailsElement.append(historySection.element);
 
   contentElements.push(detailsElement);
   rootElement.replaceChildren(...contentElements);
-  if (historySection) historySection.scrollElement.scrollTop = historyScrollTop;
-  return historySection;
+  return historySection && { ...historySection, jobId: selectedJob.id };
 }
 
 function createJobDetailsHeader({ job, requestJobMapFocus, clearJobMapFocus }) {

@@ -7,7 +7,7 @@ import { serializePackageEdit } from "./packageEditor.js";
 
 const ID = "opaque Package/id";
 const TIME = "2026-12-01T10:00:00.1234567+00:00";
-const OPEN = "a".repeat(64);
+const OPEN = "A".repeat(64);
 const SAVED = "B".repeat(64);
 const META = { title: "Harbour", type: " Survey ", source: "Office", refId: "REF-01" };
 const SOURCE = { fileName: "harbour.zip", absoluteUri: "/synthetic/harbour.zip" };
@@ -17,12 +17,21 @@ function wire({
   original = "9007199254740993",
   metadata = META,
   revision = OPEN,
-  fields = PACKAGE_EDIT_FIELDS,
+  fields,
   modified = [],
   category = "GeneralSubmission",
   reason = null,
   status = "notAssigned",
+  pipelineBindings = [],
   severityAvailable = true,
+  descriptions = null,
+  originalDescriptions = null,
+  originalAvailable = true,
+  contractVersion = 2,
+  scope = category === "GeneralSubmission"
+    ? "metadataSeverityAndDescriptions"
+    : "metadataAndSeverity",
+  descriptionReason = reason ?? (category === "GeneralSubmission" ? null : "importedCategory"),
 } = {}) {
   const values = {
     id: ID,
@@ -30,23 +39,35 @@ function wire({
     ...SOURCE,
     metaData: metadata === null ? null : { shortId: "GS-042", ...metadata },
     lastUpdatedUtc: TIME,
-    hasPipeline: false,
-    pipelineBindings: [],
+    hasPipeline: pipelineBindings.length > 0,
+    pipelineBindings,
     assignmentStatus: status,
     severity: "$CURRENT",
+    descriptions,
     editContext: {
-      original: {
-        metaData: META,
-        ...SOURCE,
-        createdAtUtc: TIME,
-        severity: "$ORIGINAL",
-        severityAvailable,
-      },
+      contractVersion,
+      descriptionEdit: { readOnlyReason: descriptionReason },
+      original: originalAvailable
+        ? {
+            metaData: META,
+            ...SOURCE,
+            createdAtUtc: TIME,
+            severity: "$ORIGINAL",
+            severityAvailable,
+            ...(scope === "metadataSeverityAndDescriptions"
+              ? { descriptionSnapshot: { entries: originalDescriptions } }
+              : {}),
+          }
+        : null,
       editRevision: revision,
-      editableFields: fields,
+      editableFields:
+        fields ??
+        (reason
+          ? []
+          : [...PACKAGE_EDIT_FIELDS, ...(descriptionReason === null ? ["descriptions"] : [])]),
       modifiedFields: modified,
       readOnlyReason: reason,
-      comparisonScope: "metadataAndSeverity",
+      comparisonScope: scope,
     },
   };
   return JSON.stringify(values).replace('"$CURRENT"', current).replace('"$ORIGINAL"', original);
@@ -98,8 +119,12 @@ test("Editor opt-in and sparse PATCH preserve exact wire integers, revision case
   assert.deepEqual(
     calls.map(({ url, method, credentials }) => [url, method, credentials]),
     [
-      ["/api/v1/packages/opaque%20Package%2Fid?includeEditContext=true", "GET", "include"],
-      ["/api/v1/packages/opaque%20Package%2Fid", "PATCH", "include"],
+      [
+        "/api/v1/packages/opaque%20Package%2Fid?includeEditContext=true&contractVersion=2",
+        "GET",
+        "include",
+      ],
+      ["/api/v1/packages/opaque%20Package%2Fid?contractVersion=2", "PATCH", "include"],
     ]
   );
   assert.equal(calls[1].headers["Content-Type"], "application/json");
@@ -180,8 +205,10 @@ test("Editor uses raw nulls, validates comparison, and degrades to read-only dis
     wire({ fields: ["severity", "severity"] }),
     wire({ fields: ["actor"] }),
     wire({ revision: "invalid" }),
+    wire({ revision: "a".repeat(64) }),
+    wire({ revision: "G".repeat(64) }),
     wire({ status: "discarded" }),
-    wire().replace("metadataAndSeverity", "everything"),
+    wire({ scope: "everything" }),
     wire().replace("/synthetic/harbour.zip", "https://user:pass@example.com/private"),
     wire().replace(ID, "another package"),
   ]) {
@@ -247,4 +274,301 @@ test("An invalid receipt cannot overwrite omitted values and a 409 preserves the
     calls.map(({ method }) => method),
     ["GET", "PATCH", "PATCH"]
   );
+});
+
+test("Version 2 acknowledges category policy and conditional original snapshots", async () => {
+  for (const category of [
+    "NoticeToMariners",
+    "MarineAggregateExtraction",
+    "WorkZone",
+    "ENC",
+    "Landdata",
+    "CoastAndRock",
+  ]) {
+    const { service } = fixture([
+      wire({
+        category,
+        fields: ["metaData.title", "severity"],
+        descriptions: [{ language: null, description: "<p>Read only</p>" }],
+      }),
+    ]);
+    const item = await service.packageEditContext(ID);
+    assert.deepEqual(item.editContext.editableFields, ["metaData.title", "severity"]);
+    assert.equal(item.editContext.descriptionReadOnlyReason, "importedCategory");
+    assert.equal(Object.hasOwn(item.editContext.original, "descriptions"), false);
+  }
+  for (const entries of [null, []]) {
+    const { service } = fixture([
+      wire({
+        descriptions: entries,
+        status: "assigned",
+        pipelineBindings: [{ id: "fixture-binding", pipelineId: "fixture-workstream" }],
+      }),
+    ]);
+    assert.deepEqual(
+      (await service.packageEditContext(ID)).editContext.currentDescriptions,
+      entries
+    );
+  }
+  const malformed = [{ language: null, description: null }];
+  const oversized = [{ language: "", description: "x".repeat(9000) }];
+  const { service } = fixture([
+    wire({
+      descriptions: malformed,
+      scope: "metadataAndSeverity",
+      descriptionReason: "descriptionDataUnavailable",
+    }),
+    wire({
+      descriptions: oversized,
+      descriptionReason: "descriptionLimitExceeded",
+      modified: ["descriptions"],
+    }),
+    wire({
+      originalAvailable: false,
+      revision: null,
+      modified: null,
+      reason: "originalUnavailable",
+    }),
+    wire({
+      status: "discarded",
+      reason: "discarded",
+      descriptions: oversized,
+      modified: ["descriptions"],
+    }),
+    wire({ category: "Other", reason: "unsupportedCategory" }),
+  ]);
+  const invalidRetained = await service.packageEditContext(ID);
+  assert.equal(invalidRetained.editContext.currentDescriptions, undefined);
+  assert.deepEqual(invalidRetained.editContext.editableFields, PACKAGE_EDIT_FIELDS);
+  assert.match(
+    serializePackageEdit(invalidRetained, { "metaData.title": "Still editable" }),
+    /Still editable/
+  );
+  const legacy = await service.packageEditContext(ID);
+  assert.deepEqual(legacy.editContext.currentDescriptions, oversized);
+  assert.deepEqual(legacy.editContext.modifiedFields, ["descriptions"]);
+  assert.deepEqual(legacy.editContext.editableFields, PACKAGE_EDIT_FIELDS);
+  const unavailable = await service.packageEditContext(ID);
+  assert.equal(unavailable.editContext.original, null);
+  assert.equal(unavailable.editContext.modifiedFields, null);
+  assert.equal(unavailable.editContext.comparisonScope, "metadataSeverityAndDescriptions");
+  assert.deepEqual((await service.packageEditContext(ID)).editContext.editableFields, []);
+  assert.equal(
+    (await service.packageEditContext(ID)).editContext.descriptionReadOnlyReason,
+    "unsupportedCategory"
+  );
+});
+
+test("Strict edit version and description permissions fail closed", async () => {
+  const valid = () => JSON.parse(wire({ current: "0", original: "0" }));
+  const cases = [
+    (item) => {
+      delete item.editContext.contractVersion;
+    },
+    (item) => {
+      item.editContext.contractVersion = 1;
+    },
+    (item) => {
+      item.editContext.contractVersion = "2";
+    },
+    (item) => {
+      item.editContext.contractVersion = 3;
+    },
+    (item) => {
+      delete item.editContext.original.descriptionSnapshot.entries;
+    },
+    (item) => {
+      delete item.editContext.descriptionEdit.readOnlyReason;
+    },
+    (item) => {
+      item.editContext.descriptionEdit.readOnlyReason = "importedCategory";
+    },
+    (item) => {
+      item.editContext.descriptionEdit.readOnlyReason = "descriptionLimitExceeded";
+    },
+    (item) => {
+      item.editContext.editableFields.reverse();
+    },
+    (item) => {
+      item.editContext.modifiedFields = ["descriptions"];
+    },
+    (item) => {
+      item.descriptions = [{ description: "Missing language" }];
+    },
+    (item) => {
+      item.descriptions = Array(17).fill({ language: null, description: "x" });
+    },
+  ];
+  for (const change of cases) {
+    const payload = valid();
+    change(payload);
+    const { service, calls } = fixture([JSON.stringify(payload), JSON.stringify(payload)]);
+    await assert.rejects(service.packageEditContext(ID), /invalid Package edit context/);
+    const display = await service.packageEditContext(ID, { forDisplay: true });
+    assert.equal(display.editContext, null);
+    assert.equal(display.id, ID);
+    assert.equal(calls.length, 2);
+    assert.ok(calls.every(({ url }) => url.endsWith("includeEditContext=true&contractVersion=2")));
+  }
+});
+
+test("Combined descriptions edit sends sparse index commands and validates exact resulting evidence", async () => {
+  const stored = { language: "", description: " <p>A &amp; B</p>\r\n" };
+  const creation = [{ language: "en", description: "<b>Original</b>" }];
+  const descriptions = [stored, stored];
+  const commands = [
+    { currentIndex: 1, language: null },
+    { originalIndex: 0 },
+    {
+      language: "da",
+      text: "  <b>&amp;</b>\r\n🚢\t ",
+    },
+  ];
+  const expected = [
+    { ...stored, language: null },
+    creation[0],
+    { language: "da", description: "  &lt;b&gt;&amp;amp;&lt;/b&gt;\r\n🚢\t " },
+  ];
+  const base = wire({ descriptions, originalDescriptions: creation, modified: ["descriptions"] });
+  const result = (entries, options) =>
+    wire({
+      descriptions: entries,
+      originalDescriptions: creation,
+      metadata: { ...META, title: "Edited" },
+      current: "18446744073709551615",
+      revision: SAVED,
+      modified: ["metaData.title", "severity", "descriptions"],
+      ...options,
+    });
+  const { service, calls } = fixture([
+    base,
+    result(expected),
+    result([...expected].reverse()),
+    result(expected, { originalDescriptions: [{ ...creation[0], language: "da" }] }),
+    result(expected, { revision: OPEN }),
+    result(expected, { contractVersion: 1 }),
+  ]);
+  const item = await service.packageEditContext(ID);
+  const draft = {
+    "metaData.title": "Edited",
+    severity: "18446744073709551615",
+    descriptions: commands,
+  };
+  assert.deepEqual(item.editContext.currentDescriptions, descriptions);
+  assert.deepEqual(
+    (await service.savePackageEdit(item, draft)).editContext.currentDescriptions,
+    expected
+  );
+  assert.equal(
+    calls[1].body,
+    `{"expectedRevision":"${OPEN}","metaData":{"title":"Edited"},"descriptions":${JSON.stringify(commands)},"severity":18446744073709551615}`
+  );
+  for (let i = 0; i < 4; i++) {
+    await assert.rejects(service.savePackageEdit(item, draft), /invalid Package edit/);
+  }
+  assert.equal(calls.length, 6);
+});
+
+test("Description drafts retain no-op null and duplicate values and reject oversized request bodies", async () => {
+  const stored = { language: null, description: "<p> A </p>" };
+  const { service, calls } = fixture([
+    wire(),
+    wire({ metadata: { ...META, title: "Scalar" }, revision: SAVED, modified: ["metaData.title"] }),
+    wire({ descriptions: [stored, stored], originalDescriptions: [stored, stored] }),
+    wire({
+      descriptions: [],
+      originalDescriptions: [stored, stored],
+      revision: SAVED,
+      modified: ["descriptions"],
+    }),
+  ]);
+  const empty = await service.packageEditContext(ID);
+  const scalar = await service.savePackageEdit(empty, {
+    "metaData.title": "Scalar",
+    descriptions: [],
+  });
+  assert.equal(scalar.editContext.currentDescriptions, null);
+  assert.equal(Object.hasOwn(JSON.parse(calls[1].body), "descriptions"), false);
+  const duplicates = await service.packageEditContext(ID);
+  assert.throws(
+    () =>
+      serializePackageEdit(duplicates, {
+        descriptions: [{ currentIndex: 1 }, { currentIndex: 0 }],
+      }),
+    /valid changed/
+  );
+  assert.throws(
+    () =>
+      serializePackageEdit(duplicates, {
+        descriptions: Array.from({ length: 16 }, () => ({
+          language: null,
+          text: "🚢".repeat(2048),
+        })),
+      }),
+    /valid changed/
+  );
+  assert.deepEqual(
+    (await service.savePackageEdit(duplicates, { descriptions: [] })).editContext
+      .currentDescriptions,
+    []
+  );
+  assert.deepEqual(JSON.parse(calls[3].body).descriptions, []);
+});
+
+test("Impossible description bytes contradict editing permission while legacy comparison and scalar edits remain available", async () => {
+  const oversized = [{ language: null, description: "🚢".repeat(3000) }];
+  const atBound = [{ language: null, description: "a".repeat(8156) }];
+  const modified = ["descriptions"];
+  const { service } = fixture([
+    wire({ descriptions: oversized, modified }),
+    wire({ originalDescriptions: oversized, modified }),
+    wire({ descriptions: atBound, modified }),
+    wire({ descriptions: oversized, descriptionReason: "descriptionLimitExceeded", modified }),
+    wire({
+      originalDescriptions: oversized,
+      descriptionReason: "descriptionLimitExceeded",
+      modified,
+    }),
+    wire({
+      descriptions: oversized,
+      descriptionReason: "descriptionLimitExceeded",
+      fields: [...PACKAGE_EDIT_FIELDS, "descriptions"],
+      modified,
+    }),
+    wire({
+      descriptions: [{ language: null, description: "<".repeat(2000) }],
+      descriptionReason: "descriptionLimitExceeded",
+      modified,
+    }),
+  ]);
+
+  await assert.rejects(service.packageEditContext(ID), /invalid Package edit context/);
+  await assert.rejects(service.packageEditContext(ID), /invalid Package edit context/);
+  assert.ok(
+    (await service.packageEditContext(ID)).editContext.editableFields.includes("descriptions")
+  );
+  for (const key of ["current", "original"]) {
+    const item = await service.packageEditContext(ID);
+    assert.equal(item.editContext.descriptionReadOnlyReason, "descriptionLimitExceeded");
+    assert.equal(item.editContext.comparisonScope, "metadataSeverityAndDescriptions");
+    assert.deepEqual(item.editContext.modifiedFields, modified);
+    assert.deepEqual(item.editContext.editableFields, PACKAGE_EDIT_FIELDS);
+    assert.deepEqual(
+      key === "current"
+        ? item.editContext.currentDescriptions
+        : item.editContext.original.descriptions,
+      oversized
+    );
+    assert.equal(
+      serializePackageEdit(item, {
+        "metaData.title": "Editable",
+        severity: "18446744073709551615",
+      }),
+      `{"expectedRevision":"${OPEN}","metaData":{"title":"Editable"},"severity":18446744073709551615}`
+    );
+  }
+  await assert.rejects(service.packageEditContext(ID), /invalid Package edit context/);
+  const serverBound = await service.packageEditContext(ID);
+  assert.equal(serverBound.editContext.descriptionReadOnlyReason, "descriptionLimitExceeded");
+  assert.deepEqual(serverBound.editContext.editableFields, PACKAGE_EDIT_FIELDS);
 });

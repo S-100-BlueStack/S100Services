@@ -1,3 +1,7 @@
+import {
+  exceedsDescriptionSnapshotBound,
+  isDescriptionSnapshot,
+} from "../domain/packageDescriptions.js";
 import { historyUtcKey } from "../domain/historyPresentation.js";
 import { isPackageOperationId } from "./packageComments.js";
 import { METADATA_FIELDS } from "../domain/packageMetadata.js";
@@ -8,6 +12,7 @@ const EVENT_TYPES = new Set([
   "packageCreated",
   "severityUpdated",
   "metadataUpdated",
+  "descriptionsUpdated",
   "detailedGeometryAdded",
   "geometryReplaced",
   "pipelineAssigned",
@@ -17,7 +22,7 @@ const EVENT_TYPES = new Set([
   "packageReopened",
 ]);
 const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const UTC_TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|\+00:00)$/;
+const UTC_TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,7})?(?:Z|\+00:00)$/;
 
 function validTimestamp(value) {
   if (typeof value !== "string" || !UTC_TIMESTAMP.test(value)) return false;
@@ -79,9 +84,39 @@ function normalizeEditFields(item, severity, actor) {
   return normalized;
 }
 
+function normalizeDescriptionChange(item, actor) {
+  if (item.eventType !== "descriptionsUpdated") {
+    if (Object.hasOwn(item, "descriptionChange")) throw invalidHistory();
+    return {};
+  }
+  const { descriptionChange, editOperationId } = item;
+  const { previousValueAvailable, before, after } = descriptionChange ?? {};
+  if (
+    !actor ||
+    !isPackageOperationId(editOperationId) ||
+    editOperationId.toLowerCase() === item.id.toLowerCase() ||
+    Object.hasOwn(item, "changes") ||
+    Object.hasOwn(item, "operationId") ||
+    typeof previousValueAvailable !== "boolean" ||
+    (!previousValueAvailable && before !== null) ||
+    !isDescriptionSnapshot(before) ||
+    !Array.isArray(after) ||
+    !isDescriptionSnapshot(after) ||
+    exceedsDescriptionSnapshotBound(before) ||
+    exceedsDescriptionSnapshotBound(after)
+  ) {
+    throw invalidHistory();
+  }
+  return {
+    editOperationId: editOperationId.toLowerCase(),
+    descriptionChange: { previousValueAvailable, before, after },
+  };
+}
+
 export function normalizePackageHistoryPage(value, packageId, pageSize, before) {
   if (
-    value?.packageId !== packageId ||
+    value?.contractVersion !== 2 ||
+    value.packageId !== packageId ||
     !Array.isArray(value.items) ||
     value.items.length > pageSize ||
     (value.nextBefore !== null &&
@@ -134,7 +169,10 @@ export function normalizePackageHistoryPage(value, packageId, pageSize, before) 
       pipelineId,
       pipelineName,
       severity,
-      ...normalizeEditFields(item, severity, actor),
+      ...(item.eventType === "descriptionsUpdated"
+        ? {}
+        : normalizeEditFields(item, severity, actor)),
+      ...normalizeDescriptionChange(item, actor),
       ...(isComment ? { commentText } : {}),
       ...(isOperation ? { operationId: item.operationId.toLowerCase() } : {}),
     };

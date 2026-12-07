@@ -26,44 +26,57 @@ because authoritative events may have changed, including partial success.
 
 The tab strip accepts visibility predicates over the committed Package for
 future category-specific views. Details and History apply to all retained live
-categories. Original appears between them when the authoritative metadata and
-Severity comparison lists changed fields. When Original becomes unavailable,
-focus remains on a visible control and Details becomes the active tab if
-Original had been selected. The Assignment map provides geography inspection.
+categories. Original appears between them when the authoritative comparison
+lists changed fields. When Original becomes unavailable, Details becomes
+active and focus returns to a visible control if Original was selected.
+The Assignment map provides geography inspection.
 
-Both live History surfaces use the shared Package History validation, loader
-and renderer. Metadata and Severity changes display recorded before/after
-values. A relationship appears when both compatible events with the same edit
-operation ID are present in the loaded pages. Paging and optional profile
-enrichment keep their existing request owners.
+Both live History surfaces use the shared version 2 Package History
+validation, loader and renderer. Description events show exact stored Before
+and After values in order, preserving language, whitespace and literal HTML
+as text. A relationship appears for two or three distinct compatible events
+already loaded with the same operation ID, recorded actor and full-precision
+UTC instant. Paging and optional profile enrichment retain their existing
+request owners.
 
-## Package metadata editor
+## Package editor
 
-The pencil at the right of the Package Short ID opens Edit package. It stays
-focusable in read-only states so its tooltip can explain eligibility. An
-eligible editor reads fresh edit context and uses the fields returned by the
-server. The dialog also shows available Package descriptions, chart details
-and protected source metadata as read-only context. The source file label
-uses the projected file name and the dialog omits source paths and links.
+The pencil next to the Short ID opens Edit package. It remains focusable
+when editing is unavailable so the tooltip can explain eligibility. Opening
+an eligible editor reads a fresh version 2 context. The wider dialog keeps
+the Details labels and replaces editable values in place. Eligible
+GeneralSubmission Packages, including ZIP imports, can edit descriptions.
+Professional import categories keep Title and Severity editing and display
+descriptions as read-only Details. Chart and protected source information
+remain read-only.
 
-Original shows the raw original and current metadata and Severity, creation
-time and recorded original source reference. The header's Modified label
-explains on hover or focus that metadata or Severity differs from the
-original Package. The header distinguishes an unavailable comparison from
-verified unchanged values.
+Existing descriptions open in prefilled plain-text controls. Language changes
+and reordering preserve the retained markup. A text change warns when it
+replaces stored formatting. Returning to the initial displayed value
+preserves the original content. Use Reorder to show the movement controls
+for the list. When the original differs, Restore original descriptions stages
+the exact creation order and can be undone before saving. Valid larger legacy
+lists remain readable and comparable within a disclosure. Malformed snapshots
+can make descriptions unavailable while metadata and Severity remain editable.
 
-The binding draft, selection and map context remain in place after an editor
-save. Search continues to display the server's actual count and page; an
-edited Package can remain selected after leaving the displayed page. If
-metadata protection is active, a successful selection can advance it after
-the detail and bindings are accepted together. If a later list verification
-fails, the row retains that accepted metadata. If a later list verification
-accepts newer metadata while selection is waiting for bindings, selection
-uses those values even if verification has retired the guard.
+Original shows the available raw metadata, Severity and ordered descriptions.
+The Modified label reflects the authoritative comparison scope and clears when
+the last change is reverted. Review stored descriptions in a scrollable
+disclosure. They are the recorded text, including any markup. Original needs
+no additional read.
 
-A revision conflict preserves the draft for explicit reapplication and a
-separate Save. An interrupted write calls for read-only review because the
-resulting state cannot establish who saved the change.
+An editor save updates the selected Package in place. Binding drafts, map
+selection and server-owned search pages retain their existing lifecycles.
+Assignment and Main Map freshness protection checks ordered description
+values as well as scalar values and the exact timestamp. An affected listed
+Package uses at most one verification detail read during a guarded refresh.
 
-Use isolated data pending acceptance of both History consumers and
-coordinated deployment. Source references are displayed as recorded text.
+After a conflict or interrupted response, review the base, current values
+and intended draft. Matching readback values cannot identify the writer.
+Reapply is explicit and requires a separate Save. A dirty description draft
+can be reapplied only if the fresh current and original snapshots match its
+preimages. Confirm Discard description changes to keep scalar drafts and
+continue the review when descriptions have changed.
+
+Use isolated data pending acceptance of the Editor and both History views,
+compatible deployment and retirement of incompatible clients.

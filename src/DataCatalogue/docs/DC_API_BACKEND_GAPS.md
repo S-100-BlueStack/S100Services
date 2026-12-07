@@ -54,7 +54,9 @@ and attachments and performs no access or retention probe.
 ## DC-PACKAGE-EDITOR-DESCRIPTIONS-BE-01 - Rollout and retained data
 
 The [version 2 contract](BACKEND_CONTRACTS.md#dc-package-editor-descriptions-be-01---version-2)
-is a candidate for isolated local acceptance. Shared description writes
+was locally accepted and committed at
+`7ba2e9a412b61c42a41a7f4cf556cf7dab06c96c`. Deployment remains unverified.
+Shared description writes
 require accepted DESCRIPTIONS-FE-01, both upgraded History consumers,
 coordinated backend/client rollout and retirement of incompatible clients.
 Once a description edit is retained, version 1 History explicitly returns
