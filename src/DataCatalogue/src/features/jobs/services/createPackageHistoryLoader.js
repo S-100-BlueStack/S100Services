@@ -35,6 +35,7 @@ function presentEvent(event) {
     eventType: event.eventType,
     changes: event.changes,
     descriptionChange: event.descriptionChange,
+    geometryChange: event.geometryChange,
     actor: historyActorLabel(event.actor),
     actorIdentity: event.actor,
     ...(event.commentText ? { commentText: event.commentText } : {}),

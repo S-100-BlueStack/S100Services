@@ -1,3 +1,8 @@
+import { createPackageGeometryReceipts } from "../../map/packages/createPackageGeometryReceipts.js";
+import {
+  geometryFromGroups,
+  sameGeometryValue,
+} from "../../../shared/api/packageGeometryEditor.js";
 import { createPackageEditorDialog } from "../../packageEditor/createPackageEditorDialog.js";
 import {
   hasPackageModifications,
@@ -37,6 +42,10 @@ export function createAssignmentPage({
   runtimeConfig,
   onPackageSelected,
   onPackageMetadataInvalidated,
+  onPackageGeometryInvalidated,
+  onPackageGeometryReadback,
+  packageGeometryReceipts = createPackageGeometryReceipts(),
+  createGeometryMap,
   getPackageListRevision = () => 0,
   basemapSettings,
 }) {
@@ -180,6 +189,41 @@ export function createAssignmentPage({
     ? createPackageEditorDialog({
         host: element,
         service: editService,
+        createGeometryMap,
+        onGeometryReadback(current, evidence = {}) {
+          if (!alive || !active) return;
+          const access = packageGeometryReceipts.capture(current.id);
+          const previous = access?.receipt;
+          if (!previous && !access?.denied && evidence.recoveryKind !== "geometry") return;
+          const geometry = geometryFromGroups(current.groups);
+          if (sameGeometryValue(previous, geometry)) return;
+          packageGeometryReceipts.remember(current.id, geometry);
+          map?.publishPackageGeometry?.(current.id, geometry);
+          const spatialReadback =
+            evidence.recoveryKind === "geometry" &&
+            !evidence.recoveryAttempt &&
+            evidence.aoiChanged;
+          if (spatialReadback) {
+            pendingMatches.set(current.id, { uncertain: true, current });
+            refreshGeometryMatches(current.id);
+          }
+          onPackageGeometryReadback?.(current.id, geometry, { spatialReadback });
+        },
+        onGeometryOutcome(outcome) {
+          if (!alive) return;
+          const { id, receipt, aoiChanged } = outcome;
+          const geometry = receipt && geometryFromGroups(receipt.groups);
+          if (geometry) {
+            packageGeometryReceipts.remember(id, geometry);
+            map?.publishPackageGeometry?.(id, geometry);
+          }
+          if (session.snapshot().feature?.id === id) informationTabs.invalidateHistory();
+          if (aoiChanged) {
+            pendingMatches.set(id, outcome);
+            refreshGeometryMatches(id);
+          }
+          onPackageGeometryInvalidated?.(outcome, geometry);
+        },
         onOpenChange(open) {
           session.setMetadataEditing(open);
           get("work-stream-panel").inert = open;
@@ -197,7 +241,8 @@ export function createAssignmentPage({
             onPackageMetadataInvalidated?.(item);
           }
         },
-        onReadback(item, review) {
+        onReadback(item, review, recoveryKind) {
+          if (recoveryKind === "geometry") return;
           if (!alive || !active || !session.publishMetadata(item)) return;
           if (review || editService.isGuarded(item.id)) editService.confirm(item);
           if (review) {
@@ -278,6 +323,9 @@ export function createAssignmentPage({
   const featureRows = new Map();
   const workStreamRows = new Map();
   let map = null;
+  const pendingMatches = new Map();
+  let membershipRead;
+  let membershipMessage = "";
   let mapGeneration = 0;
   let lastAssignmentKey = "";
   let lastScopeKey = "";
@@ -314,8 +362,16 @@ export function createAssignmentPage({
         runtimeConfig,
         basemapSettings,
         workStreams: services.workStreams,
+        packageGeometryReceipts,
+        onReceiptReconciled(id, _receipt, currentGeometry) {
+          if (!alive || current !== mapGeneration) return;
+          onPackageGeometryReadback?.(id, currentGeometry, { reconciled: true });
+        },
         onStatus(message) {
-          if (alive && current === mapGeneration) get("map-status").textContent = message;
+          if (alive && current === mapGeneration) {
+            mapMessage = message;
+            publishMapMessage();
+          }
         },
       });
       basemapSelector?.setView(map.view ?? null);
@@ -324,6 +380,59 @@ export function createAssignmentPage({
     } catch {
       get("map-status").textContent = "Map initialization failed. Retry map when ready.";
     }
+  }
+
+  let mapMessage = "";
+  function publishMapMessage() {
+    get("map-status").textContent = [mapMessage, membershipMessage].filter(Boolean).join(" ");
+  }
+
+  function refreshGeometryMatches(id) {
+    const expected = pendingMatches.get(id);
+    if (
+      !expected ||
+      !active ||
+      !alive ||
+      !services.assignments.readGeometryMatches ||
+      session.snapshot().feature?.id !== id
+    )
+      return;
+    membershipRead?.abort();
+    const controller = new AbortController();
+    membershipRead = controller;
+    membershipMessage = "Checking saved Workspace matches…";
+    publishMapMessage();
+    void services.assignments
+      .readGeometryMatches(id, { signal: controller.signal })
+      .then((record) => {
+        if (
+          controller.signal.aborted ||
+          !alive ||
+          !active ||
+          pendingMatches.get(id) !== expected ||
+          session.snapshot().feature?.id !== id
+        )
+          return;
+        if (!session.publishWorkspaceMatches(id, record)) {
+          membershipMessage =
+            "Workspace matches are unverified. Reload the selected Package to reconcile saved bindings.";
+        } else {
+          membershipMessage = expected.uncertain
+            ? "Workspace matches were read, but the geometry Save outcome is unconfirmed."
+            : "";
+          if (!expected.uncertain) pendingMatches.delete(id);
+        }
+        publishMapMessage();
+      })
+      .catch(() => {
+        if (controller.signal.aborted || !alive || !active || session.snapshot().feature?.id !== id)
+          return;
+        membershipMessage = "Workspace matches could not be verified. Retry the Assignment map.";
+        publishMapMessage();
+      })
+      .finally(() => {
+        if (membershipRead === controller) membershipRead = null;
+      });
   }
 
   function syncMap(state) {
@@ -992,7 +1101,22 @@ export function createAssignmentPage({
     if (id === current.feature?.id && !current.loading && !current.selectionError) return true;
     if (busy() || !(await guard.allow()) || !alive) return false;
     requestedId = id;
+    if (live && id !== current.feature?.id) {
+      membershipRead?.abort();
+      membershipRead = null;
+      membershipMessage = "";
+      publishMapMessage();
+    }
     const selected = await session.select(id);
+    if (selected && pendingMatches.has(id)) {
+      if (pendingMatches.get(id).uncertain) {
+        membershipMessage =
+          "Workspace matches were read, but the geometry Save outcome is unconfirmed.";
+      } else {
+        pendingMatches.delete(id);
+      }
+      publishMapMessage();
+    }
     if (selected && live && notify) onPackageSelected?.(id);
     return selected;
   }
@@ -1077,7 +1201,14 @@ export function createAssignmentPage({
     const saved = await session.save();
     if (saved || live) refreshAfterMutation();
   });
-  listen(mapRetryControl, "click", createMapRetryHandler(makeMap));
+  listen(
+    mapRetryControl,
+    "click",
+    createMapRetryHandler(() => {
+      makeMap();
+      refreshGeometryMatches(session.snapshot().feature?.id);
+    })
+  );
   listen(get("fail-load"), "click", () => {
     services.testing.failNext("load");
     get("test-status").textContent = "The next mock load will fail once.";
@@ -1171,6 +1302,8 @@ export function createAssignmentPage({
     },
     deactivate() {
       if (live) {
+        membershipRead?.abort();
+        membershipRead = null;
         active = false;
         retireFeatureRead();
         informationTabs.setActive(false);
@@ -1196,6 +1329,7 @@ export function createAssignmentPage({
     },
     destroy() {
       alive = false;
+      membershipRead?.abort();
       categoryRequests.destroy();
       retireFeatureRead();
       featureRequests.destroy();

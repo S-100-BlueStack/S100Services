@@ -80,3 +80,28 @@ continue the review when descriptions have changed.
 
 Use isolated data pending acceptance of the Editor and both History views,
 compatible deployment and retirement of incompatible clients.
+
+### Geometry and Details
+
+The integrated Editor keeps the geometry map and tools beside Details on
+desktop and provides Geometry and Details panel controls at narrow widths.
+Each panel has its own Save. Both use the paired Package revision and stay
+open after a successful Save. Close covers both drafts and unfinished map
+interactions. Escape dismisses coordinate entry or cancels an active Sketch
+operation before closing the Editor.
+
+Simplified AOI remains mandatory. Draw a replacement or explicitly stage
+Calculate AOI. Detailed Points, Curves and Surfaces have scoped tools,
+Clear group and Restore original where permitted. Enter X/Y through the
+ordered WGS 84 coordinate entry in decimal degrees or degrees and decimal
+minutes. Use View original for the read-only coordinate overlay. It performs
+one explicit opt-in read for the current revision, then reuses that result.
+The saved Modified comparison is distinct from the pending draft.
+
+Editing and preview actions perform no DataCatalogue requests. A valid
+geometry receipt updates the selected overlay without an ordinary geometry
+read. Detailed-only changes invalidate History and leave Workspace matches
+alone. Actual AOI changes trigger a saved match read while preserving the
+binding draft. A lagging or failed projection is visible and can be retried.
+Both History views read v3, with before and after geometry summaries for
+new sparse geometry events and generic rows for legacy geometry events.

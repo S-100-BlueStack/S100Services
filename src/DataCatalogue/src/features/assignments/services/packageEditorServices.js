@@ -15,6 +15,21 @@ export function createPackageEditorServices(catalogue, request) {
 
   return {
     read,
+    ...(typeof catalogue.packageGeometryEditContext === "function" &&
+    typeof catalogue.savePackageGeometryEdit === "function"
+      ? {
+          readGeometry: (id, { signal, original } = {}) =>
+            request(
+              "Package geometry edit context",
+              (options) => catalogue.packageGeometryEditContext(id, { ...options, original }),
+              signal
+            ),
+          saveGeometry: (base, operations) =>
+            request("Package geometry edit", (options) =>
+              catalogue.savePackageGeometryEdit(base, operations, options)
+            ),
+        }
+      : {}),
     async readSelection(id, options) {
       const accept = guard.beginAuthoritativeRead(id);
       const item = await read(id, { ...options, forDisplay: true });

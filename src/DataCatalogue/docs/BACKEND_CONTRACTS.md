@@ -331,7 +331,8 @@ indices only when both raw preimages still match.
 
 ## DC-PACKAGE-EDITOR-BE-02 - Sparse geometry editing
 
-The source-review candidate adds `PATCH /v1/packages/{id}/geometry` and an
+The accepted backend at `f309b6f4` provides
+`PATCH /v1/packages/{id}/geometry` and an
 opt-in geometry context on individual GET. `includeEditContext=true` adds
 `geometryEditContext` (version 1, scope `geometry`). Use
 `includeOriginal=true` to include exact stored creation geometry, or null if
@@ -344,12 +345,12 @@ PATCH accepts JSON with an uppercase 64-hex `expectedRevision` from the
 shared Package stream. Specify at least one operation. An omitted field
 retains its complete references.
 
-| Field | Operations |
-| --- | --- |
-| `aoi` | `replace` with polygon `geometry`, `calculate`, `restoreOriginal` |
-| `detailedGeometry.points` | `replace` with ordered point/multipoint `geometries`, `clear`, `restoreOriginal` |
-| `detailedGeometry.curves` | `replace` with polyline `geometry`, `clear`, `restoreOriginal` |
-| `detailedGeometry.surfaces` | `replace` with polygon `geometry`, `clear`, `restoreOriginal` |
+| Field                       | Operations                                                                       |
+| --------------------------- | -------------------------------------------------------------------------------- |
+| `aoi`                       | `replace` with polygon `geometry`, `calculate`, `restoreOriginal`                |
+| `detailedGeometry.points`   | `replace` with ordered point/multipoint `geometries`, `clear`, `restoreOriginal` |
+| `detailedGeometry.curves`   | `replace` with polyline `geometry`, `clear`, `restoreOriginal`                   |
+| `detailedGeometry.surfaces` | `replace` with polygon `geometry`, `clear`, `restoreOriginal`                    |
 
 Supply explicit `mode` in each operation. Only `replace` carries a
 coordinate payload. New input is linear WGS84 Esri JSON with finite XY values
@@ -380,15 +381,15 @@ geodatabase transactional staging and exact structure and readback
 agreement. Geometry requiring unproven projection or provider precision
 normalization can be ineligible or rejected.
 
-| Status | Geometry Editor response |
-| --- | --- |
-| 200 | Captured read, acknowledged committed event, or verified no-op receipt. |
-| 400 | `invalidGeometryRequest`, `invalidGeometry`, or `geometryLimitExceeded`. |
-| 401 / 403 | Existing access policy and named actor for PATCH. |
-| 404 | Unknown canonical Package. |
-| 409 | `staleRevision`, a Package read-only reason, or `geometryFieldReadOnly` with `field`. |
-| 413 / 415 | Oversized request or unsupported media type. |
-| 500 | Generic `geometryPersistenceFailed` or `geometryOutcomeUnknown`. |
+| Status    | Geometry Editor response                                                              |
+| --------- | ------------------------------------------------------------------------------------- |
+| 200       | Captured read, acknowledged committed event, or verified no-op receipt.               |
+| 400       | `invalidGeometryRequest`, `invalidGeometry`, or `geometryLimitExceeded`.              |
+| 401 / 403 | Existing access policy and named actor for PATCH.                                     |
+| 404       | Unknown canonical Package.                                                            |
+| 409       | `staleRevision`, a Package read-only reason, or `geometryFieldReadOnly` with `field`. |
+| 413 / 415 | Oversized request or unsupported media type.                                          |
+| 500       | Generic `geometryPersistenceFailed` or `geometryOutcomeUnknown`.                      |
 
 Use separate Details and geometry Saves. A stale or uncertain response
 requires a fresh authoritative read and review before any further Save.
@@ -399,6 +400,11 @@ v1 upgrade error for description streams. Legacy PUT retains its prior
 calculated replacement policy and can still overwrite later geometry.
 See the [backend gap register](DC_API_BACKEND_GAPS.md#dc-package-editor-be-02---legacy-geometry-writes-and-nativeevent-store-boundary)
 for write asymmetry, cross-store failure and coordinated deployment.
+The FE-02 frontend candidate uses exact History `contractVersion=3` in
+Assignment, Main Map and shared Discard/Reopen recovery. Details inputs
+continue to use version 2. A verified no-op keeps the revision and triggers
+no mutation-related invalidation. An actual geometry receipt invalidates
+History even when the changed group's before and after counts match.
 
 ## DC-CREATOR-EDITOR-03 - Detailed geometry input
 

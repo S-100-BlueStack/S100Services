@@ -16,6 +16,8 @@ export function createLiveCatalogueMap({
   runtimeConfig,
   catalogue,
   onStatus,
+  onReceiptReconciled,
+  packageGeometryReceipts,
   basemapSettings,
 }) {
   const { map, view, detachBasemap } = createBaseMapView({
@@ -63,6 +65,8 @@ export function createLiveCatalogueMap({
   });
   const packageOverlay = createPackageGeometryOverlay({
     source: createPackageGeometrySource({ catalogue }),
+    onReceiptReconciled,
+    receipts: packageGeometryReceipts,
     renderer: createPackageGraphics({
       map,
       view,
@@ -119,6 +123,10 @@ export function createLiveCatalogueMap({
         contextError = error.message;
       }
       publish();
+    },
+    publishPackageGeometry(id, receipt) {
+      if (!alive || selectedPackageId !== id) return;
+      void packageOverlay.setPackage(id, { receipt });
     },
     async focus() {
       if (packageOverlay.getState().status === "loading") {

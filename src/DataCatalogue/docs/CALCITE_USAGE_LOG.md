@@ -688,3 +688,38 @@ text inputs preserve the exact Severity string and raw text draft; explicit
 Clear and Reset controls keep null and omission distinct. The Original and
 revision-review comparisons use native table semantics and application
 theme tokens.
+
+### DC-PACKAGE-EDITOR-FE-02 — Geometry and Details modal (candidate, 2026-12-08)
+
+Retain the native dialog for one top-layer focus scope and native cancel
+handling. Compact native buttons, selects and labels match the existing
+Assignment form controls. The map uses the public ArcGIS Sketch component.
+Application-owned Undo and Redo use public Calcite icons and stay mounted
+through Sketch and completed-draft phases. The narrow-width panel controls
+use native pressed buttons and CSS visibility so the map container stays
+mounted across responsive changes.
+
+### DC-PACKAGE-EDITOR-FE-02-CORRECTION-03 — Editor map and secondary actions (candidate, 2026-12-08)
+
+The native dialog delegates an intentional backdrop tap to the existing close
+guard. The Editor keeps the public ArcGIS Sketch component and its editable
+tool configuration, with one mode for Simplified AOI and one mixed-type mode
+for Detailed geometry. Group-specific operations use a native disclosure and
+an explicit target inside it. The coordinate-entry type stays in the existing
+native form. The map legend and imported description table scroll containers
+use semantic, theme-aware HTML without adding component dependencies.
+
+### DC-PACKAGE-EDITOR-FE-02-CORRECTION-04 — Detailed actions and edit selection (candidate, 2026-12-08)
+
+Keep the native disclosure for the Editor's secondary actions. Detailed
+geometry uses a compact More actions disclosure with individually named,
+capability-aware controls. Native buttons retain keyboard activation, and
+Escape or choosing an action closes the disclosure with focus restoration.
+The AOI toolbar keeps its existing primary controls and AOI disclosure.
+
+Only the Editor disables native click-to-select on ArcGIS Sketch. Its idle
+MapView click handler uses a hit test restricted to the editable Sketch layer,
+then starts a native Sketch update for an eligible current graphic. The
+read-only outline can keep its visual stacking position. Drawing, handles
+and active-operation tools remain in Sketch. The Creator's native selection
+path is unchanged.

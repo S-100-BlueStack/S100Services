@@ -1,3 +1,5 @@
+import { createPackageGeometryOverlay } from "../../map/packages/createPackageGeometryOverlay.js";
+import { createPackageGeometryReceipts } from "../../map/packages/createPackageGeometryReceipts.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createDescriptionDraftControls } from "../../packageEditor/createDescriptionDraftControls.js";
@@ -40,6 +42,7 @@ function fakeDom(parsedDescription) {
       this.inert = false;
       this.classes = new Set();
       this.classList = {
+        add: (name) => this.classes.add(name),
         toggle: (name, enabled) => {
           if (enabled) this.classes.add(name);
           else this.classes.delete(name);
@@ -112,6 +115,17 @@ function fakeDom(parsedDescription) {
       this.listeners?.get("close")?.();
     }
     querySelector(selector) {
+      if (this.className === "dc-editor-geometry") {
+        const match = /^\[(data-(?:geometry|creator))="([^"]+)"\]$/.exec(selector);
+        if (!match || !this.innerHTML.includes(`${match[1]}="${match[2]}"`)) return null;
+        this.geometryControls ??= new Map();
+        if (!this.geometryControls.has(selector)) {
+          const control = new Node("button");
+          control.value = { scope: "aoi", group: "1", review: "latest" }[match[2]] ?? "";
+          this.geometryControls.set(selector, control);
+        }
+        return this.geometryControls.get(selector);
+      }
       if (this === root) {
         const match = /^\[data-([a-z-]+)\]$/.exec(selector);
         if (match) return targets.get(match[1]);
@@ -2155,6 +2169,16 @@ test("The header pencil explains read-only eligibility while the modal keeps pro
         .slice(0, 4),
       ["Title", "Category", "Severity", "Details"]
     );
+    assert.equal(
+      descendants(form, "DT").find((node) => node.textContent === "Details").className,
+      "dc-package-editor__description-heading"
+    );
+    assert.equal(
+      descendants(form, "DD").some(
+        (node) => node.className === "dc-package-editor__description-wide"
+      ),
+      true
+    );
     const visibleContext = nodeText(form);
     for (const value of [
       "NoticeToMariners",
@@ -2479,6 +2503,253 @@ test("Direct description controls preserve raw HTML, undo edits, and keep list a
     button("Undo restore").click();
     assert.deepEqual(draft, []);
   } finally {
+    dom.restore();
+  }
+});
+
+test("first lost AOI acknowledgement reaches both map publication seams before the Editor closes", async () => {
+  const dom = fakeDom();
+  const write = deferred();
+  let head = "A".repeat(64);
+  const aoi = (end) => ({
+    rings: [
+      [
+        [0, 0],
+        [0, end],
+        [end, end],
+        [end, 0],
+        [0, 0],
+      ],
+    ],
+    spatialReference: { wkid: 4326 },
+  });
+  const point = { x: 1, y: 1, spatialReference: { wkid: 4326 } };
+  let savedAoi = aoi(2);
+  const calls = [];
+  const assignmentGeometry = [];
+  const mainGeometry = [];
+  const invalidations = [];
+  const details = () => ({
+    ...packageData("A"),
+    category: "GeneralSubmission",
+    editContext: {
+      current: { "metaData.title": "Package A" },
+      editableFields: ["metaData.title"],
+      editRevision: head,
+      readOnlyReason: null,
+      modifiedFields: [],
+    },
+  });
+  const page = createAssignmentPage({
+    services: {
+      source: "live",
+      categories: async () => [],
+      features: {
+        get: async () => details(),
+        search: async () => ({ items: [], total: 0, page: 0, pageSize: 25 }),
+      },
+      editor: {
+        async read() {
+          calls.push("Details");
+          return details();
+        },
+        async readGeometry() {
+          calls.push("Geometry");
+          return {
+            id: "A",
+            groups: [savedAoi, [point], null, null],
+            context: {
+              editRevision: head,
+              readOnlyReason: null,
+              fields: [
+                {
+                  allowedModes: ["calculate"],
+                  current: { present: true, geometryTypes: ["polygon"] },
+                },
+                { allowedModes: [], current: { present: true } },
+                { allowedModes: [], current: { present: false } },
+                { allowedModes: [], current: { present: false } },
+              ],
+            },
+          };
+        },
+        async saveGeometry() {
+          calls.push("PATCH");
+          await write.promise;
+          savedAoi = aoi(4);
+          head = "B".repeat(64);
+          throw new Error("Committed response was lost");
+        },
+        async reconcilePage(result) {
+          return { result };
+        },
+        isGuarded: () => false,
+      },
+      assignments: {
+        load: async () => record(false),
+        async readGeometryMatches() {
+          calls.push("Workspace matches");
+          return record(false);
+        },
+      },
+      workStreams: { list: async () => ({ items: [], total: 0 }) },
+    },
+    createMap: () => ({
+      view: null,
+      selectContext() {},
+      publishPackageGeometry(id, geometry) {
+        assignmentGeometry.push([id, geometry.aoi]);
+      },
+      destroy() {},
+    }),
+    onPackageGeometryReadback(id, geometry) {
+      mainGeometry.push([id, geometry.aoi]);
+    },
+    onPackageGeometryInvalidated(outcome) {
+      invalidations.push(outcome);
+    },
+  });
+  try {
+    page.activate();
+    await page.selectPackage("A");
+    const opener = dom.get("package-editor-actions").children[1];
+    opener.isConnected = true;
+    opener.click();
+    await flush();
+    assert.deepEqual(assignmentGeometry, [], "The first open has no saved receipt");
+    const dialog = page.element.children.find((child) =>
+      child.className?.includes("dc-package-editor")
+    );
+    const geometry = descendants(dialog, "SECTION").find(
+      (node) => node.className === "dc-editor-geometry"
+    );
+    geometry.querySelector('[data-geometry="calculate"]').click();
+    const save = geometry.querySelector('[data-geometry="save"]');
+    assert.equal(save.disabled, false);
+    dialog.getBoundingClientRect = () => ({ top: 10, left: 10, right: 100, bottom: 100 });
+    function backdrop() {
+      const cursor = {
+        target: dialog,
+        button: 0,
+        isPrimary: true,
+        clientX: 2,
+        clientY: 2,
+        pointerId: 1,
+        preventDefault() {},
+      };
+      dialog.listeners.get("pointerdown")(cursor);
+      dialog.listeners.get("pointerup")(cursor);
+    }
+    let confirmations = 0;
+    window.confirm = () => {
+      confirmations++;
+      return false;
+    };
+    save.click();
+    await flush();
+    backdrop();
+    assert.equal(confirmations, 0, "A pending Save blocks even a genuine backdrop tap");
+    assert.equal(dialog.open, true);
+    write.resolve();
+    await flush();
+    assert.equal(dialog.open, true);
+    assert.deepEqual(assignmentGeometry, [["A", aoi(4)]]);
+    assert.deepEqual(mainGeometry, assignmentGeometry);
+    assert.equal(invalidations.length, 1);
+    assert.equal(invalidations[0].uncertain, true);
+    assert.equal(invalidations[0].receipt, undefined);
+    assert.deepEqual(calls, [
+      "Details",
+      "Geometry",
+      "PATCH",
+      "Details",
+      "Geometry",
+      "Workspace matches",
+    ]);
+    backdrop();
+    assert.equal(confirmations, 1, "The uncertain review must be confirmed");
+    assert.equal(dialog.open, true);
+    window.confirm = () => true;
+    backdrop();
+    assert.equal(dialog.open, false);
+    assert.equal(document.activeElement, opener);
+    assert.deepEqual(assignmentGeometry, [["A", aoi(4)]]);
+    assert.deepEqual(mainGeometry, assignmentGeometry);
+  } finally {
+    page.destroy();
+    dom.restore();
+  }
+});
+
+test("Assignment Retry recreates the map with the shared receipt revoked by its denied read", async () => {
+  const dom = fakeDom();
+  const receipts = createPackageGeometryReceipts();
+  const stored = { aoi: {}, graphics: ["saved geometry"] };
+  receipts.remember("A", stored);
+  const views = [];
+  const page = createAssignmentPage({
+    packageGeometryReceipts: receipts,
+    services: {
+      source: "live",
+      categories: async () => [],
+      features: {
+        get: async (id) => packageData(id),
+        search: async () => ({ items: [], total: 0, page: 0, pageSize: 25 }),
+      },
+      assignments: { load: async () => record(false) },
+      workStreams: { list: async () => ({ items: [], total: 0 }) },
+    },
+    createMap({ packageGeometryReceipts, onReceiptReconciled }) {
+      assert.equal(packageGeometryReceipts, receipts);
+      const pending = [];
+      const replacements = [];
+      const overlay = createPackageGeometryOverlay({
+        receipts: packageGeometryReceipts,
+        onReceiptReconciled,
+        source: {
+          load() {
+            const read = deferred();
+            pending.push(read);
+            return read.promise;
+          },
+        },
+        renderer: {
+          stop() {},
+          clear() {},
+          destroy() {},
+          async prepare(data) {
+            return { graphics: data.graphics };
+          },
+          replace(data) {
+            replacements.push(data.graphics);
+          },
+        },
+      });
+      views.push({ overlay, pending, replacements });
+      return {
+        view: null,
+        selectContext(feature) {
+          void overlay.setPackage(feature?.id);
+        },
+        destroy: overlay.destroy,
+      };
+    },
+  });
+  try {
+    page.activate();
+    await page.selectPackage("A");
+    views[0].pending[0].reject(new CatalogueApiError("Access denied", { status: 403 }));
+    await flush();
+    assert.equal(receipts.get("A"), undefined);
+    assert.equal(views[0].overlay.getState().status, "error");
+    dom.get("map-retry").click();
+    views[1].pending[0].reject(new CatalogueApiError("Temporarily unavailable", { status: 503 }));
+    await flush();
+    assert.deepEqual(views[1].replacements, []);
+    assert.equal(views[1].overlay.getState().retained, false);
+    assert.equal(views[1].overlay.getState().status, "error");
+  } finally {
+    page.destroy();
     dom.restore();
   }
 });

@@ -1,5 +1,7 @@
 // Keep Package reads independent from Workspace coverage and from assignment drafts.
-// The API has no geometry version/ETag, so each new selection is fetched afresh.
+// The individual route captures the event-stream state before reading stored
+// geometry. Unlike the paged projection, a request started after an edit
+// acknowledgement can verify the current geometry without an edit-context GET.
 export function createPackageGeometrySource({ catalogue, requestTimeoutMs = 20_000 }) {
   if (typeof catalogue?.packageGeometry !== "function") {
     throw new Error("Package geometry API is unavailable.");

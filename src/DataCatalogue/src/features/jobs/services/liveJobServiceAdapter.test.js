@@ -415,3 +415,26 @@ test("Periodic catalogue reads are canceled for simulated status writes and dirt
   );
   store.destroy();
 });
+
+test("Geometry membership reconciliation holds a lagging Workspace projection and retries only the affected Package", async () => {
+  const catalogue = fixture();
+  const calls = [];
+  let projected = "old";
+  const old = scope("p", "old");
+  const next = scope("p", "new");
+  catalogue.workspacePackages = async (_pipeline, workspace) =>
+    memberPage(workspace === projected ? [{ packageId: "pkg", shortId: "NM1000" }] : []);
+  catalogue.bindings = async (id) => {
+    calls.push(id);
+    return [{ pipelineId: "p", workspaces: [next] }];
+  };
+  const adapter = createLiveJobServiceAdapter({ catalogue });
+  adapter.setWorkspaces([old, next]);
+  assert.equal((await adapter.loadJobs()).jobs[0].workspaceId, "old");
+  adapter.invalidateGeometryMembership("pkg");
+  await assert.rejects(adapter.loadJobs(), /has not caught up/);
+  projected = "new";
+  assert.equal((await adapter.loadJobs()).jobs[0].workspaceId, "new");
+  await adapter.loadJobs();
+  assert.deepEqual(calls, ["pkg", "pkg"]);
+});

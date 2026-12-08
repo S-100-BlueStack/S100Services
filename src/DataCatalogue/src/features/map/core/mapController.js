@@ -5,7 +5,11 @@ import {
 } from "../workspaces/createWorkspaceGeometrySource.js";
 import { createPackageGeometrySource } from "../packages/createPackageGeometrySource.js";
 import { createPackageGraphics } from "../packages/createPackageGraphics.js";
-import { createPackageGeometryOverlay } from "../packages/createPackageGeometryOverlay.js";
+import { createPackageGeometryReceipts } from "../packages/createPackageGeometryReceipts.js";
+import {
+  createPackageGeometryOverlay,
+  packageGeometryMessage,
+} from "../packages/createPackageGeometryOverlay.js";
 import { createWorkspaceLockController } from "../workspaces/createWorkspaceLockController.js";
 import { createWorkspaceGraphics } from "../workspaces/createWorkspaceGraphics.js";
 import { createWorkspaceCoverageStatus } from "../workspaces/createWorkspaceCoverageStatus.js";
@@ -48,6 +52,8 @@ export function createMapController({
   onJobLayerError,
   onWorkspaceCoverageError,
   onPackageGeometryError,
+  onPackageGeometryReconciled,
+  packageGeometryReceipts = createPackageGeometryReceipts(),
   onShowRelatedJobs,
   onShowJobDetails,
   relationService = defaultRelationService,
@@ -174,6 +180,10 @@ export function createMapController({
         });
         packageOverlay = createPackageGeometryOverlay({
           source: createPackageGeometrySource({ catalogue }),
+          receipts: packageGeometryReceipts,
+          onReceiptReconciled(id, _receipt, current) {
+            onPackageGeometryReconciled?.(id, current);
+          },
           renderer: createPackageGraphics({
             map: mapResult.map,
             view: mapResult.view,
@@ -181,7 +191,8 @@ export function createMapController({
           }),
           onStatus(state) {
             reportPackageGeometryError(
-              packageRenderingError || (state.status === "error" ? state.message : "")
+              packageRenderingError ||
+                (state.status === "error" ? packageGeometryMessage(state) : "")
             );
           },
         });
@@ -433,14 +444,26 @@ export function createMapController({
     return mapResult?.map ?? null;
   }
 
-  function highlightJob(selectedJob) {
+  function publishPackageGeometry(id, receipt) {
+    if (isDestroyed || !id || !receipt) return;
+    packageGeometryReceipts.remember(id, receipt);
+    if (id === selectedPackageId) void packageOverlay?.setPackage(id, { receipt });
+  }
+
+  function highlightJob(selectedJob, { reconcileReceipt = false } = {}) {
     if (runtimeConfig?.sourceMode === "live") {
       const nextId = normalizeOptionalString(selectedJob?.packageId);
       if (nextId === selectedPackageId) {
-        if (nextId && packageOverlay?.getState().status === "error") {
-          return packageOverlay.setPackage(nextId, { reload: true });
-        }
-        return Promise.resolve();
+        if (!nextId || !packageOverlay) return Promise.resolve();
+        const { status } = packageOverlay.getState();
+        const evidence = packageGeometryReceipts.capture(nextId);
+        const retry = status === "error" && (reconcileReceipt || !evidence?.denied);
+        const verifyReceipt = reconcileReceipt && evidence?.receipt && status !== "loading";
+        // Cross-map denial clears graphics without causing a same-selection
+        // rerender to start a new read. Manual refresh and reselection still can.
+        return retry || verifyReceipt
+          ? packageOverlay.setPackage(nextId, { reload: true })
+          : Promise.resolve();
       }
       selectedPackageId = nextId;
       return (
@@ -1083,6 +1106,7 @@ export function createMapController({
     getView,
     getMap,
     highlightJob,
+    publishPackageGeometry,
     clearJobHighlight,
     closeJobPopup,
     highlightRelatedAoisForJob,

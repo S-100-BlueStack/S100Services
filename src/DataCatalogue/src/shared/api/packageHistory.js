@@ -1,3 +1,4 @@
+import { isGeometryHistoryChange } from "./packageGeometryEvidence.js";
 import {
   exceedsDescriptionSnapshotBound,
   isDescriptionSnapshot,
@@ -115,7 +116,7 @@ function normalizeDescriptionChange(item, actor) {
 
 export function normalizePackageHistoryPage(value, packageId, pageSize, before) {
   if (
-    value?.contractVersion !== 2 ||
+    value?.contractVersion !== 3 ||
     value.packageId !== packageId ||
     !Array.isArray(value.items) ||
     value.items.length > pageSize ||
@@ -133,7 +134,9 @@ export function normalizePackageHistoryPage(value, packageId, pageSize, before) 
       id.toLowerCase() === before?.toLowerCase() ||
       seen.has(id.toLowerCase()) ||
       !EVENT_TYPES.has(item.eventType) ||
-      !validTimestamp(item.occurredAtUtc)
+      !validTimestamp(item.occurredAtUtc) ||
+      (Object.hasOwn(item, "geometryChange") &&
+        (item.eventType !== "geometryReplaced" || !isGeometryHistoryChange(item.geometryChange)))
     ) {
       throw invalidHistory();
     }
@@ -173,6 +176,7 @@ export function normalizePackageHistoryPage(value, packageId, pageSize, before) 
         ? {}
         : normalizeEditFields(item, severity, actor)),
       ...normalizeDescriptionChange(item, actor),
+      ...(item.geometryChange && { geometryChange: item.geometryChange }),
       ...(isComment ? { commentText } : {}),
       ...(isOperation ? { operationId: item.operationId.toLowerCase() } : {}),
     };

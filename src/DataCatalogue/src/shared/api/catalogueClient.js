@@ -78,6 +78,7 @@ export function createCatalogueClient({
       onResponse,
       includeEmptyQuery = [],
       editResponse = false,
+      cache,
     } = {}
   ) {
     if (!path.startsWith("/v1/")) throw new Error("Only DataCatalogue v1 routes are supported.");
@@ -95,6 +96,7 @@ export function createCatalogueClient({
         credentials,
         signal,
         redirect: "error",
+        ...(cache && { cache }),
         headers: {
           Accept: "application/json",
           ...(json === undefined ? {} : { "Content-Type": "application/json" }),
@@ -149,13 +151,17 @@ export function createCatalogueClient({
   }
 
   return {
-    async request(path, { query, method, body, signal, includeEmptyQuery, editResponse } = {}) {
+    async request(
+      path,
+      { query, method, body, signal, includeEmptyQuery, editResponse, cache } = {}
+    ) {
       return request(path, {
         query,
         method,
         signal,
         includeEmptyQuery,
         editResponse,
+        cache,
         json: JSON.stringify(body),
       });
     },

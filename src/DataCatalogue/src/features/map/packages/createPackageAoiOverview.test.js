@@ -514,3 +514,142 @@ test("The same changed AOI snapshot recovers after transient graphics publicatio
   assert.equal(state.calls.filter((call) => call.startsWith("page:")).length, 4);
   state.overview.destroy();
 });
+
+test("AOI coverage retains a confirmed geometry through a lagging page and settles once equal", async () => {
+  const aoi = (end) => ({
+    rings: [
+      [
+        [0, 0],
+        [0, end],
+        [end, end],
+        [end, 0],
+        [0, 0],
+      ],
+    ],
+    spatialReference: { wkid: 4326 },
+  });
+  let current = aoi(1);
+  const state = fixture({
+    pages: () => ({ page: 0, total: 1, items: [{ packageId: "package", aoi: current }] }),
+  });
+  state.overview.setView(state.view);
+  state.overview.setPipelineId("enc");
+  await flush();
+  state.overview.retainGeometryReceipt("package", aoi(2));
+  await state.overview.refresh();
+  assert.deepEqual(state.map.layers[0].graphics[0].geometry, aoi(2));
+  current = aoi(2);
+  await state.overview.refresh();
+  current = aoi(3);
+  await state.overview.refresh();
+  assert.deepEqual(state.map.layers[0].graphics[0].geometry, aoi(3));
+  assert.equal(state.errors.length, 0);
+});
+
+test("a later event-backed AOI rebases coverage protection without restarting its in-flight page", async () => {
+  const aoi = (end) => ({
+    rings: [
+      [
+        [0, 0],
+        [0, end],
+        [end, end],
+        [end, 0],
+        [0, 0],
+      ],
+    ],
+    spatialReference: { wkid: 4326 },
+  });
+  let current = aoi(1);
+  let hold = false;
+  let finish;
+  const state = fixture({
+    pages: () =>
+      hold
+        ? new Promise((resolve) => {
+            finish = resolve;
+          })
+        : { page: 0, total: 1, items: [{ packageId: "package", aoi: current }] },
+  });
+  state.overview.setView(state.view);
+  state.overview.setPipelineId("enc");
+  await flush();
+  state.overview.retainGeometryReceipt("package", aoi(2));
+  hold = true;
+  const refresh = state.overview.refresh();
+  await flush();
+  state.overview.reconcileGeometryReceipt("package", aoi(3));
+  assert.equal(state.overview.refresh(), refresh);
+  finish({ page: 0, total: 1, items: [{ packageId: "package", aoi: aoi(2) }] });
+  await refresh;
+  assert.deepEqual(state.map.layers[0].graphics[0].geometry, aoi(3));
+  hold = false;
+  current = aoi(3);
+  await state.overview.refresh();
+  current = aoi(4);
+  await state.overview.refresh();
+  assert.deepEqual(state.map.layers[0].graphics[0].geometry, aoi(4));
+});
+
+test("revoking a geometry receipt removes only its derived coverage without restarting a page", async () => {
+  const aoi = (end) => ({
+    rings: [
+      [
+        [0, 0],
+        [0, end],
+        [end, end],
+        [end, 0],
+        [0, 0],
+      ],
+    ],
+    spatialReference: { wkid: 4326 },
+  });
+  const items = [
+    { packageId: "A", aoi: aoi(1) },
+    { packageId: "B", aoi: aoi(3) },
+  ];
+  let hold = false;
+  let finish;
+  let calls = 0;
+  const state = fixture({
+    pages: () => {
+      calls++;
+      if (hold)
+        return new Promise((resolve) => {
+          finish = resolve;
+        });
+      return { page: 0, total: items.length, items };
+    },
+  });
+  state.overview.setView(state.view);
+  state.overview.setPipelineId("enc");
+  await flush();
+  state.overview.retainGeometryReceipt("A", aoi(2));
+  await state.overview.refresh();
+  assert.deepEqual(
+    state.map.layers[0].graphics.map(({ geometry }) => geometry),
+    [aoi(2), aoi(3)]
+  );
+
+  hold = true;
+  const pending = state.overview.refresh();
+  await flush();
+  const before = calls;
+  state.overview.revokeGeometryReceipt("A");
+  assert.deepEqual(
+    state.map.layers[0].graphics.map(({ geometry }) => geometry),
+    [aoi(3)]
+  );
+  assert.equal(calls, before);
+  finish({ page: 0, total: items.length, items });
+  await pending;
+  assert.deepEqual(
+    state.map.layers[0].graphics.map(({ geometry }) => geometry),
+    [aoi(1), aoi(3)]
+  );
+  state.overview.revokeGeometryReceipt("A");
+  assert.deepEqual(
+    state.map.layers[0].graphics.map(({ geometry }) => geometry),
+    [aoi(1), aoi(3)]
+  );
+  assert.equal(calls, before);
+});

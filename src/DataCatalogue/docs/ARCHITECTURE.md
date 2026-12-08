@@ -78,8 +78,51 @@ Native rows and events commit in separate stores. The API records bounded
 diagnostics for staged rows on uncertain or rejected appends. History v3
 projects compact evidence from the event without native reads. Read the
 [geometry contract](BACKEND_CONTRACTS.md#dc-package-editor-be-02---sparse-geometry-editing)
-for provider restrictions and local acceptance. The future split map/Details
-Editor retains independent drafts and Saves with explicit revision review.
+for provider restrictions. The user reported Windows x64/CoreHost acceptance
+at `f309b6f4`.
+
+## DC-PACKAGE-EDITOR-FE-02 - Shared revision and scoped projection
+
+The Assignment pencil opens one modal. The Editor session owns a paired
+Details and geometry context, a separate draft per panel, the opt-in geometry
+Original read, and one serialized mutation lifecycle. Each Save commits its
+own draft. A new revision requires one sibling context read and full preimage
+and capability proof before a sibling draft can carry forward. Review has
+separate views for the acknowledged base, the fetched state and staged work.
+An uncertain write has one automatic readback pair per attempt.
+
+The Editor map owns a separate MapView and graphics. The display waits for
+current geometry and MapView readiness independently of Sketch, and fits the
+stored AOI after the first successful publication. The two editing scopes are
+Simplified AOI and Detailed geometry. Point, curve and surface ownership
+stays internal to Detailed geometry; server permissions determine editable
+tools and graphics. Completed Detailed changes share one undo stream, while
+active operations retain native Sketch undo. The sparse policy keeps raw
+preimages upstream of the display and has no polygon union or calculated AOI
+preview. The server decides stored precision and computes explicit AOI
+operations. Group actions have an explicit target inside a disclosure.
+Imported read-only descriptions span the Details pane; their sanitized tables
+scroll in dedicated containers.
+
+The confirmed geometry receipt retires older display work for the canonical
+Package. Any actual geometry change invalidates both History consumers.
+Only an actual stored AOI change or an unresolved AOI-capable write marks
+spatial projections for reconciliation. Assignment updates saved Workspace
+matches separately from the binding draft. Main Map uses its existing
+membership refresh on return and checks affected identities using the
+authoritative binding read. A lagging or failed projection keeps the last
+confirmed geometry. The individual geometry GET revalidates a receipt using
+the captured event-stream state and bypasses the browser cache. Assignment and
+Main Map share receipt identity across MapView recreation. A current 401, 403
+or 404 from the individual geometry route revokes that Package's cached
+receipt and retires its selected graphics and in-flight preparation in both
+maps. A superseded response cannot revoke newer acknowledged geometry.
+Coverage pages retain their own authorization and consistency boundary.
+Revocation removes any AOI substituted from the selected geometry receipt
+while preserving independently sourced coverage. An interrupted Save can publish
+current geometry from the coherent recovery pair while the local drafts and
+unconfirmed outcome stay in review. A verified no-op produces no mutation-driven
+invalidation.
 
 ## DC-PACKAGE-EDITOR-FE-01 - Assignment edit ownership
 

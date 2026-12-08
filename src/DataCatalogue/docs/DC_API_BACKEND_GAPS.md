@@ -40,7 +40,7 @@ compares original/current metadata and Severity and records committed deltas.
 The user reported acceptance of EDITOR-FE-01 at
 `db1564183e0dd7d390e68c3be13856ccf3d04271`, including both metadata/Severity
 History consumers. Shared writes require compatible deployments, which remain
-unverified. The separate Geometry Editor candidate is documented below.
+unverified. The accepted Geometry Editor contract and open rollout conditions are documented below.
 
 STORE-01 must supply restart-safe event persistence, including committed versions,
 event IDs, creation-batch evidence, and actor/time/correlation data under an
@@ -94,7 +94,9 @@ durable event, creation-batch, head and historical reference retention.
 Original Package geometry is the normalized stored creation geometry.
 Original source bytes and authorized access remain separate dependencies.
 
-This candidate requires verification on the local Windows x64 mobile template.
+The user reported local Windows x64/CoreHost acceptance of BE-02 v3 at
+`f309b6f4` (52 focused geometry and 563 backend tests). FE-02 still requires
+browser acceptance and coordinated deployment.
 Staged native writes are limited to local geodatabases and reject changes
 whose persisted precision or structure differs from the prepared shape.
 Readable unsupported or oversized groups can be retained or edited by

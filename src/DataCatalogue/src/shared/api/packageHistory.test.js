@@ -18,7 +18,7 @@ const event = (overrides = {}) => ({
   ...overrides,
 });
 const page = (items, nextBefore = null) => ({
-  contractVersion: 2,
+  contractVersion: 3,
   packageId: PKG,
   items,
   nextBefore,
@@ -41,7 +41,7 @@ test("Package history uses the canonical encoded v1 route, credentials and conti
   const result = await service.packageHistory(PKG, { pageSize: 1, before: B, signal });
   assert.equal(
     calls[0].url,
-    `/api/v1/packages/opaque%20package%2Fid/history?pageSize=1&before=${B}&contractVersion=2`
+    `/api/v1/packages/opaque%20package%2Fid/history?pageSize=1&before=${B}&contractVersion=3`
   );
   assert.equal(calls[0].options.credentials, "include");
   assert.equal(calls[0].options.signal, signal);
@@ -193,8 +193,8 @@ test("History retains cursor casing, server row identity and sub-millisecond wir
   );
 });
 
-test("Version 2 History refuses legacy and malformed empty envelopes", async () => {
-  for (const contractVersion of [undefined, 1, "2", 3]) {
+test("Version 3 History refuses legacy and malformed empty envelopes", async () => {
+  for (const contractVersion of [undefined, 1, 2, "3", 4]) {
     const replies = [];
     const catalogue = createCatalogueService({
       async request(path, { query }) {
@@ -203,7 +203,7 @@ test("Version 2 History refuses legacy and malformed empty envelopes", async () 
       },
     });
     await assert.rejects(catalogue.packageHistory(PKG), /invalid Package history/);
-    assert.deepEqual(replies, [[`/v1/packages/${encodeURIComponent(PKG)}/history`, 2]]);
+    assert.deepEqual(replies, [[`/v1/packages/${encodeURIComponent(PKG)}/history`, 3]]);
   }
 });
 
@@ -291,4 +291,62 @@ test("Description History rejects impossible UTF-8 bytes in either snapshot", ()
       .descriptionChange.after,
     atBound
   );
+});
+
+test("History v3 accepts mixed geometry evidence and retains legacy rows with equal-count changes", async () => {
+  const pointSummary = {
+    present: true,
+    featureCount: 1,
+    partCount: 0,
+    positionCount: 1,
+    geometryTypes: ["point"],
+  };
+  const coverage = {
+    present: true,
+    featureCount: 1,
+    partCount: 1,
+    positionCount: 5,
+    geometryTypes: ["polygon"],
+  };
+  const change = {
+    field: "detailedGeometry.points",
+    mode: "replace",
+    before: pointSummary,
+    after: pointSummary,
+  };
+  const aoi = { field: "aoi", mode: "calculate", before: coverage, after: coverage };
+  const item = {
+    id: A,
+    eventType: "geometryReplaced",
+    occurredAtUtc: "2026-12-08T07:00:00Z",
+    actor: null,
+  };
+  const replies = [
+    { ...item, geometryChange: { groups: [aoi, change] } },
+    { ...item, id: B, occurredAtUtc: "2026-12-07T07:00:00Z" },
+  ];
+  const service = createCatalogueService({
+    async request() {
+      return page(replies);
+    },
+  });
+  const loaded = await service.packageHistory(PKG);
+  assert.deepEqual(loaded.items[0].geometryChange.groups, [aoi, change]);
+  assert.equal(Object.hasOwn(loaded.items[1], "geometryChange"), false);
+  for (const bad of [
+    { ...item, eventType: "packageCreated", geometryChange: { groups: [change] } },
+    { ...item, geometryChange: null },
+    ...[
+      [change, aoi],
+      [change, change],
+      [],
+      [{ ...aoi, mode: "clear" }],
+      [{ ...change, mode: "calculate" }],
+      [{ ...change, before: { ...pointSummary, positionCount: 2 } }],
+      [{ ...change, after: { ...pointSummary, featureCount: 2 ** 31 } }],
+    ].map((groups) => ({ ...item, geometryChange: { groups } })),
+  ]) {
+    replies[0] = bad;
+    await assert.rejects(service.packageHistory(PKG), /invalid Package history/);
+  }
 });

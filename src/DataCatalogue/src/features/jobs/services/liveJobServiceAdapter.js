@@ -20,6 +20,7 @@ export function createLiveJobServiceAdapter({
   let jobs = new Map();
   let pendingOverview = null;
   let loadGeneration = 0;
+  const pendingGeometryMatches = new Set();
 
   function setWorkspaces(workspaces, { overview = null } = {}) {
     if (!Array.isArray(workspaces)) throw new Error("Workspaces must be an array.");
@@ -42,6 +43,7 @@ export function createLiveJobServiceAdapter({
 
   return {
     source: "live",
+    invalidateGeometryMembership: (id) => pendingGeometryMatches.add(id),
     setWorkspaces,
     invalidateMetadata(item) {
       metadataGuard.confirm(item);
@@ -86,6 +88,13 @@ export function createLiveJobServiceAdapter({
       const selected = workspaceCatalogue?.workspaces ?? initialScopes;
       const overview = workspaceCatalogue?.overview ?? initialOverview;
       const memberships = [];
+      const recheck = [...pendingGeometryMatches];
+      const scopedBindings = recheck.length
+        ? Promise.all(recheck.map(async (id) => [id, await catalogue.bindings(id, { signal })]))
+        : Promise.resolve([]);
+      // Paging can outlive a binding check that fails. Observe both paths and
+      // publish neither until the affected memberships agree.
+      void scopedBindings.catch(() => {});
       let scopeIndex = 0;
       // Only missing/overflowing memberships need legacy reads; bound those requests.
       await Promise.all(
@@ -115,6 +124,29 @@ export function createLiveJobServiceAdapter({
         })
       );
       signal?.throwIfAborted();
+      for (const [id, bindings] of await scopedBindings) {
+        signal?.throwIfAborted();
+        const key = ({ pipelineId, workspaceId }) => JSON.stringify([pipelineId, workspaceId]);
+        const scope = new Set(selected.map(key));
+        const authoritative = new Set(
+          bindings
+            .flatMap(({ workspaces }) => workspaces.map(key))
+            .filter((item) => scope.has(item))
+        );
+        const projected = new Set(
+          memberships
+            .filter(({ member }) => member.packageId === id)
+            .map(({ workspace }) => key(workspace))
+        );
+        if (
+          projected.size !== authoritative.size ||
+          [...authoritative].some((item) => !projected.has(item))
+        ) {
+          throw new Error(
+            "Workspace membership has not caught up with the saved Package geometry. Refresh Packages to verify it."
+          );
+        }
+      }
       const packageIds = memberships.map(({ member }) => member.packageId);
       const packages = await loadLivePackageMetadata(catalogue, packageIds, {
         signal,
@@ -151,6 +183,7 @@ export function createLiveJobServiceAdapter({
       if (scopes === initialScopes && currentLoad === loadGeneration) {
         if (scopes === null) scopes = selected;
         jobs = new Map(loaded.map((job) => [job.id, job]));
+        for (const id of recheck) pendingGeometryMatches.delete(id);
       }
       return workspaceCatalogue ? { jobs: loaded, workspaceCatalogue } : { jobs: loaded };
     },

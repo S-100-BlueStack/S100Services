@@ -1,3 +1,5 @@
+import { normalizePackageGeometry } from "../../../shared/api/packageGeometry.js";
+import { sameGeometryValue } from "../../../shared/api/packageGeometryEditor.js";
 import { loadPackageAois } from "./loadPackageAois.js";
 import { createMapLabelLayers } from "../labels/createMapLabelLayers.js";
 
@@ -32,6 +34,7 @@ export function createPackageAoiOverview({
   let labels = null;
   let allGraphics = [];
   let displayedGraphics = [];
+  let receiptDerivedIds = new Set();
   let geometryKey = null;
   let lastError = null;
   let pipelineIds = [];
@@ -42,6 +45,7 @@ export function createPackageAoiOverview({
   let request = null;
   let pending = null;
   let needsRefresh = true;
+  const confirmed = new Map();
 
   function abortPending() {
     generation++;
@@ -58,6 +62,7 @@ export function createPackageAoiOverview({
     layer = null;
     allGraphics = [];
     displayedGraphics = [];
+    receiptDerivedIds.clear();
     geometryKey = null;
     loadedPipelineKey = null;
   }
@@ -128,11 +133,23 @@ export function createPackageAoiOverview({
       const { GraphicsLayer, Graphic, Polygon, FeatureLayer } =
         await Promise.resolve().then(loadSdk);
       if (!isCurrent()) return;
-      const items = await loadPackageAois(catalogue, {
+      const incoming = await loadPackageAois(catalogue, {
         pipelineIds: targetPipelines,
         signal: controller.signal,
       });
       if (!isCurrent()) return;
+      const matched = [];
+      const fallbackIds = new Set();
+      const items = incoming.map((item) => {
+        const aoi = confirmed.get(item.packageId);
+        if (!aoi) return item;
+        if (sameGeometryValue(aoi, item.aoi)) {
+          matched.push(item.packageId);
+          return item;
+        }
+        fallbackIds.add(item.packageId);
+        return { ...item, aoi };
+      });
       const nextGeometryKey = JSON.stringify(
         [...items].sort((a, b) => a.packageId.localeCompare(b.packageId))
       );
@@ -142,6 +159,8 @@ export function createPackageAoiOverview({
         loadedPipelineKey === targetKey &&
         geometryKey === nextGeometryKey
       ) {
+        receiptDerivedIds = fallbackIds;
+        for (const id of matched) confirmed.delete(id);
         needsRefresh = false;
         lastError = null;
         return;
@@ -172,8 +191,10 @@ export function createPackageAoiOverview({
       }
       publishGraphics(graphics);
       allGraphics = graphics;
+      receiptDerivedIds = fallbackIds;
       geometryKey = nextGeometryKey;
       loadedPipelineKey = targetKey;
+      for (const id of matched) confirmed.delete(id);
       needsRefresh = false;
       lastError = null;
     } catch (error) {
@@ -213,8 +234,38 @@ export function createPackageAoiOverview({
     if (reload || loadedPipelineKey !== nextKey) void refresh();
   }
 
+  function retainGeometryReceipt(id, aoi, { supersede = true } = {}) {
+    if (!alive) return;
+    try {
+      const current = normalizePackageGeometry({ aoi, detailedGeometry: null }).aoi;
+      if (sameGeometryValue(confirmed.get(id), current)) return;
+      confirmed.set(id, current);
+      needsRefresh = true;
+      if (supersede) abortPending();
+    } catch (error) {
+      reportRefreshError(error);
+    }
+  }
+
   return {
     refresh,
+    retainGeometryReceipt,
+    revokeGeometryReceipt(id) {
+      confirmed.delete(id);
+      // Coverage from its own endpoint remains independent. Remove only
+      // graphics whose coordinates came from the selected geometry receipt.
+      if (!receiptDerivedIds.delete(id)) return;
+      allGraphics = allGraphics.filter((graphic) => graphic.attributes.overviewPackageId !== id);
+      geometryKey = null;
+      displayCurrentGraphics();
+    },
+    reconcileGeometryReceipt(id, aoi) {
+      // The selected Package's event-stream read supersedes any older
+      // protected AOI. A coverage page still has to catch up independently.
+      if (aoi && confirmed.has(id)) {
+        retainGeometryReceipt(id, aoi, { supersede: false });
+      }
+    },
     isLoading: () => pending !== null,
     setActive(next, { resume = true } = {}) {
       if (!alive || active === next) return;

@@ -131,27 +131,39 @@ integration details.
   frontend commit. Exact final logs and deployment are unverified. Geometry
   was outside the visual acceptance. Shared writes remain gated on compatible
   deployment and retirement of incompatible clients.
-- DC-PACKAGE-EDITOR-BE-02 has a source-review candidate for sparse geometry
-  PATCH, opt-in Original/Modified, the shared Package revision and History v3.
-  The Windows x64 build and native acceptance remain pending. Native writes
-  fail closed on unproven readback normalization. Legacy PUT retains its
-  behavior and tests. Geometry and Details will have separate Saves in the
-  later integrated map/Details modal. FE-02 follows accepted BE-02.
+- DC-PACKAGE-EDITOR-BE-02 v3 was locally accepted and committed at
+  `f309b6f4ea8aa2ae3fb075c3cc47f0673c701f59` (user-reported). Windows
+  x64/CoreHost acceptance covered 52 focused geometry tests and 563 backend
+  tests. Sparse PATCH, opt-in Original/Modified, the shared Package revision
+  and History v3 are present in the pinned source. Deployment remains unverified.
+- DC-PACKAGE-EDITOR-FE-02 is a frontend candidate at the accepted BE-02
+  baseline. The integrated Geometry and Details Editor shares one revision
+  and retains independent drafts and Saves. Both History consumers use v3.
+  Correction 04 v5 adds explicit Detailed geometry actions and limits map
+  editing clicks to the eligible graphics of the active Sketch scope. The
+  user reported the other v4 issues appeared resolved. Native overlap
+  selection and full local npm acceptance are pending. Keep coordinated
+  rollout, STORE-01, immutable source retention and authorized retrieval open.
+- Editor closure remains outstanding. After full Editor acceptance and
+  commit, prepare the Danish backend explanation from the final source,
+  scoped diffs and observed acceptance evidence. Include metadata/Severity,
+  descriptions, geometry, Original/Modified, event History, native/event-store
+  recovery, Workspace projection and legacy/deployment dependencies.
 - Dated candidate and demo entries retain the state at delivery. Read newer
   acceptance records above those entries for current status.
 
-### Current functional priorities (2026-12-07)
+### Current functional priorities (2026-12-08)
 
-| Priority | Task                                     | Current planning status                                                                                                                                                             |
-| -------- | ---------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1a       | DC-PACKAGE-EDITOR-DESCRIPTIONS-BE-01     | Accepted and committed at `7ba2e9a4`. Deployment remains unverified.                                                                                                                |
-| 1b       | DC-PACKAGE-EDITOR-DESCRIPTIONS-FE-01     | Accepted and committed at `32d85c61` (user-reported). Geometry UI was outside acceptance. Coordinated rollout remains unverified.                                                   |
-| 2a       | DC-PACKAGE-EDITOR-BE-02                  | Source-review candidate for revision-protected geometry PATCH, opt-in Original/Modified, native persistence and History v3. Windows and native acceptance pending.                  |
-| 2b       | DC-PACKAGE-EDITOR-FE-02                  | After accepted BE-02: integrated map/Details modal, independent drafts and Saves, shared revision coordination, both History v3 consumers and targeted geometry/membership refresh. |
-| 3        | DC-ASSIGN-MATCH-PREVIEW-01               | Prospective, read-only Workspace matching for unsaved Workstream bindings.                                                                                                          |
-| 4        | JOB-01                                   | Durable contextual Job status, terminal outcomes and history.                                                                                                                       |
-| 5        | DC-PACKAGE-QC-01                         | Functional Compilation/QC after authoritative scope and status semantics. The design preview is accepted.                                                                           |
-| 6        | Archive import and external integrations | Verify deferred contracts for WorkZone, Notices to Mariners and other integrations.                                                                                                 |
+| Priority | Task                                     | Current planning status                                                                                                                    |
+| -------- | ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| 1a       | DC-PACKAGE-EDITOR-DESCRIPTIONS-BE-01     | Accepted and committed at `7ba2e9a4`. Deployment remains unverified.                                                                       |
+| 1b       | DC-PACKAGE-EDITOR-DESCRIPTIONS-FE-01     | Accepted and committed at `32d85c61` (user-reported). Geometry UI was outside acceptance. Coordinated rollout remains unverified.          |
+| 2a       | DC-PACKAGE-EDITOR-BE-02                  | Accepted and committed at `f309b6f4` (user-reported Windows x64/CoreHost acceptance). Deployment remains unverified.                       |
+| 2b       | DC-PACKAGE-EDITOR-FE-02                  | Frontend candidate for the integrated Editor, shared revision, History v3 and scoped projection. Local npm and browser acceptance pending. |
+| 3        | DC-ASSIGN-MATCH-PREVIEW-01               | Prospective, read-only Workspace matching for unsaved Workstream bindings.                                                                 |
+| 4        | JOB-01                                   | Durable contextual Job status, terminal outcomes and history.                                                                              |
+| 5        | DC-PACKAGE-QC-01                         | Functional Compilation/QC after authoritative scope and status semantics. The design preview is accepted.                                  |
+| 6        | Archive import and external integrations | Verify deferred contracts for WorkZone, Notices to Mariners and other integrations.                                                        |
 
 Parallel backend work covers STORE-01, Source URI, BIND-02 and the authoritative
 Job/QC model. PAGE-02 remains measurement-driven after acceptance of Main Map

@@ -74,9 +74,9 @@ function fixture(pipelines, packages = ["shared"], { coordinateLiveRefresh = fal
           calls.push({ kind: `package-${subresource}`, method });
           if (method === "GET") {
             if (subresource === "history") {
-              assert.deepEqual(searchParams.getAll("contractVersion"), ["2"]);
+              assert.deepEqual(searchParams.getAll("contractVersion"), ["3"]);
               return Response.json({
-                contractVersion: 2,
+                contractVersion: 3,
                 packageId: id,
                 items: items.map(
                   ({

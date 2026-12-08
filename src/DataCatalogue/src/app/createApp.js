@@ -1,3 +1,4 @@
+import { createPackageGeometryReceipts } from "../features/map/packages/createPackageGeometryReceipts.js";
 import { createCatalogueClient } from "../shared/api/catalogueClient.js";
 import { createManualPackageService } from "../shared/api/manualPackageCreation.js";
 import { createPackageCreatorPage } from "../features/packageCreator/createPackageCreatorPage.js";
@@ -56,6 +57,10 @@ export async function createApp(rootElement) {
   const preferences = createPreferencesSettings();
   const themeStore = createThemeStore({ storage: preferences.themeStorage });
   let packageAoiOverview = null;
+  const packageGeometryReceipts = createPackageGeometryReceipts();
+  const unsubscribeGeometryDenial = packageGeometryReceipts.onDenied((id) => {
+    packageAoiOverview?.revokeGeometryReceipt(id);
+  });
   let mainMapActive = true;
   let currentWorkScope = { pipelineIds: [], workspaceKeys: null, showEmptyWorkspaces: false };
   let scopeWorkspaces = [];
@@ -187,6 +192,10 @@ export async function createApp(rootElement) {
     },
     onWorkspaceCoverageError(message) {
       showErrorNoticeAfterStartup({ title: "Workspace geometry unavailable", message });
+    },
+    packageGeometryReceipts,
+    onPackageGeometryReconciled(id, geometry) {
+      packageAoiOverview?.reconcileGeometryReceipt(id, geometry.aoi);
     },
     onPackageGeometryError(message) {
       showErrorNoticeAfterStartup({ title: "Package geometry unavailable", message });
@@ -352,6 +361,36 @@ export async function createApp(rootElement) {
               liveJobs.invalidateMetadata(item);
               jobStore.invalidateMetadata(item);
               jobsPanel.invalidatePackageHistory(item.id);
+            }
+          : undefined,
+        packageGeometryReceipts,
+        onPackageGeometryReadback: live
+          ? (id, geometry, { reconciled, spatialReadback } = {}) => {
+              if (reconciled) {
+                packageAoiOverview?.reconcileGeometryReceipt(id, geometry.aoi);
+                return;
+              }
+              mapController.publishPackageGeometry(id, geometry);
+              if (spatialReadback) {
+                packageAoiOverview?.retainGeometryReceipt(id, geometry.aoi);
+                liveJobs.invalidateGeometryMembership(id);
+                jobStore.invalidateMembership();
+              }
+            }
+          : undefined,
+        onPackageGeometryInvalidated: live
+          ? ({ id, receipt, current, aoiChanged, observedAoiChange }, geometry) => {
+              jobsPanel.invalidatePackageHistory(id);
+              if (geometry) mapController.publishPackageGeometry(id, geometry);
+              if (aoiChanged) {
+                liveJobs.invalidateGeometryMembership(id);
+                const verifiedAoi =
+                  receipt?.groups[0] ?? (observedAoiChange ? current?.groups[0] : null);
+                if (verifiedAoi && !packageGeometryReceipts.capture(id)?.denied) {
+                  packageAoiOverview?.retainGeometryReceipt(id, verifiedAoi);
+                }
+                jobStore.invalidateMembership();
+              }
             }
           : undefined,
         getPackageListRevision: live ? () => packageListRevision : undefined,
@@ -666,6 +705,7 @@ export async function createApp(rootElement) {
       if (live && ["auto", "metadata-return"].includes(event.detail?.source)) return;
       void mapSyncCoordinator.refreshMapAfterJobsRefresh({
         jobs: event.detail?.jobs,
+        reconcileReceipt: live && event.detail?.source === "manual",
       });
     },
     {
@@ -809,6 +849,7 @@ export async function createApp(rootElement) {
 
   return {
     destroy() {
+      unsubscribeGeometryDenial();
       mainMapRefresh?.destroy();
       packageAoiOverview?.destroy();
       pipelineVisibility?.destroy();

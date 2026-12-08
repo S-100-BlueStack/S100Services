@@ -86,12 +86,16 @@ export function renderPackageEditorContext(
   const list = document.createElement("dl");
   list.className = "dc-information-fields dc-package-editor__details";
 
-  function add(label, value, field) {
+  function add(label, value, field, fullWidth = false) {
     if (field && reviewedFields.includes(field)) return;
     const editable = field && createControl && editableFields.includes(field);
     if (!editable && (value == null || value === "")) return;
     const term = textElement("dt", label);
     const definition = document.createElement("dd");
+    if (fullWidth) {
+      term.className = "dc-package-editor__description-heading";
+      definition.className = "dc-package-editor__description-wide";
+    }
     if (editable) definition.append(...createControl(field, label));
     else if (typeof value === "string") definition.textContent = value;
     else definition.append(value);
@@ -110,7 +114,10 @@ export function renderPackageEditorContext(
         raw: currentDescriptions,
         fallback: item.details,
         reviewed: reviewedFields.includes("descriptions"),
-      })
+        scrollTables: item.category !== "GeneralSubmission",
+      }),
+    undefined,
+    !descriptionControl && item.category !== "GeneralSubmission"
   );
   add("Nautical charts", values.get("Nautical charts"));
   add("Publication", values.get("Publication") ?? current["metaData.source"], "metaData.source");
@@ -123,7 +130,7 @@ export function renderPackageEditorContext(
   container.append(list);
 }
 
-function readOnlyDescriptions({ reason, entries, raw, fallback, reviewed }) {
+function readOnlyDescriptions({ reason, entries, raw, fallback, reviewed, scrollTables }) {
   if (reviewed) return null;
   const section = document.createElement("div");
   const messages = {
@@ -145,14 +152,14 @@ function readOnlyDescriptions({ reason, entries, raw, fallback, reviewed }) {
     preview.append(textElement("summary", "Show descriptions"), content);
     preview.addEventListener("toggle", () => {
       if (preview.open && !content.childNodes.length) {
-        renderPackageDescriptions(content, entries, fallback);
+        renderPackageDescriptions(content, entries, fallback, { scrollTables });
       }
     });
     section.append(preview);
     if (raw?.length) section.append(createDescriptionEvidence("Stored descriptions", raw));
   } else {
     const content = document.createElement("div");
-    renderPackageDescriptions(content, entries, fallback);
+    renderPackageDescriptions(content, entries, fallback, { scrollTables });
     section.append(content);
   }
   return section;

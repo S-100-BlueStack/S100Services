@@ -367,6 +367,10 @@ export function createLiveAssignmentServices(
     async load(id, { signal } = {}) {
       return bindingRecord(await readBindings(id, signal));
     },
+    async readGeometryMatches(id, { signal } = {}) {
+      // The bindings endpoint calculates intersections from event-store AOI references.
+      return bindingRecord(await readBindings(id, signal));
+    },
     ...(supportsPackageOperations
       ? {
           packageComments: catalogue.packageComments,

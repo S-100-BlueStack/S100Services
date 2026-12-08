@@ -401,6 +401,26 @@ export function createAssignmentSession({ services }) {
     setMetadataEditing(value) {
       editingMetadata = value;
     },
+    publishWorkspaceMatches(id, current) {
+      if (!alive || state.loading || state.saving || state.feature?.id !== id) return false;
+      const saved = state.record?.relations;
+      const scoped = current?.relations;
+      if (
+        !saved ||
+        !scoped ||
+        Object.keys(saved).length !== Object.keys(scoped).length ||
+        Object.entries(saved).some(
+          ([pipeline, relation]) => scoped[pipeline]?.bindingId !== relation.bindingId
+        )
+      ) {
+        return false;
+      }
+      for (const [pipeline, relation] of Object.entries(saved)) {
+        relation.workspaces = scoped[pipeline].workspaces;
+      }
+      emit({ workspaceMatchesOnly: true });
+      return true;
+    },
     publishMetadata(item) {
       if (!alive || state.loading || state.feature?.id !== item.id) return false;
       state.feature = { ...mergePackageMetadata(state.feature, item), type: item.category };

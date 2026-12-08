@@ -1,3 +1,8 @@
+import {
+  GEOMETRY_FIELDS,
+  GEOMETRY_LABELS,
+  geometrySummaryLabel,
+} from "../../../shared/api/packageGeometryEvidence.js";
 import { createDescriptionEvidence } from "../../../shared/ui/createDescriptionEvidence.js";
 import { PACKAGE_FIELD_LABELS, packageValueLabel } from "../../../shared/domain/packageMetadata.js";
 
@@ -225,6 +230,25 @@ function createHistoryEntries(entries, { disclosures, openEvidence, packageId } 
         );
       }
       item.append(changes);
+    }
+    if (entry.geometryChange) {
+      const groups = document.createElement("dl");
+      groups.className = "package-history__changes";
+      const names = {
+        replace: "Replace",
+        clear: "Clear",
+        calculate: "Calculate AOI",
+        restoreOriginal: "Restore original",
+      };
+      for (const { field, mode, before, after } of entry.geometryChange.groups) {
+        const label = GEOMETRY_LABELS[GEOMETRY_FIELDS.indexOf(field)];
+        groups.append(
+          createTextElement("dt", "", `${label} · ${names[mode]}`),
+          createTextElement("dd", "", `Before: ${geometrySummaryLabel(before)}`),
+          createTextElement("dd", "", `After: ${geometrySummaryLabel(after)}`)
+        );
+      }
+      item.append(groups);
     }
     if (entry.descriptionChange) {
       const { before, after, previousValueAvailable } = entry.descriptionChange;

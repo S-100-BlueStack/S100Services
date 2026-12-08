@@ -26,13 +26,19 @@ export function createAoiSketch({
   detailedGeometry,
   onState,
   onInactiveGeometry,
+  groupPolicy,
+  canSelectEditorGraphics,
 }) {
+  const tools = groupPolicy ? { ...groupPolicy.tools } : TOOLS;
+  const labels = groupPolicy?.labels ?? LABELS;
+  const adapter = (mode) =>
+    groupPolicy?.adapters[mode] ?? (mode === "aoi" ? geometry : detailedGeometry);
   Object.assign(component, {
     view,
     layer,
     autoDestroyDisabled: true,
     defaultGraphicsLayerDisabled: true,
-    availableCreateTools: [...TOOLS[DEFAULT_MODE]],
+    availableCreateTools: [...tools[DEFAULT_MODE]],
     creationMode: "single",
     defaultUpdateOptions: { tool: "reshape", multipleSelectionEnabled: false },
     polygonSymbol: symbol,
@@ -48,7 +54,7 @@ export function createAoiSketch({
     relativePosition: "bottom-left",
     layout: "horizontal",
     visualScale: "s",
-    label: LABELS[DEFAULT_MODE],
+    label: labels[DEFAULT_MODE],
   });
 
   const events = new AbortController();
@@ -59,6 +65,8 @@ export function createAoiSketch({
   let drag;
   let settlement;
   let historyVersion = 0;
+  let selectionVersion = 0;
+  let startingUpdate = false;
   let nativeAvailability;
   let nativeCommand;
   let coordinateOwner;
@@ -67,7 +75,8 @@ export function createAoiSketch({
   let updateGraphic;
   let mode = DEFAULT_MODE;
   let showInactive = true;
-  const drafts = { aoi: newDraft(), detailed: newDraft() };
+  const drafts = Object.fromEntries(Object.keys(tools).map((key) => [key, newDraft()]));
+  const coordinatesAllowed = () => (groupPolicy ? mode !== "aoi" : mode === "detailed");
 
   function busy() {
     return (
@@ -90,7 +99,7 @@ export function createAoiSketch({
   }
 
   function renderInactive() {
-    onInactiveGeometry(showInactive ? areas(inactiveDraft()) : []);
+    if (!groupPolicy) onInactiveGeometry(showInactive ? areas(inactiveDraft()) : []);
   }
 
   function nativeHistoryOwner() {
@@ -106,7 +115,7 @@ export function createAoiSketch({
     ) {
       return null;
     }
-    if (updateGraphic && !TOOLS[mode].includes(tool) && !tool.endsWith("-selection")) {
+    if (updateGraphic && !tools[mode].includes(tool) && !tool.endsWith("-selection")) {
       return updateGraphic;
     }
     if (creation?.tool === tool) return creation;
@@ -147,13 +156,25 @@ export function createAoiSketch({
   }
 
   function publishState() {
-    const { aoi, detailed } = drafts;
     const active = drafts[mode];
     const drawing = busy();
     const owner = nativeHistoryOwner();
     const draftHistory = editing && !coordinateOwner && !drawing && nativeIdle();
     const confirmedAvailability =
       owner && nativeAvailability?.owner === owner ? nativeAvailability : undefined;
+    if (groupPolicy) {
+      onState({
+        mode,
+        drawing,
+        result: active.result,
+        message: active.error,
+        canUndo: draftHistory ? active.undo.length > 0 : confirmedAvailability?.undo === true,
+        canRedo: draftHistory ? active.redo.length > 0 : confirmedAvailability?.redo === true,
+        canEnterCoordinates: coordinateEntryAvailable(),
+      });
+      return;
+    }
+    const { aoi, detailed } = drafts;
     const counts = { point: 0, polyline: 0, polygon: 0 };
     for (const { prepared } of detailed.accepted.values()) counts[prepared.type]++;
     onState({
@@ -191,7 +212,7 @@ export function createAoiSketch({
   function syncControls() {
     component.hidden = !editing;
     component.inert = !editing || cancelling || Boolean(coordinateOwner);
-    component.updateOnGraphicClickDisabled = component.inert;
+    component.updateOnGraphicClickDisabled = Boolean(canSelectEditorGraphics) || component.inert;
   }
 
   function restore({ freshGraphics = false } = {}) {
@@ -296,8 +317,7 @@ export function createAoiSketch({
     const next = new Map(draft.accepted);
     try {
       change(next);
-      const adapter = mode === "aoi" ? geometry : detailedGeometry;
-      const result = adapter.combine([...next.values()].map(({ prepared }) => prepared));
+      const result = adapter(mode).combine([...next.values()].map(({ prepared }) => prepared));
       recordChange(draft);
       draft.result = result;
       draft.accepted = next;
@@ -312,7 +332,7 @@ export function createAoiSketch({
   function coordinateEntryAvailable() {
     return (
       editing &&
-      mode === "detailed" &&
+      coordinatesAllowed() &&
       !coordinateOwner &&
       !busy() &&
       !nativeCommand &&
@@ -327,7 +347,7 @@ export function createAoiSketch({
       owner !== coordinateOwner ||
       coordinateCommitted ||
       !editing ||
-      mode !== "detailed" ||
+      !coordinatesAllowed() ||
       busy() ||
       nativeCommand ||
       !nativeIdle() ||
@@ -338,7 +358,7 @@ export function createAoiSketch({
   }
 
   function coordinateChange(owner, graphics, append) {
-    const draft = drafts.detailed;
+    const draft = drafts[mode];
     try {
       assertCoordinateOwner(owner);
       if (!graphics.length) throw new Error("Enter at least one valid position.");
@@ -349,8 +369,8 @@ export function createAoiSketch({
         }
         save(graphic, next);
       }
-      const result = detailedGeometry.combine([...next.values()].map(({ prepared }) => prepared));
-      detailedGeometry.validateDisplay(result, drafts.aoi.result);
+      const result = adapter(mode).combine([...next.values()].map(({ prepared }) => prepared));
+      if (!groupPolicy) detailedGeometry.validateDisplay(result, drafts.aoi.result);
       if (!append) return { ok: true };
       // Validation is complete before publishing any graphics or history. Keep
       // the previous accepted state and redo stack if layer insertion fails.
@@ -388,9 +408,9 @@ export function createAoiSketch({
 
   function save(graphic, next) {
     const original = graphic.geometry.clone();
-    const adapter = mode === "aoi" ? geometry : detailedGeometry;
+    const before = next.get(graphic);
     // Updating an existing Map key leaves its insertion order intact.
-    next.set(graphic, { original, prepared: adapter.prepare(original) });
+    next.set(graphic, { original, prepared: adapter(mode).prepare(original, before, graphic) });
   }
 
   function listen(name, callback) {
@@ -418,9 +438,9 @@ export function createAoiSketch({
       if (detail.name === "activeTool") {
         const tool = component.activeTool;
         if (tool) {
-          pointArmed = mode === "detailed" && tool === "point";
+          pointArmed = coordinatesAllowed() && tool === "point";
           if (drag?.tool !== tool || drag.dearmed) forgetDrag();
-          if (DRAG_TOOLS.has(tool) && TOOLS[mode].includes(tool)) drag ??= { tool, mode };
+          if (DRAG_TOOLS.has(tool) && tools[mode].includes(tool)) drag ??= { tool, mode };
         } else if (drag) {
           drag.dearmed = true;
         }
@@ -465,7 +485,13 @@ export function createAoiSketch({
       return;
     }
     commit((next) => {
+      if (groupPolicy?.replaceOnCreate.includes(mode)) next.clear();
       save(graphic, next);
+      if (groupPolicy?.replaceOnCreate.includes(mode)) {
+        for (const previous of layer.graphics.toArray()) {
+          if (previous !== graphic) layer.remove(previous);
+        }
+      }
       if (!layer.graphics.includes(graphic)) layer.add(graphic);
     });
   }
@@ -521,7 +547,7 @@ export function createAoiSketch({
       !creation &&
       !updateGraphic &&
       component.activeTool === tool &&
-      TOOLS[mode].includes(tool) &&
+      tools[mode].includes(tool) &&
       (state === "start" || isCurrent)
     ) {
       drag = { tool, mode };
@@ -603,7 +629,7 @@ export function createAoiSketch({
         !seenCreations.has(graphic) &&
         tool !== "point" &&
         tool === component.activeTool &&
-        TOOLS[mode].includes(tool)
+        tools[mode].includes(tool)
       ) {
         seenCreations.add(graphic);
         creation = { tool, graphic };
@@ -687,7 +713,7 @@ export function createAoiSketch({
       creation ||
       drag ||
       pointArmed ||
-      TOOLS[mode].includes(component.activeTool) ||
+      tools[mode].includes(component.activeTool) ||
       (updateGraphic && !graphics.includes(updateGraphic))
     ) {
       for (const graphic of graphics) {
@@ -698,6 +724,10 @@ export function createAoiSketch({
       return;
     }
     updateGraphic = undefined;
+    if (groupPolicy && mode === "aoi") {
+      rejectDrawing("Simplified AOI is required. Draw a replacement or choose Calculate AOI.");
+      return;
+    }
     commit((next) => {
       for (const graphic of graphics) {
         next.delete(graphic);
@@ -713,6 +743,60 @@ export function createAoiSketch({
         if (nativeHistoryOwner()) publish();
       },
       { signal: events.signal }
+    );
+  }
+
+  function canSelect() {
+    return (
+      editing &&
+      !coordinateOwner &&
+      !events.signal.aborted &&
+      !startingUpdate &&
+      !busy() &&
+      nativeIdle() &&
+      canSelectEditorGraphics()
+    );
+  }
+
+  async function selectGraphic(event) {
+    const version = ++selectionVersion;
+    if ((event.button ?? 0) !== 0 || !canSelect()) return;
+    const history = historyVersion;
+    let result;
+    try {
+      // The display layers can render above Sketch without competing for edit selection.
+      result = await view.hitTest({ x: event.x, y: event.y }, { include: [layer] });
+    } catch {
+      return;
+    }
+    if (version !== selectionVersion || history !== historyVersion || !canSelect()) return;
+    const hit = result.results.find(
+      ({ type, graphic }) =>
+        type === "graphic" && drafts[mode].accepted.has(graphic) && layer.graphics.includes(graphic)
+    );
+    if (!hit) return;
+    startingUpdate = true;
+    try {
+      await component.triggerUpdate(hit.graphic);
+    } catch {
+      // A MapView or Sketch transition can invalidate the hit before update starts.
+    } finally {
+      startingUpdate = false;
+    }
+  }
+
+  if (canSelectEditorGraphics) {
+    const pointer = view.on("pointer-down", () => {
+      ++selectionVersion;
+    });
+    const click = view.on("click", (event) => void selectGraphic(event));
+    events.signal.addEventListener(
+      "abort",
+      () => {
+        pointer.remove();
+        click.remove();
+      },
+      { once: true }
     );
   }
 
@@ -732,12 +816,21 @@ export function createAoiSketch({
       syncControls();
       publish();
     },
+    getMode: () => mode,
+    setEditorTools(value) {
+      if (!groupPolicy || busy() || coordinateOwner) return;
+      if (tools[mode].length === value.length && tools[mode].every((tool, i) => tool === value[i]))
+        return;
+      tools[mode] = value;
+      component.availableCreateTools = [...value];
+    },
     setMode(value) {
-      if (coordinateOwner || busy() || !editing || mode === value) return false;
+      if (coordinateOwner || busy() || (!editing && !groupPolicy) || mode === value) return false;
       pointArmed = false;
       mode = value;
-      component.availableCreateTools = [...TOOLS[mode]];
-      component.label = LABELS[mode];
+      component.availableCreateTools = [...tools[mode]];
+      component.label = labels[mode];
+      if (groupPolicy?.polygonSymbols) component.polygonSymbol = groupPolicy.polygonSymbols[mode];
       restore({ freshGraphics: true });
       renderInactive();
       publish();
@@ -749,9 +842,22 @@ export function createAoiSketch({
       renderInactive();
       publish();
     },
+    seedGroup(key, entries, result) {
+      if (!groupPolicy || busy() || coordinateOwner) return false;
+      drafts[key] = { ...newDraft(), result, accepted: new Map(entries) };
+      if (mode === key) restore({ freshGraphics: true });
+      publish();
+      return true;
+    },
+    cancelActive() {
+      ++selectionVersion;
+      if (!busy()) return false;
+      cancel();
+      return true;
+    },
     getAreas() {
       const active = areas(drafts[mode]);
-      return showInactive ? active.concat(areas(inactiveDraft())) : active;
+      return !groupPolicy && showInactive ? active.concat(areas(inactiveDraft())) : active;
     },
     beginCoordinateEntry(owner) {
       if (!owner || !coordinateEntryAvailable()) return false;
@@ -778,11 +884,10 @@ export function createAoiSketch({
         pointArmed = false;
         creation = undefined;
         updateGraphic = undefined;
-        drafts.aoi = newDraft();
-        drafts.detailed = newDraft();
+        for (const key of Object.keys(drafts)) drafts[key] = newDraft();
         mode = DEFAULT_MODE;
-        component.availableCreateTools = [...TOOLS[DEFAULT_MODE]];
-        component.label = LABELS[DEFAULT_MODE];
+        component.availableCreateTools = [...tools[DEFAULT_MODE]];
+        component.label = labels[DEFAULT_MODE];
         showInactive = true;
       } else {
         if (!editing || coordinateOwner || busy() || events.signal.aborted) return;
@@ -790,7 +895,7 @@ export function createAoiSketch({
         if (draft.accepted.size) {
           recordChange(draft);
           draft.accepted = new Map();
-          draft.result = null;
+          draft.result = groupPolicy ? adapter(mode).combine([]) : null;
         }
         draft.error = null;
       }

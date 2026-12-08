@@ -1,3 +1,8 @@
+import {
+  normalizeGeometryEdit,
+  serializeGeometryEdit,
+  validateGeometryReceipt,
+} from "./packageGeometryEditor.js";
 import { normalizePackageEdit, validatePackageEditReceipt } from "./packageEditor.js";
 import { CatalogueApiError } from "./catalogueClient.js";
 import { normalizePackageSearchQuery, requirePackageSearchPage } from "./packageSearch.js";
@@ -355,7 +360,7 @@ export function createCatalogueService(client) {
       validateHistoryRequest(pageSize, before);
       return normalizePackageHistoryPage(
         await client.request(`/v1/packages/${segment(id)}/history`, {
-          query: { pageSize, before, contractVersion: 2 },
+          query: { pageSize, before, contractVersion: 3 },
           signal,
         }),
         id,
@@ -372,9 +377,27 @@ export function createCatalogueService(client) {
         actor
       );
     },
+    async packageGeometryEditContext(id, { original = false, signal } = {}) {
+      return normalizeGeometryEdit(
+        await client.request(`/v1/packages/${segment(id)}/geometry`, {
+          query: { includeEditContext: true, ...(original && { includeOriginal: true }) },
+          signal,
+        }),
+        id,
+        { original }
+      );
+    },
+    async savePackageGeometryEdit(base, operations, { signal } = {}) {
+      const raw = await client.request(`/v1/packages/${segment(base.id)}/geometry`, {
+        method: "PATCH",
+        body: serializeGeometryEdit(base, operations),
+        signal,
+      });
+      return validateGeometryReceipt(base, normalizeGeometryEdit(raw, base.id), operations);
+    },
     async packageGeometry(id, { signal } = {}) {
       return normalizePackageGeometry(
-        await client.request(`/v1/packages/${segment(id)}/geometry`, { signal })
+        await client.request(`/v1/packages/${segment(id)}/geometry`, { signal, cache: "no-store" })
       );
     },
     async pipelines({ signal } = {}) {

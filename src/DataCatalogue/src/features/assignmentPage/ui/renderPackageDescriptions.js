@@ -59,13 +59,13 @@ export function isSafeDescriptionUrl(href, base = "https://example.invalid/") {
   }
 }
 
-function cleanNode(node, doc) {
+function cleanNode(node, doc, scrollTables) {
   if (node.nodeType === 3) return doc.createTextNode(node.textContent ?? "");
   if (node.nodeType !== 1 || BLOCKED_CONTENT.has(node.tagName)) return null;
   if (!ALLOWED_TAGS.has(node.tagName)) {
     const fragment = doc.createDocumentFragment();
     for (const child of node.childNodes) {
-      const clean = cleanNode(child, doc);
+      const clean = cleanNode(child, doc, scrollTables);
       if (clean) fragment.append(clean);
     }
     return fragment;
@@ -93,18 +93,27 @@ function cleanNode(node, doc) {
     }
   }
   for (const child of node.childNodes) {
-    const clean = cleanNode(child, doc);
+    const clean = cleanNode(child, doc, scrollTables);
     if (clean) result.append(clean);
+  }
+  if (scrollTables && node.tagName === "TABLE") {
+    const scroll = doc.createElement("div");
+    scroll.className = "dc-package-editor__description-table";
+    scroll.tabIndex = 0;
+    scroll.setAttribute("role", "region");
+    scroll.setAttribute("aria-label", "Description table");
+    scroll.append(result);
+    return scroll;
   }
   return result;
 }
 
-function sanitizedDescription(source, doc) {
+function sanitizedDescription(source, doc, scrollTables = false) {
   const template = doc.createElement("template");
   template.innerHTML = String(source ?? "").slice(0, 200_000);
   const fragment = doc.createDocumentFragment();
   for (const child of template.content.childNodes) {
-    const clean = cleanNode(child, doc);
+    const clean = cleanNode(child, doc, scrollTables);
     if (clean) fragment.append(clean);
   }
   return fragment;
@@ -153,7 +162,12 @@ export function editableDescriptionText(source, doc = document) {
   return { text, formatting: normalized !== text && normalized !== encoded };
 }
 
-export function renderPackageDescriptions(container, entries, fallback) {
+export function renderPackageDescriptions(
+  container,
+  entries,
+  fallback,
+  { scrollTables = false } = {}
+) {
   container.replaceChildren();
   if (!Array.isArray(entries) || !entries.length) {
     container.textContent = fallback || "Not provided";
@@ -166,7 +180,7 @@ export function renderPackageDescriptions(container, entries, fallback) {
     const language = typeof entry.language === "string" ? entry.language.trim() : "";
     const body = document.createElement("div");
     body.className = "dc-package-description__body";
-    appendSanitizedHtml(body, entry.description);
+    body.append(sanitizedDescription(entry.description, document, scrollTables));
     if (language) {
       const label = document.createElement("div");
       label.className = "dc-package-description__language";
