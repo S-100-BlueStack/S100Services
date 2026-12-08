@@ -31,8 +31,8 @@ lists changed fields. When Original becomes unavailable, Details becomes
 active and focus returns to a visible control if Original was selected.
 The Assignment map provides geography inspection.
 
-Both live History surfaces use the shared version 2 Package History
-validation, loader and renderer. Description events show exact stored Before
+Both live History surfaces use the shared version 3 Package History
+validation, loader and renderer, retaining version 2 description evidence. Description events show exact stored Before
 and After values in order, preserving language, whitespace and literal HTML
 as text. A relationship appears for two or three distinct compatible events
 already loaded with the same operation ID, recorded actor and full-precision
@@ -78,8 +78,8 @@ can be reapplied only if the fresh current and original snapshots match its
 preimages. Confirm Discard description changes to keep scalar drafts and
 continue the review when descriptions have changed.
 
-Use isolated data pending acceptance of the Editor and both History views,
-compatible deployment and retirement of incompatible clients.
+The Editor and both History views are locally accepted. Use isolated data
+pending compatible deployment and retirement of incompatible clients.
 
 ### Geometry and Details
 
@@ -91,10 +91,10 @@ interactions. Escape dismisses coordinate entry or cancels an active Sketch
 operation before closing the Editor.
 
 Simplified AOI remains mandatory. Draw a replacement or explicitly stage
-Calculate AOI. Detailed Points, Curves and Surfaces have scoped tools,
-Clear group and Restore original where permitted. Enter X/Y through the
-ordered WGS 84 coordinate entry in decimal degrees or degrees and decimal
-minutes. Use View original for the read-only coordinate overlay. It performs
+Calculate AOI. Detailed Points, Curves and Surfaces have scoped tools and
+More actions lists the permitted Clear all and Restore original actions for
+each geometry type. Enter X/Y through the ordered WGS 84 coordinate entry
+in decimal degrees or degrees and decimal minutes. Use View original for the read-only coordinate overlay. It performs
 one explicit opt-in read for the current revision, then reuses that result.
 The saved Modified comparison is distinct from the pending draft.
 

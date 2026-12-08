@@ -100,7 +100,8 @@ tools and graphics. Completed Detailed changes share one undo stream, while
 active operations retain native Sketch undo. The sparse policy keeps raw
 preimages upstream of the display and has no polygon union or calculated AOI
 preview. The server decides stored precision and computes explicit AOI
-operations. Group actions have an explicit target inside a disclosure.
+operations. Detailed geometry More actions lists explicit permitted clear and
+restore actions for Points, Curves and Surfaces without a separate target selector.
 Imported read-only descriptions span the Details pane; their sanitized tables
 scroll in dedicated containers.
 
@@ -618,6 +619,14 @@ payload before network operations. The saved-binding map and Jobs lifecycle are
 independent of assignment drafts. Removing the preview eliminates its own
 asynchronous generation/cancellation boundary; selection publication remains
 owned by the existing session and page lifecycle.
+
+DC-ASSIGN-MATCH-PREVIEW-BE-01 adds a backend-only read candidate for prospective
+matches. It resolves captured Package/Pipeline event state, validates native
+coverage and shares the saved-binding intersection predicate on the ArcGIS
+STA. The response includes the evaluated AOI and matching Workspace polygons
+without writes. See the [contract](BACKEND_CONTRACTS.md#dc-assign-match-preview-be-01---prospective-workspace-matches).
+The current executable frontend still has no prospective preview owner or
+request; FE-01 is deferred until the backend candidate is accepted.
 
 The older DC-UX-01 v2/v3 Workspace preview descriptions below are retained as
 historical implementation evidence and are superseded for active behavior.

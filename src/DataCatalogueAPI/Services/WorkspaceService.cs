@@ -187,6 +187,106 @@ public sealed class WorkspaceService(IEventStore eventStore, StreamNameMap strea
         }
     }
 
+    /// <summary>Evaluates prospective Workspace matches without reading or changing bindings.</summary>
+    internal async Task<BindingPreviewResponse> GetBindingPreviewAsync(string packageId, string pipelineId, CancellationToken cancellationToken) {
+        cancellationToken.ThrowIfCancellationRequested();
+        var total = Stopwatch.StartNew();
+        var outcome = "Failed";
+        var workspaceCount = 0;
+        var matchCount = 0;
+        var eventStateMs = 0.0;
+        var queueWaitMs = 0.0;
+        var nativeMs = 0.0;
+        try {
+            PipelineState pipeline;
+            PackageState package;
+            // Only missing event state is a 404. Native lookup failures, including
+            // missing coverage for an existing entity, must fail the whole preview.
+            try {
+                if (!await eventStore.StreamExists(streams.GetStreamName(new PipelineId(pipelineId)), cancellationToken)) {
+                    throw new BindingPreviewNotFoundException("Pipeline not found.");
+                }
+                pipeline = (await eventStore.LoadState<PipelineState, PipelineId>(streams, new(pipelineId), true, cancellationToken)).State;
+            }
+            catch (StreamNotFound) { throw new BindingPreviewNotFoundException("Pipeline not found."); }
+            try {
+                if (!await eventStore.StreamExists(streams.GetStreamName(new PackageId(packageId)), cancellationToken)) {
+                    throw new BindingPreviewNotFoundException("Package not found.");
+                }
+                package = (await eventStore.LoadState<PackageState, PackageId>(streams, new(packageId), true, cancellationToken)).State;
+            }
+            catch (StreamNotFound) { throw new BindingPreviewNotFoundException("Package not found."); }
+            cancellationToken.ThrowIfCancellationRequested();
+            eventStateMs = total.Elapsed.TotalMilliseconds;
+            if (pipeline.Id?.Value != pipelineId || package.Id?.Value != packageId) {
+                throw new InvalidOperationException("Assignment preview state identity mismatch.");
+            }
+            if (package.IsDiscarded) { throw new PipelineAssignmentConflictException("Reopen the Package before assigning a Workstream."); }
+
+            var workspaces = pipeline.Workspaces;
+            workspaceCount = workspaces.Length;
+            var reads = workspaces.Select(workspace => new WorkspaceGeometryRead(workspace.GeometryRef, cancellationToken, pipelineId)).ToArray();
+            cancellationToken.ThrowIfCancellationRequested();
+            var queuedAt = Stopwatch.GetTimestamp();
+            var preview = await dispatcher.ExecuteAsync(() => {
+                queueWaitMs = Stopwatch.GetElapsedTime(queuedAt).TotalMilliseconds;
+                cancellationToken.ThrowIfCancellationRequested();
+                var native = Stopwatch.StartNew();
+                try {
+                    // Read every registered coverage row once. Even a nonmatching
+                    // row must be valid and in scope for the snapshot to be complete.
+                    var rows = coverage.ReadWorkspaceGeometryBatch(reads, out _);
+                    var geometries = new Polygon[workspaces.Length];
+                    for (var index = 0; index < workspaces.Length; index++) {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        var row = rows[index];
+                        if (row.Error is { } geometryError) { throw geometryError; }
+                        if (row.OwnerError is { } scopeError) { throw scopeError; }
+                        geometries[index] = PackageRepository.RequireUsablePreviewPolygon(row.Geometry);
+                    }
+                    var evaluated = packages.EvaluatePreviewIntersections(package.GeometryRef, geometries, cancellationToken);
+                    var aoi = SerializePreviewPolygon(evaluated.Aoi);
+                    var matches = new List<BindingPreviewWorkspaceResponse>();
+                    var seen = new HashSet<string>(StringComparer.Ordinal);
+                    for (var index = 0; index < workspaces.Length; index++) {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        if (!evaluated.Intersections[index]) { continue; }
+                        var workspace = workspaces[index];
+                        if (seen.Add(workspace.Id)) {
+                            matches.Add(new(workspace.Id, workspace.DisplayName, SerializePreviewPolygon(geometries[index])));
+                        }
+                    }
+                    cancellationToken.ThrowIfCancellationRequested();
+                    return new BindingPreviewResponse(packageId, pipelineId, aoi, matches);
+                }
+                finally { nativeMs = native.Elapsed.TotalMilliseconds; }
+            });
+            cancellationToken.ThrowIfCancellationRequested();
+            matchCount = preview.Workspaces.Count;
+            outcome = "Succeeded";
+            return preview;
+        }
+        catch (OperationCanceledException) {
+            outcome = "Canceled";
+            throw;
+        }
+        finally {
+            logger.LogInformation(
+                "Assignment preview read {Outcome}. PipelineId: {PipelineId}, Workspaces: {WorkspaceCount}, Matches: {MatchCount}, EventStateMs: {EventStateMs}, ArcGisQueueWaitMs: {ArcGisQueueWaitMs}, NativeMs: {NativeMs}, TotalMs: {TotalMs}.",
+                outcome, pipelineId, workspaceCount, matchCount, eventStateMs, queueWaitMs, nativeMs, total.Elapsed.TotalMilliseconds);
+        }
+    }
+
+    private static JsonElement SerializePreviewPolygon(Polygon polygon) {
+        var json = JsonSerializer.Deserialize<JsonElement>(polygon.ToJson());
+        if (json.ValueKind != JsonValueKind.Object || !json.TryGetProperty("spatialReference", out var spatialReference)
+            || spatialReference.ValueKind != JsonValueKind.Object
+            || (!json.TryGetProperty("rings", out _) && !json.TryGetProperty("curveRings", out _))) {
+            throw new InvalidOperationException("Could not serialize assignment preview coverage.");
+        }
+        return json;
+    }
+
     /// <summary>Returns a workspace with its complete polygon in Esri JSON.</summary>
     public async Task<WorkspaceDetailResponse> GetWorkspaceAsync(string pipelineId, string workspaceId, CancellationToken cancellationToken) {
         cancellationToken.ThrowIfCancellationRequested();
@@ -436,3 +536,5 @@ public sealed class WorkspaceService(IEventStore eventStore, StreamNameMap strea
         }
     }
 }
+
+internal sealed class BindingPreviewNotFoundException(string message) : Exception(message);

@@ -136,34 +136,46 @@ integration details.
   x64/CoreHost acceptance covered 52 focused geometry tests and 563 backend
   tests. Sparse PATCH, opt-in Original/Modified, the shared Package revision
   and History v3 are present in the pinned source. Deployment remains unverified.
-- DC-PACKAGE-EDITOR-FE-02 is a frontend candidate at the accepted BE-02
-  baseline. The integrated Geometry and Details Editor shares one revision
+- DC-PACKAGE-EDITOR-FE-02 Correction 04 v5 was accepted and committed at
+  `5e290ba6f7f7df665631f5d879b5f7bcb099b2c1`, as reported by the user on
+  2026-12-08. The integrated Geometry and Details Editor shares one revision
   and retains independent drafts and Saves. Both History consumers use v3.
-  Correction 04 v5 adds explicit Detailed geometry actions and limits map
-  editing clicks to the eligible graphics of the active Sketch scope. The
-  user reported the other v4 issues appeared resolved. Native overlap
-  selection and full local npm acceptance are pending. Keep coordinated
-  rollout, STORE-01, immutable source retention and authorized retrieval open.
-- Editor closure remains outstanding. After full Editor acceptance and
-  commit, prepare the Danish backend explanation from the final source,
-  scoped diffs and observed acceptance evidence. Include metadata/Severity,
-  descriptions, geometry, Original/Modified, event History, native/event-store
-  recovery, Workspace projection and legacy/deployment dependencies.
+  The pinned source contains explicit Detailed geometry More actions and
+  active Sketch-scope click handling. Local npm gate acceptance follows the
+  user-reported commit convention; exact logs and deployment remain unverified.
+  Keep coordinated rollout, STORE-01, immutable source retention and authorized
+  retrieval open.
+- Editor closure is complete for the requested explanation. The user chose
+  a broad Danish explanation for their own understanding instead of a
+  colleague-facing document. The architect provided it and the user
+  acknowledged it. No separate Editor handover is outstanding; this does not
+  establish a newly verified scoped backend diff or deployment.
+- DC-ASSIGN-MATCH-PREVIEW-BE-01 is a source candidate on baseline
+  `5e290ba6f7f7df665631f5d879b5f7bcb099b2c1`. The authorized read-only
+  preview route returns the evaluated stored AOI and complete matched Workspace
+  polygons using the existing intersection predicate. It performs no writes,
+  rejects incomplete evaluation, and keeps saved binding behavior unchanged.
+  Windows x64/CoreHost acceptance and deployment are pending. Node tests
+  reproduce the baseline (967 passed, 3 missing-ArcGIS import failures, 3
+  skipped); npm format/check are blocked by missing Prettier. FE-01 must wait
+  for the accepted BE-01 commit and final contract; the executable frontend
+  has no prospective preview. See [backend contracts](BACKEND_CONTRACTS.md#dc-assign-match-preview-be-01---prospective-workspace-matches).
 - Dated candidate and demo entries retain the state at delivery. Read newer
   acceptance records above those entries for current status.
 
 ### Current functional priorities (2026-12-08)
 
-| Priority | Task                                     | Current planning status                                                                                                                    |
-| -------- | ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
-| 1a       | DC-PACKAGE-EDITOR-DESCRIPTIONS-BE-01     | Accepted and committed at `7ba2e9a4`. Deployment remains unverified.                                                                       |
-| 1b       | DC-PACKAGE-EDITOR-DESCRIPTIONS-FE-01     | Accepted and committed at `32d85c61` (user-reported). Geometry UI was outside acceptance. Coordinated rollout remains unverified.          |
-| 2a       | DC-PACKAGE-EDITOR-BE-02                  | Accepted and committed at `f309b6f4` (user-reported Windows x64/CoreHost acceptance). Deployment remains unverified.                       |
-| 2b       | DC-PACKAGE-EDITOR-FE-02                  | Frontend candidate for the integrated Editor, shared revision, History v3 and scoped projection. Local npm and browser acceptance pending. |
-| 3        | DC-ASSIGN-MATCH-PREVIEW-01               | Prospective, read-only Workspace matching for unsaved Workstream bindings.                                                                 |
-| 4        | JOB-01                                   | Durable contextual Job status, terminal outcomes and history.                                                                              |
-| 5        | DC-PACKAGE-QC-01                         | Functional Compilation/QC after authoritative scope and status semantics. The design preview is accepted.                                  |
-| 6        | Archive import and external integrations | Verify deferred contracts for WorkZone, Notices to Mariners and other integrations.                                                        |
+| Priority | Task                                     | Current planning status                                                                                                           |
+| -------- | ---------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| 1a       | DC-PACKAGE-EDITOR-DESCRIPTIONS-BE-01     | Accepted and committed at `7ba2e9a4`. Deployment remains unverified.                                                              |
+| 1b       | DC-PACKAGE-EDITOR-DESCRIPTIONS-FE-01     | Accepted and committed at `32d85c61` (user-reported). Geometry UI was outside acceptance. Coordinated rollout remains unverified. |
+| 2a       | DC-PACKAGE-EDITOR-BE-02                  | Accepted and committed at `f309b6f4` (user-reported Windows x64/CoreHost acceptance). Deployment remains unverified.              |
+| 2b       | DC-PACKAGE-EDITOR-FE-02                  | Accepted and committed at `5e290ba6` (user-reported). Deployment remains unverified.                                              |
+| 3a       | DC-ASSIGN-MATCH-PREVIEW-BE-01            | Read-only backend candidate; Windows x64/CoreHost acceptance and deployment pending.                                              |
+| 3b       | DC-ASSIGN-MATCH-PREVIEW-FE-01            | Pending accepted BE-01 commit and verified contract. No executable frontend change in BE-01.                                      |
+| 4        | JOB-01                                   | Durable contextual Job status, terminal outcomes and history.                                                                     |
+| 5        | DC-PACKAGE-QC-01                         | Functional Compilation/QC after authoritative scope and status semantics. The design preview is accepted.                         |
+| 6        | Archive import and external integrations | Verify deferred contracts for WorkZone, Notices to Mariners and other integrations.                                               |
 
 Parallel backend work covers STORE-01, Source URI, BIND-02 and the authoritative
 Job/QC model. PAGE-02 remains measurement-driven after acceptance of Main Map

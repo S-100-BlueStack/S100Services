@@ -95,8 +95,10 @@ Original Package geometry is the normalized stored creation geometry.
 Original source bytes and authorized access remain separate dependencies.
 
 The user reported local Windows x64/CoreHost acceptance of BE-02 v3 at
-`f309b6f4` (52 focused geometry and 563 backend tests). FE-02 still requires
-browser acceptance and coordinated deployment.
+`f309b6f4` (52 focused geometry and 563 backend tests). FE-02 v5 was locally
+accepted and committed at `5e290ba6f7f7df665631f5d879b5f7bcb099b2c1`, as
+reported by the user. Local npm gate acceptance follows the commit convention;
+exact logs and coordinated deployment remain unverified.
 Staged native writes are limited to local geodatabases and reject changes
 whose persisted precision or structure differs from the prepared shape.
 Readable unsupported or oversized groups can be retained or edited by
@@ -225,7 +227,20 @@ No event types, field names or ordering contract are asserted by the example
 list. At that stage the history read remained open. See the history entry above
 for the implemented read, actor attribution and profile deployment checks.
 
-`DC-ASSIGN-MATCH-PREVIEW-01` also remains deferred: an authorized, read-only pre-Save intersection calculation must be verified or agreed with the backend owner. Current saved matches are not preview results. No backend changes or invented routes are included in this documentation update.
+## DC-ASSIGN-MATCH-PREVIEW-01 - Backend candidate and frontend dependency
+
+The approved BE-01 candidate implements the authorized read-only
+`GET /v1/dispatcher/bindings/preview` contract for one Package/Pipeline pair.
+See [backend contracts](BACKEND_CONTRACTS.md#dc-assign-match-preview-be-01---prospective-workspace-matches)
+for exact query, response, error, snapshot and no-write semantics. Existing
+saved binding reads and mutations are unchanged. Invalid or missing coverage
+fails evaluation, including an empty Pipeline with a missing AOI. The result
+is not an assignment eligibility guarantee. Windows x64/CoreHost build,
+focused integration tests, complete backend regression and deployment remain
+unverified. FE-01 is pending the accepted BE-01 commit and final contract;
+it must not infer prospective matches from current saved bindings or perform
+client-side intersection. Separate gray dashed preview and lifecycle ownership
+remain future frontend work. No manual Workspace selection is authorized.
 
 ---
 

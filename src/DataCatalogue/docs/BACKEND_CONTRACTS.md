@@ -10,10 +10,96 @@ overview and Package geometry reads.
 
 The authorized binding comments, Package history and optional actor profile
 contracts are below.
-Persistent contextual Job status, functional Compilation/QC, archived Package
-discovery and prospective Workspace intersection remain separate
-[backend gaps](DC_API_BACKEND_GAPS.md). Dated integration and demo notes retain
-the semantics and limitations known at delivery.
+Persistent contextual Job status, functional Compilation/QC and archived
+Package lifecycle remain separate [backend gaps](DC_API_BACKEND_GAPS.md).
+The prospective Workspace intersection backend candidate is documented below;
+its Windows acceptance and frontend integration remain pending. Dated
+integration and demo notes retain the semantics and limitations known at delivery.
+
+## DC-ASSIGN-MATCH-PREVIEW-BE-01 - Prospective Workspace matches
+
+The additive v1 candidate exposes
+`GET /v1/dispatcher/bindings/preview?packageId={packageId}&pipelineId={pipelineId}`.
+The route uses the existing `datacatalogue:access` policy and Windows
+authentication; both query IDs are required exactly once. They are canonical,
+opaque and case-sensitive, without normalization. Blank values, surrounding
+whitespace, control characters, `::`, duplicate values (including case variants
+of the keys) and IDs longer than 200 characters are rejected before state reads.
+No request geometry or additional filters are used. Successful responses and
+application errors use `Cache-Control: no-store`.
+
+Illustrative successful response (IDs and coordinates are examples):
+
+```json
+{
+  "packageId": "example-package",
+  "pipelineId": "example-pipeline",
+  "aoi": {
+    "rings": [[[12, 55], [12, 56], [13, 56], [13, 55], [12, 55]]],
+    "spatialReference": { "wkid": 4326 }
+  },
+  "workspaces": [
+    {
+      "id": "example-workspace",
+      "displayName": "Area A",
+      "geometry": {
+        "rings": [[[12, 55], [12, 56], [13, 56], [13, 55], [12, 55]]],
+        "spatialReference": { "wkid": 4326 }
+      }
+    }
+  ]
+}
+```
+
+The `aoi` is the actual evaluated stored Simplified AOI. The complete matching
+Workspace list is unique by Workspace ID in the requested Pipeline and keeps
+Pipeline order; zero matches is `[]` with the verified AOI. Both geometry
+properties are native Esri JSON objects (not strings), retaining their stored
+spatial reference, multipart geometry, holes, Z/M and supported true curves.
+No binding ID, ownership, profile, Detailed geometry, revision or private
+storage reference is returned. New, active and previously removed bindings
+are all previewable for non-discarded Packages; no binding is required.
+
+| Status    | Meaning                                                                             |
+| --------- | ----------------------------------------------------------------------------------- |
+| 200       | Complete evaluated snapshot, including a verified empty result.                     |
+| 400       | Missing, repeated or invalid canonical identity.                                    |
+| 401 / 403 | Existing authentication or authorization rejection.                                 |
+| 404       | Package or Pipeline does not exist in current event state.                          |
+| 409       | Package is discarded; reopen before prospective assignment.                         |
+| 500       | Evaluation unavailable; sanitized `Could not retrieve assignment preview.` problem. |
+
+A missing or unusable AOI is an error even for a Pipeline with no Workspaces.
+Every participating Workspace coverage row must be usable and scoped to the
+Pipeline; failed reads, scope/owner evidence, projection or serialization
+fail the whole result rather than returning a partial success. Request
+cancellation propagates through the existing cancellation middleware.
+
+One request captures one Package and one Pipeline event state, then executes
+one native STA calculation: one Workspace batch, one stored AOI lookup and
+the existing `SpatialQueryFilter` with `Intersects`, constrained by the exact
+captured AOI reference and `PackageCoverage` code, per Workspace. Only the
+already-read matched polygons and the evaluated AOI are serialized. There is
+no paging cap, Detailed geometry query, AD lookup, event/index update, geometry
+or ownership write. The ordinary binding path keeps its existing behavior
+and does not serialize preview geometry. Response size scales with the actual
+AOI and all matching stored polygons, not the overview page limit.
+
+This is a captured-state/native snapshot, not a cross-store transaction,
+reservation, eligibility guarantee or mutation receipt. Concurrent changes
+can make it stale. POST assignment independently validates and recalculates.
+FE-01 must keep preview separate from saved orange matches, invalidate it on
+Package/draft/lifecycle and actual AOI changes, and compare the evaluated AOI
+with its current authoritative evidence. Preview failure must not block Save.
+No executable frontend integration is included in BE-01.
+
+Candidate baseline: `5e290ba6f7f7df665631f5d879b5f7bcb099b2c1`. The source and
+contract were reviewed against the verified export; Windows x64/CoreHost
+build and tests remain unrun in this environment. The frontend executable
+files are unchanged. Broad Node tests reproduce the baseline result (967
+passed, 3 missing-ArcGIS import failures, 3 skipped); the npm format/check
+gates are blocked by missing Prettier. See the [gap register](DC_API_BACKEND_GAPS.md)
+and tracker for acceptance and rollout.
 
 ## PAGE-01 - Retained Package search
 
@@ -277,8 +363,10 @@ retrieval are separate production dependencies.
 
 ### Version 2 frontend integration
 
-The Assignment Editor and both History views opt into version 2 on the
-existing `/v1` routes and require a numeric version 2 acknowledgement.
+The Assignment Details Editor continues to opt into version 2 on the existing
+`/v1` routes and requires a numeric version 2 acknowledgement. At the
+DESCRIPTIONS-FE-01 delivery both History views used version 2; accepted FE-02
+uses version 3 while retaining the description evidence defined here.
 Ordinary Package details may still be displayed with unavailable comparison
 when edit context is unavailable. History errors remain visible, including
 an incompatible backend. Pagination and scoped profile routes keep their
@@ -400,7 +488,7 @@ v1 upgrade error for description streams. Legacy PUT retains its prior
 calculated replacement policy and can still overwrite later geometry.
 See the [backend gap register](DC_API_BACKEND_GAPS.md#dc-package-editor-be-02---legacy-geometry-writes-and-nativeevent-store-boundary)
 for write asymmetry, cross-store failure and coordinated deployment.
-The FE-02 frontend candidate uses exact History `contractVersion=3` in
+The accepted FE-02 frontend uses exact History `contractVersion=3` in
 Assignment, Main Map and shared Discard/Reopen recovery. Details inputs
 continue to use version 2. A verified no-op keeps the revision and triggers
 no mutation-related invalidation. An actual geometry receipt invalidates

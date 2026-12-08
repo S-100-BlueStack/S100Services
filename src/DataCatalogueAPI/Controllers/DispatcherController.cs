@@ -266,6 +266,51 @@ namespace DataCatalague.Api.Controllers
             catch (PipelineAssignmentConflictException exception) { return this.Problem(title: exception.Message, statusCode: StatusCodes.Status409Conflict); }
         }
 
+        /// <summary>Evaluates the current stored Package AOI against a Pipeline's Workspaces without assigning it.</summary>
+        /// <remarks>The result is a read-only snapshot, not an assignment eligibility guarantee.</remarks>
+        /// <param name="packageId">The canonical Package identifier, supplied exactly once.</param>
+        /// <param name="pipelineId">The canonical Pipeline identifier, supplied exactly once.</param>
+        /// <param name="cancellationToken">Cancels the preview evaluation.</param>
+        [HttpGet("bindings/preview")]
+        [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None, Order = -3000)]
+        [ProducesResponseType<BindingPreviewResponse>(StatusCodes.Status200OK)]
+        [ProducesResponseType<ProblemDetails>(StatusCodes.Status400BadRequest)]
+        [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+        [ProducesResponseType(StatusCodes.Status403Forbidden)]
+        [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
+        [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict)]
+        [ProducesResponseType<ProblemDetails>(StatusCodes.Status500InternalServerError)]
+        public async Task<ActionResult<BindingPreviewResponse>> GetBindingPreview(
+            [FromQuery, System.ComponentModel.DataAnnotations.Required] string packageId,
+            [FromQuery, System.ComponentModel.DataAnnotations.Required] string pipelineId, CancellationToken cancellationToken) {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (this.Request.Query[nameof(packageId)].Count != 1 || this.Request.Query[nameof(pipelineId)].Count != 1
+                || !IsValidPreviewId(packageId) || !IsValidPreviewId(pipelineId)) {
+                return this.Problem(title: "Supply exactly one valid Package and Pipeline identifier.", statusCode: StatusCodes.Status400BadRequest);
+            }
+            try {
+                var preview = await workspaceService.GetBindingPreviewAsync(packageId, pipelineId, cancellationToken);
+                cancellationToken.ThrowIfCancellationRequested();
+                return this.Ok(preview);
+            }
+            catch (BindingPreviewNotFoundException exception) {
+                cancellationToken.ThrowIfCancellationRequested();
+                return this.Problem(title: exception.Message, statusCode: StatusCodes.Status404NotFound);
+            }
+            catch (PipelineAssignmentConflictException exception) {
+                cancellationToken.ThrowIfCancellationRequested();
+                return this.Problem(title: exception.Message, statusCode: StatusCodes.Status409Conflict);
+            }
+            catch (Exception exception) when (exception is not OperationCanceledException) {
+                cancellationToken.ThrowIfCancellationRequested();
+                this._logger.LogError("Could not retrieve assignment preview. ErrorType: {ErrorType}.", exception.GetType().Name);
+                return this.Problem(title: "Could not retrieve assignment preview.", statusCode: StatusCodes.Status500InternalServerError);
+            }
+        }
+
+        private static bool IsValidPreviewId(string? id) => !string.IsNullOrWhiteSpace(id) && id.Length <= 200
+            && id == id.Trim() && !id.Contains("::", StringComparison.Ordinal) && !id.Any(char.IsControl);
+
         /// <summary>Lists a package's active pipeline assignments and intersecting workspaces.</summary>
         /// <param name="packageId">The package whose selected pipelines are returned.</param>
         /// <param name="cancellationToken">Cancels the listing.</param>

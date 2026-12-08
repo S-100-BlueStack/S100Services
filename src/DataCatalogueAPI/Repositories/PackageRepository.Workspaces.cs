@@ -92,10 +92,36 @@ public partial class PackageRepository
         this.AoiIntersectsWorkspaces(aoiReference, [workspace], cancellationToken)[0];
 
     /// <summary>Tests multiple workspaces with one geodatabase and feature class read scope.</summary>
-    internal IReadOnlyList<bool> AoiIntersectsWorkspaces(string aoiReference, IReadOnlyList<Polygon> workspaces, CancellationToken cancellationToken) {
+    internal IReadOnlyList<bool> AoiIntersectsWorkspaces(string aoiReference, IReadOnlyList<Polygon> workspaces, CancellationToken cancellationToken) =>
+        this.AoiIntersectsWorkspacesCore(aoiReference, workspaces, false, cancellationToken, out _);
+
+    /// <summary>Evaluates the captured AOI and the same intersection predicate, including an empty Pipeline.</summary>
+    internal (Polygon Aoi, IReadOnlyList<bool> Intersections) EvaluatePreviewIntersections(
+        string? aoiReference, IReadOnlyList<Polygon> workspaces, CancellationToken cancellationToken) {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (string.IsNullOrWhiteSpace(aoiReference)) { throw new InvalidOperationException("Package AOI reference is missing."); }
+        var intersections = this.AoiIntersectsWorkspacesCore(aoiReference, workspaces, true, cancellationToken, out var aoi);
+        return (aoi!, intersections);
+    }
+
+    internal static Polygon RequireUsablePreviewPolygon(Geometry? shape) {
+        if (shape is not Polygon polygon || polygon.IsEmpty || polygon.SpatialReference is null || polygon.SpatialReference.IsUnknown
+            || !double.IsFinite(polygon.Area) || polygon.Area <= 0
+            || polygon.Points.Any(point => !double.IsFinite(point.X) || !double.IsFinite(point.Y))
+            || !GeometryEngine.Instance.IsSimpleAsFeature(polygon)) {
+            throw new InvalidOperationException("Assignment preview requires usable coverage polygons.");
+        }
+        return polygon;
+    }
+
+    private IReadOnlyList<bool> AoiIntersectsWorkspacesCore(string aoiReference, IReadOnlyList<Polygon> workspaces,
+        bool verifyAoi, CancellationToken cancellationToken, out Polygon? evaluatedAoi) {
         ArgumentNullException.ThrowIfNull(workspaces);
         cancellationToken.ThrowIfCancellationRequested();
-        if (workspaces.Count == 0) { return []; }
+        evaluatedAoi = null;
+        // Retain the legacy shortcut for saved bindings. Preview must prove that
+        // the referenced AOI exists even when there are no Workspace candidates.
+        if (!verifyAoi && workspaces.Count == 0) { return []; }
 
         var parts = aoiReference.Split("::", StringSplitOptions.None);
         if (parts.Length != 2 || !string.Equals(parts[0], "surface", StringComparison.OrdinalIgnoreCase) || !Guid.TryParse(parts[1], out var id)) {
@@ -106,13 +132,24 @@ public partial class PackageRepository
         using var definition = fc.GetDefinition();
         var spatialReference = definition.GetSpatialReference();
         if (spatialReference is null || spatialReference.IsUnknown) { throw new InvalidOperationException("Package AOI coverage requires a known spatial reference."); }
+        if (verifyAoi) {
+            // Resolve the exact reference and PackageCoverage code using the existing
+            // authoritative read, in the same native calculation as the spatial queries.
+            evaluatedAoi = RequireUsablePreviewPolygon(this.ReadStoredShape(connector, aoiReference,
+                nameof(S100FC.S840.FeatureTypes.PackageCoverage), cancellationToken, "surface"));
+            if (!evaluatedAoi.SpatialReference.IsEqual(spatialReference)) {
+                throw new InvalidOperationException("Package AOI spatial reference does not match coverage.");
+            }
+        }
         var globalIdField = definition.GetGlobalIDField();
         var whereClause = $"{globalIdField} = '{id.ToString("B").ToUpperInvariant()}' AND code = '{nameof(S100FC.S840.FeatureTypes.PackageCoverage)}'";
         var intersections = new bool[workspaces.Count];
         for (var index = 0; index < workspaces.Count; index++) {
             cancellationToken.ThrowIfCancellationRequested();
             var workspace = workspaces[index];
-            var geometry = workspace.SpatialReference.IsEqual(spatialReference) ? workspace : GeometryEngine.Instance.Project(workspace, spatialReference);
+            var sameSpatialReference = workspace.SpatialReference.IsEqual(spatialReference);
+            var geometry = sameSpatialReference ? workspace : GeometryEngine.Instance.Project(workspace, spatialReference);
+            if (verifyAoi && !sameSpatialReference) { RequireUsablePreviewPolygon(geometry); }
             var filter = new SpatialQueryFilter {
                 FilterGeometry = geometry,
                 SpatialRelationship = SpatialRelationship.Intersects,
