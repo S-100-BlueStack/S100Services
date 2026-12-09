@@ -57,6 +57,7 @@ public sealed class AcceptedDatasetSqlTests
             members.Add(new(member.DatasetName, Enum.Parse<ProductSpecification>(member.Specification), member.Edition, member.Update, member.RevisionId));
         }
         var jobId = await publication.QueuePairAsync(Source, package.Id, members.ToArray(), default);
+        Assert.Equal(Source, (await queue.GetAsync(jobId, default))!.DatasetName);
         var delivery = await ClaimAsync(queue, ScheduledJobType.PublishDataset);
         Assert.Equal(jobId, delivery.JobId);
         var transfers = await publication.PrepareAsync(jobId, delivery.Lease, Sid, default);
@@ -95,6 +96,7 @@ public sealed class AcceptedDatasetSqlTests
 
         var application = await ClaimAsync(queue, ScheduledJobType.ApplyAcceptedDataset);
         Assert.Equal(applicationId, application.JobId);
+        Assert.Equal(Source, (await queue.GetAsync(application.JobId, default))!.DatasetName);
         Assert.Null(await apply.CompleteAsync(application.JobId, application.Lease, Sid, default));
         Assert.Equal(3, catalogue.FreshReads);
         await using var bytes = await apply.PrepareAsync(application.JobId, application.Lease, Sid, default);
@@ -116,6 +118,10 @@ public sealed class AcceptedDatasetSqlTests
         Assert.Equal(ScheduledJobState.Succeeded, receipt?.State);
         Assert.Equal(receipt, await apply.CompleteAsync(retry.JobId, retry.Lease, Sid, default));
         Assert.Equal(4, catalogue.FreshReads); // Replay does not scan again.
+        // Both package-level jobs keep their source identity even after the live package is retired.
+        Assert.Equal(0, await db.QueryAsync<int>("SELECT COUNT(*) FROM dbo.EncPackage WHERE package_id = @Id;", new { package.Id }));
+        Assert.Equal(Source, (await queue.GetAsync(jobId, default))!.DatasetName);
+        Assert.Equal(Source, (await queue.GetAsync(application.JobId, default))!.DatasetName);
         Assert.Equal(4, (await catalogue.ReadMappedEncVersionsAsync(Source, default)).S101!.Edition);
         Assert.Equal(ProductState.Idle, (await db.Workflows.GetTrackAsync(Source, ProductSpecification.S101))!.State);
         if (paired)

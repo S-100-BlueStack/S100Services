@@ -134,7 +134,11 @@ public sealed record JobLeaseStatus(TimeSpan LeaseLifetime)
 /// <param name="LastFailure">Most recent accepted failure or observed lease expiration.</param>
 public sealed record ScheduledJobStatus(Guid JobId, Guid OperationId, ScheduledJobType JobType, ScheduledJobState State,
     DateTimeOffset CreatedAtUtc, DateTimeOffset AvailableAtUtc, DateTimeOffset? FinishedAtUtc, int Attempt,
-    int MaxAttempts, bool CancellationRequested, JobFailureCode? LastFailure);
+    int MaxAttempts, bool CancellationRequested, JobFailureCode? LastFailure)
+{
+    /// <summary>Exact dataset for a member job, canonical S-101 source for package work, or null for catalogue-wide jobs.</summary>
+    public string? DatasetName { get; init; }
+}
 
 /// <summary>Requests a scan tick. Only implemented recurring jobs are admitted.</summary>
 public sealed record EnqueueRecurringJob(Guid RequestId, ScheduledJobType JobType);

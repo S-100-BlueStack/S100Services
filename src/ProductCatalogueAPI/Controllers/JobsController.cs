@@ -288,22 +288,18 @@ public sealed class JobsController(ScheduledJobRepository jobs, EncCatalogueVers
             if (file.Name == "ExchangeSet") {
                 try {
                     _ = ValidationOutgoingManifest.Read(stream, plan.Specification, plan.DatasetName, plan.Update);
+                    // The API checks packaging and integrity only; the worker owns dataset-content validation.
+                    if (plan.Specification == "S101") {
+                        stream.Position = 0;
+                        if (!EncExchangeSetIntegrity.HasRequiredCatalogue(stream))
+                            return RejectArtifactReceipt(id, EncReceiptRejection.InvalidExchangeSetManifest, "Missing, empty, oversized or ambiguous S-101 exchange catalogue.", plan);
+                    }
                 }
                 catch (Exception exception) when (exception is InvalidDataException or EndOfStreamException or ArgumentException) {
                     return RejectArtifactReceipt(id, EncReceiptRejection.InvalidExchangeSetManifest, $"Exchange set manifest rejected ({exception.GetType().Name}).", plan);
                 }
                 catch (IOException) {
                     return RejectArtifactReceipt(id, EncReceiptRejection.ArtifactReadError, "Unable to read exchange set manifest.", plan);
-                }
-                stream.Position = 0;
-                try {
-                    await EncExchangeSetVersion.VerifyAsync(stream, plan, token, logger, id);
-                }
-                catch (Exception exception) when (exception is EncExchangeSetVersion.VersionVerificationException or InvalidDataException or EndOfStreamException or ArgumentException or System.Xml.XmlException) {
-                    return RejectArtifactReceipt(id, EncReceiptRejection.InvalidExchangeSetVersion, EncExchangeSetVersion.SafeFailureDetail(exception), plan);
-                }
-                catch (IOException) {
-                    return RejectArtifactReceipt(id, EncReceiptRejection.ArtifactReadError, "Unable to read compiled version metadata.", plan);
                 }
                 stream.Position = 0;
             }
@@ -318,7 +314,7 @@ public sealed class JobsController(ScheduledJobRepository jobs, EncCatalogueVers
             parts.SingleOrDefault(part => part.Kind == "CatalogueSignature") is { } signature &&
             parts.SingleOrDefault(part => part.Kind == "ExchangeSet") is { } exchangeSet) {
             await using var stream = exchangeSet.File.OpenReadStream();
-            if (!await EncExchangeSetVersion.HasSignatureAsync(stream, signature.Sha256, token))
+            if (!await EncExchangeSetIntegrity.HasSignatureAsync(stream, signature.Sha256, token))
                 return RejectArtifactReceipt(id, EncReceiptRejection.CatalogueSignatureMismatch, "The catalogue signature does not match the compiled exchange set.", plan);
         }
 
@@ -363,7 +359,7 @@ public sealed class JobsController(ScheduledJobRepository jobs, EncCatalogueVers
             id, reason, detail, plan?.DatasetName, plan?.Specification, plan?.Edition, plan?.Update);
         Response.Headers[EncReceiptRejection.HeaderName] = reason;
         return BadRequest(reason switch {
-            EncReceiptRejection.InvalidExchangeSetManifest or EncReceiptRejection.InvalidExchangeSetVersion or EncReceiptRejection.ArtifactReadError => "The compiled exchange set does not match the reserved dataset.",
+            EncReceiptRejection.InvalidExchangeSetManifest or EncReceiptRejection.ArtifactReadError => "The compiled exchange set does not match the reserved dataset.",
             EncReceiptRejection.CatalogueSignatureMismatch => "The catalogue signature does not match the compiled exchange set.",
             EncReceiptRejection.InvalidArtifactMetadata => "Invalid or oversized ENC result files.",
             _ => "Invalid job receipt."

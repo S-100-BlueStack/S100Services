@@ -40,7 +40,7 @@ public static class ValidationOutgoingManifest
         var files = zip.Entries.Where(e => e.FullName.Replace('\\', '/').StartsWith(root, StringComparison.OrdinalIgnoreCase) && IsDatasetFile(GetFileName(e))).ToArray();
         var expected = datasetName + "." + update.ToString("000", CultureInfo.InvariantCulture);
         var targets = files.Where(f => GetFileName(f).Equals(expected, StringComparison.OrdinalIgnoreCase)).ToArray();
-        if (targets.Length != 1 || files.Any(f => f.Length > 256 * 1024 * 1024 || !GetFileName(f).StartsWith(datasetName + ".", StringComparison.OrdinalIgnoreCase) || int.Parse(GetFileName(f)[^3..], CultureInfo.InvariantCulture) > update) ||
+        if (targets.Length != 1 || files.Any(f => f.Length <= 0 || f.Length > 256 * 1024 * 1024 || !GetFileName(f).StartsWith(datasetName + ".", StringComparison.OrdinalIgnoreCase) || int.Parse(GetFileName(f)[^3..], CultureInfo.InvariantCulture) > update) ||
             files.Select(f => GetFileName(f).ToUpperInvariant()).Distinct().Count() != files.Length || files.Sum(f => f.Length) > 512 * 1024 * 1024)
             throw new InvalidDataException($"The exchange set must contain the exact outgoing dataset filename. Expected: {expected}. Root: {root}. DatasetFiles: {string.Join(", ", files.Take(10).Select(GetFileName))}.");
         return files.Select(file => ReadEntry(file, specification)).ToArray();

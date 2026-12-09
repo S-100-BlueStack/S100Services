@@ -25,6 +25,8 @@ public sealed class ScheduledJobSqlTests
         var ids = await Task.WhenAll(Enumerable.Repeat(0, 6).Select(_ => queue.EnqueueDetectionAsync(trigger, default)));
         Assert.Single(ids.Distinct());
         Assert.Equal(ids[0], await queue.EnqueueDetectionAsync(Guid.NewGuid(), default));
+        Assert.Null(Assert.IsType<ScheduledJobStatus>(await queue.GetAsync(ids[0], default)).DatasetName);
+        Assert.Null(Assert.Single(await queue.ListAsync(true, default)).DatasetName);
         var requests = Enumerable.Range(0, 6).Select(_ => Request()).ToArray();
         var claims = await Task.WhenAll(requests.Select(request => queue.ClaimAsync(request, Sid, default)));
         var claim = Assert.Single(claims.OfType<ClaimedJob>());

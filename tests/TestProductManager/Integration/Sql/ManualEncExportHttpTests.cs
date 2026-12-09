@@ -50,6 +50,7 @@ public sealed class ManualEncExportHttpTests
         Assert.Equal("/pc/jobs/" + snapshotId, accepted.Headers.Location?.AbsolutePath);
         var queued = await http.GetFromJsonAsync<ScheduledJobStatus>(accepted.Headers.Location);
         Assert.Equal((ScheduledJobType.ExportDataset, ScheduledJobState.Pending), (queued!.JobType, queued.State));
+        Assert.Equal(Source, queued.DatasetName);
 
         var snapshot = await ClaimAsync(http, ScheduledJobType.ExportDataset);
         Assert.Equal(snapshotId, snapshot.JobId);
@@ -72,6 +73,12 @@ public sealed class ManualEncExportHttpTests
         Assert.Equal((3, 5, 4, 0), Version(s101));
         Assert.Equal((6, 2, 7, 0), Version(s57));
         Assert.NotEqual(s101.EncMember!.RevisionId, s57.EncMember!.RevisionId);
+        Assert.Equal(Source, (await http.GetFromJsonAsync<ScheduledJobStatus>($"jobs/{s101.JobId}"))!.DatasetName);
+        Assert.Equal(Mapped, (await http.GetFromJsonAsync<ScheduledJobStatus>($"jobs/{s57.JobId}"))!.DatasetName);
+        var listed = (await http.GetFromJsonAsync<ScheduledJobStatus[]>("jobs"))!;
+        Assert.Equal(Source, Assert.Single(listed, job => job.JobId == snapshotId).DatasetName);
+        Assert.Equal(Source, Assert.Single(listed, job => job.JobId == s101.JobId).DatasetName);
+        Assert.Equal(Mapped, Assert.Single(listed, job => job.JobId == s57.JobId).DatasetName);
         Assert.Equal(Encoding.Unicode.GetBytes(Snapshot), await ReadInputAsync(http, s101));
         Assert.Equal(Encoding.Unicode.GetBytes(Snapshot), await ReadInputAsync(http, s57));
 
@@ -80,6 +87,16 @@ public sealed class ManualEncExportHttpTests
         Assert.Equal(HttpStatusCode.NoContent, noValidation.StatusCode);
 
         var exchangeSet = ExchangeSet(s101);
+        using (var wrongSignature = await SubmitResultAsync(http, s101, null, ("ExchangeSet", Source + ".zip", exchangeSet),
+            ("CatalogueSignature", "CATALOG.SIGN", [9]), ("CompilerIndex", "cell.idx", [2]))) {
+            Assert.Equal(HttpStatusCode.BadRequest, wrongSignature.StatusCode);
+            Assert.Equal(EncReceiptRejection.CatalogueSignatureMismatch, wrongSignature.Headers.GetValues(EncReceiptRejection.HeaderName).Single());
+        }
+        using (var missingIndex = await SubmitResultAsync(http, s101, null, ("ExchangeSet", Source + ".zip", exchangeSet),
+            ("CatalogueSignature", "CATALOG.SIGN", [1]))) {
+            Assert.Equal(HttpStatusCode.Conflict, missingIndex.StatusCode);
+        }
+        Assert.Empty(await ArtifactsAsync(http, s101));
         Assert.Equal(ScheduledJobState.Succeeded, await SubmitAsync(http, s101, null, ("ExchangeSet", Source + ".zip", exchangeSet),
             ("CatalogueSignature", "CATALOG.SIGN", [1]), ("CompilerIndex", "cell.idx", [2])));
         Assert.Equal(ProductState.Validating, (await db.Workflows.GetTrackAsync(Source, ProductSpecification.S101))!.State);
@@ -92,6 +109,7 @@ public sealed class ManualEncExportHttpTests
 
         var validation = await ClaimAsync(http, ScheduledJobType.ValidateDataset);
         Assert.Equal(failedAttempt.JobId, validation.JobId);
+        Assert.Equal(Source, (await http.GetFromJsonAsync<ScheduledJobStatus>($"jobs/{validation.JobId}"))!.DatasetName);
         Assert.NotEqual(failedAttempt.Lease, validation.Lease);
         Assert.Equal(2, validation.Attempt);
         Assert.Equal(s101.EncMember.RevisionId, validation.EncMember!.RevisionId);
@@ -309,6 +327,9 @@ public sealed class ManualEncExportHttpTests
     private static (int, int, int, int) Version(ClaimedJob job) =>
         (job.EncMember!.PublishedEdition, job.EncMember.PublishedUpdate, job.EncMember.Edition, job.EncMember.Update);
 
+    /// <summary>Creates a structurally valid archive with opaque dataset and catalogue bytes for the HTTP boundary test.</summary>
+    /// <param name="job">The reserved member defining the archive root.</param>
+    /// <returns>ZIP bytes suitable for testing artifact acceptance without external compilers.</returns>
     private static byte[] ExchangeSet(ClaimedJob job) {
         var plan = job.EncMember!;
         using var output = new MemoryStream();
@@ -316,13 +337,10 @@ public sealed class ManualEncExportHttpTests
             if (plan.Specification == "S101") {
                 Write($"S100_ROOT/S-101/DATASET_FILES/{Source}.000", [4]);
                 Write("S100_ROOT/CATALOG.SIGN", [1]);
-                Write("S100_ROOT/CATALOG.XML", Encoding.UTF8.GetBytes($"""
-                    <exchange><S100_DatasetDiscoveryMetadata><fileName>{Source}.000</fileName>
-                    <editionNumber>{plan.Edition}</editionNumber><updateNumber>0</updateNumber></S100_DatasetDiscoveryMetadata></exchange>
-                    """));
+                // Deliberately opaque metadata: the API verifies packaging, not catalogue or cell contents.
+                Write("S100_ROOT/CATALOG.XML", "not parsed by the API"u8.ToArray());
             } else {
-                var field = Encoding.ASCII.GetBytes($"{Mapped}.000\u001f{plan.Edition}\u001f0\u001f\u001e");
-                Write($"ENC_ROOT/{Mapped}.000", [.. Record('L', "0000", [0x1e]), .. Record('D', "DSID", [10, 1, 0, 0, 0, 1, 5, .. field])]);
+                Write($"ENC_ROOT/{Mapped}.000", [7]);
             }
 
             void Write(string path, byte[] data) {
@@ -331,13 +349,6 @@ public sealed class ManualEncExportHttpTests
             }
         }
         return output.ToArray();
-    }
-
-    private static byte[] Record(char identifier, string tag, byte[] field) {
-        // ISO 8211 leader, a single directory entry and its field terminator.
-        const int address = 35;
-        var leader = Encoding.ASCII.GetBytes($"{address + field.Length:00000} {identifier}     {address:00000}   3304");
-        return [.. leader, .. Encoding.ASCII.GetBytes($"{tag}{field.Length:000}000"), 0x1e, .. field];
     }
 
     /// <summary>Provides one synthetic mapping with different published editions for the two members.</summary>
