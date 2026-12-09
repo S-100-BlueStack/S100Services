@@ -4,6 +4,13 @@ import test from "node:test";
 import { createPipelineVisibility } from "./createPipelineVisibility.js";
 import { createLiveJobServiceAdapter } from "../../jobs/services/liveJobServiceAdapter.js";
 
+const OPEN_STATUS = {
+  status: "todo",
+  revision: "A".repeat(64),
+  updatedAtUtc: null,
+  updatedBy: null,
+};
+
 class TestElement extends EventTarget {
   constructor(tagName) {
     super();
@@ -210,7 +217,7 @@ test("Pipeline and Workspace map toggles do not narrow the live Jobs catalogue",
     async workspacePackages(pipelineId, workspaceId) {
       requests.push(`${pipelineId}/${workspaceId}`);
       return {
-        items: [{ packageId: `package-${pipelineId}-${workspaceId}` }],
+        items: [{ packageId: `package-${pipelineId}-${workspaceId}`, jobStatus: OPEN_STATUS }],
         page: 0,
         pageSize: 200,
         total: 1,

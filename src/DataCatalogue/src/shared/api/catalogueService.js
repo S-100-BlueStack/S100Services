@@ -1,3 +1,8 @@
+import {
+  jobStatusRequest,
+  normalizeJobStatusEvidence,
+  normalizeJobStatusReceipt,
+} from "./jobStatusEvidence.js";
 import { normalizeBindingPreview, validateBindingPreviewIds } from "./bindingPreview.js";
 import {
   normalizeGeometryEdit,
@@ -156,10 +161,14 @@ function paging({ page = 0, pageSize = 25 } = {}) {
   return { page: page + 1, pageSize };
 }
 
-export async function collectPages(read, { signal, initialPage = null } = {}) {
+export async function collectPages(
+  read,
+  { signal, initialPage = null, consistentPageSize = false } = {}
+) {
   const items = [];
   const ids = new Set();
   let expectedTotal;
+  let expectedSize = initialPage?.pageSize;
   for (let page = 0; ; page++) {
     signal?.throwIfAborted();
     const result =
@@ -169,13 +178,15 @@ export async function collectPages(read, { signal, initialPage = null } = {}) {
     if (result.page !== page || (expectedTotal !== undefined && expectedTotal !== result.total)) {
       throw new Error("Catalogue changed during paging. Reload to obtain a complete list.");
     }
+    if (consistentPageSize) expectedSize ??= result.pageSize;
     if (
-      initialPage &&
-      (result.pageSize !== initialPage.pageSize ||
+      expectedSize !== undefined &&
+      (result.pageSize !== expectedSize ||
         result.items.length !== Math.min(result.pageSize, result.total - page * result.pageSize))
     ) {
       throw new Error("Workspace membership paging returned an incomplete or inconsistent page.");
     }
+    signal?.throwIfAborted();
     expectedTotal = result.total;
     for (const item of result.items) {
       const key = item.key ?? item.packageId ?? item.id;
@@ -187,6 +198,14 @@ export async function collectPages(read, { signal, initialPage = null } = {}) {
     if (!result.items.length || items.length > result.total)
       throw new Error("API paging did not return a complete list.");
   }
+}
+
+function normalizeWorkspaceMember(member) {
+  return {
+    packageId: requiredId(member?.packageId),
+    shortId: member.shortId ?? null,
+    jobStatus: normalizeJobStatusEvidence(member.jobStatus),
+  };
 }
 
 export function createCatalogueService(client) {
@@ -361,7 +380,9 @@ export function createCatalogueService(client) {
       validateHistoryRequest(pageSize, before);
       return normalizePackageHistoryPage(
         await client.request(`/v1/packages/${segment(id)}/history`, {
-          query: { pageSize, before, contractVersion: 3 },
+          query: { pageSize, before, contractVersion: 4 },
+          strictJsonTypes: true,
+          cache: "no-store",
           signal,
         }),
         id,
@@ -454,6 +475,8 @@ export function createCatalogueService(client) {
       return normalizePage(
         await client.request(`/v1/pipelines/${segment(pipelineId)}/workspaces/overview`, {
           query: paging({ page, pageSize }),
+          cache: "no-store",
+          strictJsonTypes: true,
           signal,
         }),
         (item) => {
@@ -463,12 +486,7 @@ export function createCatalogueService(client) {
           if (item.packages !== null && (!item.packages || typeof item.packages !== "object"))
             throw new Error("API returned an invalid Workspace overview membership page.");
           const packages =
-            item.packages === null
-              ? null
-              : normalizePage(item.packages, (member) => ({
-                  packageId: requiredId(member?.packageId),
-                  shortId: member.shortId ?? null,
-                }));
+            item.packages === null ? null : normalizePage(item.packages, normalizeWorkspaceMember);
           if (packages && (packages.page !== 0 || packages.pageSize !== 200))
             throw new Error("API returned an invalid first Workspace membership page.");
           return { workspace, esriJSON: item.esriJSON, packages };
@@ -483,13 +501,29 @@ export function createCatalogueService(client) {
       return { workspace, esriJSON: value.esriJSON };
     },
     async workspacePackages(pipelineId, workspaceId, { page, pageSize, signal } = {}) {
-      return normalizePage(
+      const query = paging({ page, pageSize });
+      const result = normalizePage(
         await client.request(`${workspacePath(pipelineId, workspaceId)}/packages`, {
-          query: paging({ page, pageSize }),
+          query,
+          cache: "no-store",
+          strictJsonTypes: true,
           signal,
         }),
-        (item) => ({ packageId: requiredId(item.packageId), shortId: item.shortId ?? null })
+        normalizeWorkspaceMember
       );
+      if (result.page !== query.page - 1 || result.pageSize !== query.pageSize) {
+        throw new Error("API returned a different Workspace membership page.");
+      }
+      return result;
+    },
+    async updateJobStatus(context, status, expectedRevision, { signal } = {}) {
+      const { packageId, pipelineId, workspaceId } = context;
+      const body = jobStatusRequest(status, expectedRevision);
+      const response = await client.request(
+        `${workspacePath(pipelineId, workspaceId)}/packages/${segment(packageId)}/status`,
+        { method: "PUT", body, signal, strictJsonTypes: true }
+      );
+      return normalizeJobStatusReceipt(response, body);
     },
     async bindings(packageId, { signal } = {}) {
       const values = await client.request("/v1/dispatcher/bindings", {

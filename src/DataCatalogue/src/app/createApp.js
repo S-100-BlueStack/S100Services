@@ -97,7 +97,16 @@ export async function createApp(rootElement) {
   const selectedJobStore = createSelectedJobStore();
   const jobFilterStore = createJobFilterStore();
   const jobStore = createJobStore(
-    live ? { service: createJobService({ adapter: liveJobs }), coordinateLiveRefresh: true } : {}
+    live
+      ? {
+          service: createJobService({ adapter: liveJobs }),
+          coordinateLiveRefresh: true,
+          onPackageHistoryInvalidated(id) {
+            jobsPanel.invalidatePackageHistory(id);
+            workflowNavigation.invalidatePackageHistory(id);
+          },
+        }
+      : {}
   );
   const aoiMapFilterStore = createAoiMapFilterStore();
   const jobClusterSettingsStore = createJobClusterSettingsStore();
@@ -419,10 +428,11 @@ export async function createApp(rootElement) {
     onReturnMainMap: live
       ? ({ openJobs }) => {
           mainMapActive = true;
+          jobStore.resumeNavigation();
           const dirty = jobStore.hasPendingMembershipRefresh();
           mapController.setMainMapActive(true, { resumeCoverage: !dirty });
           const afterMetadata = jobStore.hasPendingMetadataRefresh();
-          if (dirty || afterMetadata || catalogueSequence === 0) {
+          if (dirty || afterMetadata || jobStore.hasUnverifiedStatus() || catalogueSequence === 0) {
             void jobsPanel.refreshJobs({
               afterAssignment: dirty,
               afterMetadata: afterMetadata && hasLoadedJobCatalogue,
@@ -518,6 +528,7 @@ export async function createApp(rootElement) {
     mapController.applyAoiMapFilters(snapshot.filters);
   });
 
+  let appliedWorkspaceReconciliation = 0;
   const unsubscribeJobStoreSync = jobStore.subscribe((snapshot, workspaceCatalogue) => {
     if (live) {
       const { sequence, type, membershipChanged, source } = snapshot.lastChange;
@@ -537,6 +548,11 @@ export async function createApp(rootElement) {
           : "Last successful Packages catalogue read";
         mainMapRefresh.catalogueSettled({ loadedAt: catalogueFailed ? null : loadedAt });
       }
+      const scopedMembershipChanged =
+        type === JOB_STORE_CHANGE_TYPE.WORKSPACE_RECONCILED &&
+        sequence > appliedWorkspaceReconciliation &&
+        membershipChanged;
+      if (scopedMembershipChanged) appliedWorkspaceReconciliation = sequence;
       if (workspaceCatalogue) {
         hasLoadedJobCatalogue = true;
         // The store publishes the catalogue only with the successful, current Jobs
@@ -555,6 +571,8 @@ export async function createApp(rootElement) {
           overview: workspaceCatalogue.overview,
           automatic: source === "auto" || source === "metadata-return",
         });
+      }
+      if (workspaceCatalogue || scopedMembershipChanged) {
         const selected = selectedJobStore.getSnapshot().selectedJob;
         if (selected?.jobId && !snapshot.jobs.some((job) => job.id === selected.jobId)) {
           cancelPendingMapRestores();
@@ -569,13 +587,16 @@ export async function createApp(rootElement) {
       workspaceJobColorSync.onJobsChanged(snapshot);
       applyWorkScopeToMap({
         reloadPackageAois: Boolean(
-          workspaceCatalogue && (source !== "metadata-return" || membershipChanged)
+          scopedMembershipChanged ||
+          (workspaceCatalogue && (source !== "metadata-return" || membershipChanged))
         ),
-        membershipChanged: Boolean(workspaceCatalogue && membershipChanged),
+        membershipChanged: Boolean(
+          scopedMembershipChanged || (workspaceCatalogue && membershipChanged)
+        ),
       });
     }
     mapController.refreshAoiPopupContent();
-    void mapSyncCoordinator.syncMapAfterJobStoreChange(snapshot);
+    if (!live) void mapSyncCoordinator.syncMapAfterJobStoreChange(snapshot);
   });
 
   if (live) {

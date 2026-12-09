@@ -17,7 +17,7 @@ Live Assignment uses it in the user-reported accepted frontend commit
 `425170a1`. Compatible deployment remains unverified. Dated integration notes
 reflect the state at delivery.
 
-## JOB-01-BE-01 - Contextual Compilation status (candidate)
+## JOB-01-BE-01 - Contextual Compilation status
 
 The bounded Workspace overview, paginated Workspace Packages route and read-only
 MCP `list_workspace_packages` expose the same `jobStatus` object on current
@@ -49,27 +49,30 @@ named authenticated principal. Workspace locks are advisory. Unexpected body
 properties, including an actor, are invalid. The operation returns
 `Cache-Control: no-store`.
 
-| HTTP | Result |
-| --- | --- |
-| 200 | Authoritative `status`, `revision`, `updatedAtUtc`, `updatedBy` and `changed`. A valid same-status request returns `changed: false` with the original evidence. |
-| 400 | Invalid identifiers, status, revision or body. |
-| 401 / 403 | Existing authorization policy or missing named principal. |
-| 404 | Unknown Package, Pipeline or Workspace within that Pipeline. |
-| 409 | `reason: jobStatusRevisionConflict` for a stale token on a valid member, including a same-status request. |
-| 409 | `reason: jobMembershipChanged` when the Package is discarded, unassigned or no longer intersects. |
-| 500 | Native geometry or event-store evidence could not be verified, or persistence failed. |
+| HTTP      | Result                                                                                                                                                          |
+| --------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 200       | Authoritative `status`, `revision`, `updatedAtUtc`, `updatedBy` and `changed`. A valid same-status request returns `changed: false` with the original evidence. |
+| 400       | Invalid identifiers, status, revision or body.                                                                                                                  |
+| 401 / 403 | Existing authorization policy or missing named principal.                                                                                                       |
+| 404       | Unknown Package, Pipeline or Workspace within that Pipeline.                                                                                                    |
+| 409       | `reason: jobStatusRevisionConflict` for a stale token on a valid member, including a same-status request.                                                       |
+| 409       | `reason: jobMembershipChanged` when the Package is discarded, unassigned or no longer intersects.                                                               |
+| 500       | Native geometry or event-store evidence could not be verified, or persistence failed.                                                                           |
 
-**JOB-01-FE-01 reconciliation.** Apply a success receipt to the exact contextual
-row, then feed the accepted result through existing list/map/count reconciliation.
-On conflict, clear pending presentation, show a brief notification and refresh
-the affected Workspace membership scope using its existing packages route.
-Start with the loaded page and reconcile the associated total and loaded page
-boundaries. Absence from one page does not prove loss of membership. When a
-changed total or page boundary invalidates the loaded slice, reload the
-necessary Workspace pages using the existing pagination flow. For an uncertain
-request outcome after timeout or disconnect, verify membership and status
-before enabling another explicit mutation. Never replay the original write
-automatically. Neither a per-Job read nor per-Job polling is required.
+**JOB-01-FE-01 reconciliation.** The client captures the full row identity and
+revision and reserves both actions until its write and any required verification
+settle. A verified changed receipt updates that row and invalidates its Package
+History. A verified no-op preserves the existing revision and History.
+For conflict or uncertain outcome, the client coalesces a complete paginated
+read of the affected Workspace after its outstanding writes settle.
+Duplicate identities, inconsistent page boundaries and changing totals fail
+verification. Absence from the verified complete result retires the row.
+Known rows reuse metadata and newly encountered members use bounded hydration.
+Failure keeps the last verified snapshot and blocks further writes for the
+affected item until a successful refresh. The existing catalogue refresh can
+recover an unavailable or removed Workspace. The client never replays a write
+automatically. The service provides no cross-page snapshot token, so same-total
+membership changes can still occur between reads.
 
 **History contract v4.** Send exactly one `contractVersion=4` to the existing
 Package History route and verify response `contractVersion: 4`. Existing
@@ -572,9 +575,9 @@ v1 upgrade error for description streams. Legacy PUT retains its prior
 calculated replacement policy and can still overwrite later geometry.
 See the [backend gap register](DC_API_BACKEND_GAPS.md#dc-package-editor-be-02---legacy-geometry-writes-and-nativeevent-store-boundary)
 for write asymmetry, cross-store failure and coordinated deployment.
-The accepted FE-02 frontend uses exact History `contractVersion=3` in
-Assignment, Main Map and shared Discard/Reopen recovery. Details inputs
-continue to use version 2. A verified no-op keeps the revision and triggers
+The accepted FE-02 delivery requested History `contractVersion=3`.
+JOB-01-FE-01 upgrades the shared reader used by Assignment, Main Map and
+Discard/Reopen recovery to v4. Details inputs continue to use version 2. A verified no-op keeps the revision and triggers
 no mutation-related invalidation. An actual geometry receipt invalidates
 History even when the changed group's before and after counts match.
 
@@ -852,7 +855,8 @@ recorded account (e.g. `PROD\B123456`), `System` for explicitly identified sampl
 initialization, or null for events without recorded attribution. See
 [edit History](#history-and-rollout) for scoped before/after fields added by
 DC-PACKAGE-EDITOR-BE-01. History omits source file URLs, raw event payloads,
-Workspace identity, raw geometry and inferred progress.
+Workspace identity, raw geometry and inferred progress in the original
+projection. The v4 Job event adds explicit contextual Workspace evidence.
 Pipeline names are current projection values; they can be absent. Workstream is
 the frontend label for Pipeline, not a different wire entity.
 
@@ -870,9 +874,10 @@ created Packages normally include at least the creation and initial severity.
 The active store is in-memory; no durability across restarts is promised.
 This read is not an archive search. History will follow the planned durable event
 store and its retention policy; its read implementation must be adapted when
-that store is adopted. No separate history persistence is required. Current
-temporary Job statuses and QC do not produce events. TIMELINE-03 changes the
-stored event payloads additively, not the public write DTOs or history wire shape.
+that store is adopted. No separate history persistence is required. The original
+timeline predates committed Compilation events. See the [v4 contract](#job-01-be-01---contextual-compilation-status)
+for the current projection. TIMELINE-03 changed the stored event payloads
+additively and retained the original public write DTOs and timeline shape.
 
 ---
 

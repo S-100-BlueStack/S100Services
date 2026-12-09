@@ -1,9 +1,10 @@
+import { isWireJobStatus } from "./jobStatusEvidence.js";
 import { isGeometryHistoryChange } from "./packageGeometryEvidence.js";
 import {
   exceedsDescriptionSnapshotBound,
   isDescriptionSnapshot,
 } from "../domain/packageDescriptions.js";
-import { historyUtcKey } from "../domain/historyPresentation.js";
+import { historyUtcKey, isUtcTimestamp } from "../domain/historyPresentation.js";
 import { isPackageOperationId } from "./packageComments.js";
 import { METADATA_FIELDS } from "../domain/packageMetadata.js";
 import { normalizeSeverity } from "../domain/severity.js";
@@ -19,18 +20,11 @@ const EVENT_TYPES = new Set([
   "pipelineAssigned",
   "pipelineUnassigned",
   "bindingCommentAdded",
+  "jobStatusChanged",
   "packageDiscarded",
   "packageReopened",
 ]);
 const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const UTC_TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,7})?(?:Z|\+00:00)$/;
-
-function validTimestamp(value) {
-  if (typeof value !== "string" || !UTC_TIMESTAMP.test(value)) return false;
-  const time = new Date(value);
-  return Number.isFinite(time.getTime()) && time.toISOString().slice(0, 19) === value.slice(0, 19);
-}
-
 function invalidHistory() {
   return new Error("API returned invalid Package history.");
 }
@@ -114,9 +108,44 @@ function normalizeDescriptionChange(item, actor) {
   };
 }
 
+function normalizeJobStatusChange(item, actor) {
+  if (item.eventType !== "jobStatusChanged") {
+    if (Object.hasOwn(item, "jobStatusChange")) throw invalidHistory();
+    return {};
+  }
+  const { workspaceId, assignmentRoundId, before, after, workspaceName } =
+    item.jobStatusChange ?? {};
+  if (
+    !actor ||
+    !/^[^\p{Cc}]+$/u.test(actor) ||
+    typeof workspaceId !== "string" ||
+    workspaceId.length !== 36 ||
+    !GUID.test(workspaceId) ||
+    typeof assignmentRoundId !== "string" ||
+    assignmentRoundId.length !== 36 ||
+    !GUID.test(assignmentRoundId) ||
+    assignmentRoundId === "00000000-0000-0000-0000-000000000000" ||
+    !isWireJobStatus(before) ||
+    !isWireJobStatus(after) ||
+    before === after ||
+    Object.hasOwn(item, "operationId")
+  ) {
+    throw invalidHistory();
+  }
+  return {
+    jobStatusChange: {
+      workspaceId,
+      assignmentRoundId,
+      before,
+      after,
+      workspaceName: optionalText(workspaceName),
+    },
+  };
+}
+
 export function normalizePackageHistoryPage(value, packageId, pageSize, before) {
   if (
-    value?.contractVersion !== 3 ||
+    value?.contractVersion !== 4 ||
     value.packageId !== packageId ||
     !Array.isArray(value.items) ||
     value.items.length > pageSize ||
@@ -134,7 +163,7 @@ export function normalizePackageHistoryPage(value, packageId, pageSize, before) 
       id.toLowerCase() === before?.toLowerCase() ||
       seen.has(id.toLowerCase()) ||
       !EVENT_TYPES.has(item.eventType) ||
-      !validTimestamp(item.occurredAtUtc) ||
+      !isUtcTimestamp(item.occurredAtUtc) ||
       (Object.hasOwn(item, "geometryChange") &&
         (item.eventType !== "geometryReplaced" || !isGeometryHistoryChange(item.geometryChange)))
     ) {
@@ -145,9 +174,12 @@ export function normalizePackageHistoryPage(value, packageId, pageSize, before) 
     const pipelineName = optionalText(item.pipelineName);
     const isComment = ["bindingCommentAdded", "packageDiscarded"].includes(item.eventType);
     const isOperation = ["packageDiscarded", "packageReopened"].includes(item.eventType);
-    const isBinding = ["bindingCommentAdded", "pipelineAssigned", "pipelineUnassigned"].includes(
-      item.eventType
-    );
+    const isBinding = [
+      "bindingCommentAdded",
+      "pipelineAssigned",
+      "pipelineUnassigned",
+      "jobStatusChanged",
+    ].includes(item.eventType);
     const commentText = item.commentText ?? null;
     const actor = optionalText(item.actor);
     const severity = normalizeSeverity(item.severity);
@@ -176,6 +208,7 @@ export function normalizePackageHistoryPage(value, packageId, pageSize, before) 
         ? {}
         : normalizeEditFields(item, severity, actor)),
       ...normalizeDescriptionChange(item, actor),
+      ...normalizeJobStatusChange(item, actor),
       ...(item.geometryChange && { geometryChange: item.geometryChange }),
       ...(isComment ? { commentText } : {}),
       ...(isOperation ? { operationId: item.operationId.toLowerCase() } : {}),

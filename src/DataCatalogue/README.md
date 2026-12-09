@@ -48,9 +48,10 @@ identity. Workstream/Workspace context and exact Severity remain visible without
 treating every value as a heading. Status actions (`Done` and `No update`) are
 presented together on each row and in Package Details. Details use compact
 label/value rows with alternating neutral surfaces in light and dark modes.
-This changes presentation only: contextual identity, temporary status mutations,
-keyboard focus recovery and map behavior remain unchanged. Mock Packages retain
-their existing distinct presentation. The header Refresh action is available only
+Live status actions save against the revision for the selected Package, Workstream
+and Workspace. Press the active outcome again to reopen. The status controls stay
+disabled while the action is pending or the current status is unverified.
+Mock Packages retain their separate presentation and simulated status behavior. The header Refresh action is available only
 in list mode; error-only Retry remains available in Details.
 
 When live Package Details is opened, the right-hand `Package information` panel
@@ -71,8 +72,10 @@ and thumbnail for a recorded event. Unavailable profiles fall back to the
 recorded account and neutral icon. The user confirmed local profile rendering
 and checks. Verify the deployed IIS execution identity and cross-account access
 when deploying. History follows the current in-memory event store's retention.
-Temporary `Done` and `No update` statuses create no events. See
-[backend contracts](docs/BACKEND_CONTRACTS.md#dc-package-timeline-04---actor-profile-enrichment-2026-11-25)
+History v4 shows confirmed contextual Compilation changes alongside existing
+Package and binding evidence. Repeating the current status creates no event.
+Deploy compatible History v4 readers before normal status writes.
+See the [status and History contract](docs/BACKEND_CONTRACTS.md#job-01-be-01---contextual-compilation-status)
 and [acceptance records](docs/PROJECT_TRACKER.md).
 
 The accepted live Main Map labels display Workspace names at 1:5,000,000 or

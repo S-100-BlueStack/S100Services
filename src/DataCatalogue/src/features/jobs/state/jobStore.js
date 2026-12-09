@@ -1,3 +1,5 @@
+import { compareLiveJobs } from "../domain/compareLiveJobs.js";
+import { packageWorkspaceKey } from "../domain/packageScopeFilter.js";
 import { mergeJobPackageMetadata } from "../../../shared/domain/packageMetadataProjection.js";
 import * as jobService from "../services/jobService.js";
 
@@ -5,11 +7,16 @@ export const JOB_STORE_CHANGE_TYPE = Object.freeze({
   INITIAL: "initial",
   JOBS_LOADED: "jobsLoaded",
   JOBS_LOAD_FAILED: "jobsLoadFailed",
+  WORKSPACE_RECONCILED: "workspaceReconciled",
   JOB_STATUS_UPDATED: "jobStatusUpdated",
   JOB_STATUS_UPDATE_FAILED: "jobStatusUpdateFailed",
 });
 
-export function createJobStore({ service = jobService, coordinateLiveRefresh = false } = {}) {
+export function createJobStore({
+  service = jobService,
+  coordinateLiveRefresh = false,
+  onPackageHistoryInvalidated = () => {},
+} = {}) {
   let changeSequence = 0;
   let loadGeneration = 0;
   let loadAbort = null;
@@ -24,7 +31,10 @@ export function createJobStore({ service = jobService, coordinateLiveRefresh = f
   let pendingLoad = null;
   let deferredLoad = null;
   let navigationRevision = 0;
-  const pendingStatuses = new Set();
+  const pendingStatuses = new Map();
+  const unverifiedStatuses = new Map();
+  const reconciliations = new Map();
+  let active = true;
   let state = {
     jobs: [],
     isLoading: false,
@@ -64,6 +74,7 @@ export function createJobStore({ service = jobService, coordinateLiveRefresh = f
   function invalidateMembership() {
     if (!alive) return;
     membershipRevision++;
+    for (const { controller } of reconciliations.values()) controller.abort();
     // The active read may have started before the binding write.
     cancelLoad();
   }
@@ -98,7 +109,8 @@ export function createJobStore({ service = jobService, coordinateLiveRefresh = f
       ) {
         return deferredLoad.operation;
       }
-      const operation = Promise.allSettled([...pendingStatuses]).then(() => {
+      const settling = [...pendingStatuses.values()].map(({ operation }) => operation);
+      const operation = Promise.allSettled(settling).then(() => {
         if (deferredLoad?.operation === operation) deferredLoad = null;
         return alive &&
           visit === navigationRevision &&
@@ -161,6 +173,9 @@ export function createJobStore({ service = jobService, coordinateLiveRefresh = f
       const membershipChanged =
         freshWorkspaceCatalogue ||
         (source === "metadata-return" && membershipDiffers(state.jobs, result.data.jobs));
+      const historyIds = changedHistoryPackages(state.jobs, result.data.jobs);
+      for (const job of unverifiedStatuses.values()) historyIds.add(job.packageId);
+      unverifiedStatuses.clear();
       setState(
         {
           jobs: result.data.jobs,
@@ -175,6 +190,7 @@ export function createJobStore({ service = jobService, coordinateLiveRefresh = f
         },
         result.data.workspaceCatalogue
       );
+      invalidateHistory(historyIds);
 
       return result;
     }
@@ -189,13 +205,195 @@ export function createJobStore({ service = jobService, coordinateLiveRefresh = f
     return result;
   }
 
-  function updateJobStatus(jobId, status) {
+  function statusBlocked(job) {
+    if (!coordinateLiveRefresh) return false;
+    return (
+      !active ||
+      hasPendingMembershipRefresh() ||
+      pendingStatuses.has(job.id) ||
+      unverifiedStatuses.has(job.id) ||
+      reconciliations.has(packageWorkspaceKey(job))
+    );
+  }
+
+  function updateJobStatus(jobId, status, observedRevision) {
     if (!coordinateLiveRefresh) return completeStatusUpdate(jobId, status);
-    const operation = Promise.resolve().then(() => completeStatusUpdate(jobId, status));
-    pendingStatuses.add(operation);
-    // Retire any pre-mutation catalogue result while the simulated status is written.
-    cancelLoad();
-    return operation.finally(() => pendingStatuses.delete(operation));
+    const job = state.jobs.find(({ id }) => id === jobId);
+    if (
+      !alive ||
+      !job?.jobStatus ||
+      statusBlocked(job) ||
+      job.jobStatus.revision !== observedRevision
+    ) {
+      return Promise.resolve({ ok: false, stale: true });
+    }
+
+    const record = {
+      job,
+      key: packageWorkspaceKey(job),
+      visit: navigationRevision,
+      membership: membershipRevision,
+    };
+    // Reserve the guard before notifying subscribers, and retain the revision
+    // from the clicked row even if metadata changes before dispatch.
+    record.write = Promise.resolve().then(() => {
+      if (!isCurrentStatusContext(record)) return null;
+      record.dispatched = true;
+      return service.updateJobStatus(job, status);
+    });
+    record.operation = completeLiveStatus(record).finally(() => {
+      pendingStatuses.delete(jobId);
+      if (alive && active) emit();
+    });
+    pendingStatuses.set(jobId, record);
+    if (loadAbort) cancelLoad();
+    else emit();
+    return record.operation;
+  }
+
+  function isCurrentStatusContext({ job, visit, membership }) {
+    return (
+      alive &&
+      active &&
+      visit === navigationRevision &&
+      membership === membershipRevision &&
+      state.jobs.some(
+        (row) => row.id === job.id && row.jobStatus?.revision === job.jobStatus?.revision
+      )
+    );
+  }
+
+  async function completeLiveStatus(record) {
+    const { job } = record;
+    let result;
+    try {
+      result = await record.write;
+    } catch {
+      result = { ok: false, error: {} };
+    }
+    if (!alive || !result) return { ok: false, stale: true };
+    const outcome = result.ok ? null : classifyStatusFailure(result.error);
+    if (!isCurrentStatusContext(record)) {
+      if (result.data?.changed || outcome === "uncertain" || outcome === "conflict") {
+        unverifiedStatuses.set(job.id, job);
+        invalidateHistory([job.packageId]);
+      } else {
+        unverifiedStatuses.delete(job.id);
+      }
+      return { ok: false, stale: true };
+    }
+
+    if (result.ok) {
+      const current = state.jobs.find(({ id }) => id === job.id);
+      const { jobStatus, changed } = result.data;
+      const next = { ...current, jobStatus, status: jobStatus.status };
+      if (changed) {
+        setState({
+          jobs: state.jobs.map((row) => (row === current ? next : row)),
+          lastChange: createJobStoreChange(JOB_STORE_CHANGE_TYPE.JOB_STATUS_UPDATED, {
+            jobId: job.id,
+            status: next.status,
+          }),
+        });
+        invalidateHistory([job.packageId]);
+      }
+      return { ...result, data: { ...result.data, job: next } };
+    }
+
+    if (outcome === "rejected") {
+      return statusFailure(result, "The status could not be saved.");
+    }
+
+    unverifiedStatuses.set(job.id, job);
+    const checked = await reconcileWorkspace(record);
+    if (!alive || !active || record.visit !== navigationRevision) return { ok: false, stale: true };
+    if (!checked) {
+      invalidateHistory([job.packageId]);
+      const message =
+        outcome === "uncertain"
+          ? "The status change could not be confirmed. Refresh Packages before trying again."
+          : "The status could not be saved or verified. Refresh Packages before trying again.";
+      return statusFailure(result, message);
+    }
+    if (!state.jobs.some(({ id }) => id === job.id)) {
+      return statusFailure(
+        result,
+        outcome === "conflict"
+          ? "The status could not be saved. This Package is no longer assigned in this Workspace."
+          : "The write result is unknown. This Package is no longer assigned in this Workspace."
+      );
+    }
+    return statusFailure(
+      result,
+      outcome === "conflict"
+        ? "The work item changed. The write was rejected and the latest status has been loaded."
+        : "The write result could not be confirmed. The current Workspace status has been loaded."
+    );
+  }
+
+  function reconcileWorkspace(record) {
+    const { job, key, visit, membership } = record;
+    const pending = reconciliations.get(key);
+    if (pending) return pending.operation;
+    const controller = new AbortController();
+    const isCurrent = () =>
+      alive &&
+      active &&
+      !controller.signal.aborted &&
+      visit === navigationRevision &&
+      membership === membershipRevision;
+    const operation = verify().finally(() => {
+      if (reconciliations.get(key)?.operation === operation) reconciliations.delete(key);
+    });
+    reconciliations.set(key, { operation, controller });
+    emit();
+    return operation;
+
+    async function verify() {
+      // Wait for wire results only. Other writes in this scope may themselves
+      // need this same reconciliation before their user actions can finish.
+      await Promise.allSettled(
+        [...pendingStatuses.values()].filter((item) => item.key === key).map(({ write }) => write)
+      );
+      if (!isCurrent()) return false;
+      const current = state.jobs.filter((row) => packageWorkspaceKey(row) === key);
+      const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(30_000)]);
+      let stopWaiting;
+      const canceled = new Promise((resolve) => {
+        stopWaiting = () => resolve(null);
+        signal.addEventListener("abort", stopWaiting, { once: true });
+      });
+      // Return navigation promptly even if a retired transport ignores its signal.
+      const result = await Promise.race([
+        canceled,
+        service.readWorkspaceJobs(job, current, { signal }),
+      ]).finally(() => signal.removeEventListener("abort", stopWaiting));
+      if (!isCurrent() || !result?.ok || signal.aborted) return false;
+      const updated = result.data.map((row) => {
+        const metadata = pendingMetadata.get(row.packageId);
+        return metadata ? mergeJobPackageMetadata(row, metadata) : row;
+      });
+      const historyIds = changedHistoryPackages(current, updated);
+      for (const [id, row] of unverifiedStatuses) {
+        if (packageWorkspaceKey(row) !== key) continue;
+        unverifiedStatuses.delete(id);
+        historyIds.add(row.packageId);
+      }
+      const jobs = [...state.jobs.filter((row) => packageWorkspaceKey(row) !== key), ...updated];
+      jobs.sort(compareLiveJobs);
+      setState({
+        jobs,
+        lastChange: createJobStoreChange(JOB_STORE_CHANGE_TYPE.WORKSPACE_RECONCILED, {
+          membershipChanged: membershipDiffers(current, updated),
+        }),
+      });
+      invalidateHistory(historyIds);
+      return true;
+    }
+  }
+
+  function invalidateHistory(packageIds) {
+    for (const id of packageIds) onPackageHistoryInvalidated(id);
   }
 
   async function completeStatusUpdate(jobId, status) {
@@ -249,6 +447,11 @@ export function createJobStore({ service = jobService, coordinateLiveRefresh = f
 
   function cancelNavigationLoad() {
     navigationRevision++;
+    active = false;
+    for (const { controller } of reconciliations.values()) controller.abort();
+    for (const { job, dispatched } of pendingStatuses.values()) {
+      if (dispatched) unverifiedStatuses.set(job.id, job);
+    }
     // The initial catalogue/list may finish in the background, as on a direct
     // Assignment URL. A refresh started in Main Map belongs to that visit.
     if (cancelOnNavigation) cancelLoad();
@@ -285,6 +488,7 @@ export function createJobStore({ service = jobService, coordinateLiveRefresh = f
       alive = false;
       loadGeneration++;
       loadAbort?.abort();
+      for (const { controller } of reconciliations.values()) controller.abort();
       pendingLoad = null;
       listeners.clear();
     },
@@ -295,6 +499,11 @@ export function createJobStore({ service = jobService, coordinateLiveRefresh = f
     hasPendingMetadataRefresh: () => metadataRevision !== loadedMetadataRevision,
     hasPendingMembershipRefresh,
     hasPendingStatusUpdate: () => pendingStatuses.size > 0,
+    hasUnverifiedStatus: () => unverifiedStatuses.size > 0,
+    statusBlocked,
+    resumeNavigation: () => {
+      active = true;
+    },
     cancelNavigationLoad,
     updateJobStatus,
     getSnapshot,
@@ -311,6 +520,7 @@ function createInitialJobStoreChange() {
 function cloneJob(job) {
   return {
     ...job,
+    ...(job.jobStatus && { jobStatus: { ...job.jobStatus } }),
     relatedAoiIds: Array.isArray(job.relatedAoiIds) ? [...job.relatedAoiIds] : [],
   };
 }
@@ -323,4 +533,30 @@ function membershipDiffers(current, next) {
   if (current.length !== next.length) return true;
   const ids = new Set(current.map(({ id }) => id));
   return next.some(({ id }) => !ids.has(id));
+}
+
+function classifyStatusFailure({ status, kind, reason } = {}) {
+  if (
+    status === 409 &&
+    (reason === "jobStatusRevisionConflict" || reason === "jobMembershipChanged")
+  ) {
+    return "conflict";
+  }
+  return kind === "http" && [400, 401, 403, 404].includes(status) ? "rejected" : "uncertain";
+}
+
+function statusFailure(result, message) {
+  return { ...result, error: { ...result.error, message } };
+}
+
+function changedHistoryPackages(current, next) {
+  const prior = new Map(current.map((job) => [job.id, job]));
+  const ids = new Set();
+  for (const job of next) {
+    const previous = prior.get(job.id);
+    if (previous?.jobStatus && job.jobStatus?.revision !== previous.jobStatus.revision) {
+      ids.add(job.packageId);
+    }
+  }
+  return ids;
 }

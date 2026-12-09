@@ -1386,6 +1386,9 @@ export function createAssignmentPage({
       packageControls?.close();
       session.clearSaveConfirmation();
     },
+    invalidatePackageHistory(id) {
+      if (active && session.snapshot().feature?.id === id) informationTabs?.invalidateHistory();
+    },
     selectPackage(id, { notify = true } = {}) {
       return live ? selectFeature(id, { notify }) : Promise.resolve(false);
     },

@@ -1,3 +1,4 @@
+import { getJobStatusLabel } from "../domain/jobStatus.js";
 import { severityLabel } from "../../../shared/domain/severity.js";
 import { isDirectoryActor } from "../../../shared/api/actorProfile.js";
 import {
@@ -23,12 +24,15 @@ const TITLES = Object.freeze({
 });
 
 function presentEvent(event) {
+  const statusChange = event.jobStatusChange;
+  const workstream = event.pipelineName ?? event.pipelineId;
   return {
     id: event.id,
     dateTime: event.occurredAtUtc,
     timeLabel: historyTimeLabel(event.occurredAtUtc),
-    title:
-      event.eventType === "severityUpdated" && event.changes
+    title: statusChange
+      ? `Compilation: ${getJobStatusLabel(statusChange.before)} → ${getJobStatusLabel(statusChange.after)}`
+      : event.eventType === "severityUpdated" && event.changes
         ? "Severity updated"
         : TITLES[event.eventType],
     editOperationId: event.editOperationId,
@@ -39,11 +43,13 @@ function presentEvent(event) {
     actor: historyActorLabel(event.actor),
     actorIdentity: event.actor,
     ...(event.commentText ? { commentText: event.commentText } : {}),
-    context: event.pipelineId
-      ? `Workstream: ${event.pipelineName ?? event.pipelineId}`
-      : event.severity !== null
-        ? severityLabel(event.severity)
-        : null,
+    context: statusChange
+      ? `Workstream: ${workstream} · Workspace: ${statusChange.workspaceName ?? statusChange.workspaceId}`
+      : event.pipelineId
+        ? `Workstream: ${workstream}`
+        : event.severity !== null
+          ? severityLabel(event.severity)
+          : null,
   };
 }
 

@@ -139,7 +139,7 @@ integration details.
 - DC-PACKAGE-EDITOR-FE-02 Correction 04 v5 was accepted and committed at
   `5e290ba6f7f7df665631f5d879b5f7bcb099b2c1`, as reported by the user on
   2026-12-08. The integrated Geometry and Details Editor shares one revision
-  and retains independent drafts and Saves. Both History consumers use v3.
+  and retains independent drafts and Saves. Both History consumers used v3 at acceptance.
   The pinned source contains explicit Detailed geometry More actions and
   active Sketch-scope click handling. Local npm gate acceptance follows the
   user-reported commit convention; exact logs and deployment remain unverified.
@@ -160,12 +160,17 @@ integration details.
   `425170a1410f06c99b427a409bfa9ee3f0c4455c`, as reported by the user. It retains
   **Expected Workspace matches** and the gray 14 pt bold Workspace labels.
   Compatible deployment remains unverified.
-- JOB-01-BE-01 is a backend candidate on `425170a1`. It adds contextual
-  Compilation status and History v4. Windows x64/CoreHost acceptance is pending.
-  JOB-01-FE-01 follows with live status consumption, conflict reconciliation and
-  History v4. Compilation/QC remains design-only pending the functional QC task.
-  The user accepts process-local event loss on restart for current development.
-  STORE-01 remains separate and does not block this sequence.
+- JOB-01-BE-01 is accepted and committed at
+  `9505e0145dce1dc41d5dcd2ae1bff350c9fc44d6`. The user reported the Windows
+  x64/CoreHost projects built and all backend tests passed after changing the
+  unsupported History-version expectation from 4 to 5. Final rerun counts
+  were not supplied. Deployment remains unverified.
+- JOB-01-FE-01 is a candidate awaiting local acceptance. Live status is
+  authoritative per Package, Workstream and Workspace, with conditional writes,
+  affected-Workspace readback and History v4 across shared readers. The
+  Compilation/QC mode control retains its design preview. Functional QC follows
+  frontend acceptance. The user accepts process-local event loss on restart
+  for development. STORE-01 remains separate.
 - Dated candidate and demo entries retain the state at delivery. Read newer
   acceptance records above those entries for current status.
 
@@ -178,9 +183,9 @@ integration details.
 | 2a       | DC-PACKAGE-EDITOR-BE-02                  | Accepted and committed at `f309b6f4` (user-reported Windows x64/CoreHost acceptance). Deployment remains unverified.              |
 | 2b       | DC-PACKAGE-EDITOR-FE-02                  | Accepted and committed at `5e290ba6` (user-reported). Deployment remains unverified.                                              |
 | 3a       | DC-ASSIGN-MATCH-PREVIEW-BE-01            | Accepted at `7fb5a3e2` (user-reported Windows x64/CoreHost acceptance). Deployment unverified.                                    |
-| 3b       | DC-ASSIGN-MATCH-PREVIEW-FE-01            | Accepted at `425170a1` (user-reported). Compatible deployment remains unverified. |
-| 4a       | JOB-01-BE-01                            | Candidate for contextual Compilation status, revision-checked writes and History v4. Windows acceptance pending. |
-| 4b       | JOB-01-FE-01                            | Next after backend acceptance. Wire live status, History v4 and targeted reconciliation before functional QC. |
+| 3b       | DC-ASSIGN-MATCH-PREVIEW-FE-01            | Accepted at `425170a1` (user-reported). Compatible deployment remains unverified.                                                 |
+| 4a       | JOB-01-BE-01                             | Accepted at `9505e014` (user-reported Windows x64/CoreHost acceptance). Deployment unverified.                                    |
+| 4b       | JOB-01-FE-01                             | Candidate awaiting local acceptance. Coordinate History v4 rollout before ordinary status writes.                                 |
 | 5        | DC-PACKAGE-QC-01                         | Functional Compilation/QC after authoritative scope and status semantics. The design preview is accepted.                         |
 | 6        | Archive import and external integrations | Verify deferred contracts for WorkZone, Notices to Mariners and other integrations.                                               |
 

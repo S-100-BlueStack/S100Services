@@ -2,8 +2,8 @@
 
 Use the [tracker](PROJECT_TRACKER.md) for current priorities and acceptance,
 and [backend contracts](BACKEND_CONTRACTS.md) for source-verified resources.
-Current follow-ups include Windows acceptance of contextual Compilation status,
-its frontend integration and History v4 rollout, functional QC, archived Package
+Current follow-ups include local frontend acceptance and coordinated History v4
+rollout for contextual Compilation status, functional QC, archived Package
 discovery, deployed search verification, broader binding concurrency and
 Workspace lock deployment verification. The tracker records local acceptance of COMMENT-01.
 Earlier candidate notes preserve the gaps known at delivery. Later entries
@@ -17,13 +17,13 @@ proposals.
 
 ## JOB-01 - Backend acceptance, frontend rollout and durability
 
-JOB-01-BE-01 adds process-local authoritative Compilation status and History v4.
-The candidate requires Windows x64/CoreHost acceptance. JOB-01-FE-01 still owns
-consumption of membership statuses, revision-checked writes, targeted conflict
-or uncertain-outcome reconciliation and coordinated rollout of History v4
-consumers before normal writes. The current live frontend still uses temporary
-status simulation. Functional QC is a later scope. Neither Compilation outcome
-establishes whole-Package completion or archival.
+JOB-01-BE-01 is accepted at `9505e0145dce1dc41d5dcd2ae1bff350c9fc44d6`.
+JOB-01-FE-01 is a frontend candidate awaiting local acceptance. It consumes
+membership statuses, uses revision-checked writes and reconciles conflicts
+or uncertain outcomes against the affected Workspace. Deployment remains
+unverified. Upgrade all History readers to v4 before ordinary status writes.
+Functional QC and whole-Package completion or archival require separate
+contracts.
 
 Restart loss in `InMemoryEventStore` is accepted for current development.
 STORE-01 remains separate. It must preserve committed event identities and
@@ -44,7 +44,7 @@ PAGE-02 notes below describe their original deliveries.
 
 DC-PACKAGE-HISTORY-01 is part of PAGE-01. Retained searches include discarded
 Packages and use canonical detail and individual History reads. Current
-assignment status and temporary contextual Job status do not establish an
+assignment and contextual Compilation status do not establish an
 authoritative completed or archived Package. Durable Package identity,
 retention and history across restarts remain tied to STORE-01 and an agreed
 lifecycle and retention policy.
@@ -561,7 +561,7 @@ response shapes before frontend work begins.
 This is a frontend correction. No backend endpoints, contracts or auth rules have changed.
 
 Baseline: `829bb6ee9ff9b6925431d5f040f9a1b55eba297d`. Updated: 2026-10-29.
-Historical snapshot. Use the current sections above for PAGE-01 and OWNER-01.
+Historical snapshot. Use the current sections above for PAGE-01, OWNER-01 and JOB-01.
 
 | ID          | Status                                            | Evidence / precise gap                                                                                                                                                                                                                                             | Candidate behavior / verification needed                                                                                                                                                                                                                                                              |
 | ----------- | ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

@@ -5,6 +5,13 @@ import { createLiveJobServiceAdapter } from "./liveJobServiceAdapter.js";
 import { createJobService } from "./jobService.js";
 import { createJobStore } from "../state/jobStore.js";
 
+const OPEN_STATUS = {
+  status: "todo",
+  revision: "A".repeat(64),
+  updatedAtUtc: null,
+  updatedBy: null,
+};
+
 class TestElement extends EventTarget {
   constructor(tagName) {
     super();
@@ -73,7 +80,9 @@ async function withCatalogueFixture(
         page,
         pageSize: 200,
         total: 1,
-        items: [{ packageId: `pkg-${selectedWorkspace}`, shortId: "NM1000" }],
+        items: [
+          { packageId: `pkg-${selectedWorkspace}`, shortId: "NM1000", jobStatus: OPEN_STATUS },
+        ],
       };
     },
     async package(id) {

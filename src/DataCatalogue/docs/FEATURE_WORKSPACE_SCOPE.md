@@ -59,12 +59,13 @@ AOI. The server independently recalculates membership on Save.
 
 A **Job** is a Package within one `(packageId, pipelineId, workspaceId)` context.
 That complete tuple is its internal identity. Package Severity is shared across
-contexts. The JOB-01-BE-01 candidate records Compilation status per tuple
-within the current assignment round. `Done` and `No update` are outcomes
-eligible for future QC. AOI loss and re-match preserve progress within the
-round; actual rebind starts Open. Live Main Map still uses temporary browser
-state pending JOB-01-FE-01. Ownership and locks are distinct from Job progress,
-QC and binding state.
+contexts. Live Compilation status belongs to the current assignment round
+of the full tuple. `Done` and `No update` are eligible for future QC. Pressing
+the active outcome sends an explicit Open request. AOI loss and re-match
+preserve progress within the round. Actual unbind and rebind starts Open.
+Work Scope, Workspace colors, open counts and list filtering use the same
+verified contextual snapshot. Ownership, QC and binding state remain independent.
+
 OWNER-01-BE-01 defines an advisory Workspace lock. Catalogue users with a
 mapped B-number may take responsibility, including takeover from an existing
 owner. The current owner can release. Responsibility has no expiry and

@@ -78,6 +78,7 @@ export function createCatalogueClient({
       onResponse,
       includeEmptyQuery = [],
       editResponse = false,
+      strictJsonTypes = false,
       cache,
     } = {}
   ) {
@@ -119,7 +120,12 @@ export function createCatalogueClient({
     let data = null;
     if (text && isJson) {
       try {
-        data = editResponse && response.ok ? parseEditorJson(text) : parseExactJson(text);
+        data =
+          editResponse && response.ok
+            ? parseEditorJson(text)
+            : strictJsonTypes
+              ? JSON.parse(text)
+              : parseExactJson(text);
       } catch {
         throw new CatalogueApiError("API returned invalid JSON.", {
           status: response.status,
@@ -153,7 +159,7 @@ export function createCatalogueClient({
   return {
     async request(
       path,
-      { query, method, body, signal, includeEmptyQuery, editResponse, cache } = {}
+      { query, method, body, signal, includeEmptyQuery, editResponse, strictJsonTypes, cache } = {}
     ) {
       return request(path, {
         query,
@@ -161,6 +167,7 @@ export function createCatalogueClient({
         signal,
         includeEmptyQuery,
         editResponse,
+        strictJsonTypes,
         cache,
         json: JSON.stringify(body),
       });

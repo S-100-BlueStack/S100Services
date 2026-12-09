@@ -27,7 +27,7 @@
   Dated notes below describe changes in their delivery context. The preserved
   mock workflow retains its separate Feature/Work stream domain.
 
-## JOB-01-BE-01 - Compilation status in Binding streams (candidate)
+## JOB-01 - Compilation status in Binding streams
 
 The in-memory event store projects the latest committed bind and the latest
 status envelope per Workspace in its round. Stream appends update this
@@ -61,7 +61,25 @@ stream without creating a contextual conflict. Acquire with cancellation
 and release both gates in reverse order. Automatic assignment is published
 atomically with a new Package ID and uses a new Binding stream. There is no
 existing Package Native AOI or assignment to race on that creation path.
-These guarantees are process-local. See the [status and History contract](BACKEND_CONTRACTS.md#job-01-be-01---contextual-compilation-status-candidate).
+These guarantees are process-local. See the [status and History contract](BACKEND_CONTRACTS.md#job-01-be-01---contextual-compilation-status).
+
+The frontend catalogue service normalizes membership and mutation evidence.
+It maps API `open` to internal `todo` and carries the opaque revision on each
+contextual row. The Job store owns publication, pending writes, reconciliation
+and the existing full-catalogue refresh. A write retires earlier list reads
+and captures the revision observed by the user. Pending writes on separate
+rows settle independently. A verified receipt updates the matching row and
+retains its current metadata without an extra catalogue, coverage or AOI read.
+
+Conflicts and unconfirmed writes share a read of the affected Workspace's
+complete membership after the writes already dispatched in that scope settle.
+New members use the existing bounded metadata loader. Failed verification
+retains previously loaded rows and blocks the affected action until verified.
+Scoped results leave the full catalogue refresh time intact. Confirmed membership
+changes use the existing selection, visibility, color and AOI owners.
+The current Package History view is invalidated on committed changes and
+refreshed lazily when the timeline is closed. Assignment and Main Map share
+the v4 reader and contextual event rendering.
 
 ## DC-PACKAGE-EDITOR-BE-01 - Authoritative metadata edits
 

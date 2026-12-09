@@ -16,10 +16,11 @@ export function createWorkspaceJobColorSync({ publishCounts }) {
       if (!hasCurrentJobs) publishCounts(null);
     },
     onJobsChanged(snapshot) {
-      if (snapshot.isLoading || snapshot.error) return;
+      if (snapshot.isLoading) return;
       if (
         snapshot.lastChange?.type !== JOB_STORE_CHANGE_TYPE.JOBS_LOADED &&
-        snapshot.lastChange?.type !== JOB_STORE_CHANGE_TYPE.JOB_STATUS_UPDATED
+        snapshot.lastChange?.type !== JOB_STORE_CHANGE_TYPE.JOB_STATUS_UPDATED &&
+        snapshot.lastChange?.type !== JOB_STORE_CHANGE_TYPE.WORKSPACE_RECONCILED
       )
         return;
 

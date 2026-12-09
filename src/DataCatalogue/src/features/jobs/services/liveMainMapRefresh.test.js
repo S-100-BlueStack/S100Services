@@ -39,7 +39,12 @@ function workspace(id, ids = []) {
 }
 
 function member(packageId) {
-  return { packageId, shortId: packageId, aoi };
+  return {
+    packageId,
+    shortId: packageId,
+    aoi,
+    jobStatus: { status: "open", revision: "A".repeat(64), updatedAtUtc: null, updatedBy: null },
+  };
 }
 
 function page(items, number, size, totalCount = items.length) {
@@ -74,9 +79,9 @@ function fixture(pipelines, packages = ["shared"], { coordinateLiveRefresh = fal
           calls.push({ kind: `package-${subresource}`, method });
           if (method === "GET") {
             if (subresource === "history") {
-              assert.deepEqual(searchParams.getAll("contractVersion"), ["3"]);
+              assert.deepEqual(searchParams.getAll("contractVersion"), ["4"]);
               return Response.json({
-                contractVersion: 3,
+                contractVersion: 4,
                 packageId: id,
                 items: items.map(
                   ({

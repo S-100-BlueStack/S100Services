@@ -201,7 +201,7 @@ test("Expected Workspace labels use compact native polygon placement and the pre
   assert.equal(labelClass.labelPlacement, "always-horizontal");
   assert.equal(labelClass.deconflictionStrategy, "static");
   assert.deepEqual(labelClass.symbol.color, color);
-  assert.ok(labelClass.symbol.font.size < MAP_LABEL_STYLES.workspace.size);
+  assert.equal(labelClass.symbol.font.size, 14);
   assert.equal(labelClass.symbol.font.weight, "bold");
   assert.equal(layer.popupEnabled, false);
   assert.equal(layer.legendEnabled, false);

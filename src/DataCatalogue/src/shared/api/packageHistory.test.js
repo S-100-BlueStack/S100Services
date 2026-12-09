@@ -18,7 +18,7 @@ const event = (overrides = {}) => ({
   ...overrides,
 });
 const page = (items, nextBefore = null) => ({
-  contractVersion: 3,
+  contractVersion: 4,
   packageId: PKG,
   items,
   nextBefore,
@@ -41,7 +41,7 @@ test("Package history uses the canonical encoded v1 route, credentials and conti
   const result = await service.packageHistory(PKG, { pageSize: 1, before: B, signal });
   assert.equal(
     calls[0].url,
-    `/api/v1/packages/opaque%20package%2Fid/history?pageSize=1&before=${B}&contractVersion=3`
+    `/api/v1/packages/opaque%20package%2Fid/history?pageSize=1&before=${B}&contractVersion=4`
   );
   assert.equal(calls[0].options.credentials, "include");
   assert.equal(calls[0].options.signal, signal);
@@ -193,8 +193,8 @@ test("History retains cursor casing, server row identity and sub-millisecond wir
   );
 });
 
-test("Version 3 History refuses legacy and malformed empty envelopes", async () => {
-  for (const contractVersion of [undefined, 1, 2, "3", 4]) {
+test("Version 4 History refuses legacy and malformed empty envelopes", async () => {
+  for (const contractVersion of [undefined, 1, 2, 3, "4", 5]) {
     const replies = [];
     const catalogue = createCatalogueService({
       async request(path, { query }) {
@@ -203,7 +203,7 @@ test("Version 3 History refuses legacy and malformed empty envelopes", async () 
       },
     });
     await assert.rejects(catalogue.packageHistory(PKG), /invalid Package history/);
-    assert.deepEqual(replies, [[`/v1/packages/${encodeURIComponent(PKG)}/history`, 3]]);
+    assert.deepEqual(replies, [[`/v1/packages/${encodeURIComponent(PKG)}/history`, 4]]);
   }
 });
 
@@ -293,7 +293,7 @@ test("Description History rejects impossible UTF-8 bytes in either snapshot", ()
   );
 });
 
-test("History v3 accepts mixed geometry evidence and retains legacy rows with equal-count changes", async () => {
+test("History v4 accepts mixed geometry evidence and retains legacy rows with equal-count changes", async () => {
   const pointSummary = {
     present: true,
     featureCount: 1,
@@ -348,5 +348,49 @@ test("History v3 accepts mixed geometry evidence and retains legacy rows with eq
   ]) {
     replies[0] = bad;
     await assert.rejects(service.packageHistory(PKG), /invalid Package history/);
+  }
+});
+
+test("History v4 requires contextual status transition and assignment-round evidence", () => {
+  const change = {
+    workspaceId: "d06434d5-2159-42d2-b9d2-70fe47537c45",
+    assignmentRoundId: B,
+    before: "done",
+    after: "open",
+    workspaceName: "Eastern Denmark",
+  };
+  const entry = event({
+    eventType: "jobStatusChanged",
+    actor: "PROD\\B123456",
+    severity: null,
+    pipelineId: "opaque/pipeline",
+    pipelineName: "ENC",
+    jobStatusChange: change,
+  });
+  assert.deepEqual(normalizePackageHistoryPage(page([entry]), PKG, 50).items[0], entry);
+  const withoutLabel = { ...entry, jobStatusChange: { ...change, workspaceName: undefined } };
+  assert.equal(
+    normalizePackageHistoryPage(page([withoutLabel]), PKG, 50).items[0].jobStatusChange
+      .workspaceName,
+    null
+  );
+  for (const invalid of [
+    { ...entry, actor: null },
+    { ...entry, pipelineId: null },
+    { ...entry, operationId: B },
+    { ...entry, commentText: "not a comment" },
+    { ...entry, jobStatusChange: null },
+    { ...entry, jobStatusChange: { ...change, workspaceId: "workspace label" } },
+    { ...entry, jobStatusChange: { ...change, assignmentRoundId: "invalid" } },
+    { ...entry, jobStatusChange: { ...change, before: "todo" } },
+    { ...entry, jobStatusChange: { ...change, after: "done" } },
+    { ...entry, jobStatusChange: { ...change, workspaceName: 123 } },
+    event({ jobStatusChange: change }),
+    event({ jobStatusChange: null }),
+  ]) {
+    assert.throws(
+      () => normalizePackageHistoryPage(page([invalid]), PKG, 50),
+      /invalid Package history/
+    );
   }
 });

@@ -1579,6 +1579,19 @@ test("Assignment History is lazy and canonical across categories, supports pagin
       result(
         [
           {
+            ...event("event-status", "GST\\author"),
+            eventType: "jobStatusChanged",
+            pipelineId: "enc",
+            pipelineName: "ENC",
+            jobStatusChange: {
+              workspaceId: "d06434d5-2159-42d2-b9d2-70fe47537c45",
+              assignmentRoundId: "00000000-0000-4000-8000-000000000002",
+              workspaceName: "Eastern Denmark",
+              before: "open",
+              after: "noUpdate",
+            },
+          },
+          {
             ...event("event-a", "GST\\author"),
             eventType: "metadataUpdated",
             editOperationId: "edit",
@@ -1629,6 +1642,9 @@ test("Assignment History is lazy and canonical across categories, supports pagin
     assert.equal(events.hidden, false);
     const historyText = nodeText(events);
     assert.match(historyText, /Metadata updated/);
+    assert.match(historyText, /Compilation: Open → No update/);
+    assert.match(historyText, /Workstream: ENC · Workspace: Eastern Denmark/);
+    assert.doesNotMatch(historyText, /00000000-0000-4000-8000-000000000002/);
     assert.match(historyText, /Before: Unavailable/);
     assert.match(historyText, /Before: Unspecified/);
     assert.match(historyText, /After: Not prioritized \(18446744073709551615\)/);

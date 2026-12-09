@@ -1565,21 +1565,40 @@ test("History paging and profile enrichment preserve expanded evidence and the f
   });
 });
 
-test("Temporary status mutations add no history reads or status-derived events", async () => {
+test("Live status controls guard pending writes and refresh only mounted Package History", async () => {
   await withAsyncDocument(async () => {
-    const job = fixture("live").job;
+    const job = {
+      ...fixture("live").job,
+      pipelineId: "enc",
+      workspaceId: "east",
+      jobStatus: { status: "todo", revision: "A".repeat(64), updatedAtUtc: null, updatedBy: null },
+    };
     let reads = 0;
     let historyReads = 0;
     let writes = 0;
+    let confirm;
+    const jobStatus = {
+      status: "done",
+      revision: "B".repeat(64),
+      updatedAtUtc: "2026-12-09T11:00:00Z",
+      updatedBy: "GST\\author",
+    };
     const store = createJobStore({
+      coordinateLiveRefresh: true,
+      onPackageHistoryInvalidated: (id) => overlay.invalidatePackageHistory(id),
       service: {
         async loadJobs() {
           reads++;
           return { ok: true, data: { jobs: [job] } };
         },
-        async updateJobStatus(id, status) {
+        async updateJobStatus(captured, status) {
           writes++;
-          return { ok: true, data: { job: { ...job, id, status }, createdJobs: [] } };
+          assert.equal(captured.jobStatus.revision, job.jobStatus.revision);
+          assert.equal(status, "done");
+          await new Promise((resolve) => {
+            confirm = resolve;
+          });
+          return { ok: true, data: { jobStatus, changed: true } };
         },
       },
     });
@@ -1587,23 +1606,55 @@ test("Temporary status mutations add no history reads or status-derived events",
     const overlay = createJobsOverlay({
       jobStore: store,
       sourceMode: "live",
-      async readPackageHistory() {
+      async readPackageHistory(id) {
+        assert.equal(id, job.packageId);
         historyReads++;
-        return recordedHistoryPage();
+        return historyReads === 1
+          ? recordedHistoryPage()
+          : {
+              items: [
+                recordedHistoryEvent("status", {
+                  eventType: "jobStatusChanged",
+                  pipelineId: "enc",
+                  pipelineName: "ENC",
+                  jobStatusChange: {
+                    workspaceId: "east",
+                    before: "open",
+                    after: "done",
+                  },
+                }),
+              ],
+              nextBefore: null,
+            };
       },
     });
     try {
+      assert.equal(historyReads, 0);
       await overlay.showJobDetails({ jobId: job.id });
-      const historyText = elementText(findByClass(overlay.element, "package-history")[0]);
-      assert.equal(reads, 1);
       assert.equal(historyReads, 1);
-      assert.equal(writes, 0);
-      await store.updateJobStatus(job.id, "done");
-      assert.equal(elementText(findByClass(overlay.element, "package-history")[0]), historyText);
-      await overlay.showJobDetails({ jobId: job.id });
-      assert.equal(reads, 1);
-      assert.equal(historyReads, 1);
+      const [done] = findByClass(overlay.element, "job-status-button");
+      done.dispatchEvent(new Event("click"));
+      assert.ok(
+        findByClass(overlay.element, "job-status-button").every((button) => button.disabled)
+      );
+      done.dispatchEvent(new Event("click"));
+      await Promise.resolve();
       assert.equal(writes, 1);
+      confirm();
+      await new Promise((resolve) => setImmediate(resolve));
+      assert.equal(reads, 1);
+      assert.equal(historyReads, 2);
+      assert.match(
+        elementText(findByClass(overlay.element, "package-history")[0]),
+        /Compilation: Open → Done/
+      );
+      assert.match(
+        elementText(findByClass(overlay.element, "package-history")[0]),
+        /Workstream: ENC · Workspace: east/
+      );
+      assert.ok(
+        findByClass(overlay.element, "job-status-button").every((button) => !button.disabled)
+      );
       assert.equal(overlay.packageInformationElement.hidden, false);
     } finally {
       overlay.destroy();

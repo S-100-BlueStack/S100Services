@@ -314,6 +314,7 @@ export function createWorkflowNavigation({
     openAssignment: () => showAssignment(true),
     openJobs: () => showAssignment(false, true),
     syncJobsButtonState,
+    invalidatePackageHistory: (id) => page?.invalidatePackageHistory?.(id),
     destroy() {
       alive = false;
       navigationGeneration++;

@@ -159,7 +159,12 @@ export function createJobsOverlay({
     if (!visible || state.isLoading) {
       commentAvailability.setContext({ visible, busy: state.isLoading });
     }
-    if (state.lastChange?.type === JOB_STORE_CHANGE_TYPE.JOBS_LOADED && !state.isLoading) {
+    const change = state.lastChange;
+    if (
+      !state.isLoading &&
+      (change?.type === JOB_STORE_CHANGE_TYPE.JOBS_LOADED ||
+        (change?.type === JOB_STORE_CHANGE_TYPE.WORKSPACE_RECONCILED && change.membershipChanged))
+    ) {
       commentAvailability.acceptJobs(state.lastChange.sequence, state.jobs);
     }
     if (visible && !state.isLoading) {
@@ -183,9 +188,9 @@ export function createJobsOverlay({
     if (
       scopeControls &&
       !state.isLoading &&
-      !state.error &&
       (state.lastChange?.type === JOB_STORE_CHANGE_TYPE.JOBS_LOADED ||
-        state.lastChange?.type === JOB_STORE_CHANGE_TYPE.JOB_STATUS_UPDATED)
+        state.lastChange?.type === JOB_STORE_CHANGE_TYPE.JOB_STATUS_UPDATED ||
+        state.lastChange?.type === JOB_STORE_CHANGE_TYPE.WORKSPACE_RECONCILED)
     ) {
       scopeControls.setJobs(state.jobs);
     }
@@ -272,6 +277,7 @@ export function createJobsOverlay({
           !snapshot.error &&
           !jobStore.hasPendingMembershipRefresh() &&
           !jobStore.hasPendingMetadataRefresh?.() &&
+          !jobStore.hasUnverifiedStatus?.() &&
           Number.isFinite(loadedAt) &&
           age >= 0 &&
           age < LIVE_PACKAGE_PANEL_REUSE_MS

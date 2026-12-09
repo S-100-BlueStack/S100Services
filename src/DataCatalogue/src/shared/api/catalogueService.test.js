@@ -9,6 +9,13 @@ import {
 } from "./catalogueService.js";
 import { resolveSourceMode } from "../config/sourceMode.js";
 
+const OPEN_STATUS = {
+  status: "open",
+  revision: "A".repeat(64),
+  updatedAtUtc: null,
+  updatedBy: null,
+};
+
 const page = (items, totalCount = items.length) => ({ items, page: 1, pageSize: 25, totalCount });
 
 test("source choice defaults deterministically to mock and rejects unknown modes", () => {
@@ -161,7 +168,8 @@ test("routes encode opaque identifiers and bindings validate package and Pipelin
   const service = createCatalogueService({
     request: async (path, options) => {
       requests.push({ path, options });
-      if (path.endsWith("/packages")) return page([{ packageId: "p", shortId: "NM" }]);
+      if (path.endsWith("/packages"))
+        return page([{ packageId: "p", shortId: "NM", jobStatus: OPEN_STATUS }]);
       return [{ id: "binding", packageId: "p", pipelineId: "q", workspaces: [{ id: "w" }] }];
     },
   });
@@ -390,4 +398,67 @@ test("Incomplete Pipeline catalogue fails with application-owned Workstream word
     request: async () => page([{ id: "pipe", displayName: "Pipeline Survey" }], 2),
   });
   await assert.rejects(service.pipelines(), { message: "Workstream catalogue is incomplete." });
+});
+
+test("Both membership routes require the same exact Compilation evidence", async () => {
+  let jobStatus;
+  const service = createCatalogueService({
+    async request(path) {
+      const row = { packageId: "package", shortId: "Short ID", jobStatus };
+      return path.endsWith("/overview")
+        ? {
+            page: 1,
+            pageSize: 20,
+            totalCount: 1,
+            items: [
+              {
+                workspace: { id: "ws" },
+                esriJSON: null,
+                packages: { page: 1, pageSize: 200, totalCount: 1, items: [row] },
+              },
+            ],
+          }
+        : { page: 2, pageSize: 200, totalCount: 201, items: [row] };
+    },
+  });
+  const overview = async () =>
+    (await service.workspaceOverview({ pipelineId: "enc" })).items[0].packages.items[0];
+  const continuation = async () =>
+    (await service.workspacePackages("enc", "ws", { page: 1, pageSize: 200 })).items[0];
+  const recorded = {
+    ...OPEN_STATUS,
+    updatedAtUtc: "2026-12-09T10:00:00.1234567+00:00",
+    updatedBy: "PROD\\B123456",
+  };
+  for (const [wire, status] of [
+    [OPEN_STATUS, "todo"],
+    [recorded, "todo"],
+    [{ ...recorded, status: "done" }, "done"],
+    [{ ...recorded, status: "noUpdate" }, "noUpdate"],
+  ]) {
+    jobStatus = wire;
+    assert.deepEqual((await overview()).jobStatus, { ...wire, status });
+    assert.deepEqual(await overview(), await continuation());
+  }
+  for (const invalid of [
+    undefined,
+    null,
+    "open",
+    { ...OPEN_STATUS, status: "todo" },
+    { ...OPEN_STATUS, status: "inProgress" },
+    { ...OPEN_STATUS, revision: "a".repeat(64) },
+    { ...OPEN_STATUS, revision: "A".repeat(64) + "\n" },
+    { ...OPEN_STATUS, revision: 1 },
+    { ...OPEN_STATUS, updatedBy: undefined },
+    { ...OPEN_STATUS, updatedBy: 123 },
+    { ...OPEN_STATUS, status: "done" },
+    { ...recorded, updatedBy: " " },
+    { ...recorded, updatedAtUtc: "2026-02-31T10:00:00Z" },
+    { ...recorded, updatedAtUtc: "2026-12-09T11:00:00+01:00" },
+    { ...recorded, updatedAtUtc: null },
+  ]) {
+    jobStatus = invalid;
+    await assert.rejects(overview(), /invalid Compilation status evidence/);
+    await assert.rejects(continuation(), /invalid Compilation status evidence/);
+  }
 });

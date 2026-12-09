@@ -7,11 +7,17 @@ import { createCatalogueService } from "../../../shared/api/catalogueService.js"
 const ids = (length) => Array.from({ length }, (_, index) => `pkg-${index}`);
 const packageItem = (id) => ({ id, severity: "18446744073709551614", title: `Title ${id}` });
 const page = (items, total, pageSize) => ({ items, total, page: 0, pageSize });
-const membership = (values) => ({
+const OPEN_STATUS = {
+  status: "todo",
+  revision: "A".repeat(64),
+  updatedAtUtc: null,
+  updatedBy: null,
+};
+const membership = (values, jobStatus = OPEN_STATUS) => ({
   page: 0,
   pageSize: 200,
   total: values.length,
-  items: values.map((packageId) => ({ packageId, shortId: packageId })),
+  items: values.map((packageId) => ({ packageId, shortId: packageId, jobStatus })),
 });
 
 function catalogueFixture({ assignedIds, allIds = assignedIds } = {}) {
@@ -239,16 +245,21 @@ test("real catalogue normalization and paging preserve exact Severity and assign
   );
 });
 
-test("bulk metadata hydration retains each Workspace's temporary Job status on reload", async () => {
+test("bulk metadata hydration observes authoritative Job status on reload", async () => {
   const selected = ids(20);
   const catalogue = catalogueFixture({ assignedIds: selected });
   catalogue.workspacePackages = async () => membership(selected);
   const adapter = createLiveJobServiceAdapter({ catalogue });
   const workspace = { pipelineId: "enc", workspaceId: "east", pipelineName: "ENC", name: "East" };
   adapter.setWorkspaces([workspace]);
-  const first = await adapter.loadJobs();
-  await adapter.updateJobStatus(first.jobs[0].id, "done");
-  adapter.setWorkspaces([workspace]);
+  await adapter.loadJobs();
+  catalogue.workspacePackages = async () =>
+    membership(selected, {
+      status: "done",
+      revision: "C".repeat(64),
+      updatedAtUtc: "2026-12-09T10:00:00Z",
+      updatedBy: "B123456",
+    });
   const second = await adapter.loadJobs();
   assert.equal(second.jobs[0].status, "done");
   assert.equal(catalogue.calls.filter((call) => call.kind === "detail").length, 0);

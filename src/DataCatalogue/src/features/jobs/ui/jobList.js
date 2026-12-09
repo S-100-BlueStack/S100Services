@@ -282,7 +282,11 @@ export function createJobList({
 
   const unsubscribeJobs = store.subscribe((state, workspaceCatalogue) => {
     currentState = state;
-    if (workspaceCatalogue && selectedJobId && !getJobById(state.jobs, selectedJobId)) {
+    if (
+      (workspaceCatalogue || state.lastChange?.membershipChanged) &&
+      selectedJobId &&
+      !getJobById(state.jobs, selectedJobId)
+    ) {
       selectedJobId = "";
       viewMode = JOB_LIST_VIEW_MODE.LIST;
       shouldNotifySelectionClearedOnBack = false;
@@ -836,10 +840,7 @@ function createJobDetailsStatusSection({
 
   const hintElement = document.createElement("p");
   hintElement.className = "job-details__hint";
-  hintElement.textContent =
-    job.source === "live"
-      ? "Temporary status · not saved to the API."
-      : "Status changes are saved through the current Packages service.";
+  hintElement.textContent = "Status changes are saved through the current Packages service.";
 
   const actionsElement = createStatusActions({
     job,
@@ -1572,7 +1573,7 @@ function createStatusButton({
   render,
 }) {
   const isActive = job.status === statusOption.value;
-  const isPending = pendingMutationJobIds.has(job.id);
+  const isPending = () => pendingMutationJobIds.has(job.id) || store.statusBlocked?.(job);
   const buttonElement = document.createElement("calcite-button");
 
   buttonElement.className = "job-status-button";
@@ -1580,7 +1581,7 @@ function createStatusButton({
   buttonElement.scale = "s";
   buttonElement.kind = isActive ? "brand" : "neutral";
   buttonElement.appearance = isActive ? "solid" : "outline";
-  buttonElement.disabled = isPending;
+  buttonElement.disabled = Boolean(isPending());
   buttonElement.textContent = statusOption.label;
   buttonElement.setAttribute("aria-pressed", String(isActive));
 
@@ -1591,7 +1592,7 @@ function createStatusButton({
   }
 
   buttonElement.addEventListener("click", async () => {
-    if (pendingMutationJobIds.has(job.id)) {
+    if (isPending()) {
       return;
     }
 
@@ -1603,15 +1604,13 @@ function createStatusButton({
     }
 
     const nextStatus = isActive ? JOB_STATUS.TODO : statusOption.value;
-    const result = await store.updateJobStatus(job.id, nextStatus);
+    const result = await store.updateJobStatus(job.id, nextStatus, job.jobStatus?.revision);
 
     pendingMutationJobIds.delete(job.id);
-    if (render() === false) return;
+    if (!result.ok && !wasVisible) visibleCompletedJobIds.delete(job.id);
+    if (render() === false || result.stale) return;
 
-    if (result.stale) return;
     if (!result.ok) {
-      if (!wasVisible) visibleCompletedJobIds.delete(job.id);
-
       showErrorNotice({
         title: "Package update failed",
         message: result.error.message,
@@ -1620,8 +1619,9 @@ function createStatusButton({
       return;
     }
 
+    if (result.data.changed === false) return;
     showSuccessNotice({
-      title: job.source === "live" ? "Temporary Package status changed" : "Package status changed",
+      title: "Package status changed",
       message: isActive
         ? `${result.data.job.title} is open again.`
         : `${result.data.job.title} is now ${statusOption.label}.`,
