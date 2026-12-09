@@ -110,7 +110,7 @@ and geographic provider contracts are unchanged.
 
 The demo branch prioritizes the accepted application, targeted regression fixes and truthful unavailable states. The planned general November UI-polish work is complete; new work is driven by observed browser usage and feedback. Do **not** introduce SDK/Calcite upgrades, map labels, Linked Annotations, Sonda, Vitest/Playwright migration, FeatureEffect, React or broad UI refactors as prerequisites for the demonstration.
 
-- **Current follow-up (2026-12-09):** Validate the [focused Introduction candidate](fi-043-onboarding-refresh.md#pc-onboarding-review-01-current-guidance-candidate). Preserve accepted FI-043 lifecycle behavior. The demo regression matrix remains available for targeted checks.
+- **Current follow-up (2026-12-09):** PC-ONBOARDING-REVIEW-01 v2 is developer-accepted at `00d8550aca2bf456c27207c28374da7c10069f77`. PC-ANALYZE-PICKER-OVERLAY-01 addresses the reported Analyze suggestion-list layout shift and the post-selection reopening of the overlay during Introduction; local acceptance is pending. The demo regression matrix remains available for targeted checks.
 - **Preserve:** the accepted interaction contracts below, separate search workflows, Product identity, backend-owned status, generation-safe state, keyboard/focus/Escape and light/dark mode.
 - **Do not overstate:** FI-029 icon-row parity does not mean non-package Product mutations are operational. Mutations remain disabled when a source-owned authorization/dispatch contract is missing.
 - **Separate work:** FI-030 progress/chunk discovery, FI-016 error-classification palette, FI-020 related Product relationships, FI-023 mutation capabilities, remaining report-to-activity attribution/live verification and FI-018 cross-repository deployment review.
@@ -283,7 +283,7 @@ Accepted at `e235a15b6d86dc3c5313a4a151fa8c5146612a3a`. Reuse `pc-scrollbar` in 
 
 ### FI-043 - onboarding refresh after the UI/UX redesign
 
-Implemented and developer-accepted at `9280c650` (with Back/Forward lifecycle correction accepted at `69b0d329`). Introduction is independently persisted per route, can be replayed from Preferences, skips missing targets safely and restores tour-owned panel/focus state. Its steps must reflect Product search versus Locator, shared Preferences, Dashboard and Analyze/Review content. Validate the [focused guidance candidate](fi-043-onboarding-refresh.md#pc-onboarding-review-01-current-guidance-candidate); acceptance of FI-043 does not imply a complete deployment verification.
+Implemented and developer-accepted at `9280c650` (with Back/Forward lifecycle correction accepted at `69b0d329`). Introduction is independently persisted per route, can be replayed from Preferences, skips missing targets safely and restores tour-owned panel/focus state. Its steps must reflect Product search versus Locator, shared Preferences, Dashboard and Analyze/Review content. The [current guidance](fi-043-onboarding-refresh.md#pc-onboarding-review-01-current-guidance) was developer-accepted at `00d8550aca2bf456c27207c28374da7c10069f77`; acceptance of FI-043 does not imply a complete deployment verification.
 
 ### FI-044 - Preferences information architecture and usability
 

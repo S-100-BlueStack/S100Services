@@ -2,10 +2,10 @@
 
 Current status: **FI-043 accepted at `9280c650`**, with DSA-04 Back/Forward lifecycle correction accepted at `69b0d329` (developer-reported). The original candidate findings and test results below are historical; full-system demo regression remains pending.
 
-## PC-ONBOARDING-REVIEW-01 current guidance candidate
+## PC-ONBOARDING-REVIEW-01 current guidance
 
-The focused candidate is based on `56b883895f1b78254de5db40ef8623df377819d1`
-and awaits developer acceptance. The remaining FI-043 material is historical. The
+PC-ONBOARDING-REVIEW-01 v2 was developer-accepted and committed at
+`00d8550aca2bf456c27207c28374da7c10069f77`. The remaining FI-043 material is historical. The
 current Preferences control is **Restore defaults**. The current Main Map popup
 and Analyze/Review Product selection and content prerequisites apply, including
 the earlier interaction steps which require adding or loading a Product.
@@ -17,7 +17,8 @@ the earlier interaction steps which require adding or loading a Product.
   summary and introduces the Failed events filter and post-tour metric help.
   Actions guidance uses a visible row or the Actions heading and distinguishes the
   Links menu from History, IC-ENC and Validation. The card aligns to the end of
-  the action surface and uses available space below or above.
+  the action surface and uses available space below or above, with a left-side
+  fallback when neither vertical placement fits.
 - **Analyze** keeps seven steps. The cards step explains available History,
   IC-ENC and Internal validation, and view versus original download. It anchors
   to the action row when available, highlights the collapse controls and a visible
@@ -31,7 +32,7 @@ the earlier interaction steps which require adding or loading a Product.
   Existing welcome dismissal and completion records apply to the updated steps.
   Manual replay stays available. Help is suppressed while the tour is active.
 
-For local acceptance, exercise the paused and completed Dashboard v3 replay cases,
+For future targeted regression checks, exercise the paused and completed Dashboard v3 replay cases,
 the overview with zero activity, empty and populated Actions targets while scrolling,
 Analyze on both sides of 700 px, and Review with Sync scrolling off and on. Check
 both themes, short windows, Close/Escape, Back/Next/Finish, focus return and metric

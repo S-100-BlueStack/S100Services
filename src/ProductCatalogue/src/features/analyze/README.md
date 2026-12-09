@@ -150,6 +150,14 @@ missing specification, identity mismatch or unavailable configured source fails 
 toggles remain independent from workspace resolution. Review reuses the same targeted resolver and
 lightweight picker model.
 
+The Analyze add form uses the shared anchored suggestion overlay, as Review already does.
+Opening, filtering or dismissing suggestions does not insert results into the sidebar's layout.
+The existing sidebar scroll owner and Product selection contract remain unchanged. After a valid
+selection, the focused picker keeps suggestions closed through composition and catalogue replacement,
+so the Products list remains visible when Introduction advances to Manage Products. Click, typing or
+ArrowDown opens suggestions again; leaving the picker clears the focused interaction. Loading and
+validation help still appear when relevant.
+
 The [shared picker keyboard contract](../products/README.md#workspace-picker-keyboard-dismissal)
 keeps an Escape-dismissed draft closed through current focused picker replacement. The existing
 PC-FE-046 manager snapshot retains the draft and caret; no new workspace state or requests are

@@ -406,8 +406,8 @@ disabled or busy reasons. Dashboard metric information opens on demand. The
 keyboard-visible focus, pointer-leave cleanup and suppression during Introduction.
 
 FI-043 was developer-accepted at `9280c650`, with the Back/Forward replay correction
-accepted at `69b0d329`. The focused PC-ONBOARDING-REVIEW-01 candidate updates the
-following guidance and awaits developer acceptance.
+accepted at `69b0d329`. PC-ONBOARDING-REVIEW-01 v2 was developer-accepted and committed
+at `00d8550aca2bf456c27207c28374da7c10069f77`. The current guidance follows.
 
 One shared Introduction owner provides route-specific guidance on Main map, Dashboard, Analyze
 and Review. Start introduction at the bottom of Preferences replays the current route. Existing

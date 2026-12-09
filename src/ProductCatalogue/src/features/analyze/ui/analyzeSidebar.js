@@ -133,13 +133,16 @@ function capturePickerInteraction(content) {
   const form = content.querySelector(".pc-product-picker");
   const input = form?.querySelector(".pc-product-picker__input");
   if (!input) return null;
-  const committed = form.dataset.productPickerCommitted === "true";
+  const committed =
+    form.dataset.productPickerCommitted === "true" ||
+    input.dataset.productPickerSuppressResults === "true";
   return {
     value: committed ? "" : input.value,
     selectionStart: committed ? 0 : input.selectionStart,
     selectionEnd: committed ? 0 : input.selectionEnd,
     selectionDirection: committed ? "none" : input.selectionDirection,
     focused: form.contains(document.activeElement),
+    committed,
     resultsDismissed: !committed && input.dataset.productPickerResultsDismissed === "true",
   };
 }
@@ -157,7 +160,13 @@ function restorePickerInteraction(content, interaction) {
   // Selection is dispatched synchronously by the picker. Its former option or
   // input may have been detached before the handler returns.
   if (interaction.focused && document.activeElement === document.body) {
-    if (interaction.resultsDismissed) input.dataset.productPickerResultsDismissed = "true";
+    // Keep a committed picker selection closed across composition and catalogue
+    // replacements; restoring focus must not cover the Products list again.
+    if (interaction.committed) {
+      input.dataset.productPickerSuppressResults = "true";
+    } else if (interaction.resultsDismissed) {
+      input.dataset.productPickerResultsDismissed = "true";
+    }
     input.focus({ preventScroll: true });
   }
 }
@@ -281,6 +290,8 @@ function createDatasetAddForm(productCatalog, datasetItems) {
     showLabel: false,
     placeholder: "Search or type product name",
     showDefaultHelp: false,
+    overlayResults: true,
+    suppressResultsOnCommit: true,
     products: productCatalog.products,
     excludedProductNames: datasetItems.map((item) => item.name),
     loading: productCatalog.loading,

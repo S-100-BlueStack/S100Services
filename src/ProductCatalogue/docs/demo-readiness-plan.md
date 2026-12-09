@@ -10,9 +10,9 @@ The previous reconciliation snapshot was `2d8c1637425e971572bd09d98de9e29e45745d
 Current documentation reconciliation: `7898a0b110e9e7ff7d67d9127bec82ed849979f1`
 (2026-12-03; developer-accepted PC-UX-POLISH-01A–01F; no new runtime tests).
 PC-TOOLTIP-REVIEW-01 was developer-tested, accepted and committed at
-`56b883895f1b78254de5db40ef8623df377819d1`. [PC-ONBOARDING-REVIEW-01](fi-043-onboarding-refresh.md#pc-onboarding-review-01-current-guidance-candidate)
-is a focused Introduction candidate pending developer acceptance. The matrix remains
-a reference for targeted regression checks.
+`56b883895f1b78254de5db40ef8623df377819d1`. [PC-ONBOARDING-REVIEW-01](fi-043-onboarding-refresh.md#pc-onboarding-review-01-current-guidance)
+v2 was developer-accepted and committed at `00d8550aca2bf456c27207c28374da7c10069f77`.
+The matrix remains a reference for targeted regression checks.
 
 Scope: **stabilize existing behavior only**. No SDK upgrade, new map visualization, alternate test framework or broad refactor in the demo stabilization branch.
 
