@@ -146,6 +146,11 @@ public sealed class JobsController(ScheduledJobRepository jobs, EncCatalogueVers
                 if (!await publication.IsTransferCurrentAsync(id, lease, WorkerSid, token, refreshCatalogue: !prepare))
                     return Conflict();
             }
+            if (checkedLease.JobType == ScheduledJobType.ApplyAcceptedDataset) {
+                stage = "CheckApplicationMode";
+                if (!await accepted.IsModeCurrentAsync(id, lease, WorkerSid, token))
+                    return Conflict();
+            }
             if (!prepare)
                 return Verified(status);
 

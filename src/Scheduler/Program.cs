@@ -4,6 +4,7 @@ using Serilog;
 using Serilog.Events;
 using Serilog.Extensions.Logging;
 using ProductCatalogueAPI.Options;
+using ProductCatalogue.Contracts;
 using ProductCatalogue.Scheduler.Jobs;
 using ProductCatalogue.Scheduler.Execution;
 using ProductCatalogue.Shared.Logging;
@@ -72,8 +73,12 @@ internal static class Program
             if (settings.EncSourceEnabled || settings.CataloguePublicationEnabled)
                 builder.Services.AddSingleton<IBathyDataManager, BathyDataManager>();
 
+            if (settings.PublicationEnabled || settings.CataloguePublicationEnabled) {
+                builder.Services.AddOptions<SendToIcEncOptions>().Bind(builder.Configuration.GetSection(SendToIcEncOptions.SectionName))
+                    .Validate(options => options.Mode != SendToIcEncMode.Simulation || builder.Environment.IsDevelopment(),
+                        "Simulated publication is allowed only in Development.").ValidateOnStart();
+            }
             if (settings.PublicationEnabled) {
-                builder.Services.AddOptions<SendToIcEncOptions>().Bind(builder.Configuration.GetSection(SendToIcEncOptions.SectionName));
                 builder.Services.AddSingleton<IcEncFtpsTransport>();
                 builder.Services.AddSingleton<PublicationExecutor>();
             }

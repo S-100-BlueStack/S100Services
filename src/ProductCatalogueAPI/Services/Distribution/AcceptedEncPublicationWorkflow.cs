@@ -2,6 +2,9 @@ using System.IO.Compression;
 using System.Text;
 using System.Text.Json;
 using ProductCatalogue.Contracts;
+using Microsoft.Extensions.Options;
+using Microsoft.Data.SqlClient;
+using ProductCatalogueAPI.Options;
 using ProductCatalogueAPI.Catalogue;
 using ProductCatalogueAPI.Data.Repositories;
 using ProductCatalogueAPI.Services.Scheduling;
@@ -9,12 +12,12 @@ using ProductCatalogueAPI.Services.Scheduling;
 namespace ProductCatalogueAPI.Services.Distribution;
 
 /// <summary>Reads exact accepted revisions and finalizes SQL after observing the authoritative S-128 write.</summary>
-public sealed class AcceptedEncPublicationWorkflow(ScheduledJobRepository jobs, IS128Catalogue catalogue, TimeProvider clock)
+public sealed class AcceptedEncPublicationWorkflow(ScheduledJobRepository jobs, IS128Catalogue catalogue, TimeProvider clock, IOptionsMonitor<SendToIcEncOptions> options)
 {
     /// <summary>Packages the leased publication metadata and binary inputs without JSON-encoding artifacts.</summary>
     internal async Task<Stream?> PrepareAsync(Guid id, JobLease lease, string sid, CancellationToken token) {
         var plan = await jobs.UseWorkflowAsync<AcceptedEncPublication>(id, lease, sid, ScheduledJobType.ApplyAcceptedDataset,
-            (db, tx, payload) => EncPackageAcknowledgementRepository.GetPublicationAsync(db, tx, ReadWork(payload), token), token);
+            (db, tx, payload) => ReadPublicationAsync(db, tx, payload, token), token);
         if (plan is null)
             return null;
 
@@ -44,7 +47,7 @@ public sealed class AcceptedEncPublicationWorkflow(ScheduledJobRepository jobs, 
     /// <summary>Commits the authoritative version observation, domain changes and job receipt together.</summary>
     internal Task<JobReceipt?> CompleteAsync(Guid id, JobLease lease, string sid, CancellationToken token) =>
         jobs.CompleteWorkflowAsync(id, lease, sid, ScheduledJobType.ApplyAcceptedDataset, async (db, tx, payload) => {
-            var plan = await EncPackageAcknowledgementRepository.GetPublicationAsync(db, tx, ReadWork(payload), token);
+            var plan = await ReadPublicationAsync(db, tx, payload, token);
             if (plan is null)
                 return false;
 
@@ -58,6 +61,24 @@ public sealed class AcceptedEncPublicationWorkflow(ScheduledJobRepository jobs, 
             await EncPackageAcknowledgementRepository.CompleteAsync(db, tx, plan, clock.GetUtcNow().UtcDateTime, token);
             return true;
         }, token);
+
+    /// <summary>Rechecks the persisted mode immediately before a worker can write the authoritative catalogue.</summary>
+    internal async Task<bool> IsModeCurrentAsync(Guid id, JobLease lease, string sid, CancellationToken token) {
+        var work = await jobs.ReadWorkflowAsync<AcceptedEncWork>(id, lease, sid, ScheduledJobType.ApplyAcceptedDataset, token);
+        return work is not null && ModePermits(work.Mode);
+    }
+
+    /// <summary>Allows simulated application only while the API is explicitly configured for simulation.</summary>
+    private Task<AcceptedEncPublication?> ReadPublicationAsync(SqlConnection db, SqlTransaction tx, string? payload, CancellationToken token) {
+        var work = ReadWork(payload);
+        if (!ModePermits(work.Mode))
+            return Task.FromResult<AcceptedEncPublication?>(null);
+        return EncPackageAcknowledgementRepository.GetPublicationAsync(db, tx, work, token);
+    }
+
+    private bool ModePermits(SendToIcEncMode mode) =>
+        (mode is SendToIcEncMode.Live or SendToIcEncMode.Simulation) &&
+        (mode == SendToIcEncMode.Simulation) == (options.CurrentValue.Mode == SendToIcEncMode.Simulation);
 
     private static AcceptedEncWork ReadWork(string? payload) =>
         JsonSerializer.Deserialize<AcceptedEncWork>(payload ?? "{}")

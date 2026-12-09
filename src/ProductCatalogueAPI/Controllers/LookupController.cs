@@ -22,9 +22,10 @@ namespace ProductCatalogueAPI.Controllers
         [ProducesResponseType(typeof(ProductCatalogueCapabilitiesResponse), StatusCodes.Status200OK)]
         public IActionResult GetCapabilities() {
             var mode = _sendToIcEncOptions.CurrentValue.Mode;
-            var available = mode == SendToIcEncMode.Live;
+            var available = mode is SendToIcEncMode.Live or SendToIcEncMode.Simulation;
             var reason = mode switch {
                 SendToIcEncMode.Live => null,
+                SendToIcEncMode.Simulation => null,
                 SendToIcEncMode.Disabled => "Publication is disabled.",
                 _ => "The configured publication mode is unsupported."
             };

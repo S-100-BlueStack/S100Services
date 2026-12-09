@@ -34,11 +34,13 @@ public enum ExternalProductExportStatus
 public sealed record ExternalProductExportResponse(string DatasetName, Guid? ExportId, int? Edition, ExternalProductExportStatus Status,
     DateTime? UpdatedAtUtc, Guid? ValidationArtifactId, Guid? DeliveryId, SendToIcEncMode? DeliveryMode);
 
-/// <summary>Identifies whether IC-ENC delivery is disabled or live.</summary>
+/// <summary>Identifies whether IC-ENC delivery is disabled, simulated or live.</summary>
 public enum SendToIcEncMode
 {
     /// <summary>No delivery is permitted.</summary>
     Disabled = 0,
+    /// <summary>Development-only handoff with synthetic acceptance and no provider contact.</summary>
+    Simulation = 1,
     /// <summary>Delivery can contact the configured IC-ENC provider.</summary>
     Live = 2
 }

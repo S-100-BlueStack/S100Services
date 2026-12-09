@@ -17,6 +17,7 @@ namespace ProductCatalogueAPI.Services.Distribution;
 public sealed class ScheduledPublication(ScheduledJobRepository jobs, IOptionsMonitor<SendToIcEncOptions> enc,
     EncCatalogueVersionFence versions, TimeProvider clock)
 {
+    /// <summary>Persists the selected mode and candidate identities before assigning a lease.</summary>
     internal Task<Guid> QueuePairAsync(string name, Guid packageId, EncPackageSendMember[] members, CancellationToken token, SendToIcEncMode mode = SendToIcEncMode.Live) =>
         jobs.EnqueueWorkflowAsync(ScheduledJobType.PublishDataset, packageId.ToString("D"),
             new PublicationWork(name, ProductSpecification.S101, mode, packageId, members), token, packageId);
@@ -38,7 +39,11 @@ public sealed class ScheduledPublication(ScheduledJobRepository jobs, IOptionsMo
 
     /// <summary>Records all reserved outcomes together, including uncertain or interrupted transfers.</summary>
     internal Task<JobReceipt?> SubmitAsync(Guid id, string sid, JobLease lease, PublicationOutcome[] outcomes, CancellationToken token) =>
-        jobs.CompleteWorkflowAsync(id, lease, sid, ScheduledJobType.PublishDataset, async (db, tx, _) => {
+        jobs.CompleteWorkflowAsync(id, lease, sid, ScheduledJobType.PublishDataset, async (db, tx, payload) => {
+            var work = payload is null ? null : JsonSerializer.Deserialize<PublicationWork>(payload);
+            if (work is null || work.Mode is not (SendToIcEncMode.Live or SendToIcEncMode.Simulation) ||
+                (work.Mode == SendToIcEncMode.Simulation && !ModeMatches(work)))
+                return false;
             var pending = (await db.QueryAsync<Guid>(new CommandDefinition("""
                 SELECT delivery_id FROM dbo.ProductDelivery WITH (UPDLOCK)
                 WHERE job_id = @Job AND status = 'Sending';
@@ -59,7 +64,28 @@ public sealed class ScheduledPublication(ScheduledJobRepository jobs, IOptionsMo
                         FROM dbo.ProductDelivery d JOIN dbo.ProductExportTrack t ON t.product_export_track_id = d.product_export_track_id
                         WHERE d.delivery_id = @DeliveryId;
                     """, new { outcome.DeliveryId, Job = id, Status = outcome.Delivered ? "Delivered" : "Uncertain",
-                        Error = outcome.Delivered ? null : "Verify the provider intake before permitting a new submission." }, tx, cancellationToken: token));
+                        Error = outcome.Delivered ? null : work.Mode == SendToIcEncMode.Simulation
+                            ? "Reset the interrupted simulation after the worker has stopped."
+                            : "Verify the provider intake before permitting a new submission." }, tx, cancellationToken: token));
+            }
+            if (work.Mode == SendToIcEncMode.Simulation) {
+                // The receipt and synthetic decisions commit together. A lost HTTP response replays the receipt, not the decisions.
+                var delivered = await db.QueryAsync<PublicationInput>(new CommandDefinition("""
+                    SELECT d.delivery_id AS DeliveryId, p.dataset_name AS DatasetName, t.product_specification AS Specification,
+                           r.edition_number AS Edition, r.update_number AS [Update], r.product_revision_id AS RevisionId
+                    FROM dbo.ProductDelivery d
+                    JOIN dbo.ProductExportTrack t ON t.product_export_track_id = d.product_export_track_id
+                    JOIN dbo.Product p ON p.product_id = t.product_id
+                    JOIN dbo.ProductRevision r ON r.product_revision_id = d.product_revision_id
+                    WHERE d.job_id = @Job AND d.status = 'Delivered';
+                    """, new { Job = id }, tx, cancellationToken: token));
+                foreach (var delivery in delivered) {
+                    var notice = new IcEncAcknowledgement(delivery.DatasetName, Enum.Parse<ProductSpecification>(delivery.Specification),
+                        delivery.Edition, delivery.Update, IcEncDecision.Accepted, $"SIMULATION-{delivery.DeliveryId:N}",
+                        IcEncAcknowledgementSource.Simulation, DeliveryId: delivery.DeliveryId);
+                    if (await EncPackageAcknowledgementRepository.RecordInTransactionAsync(db, tx, jobs, notice, clock.GetUtcNow().UtcDateTime, token) is null)
+                        return false;
+                }
             }
             return true;
         }, token, ScheduledJobRepository.HashWorkflowResult(outcomes));
@@ -92,25 +118,29 @@ public sealed class ScheduledPublication(ScheduledJobRepository jobs, IOptionsMo
 
         var deliveries = new List<PublicationInput>(2);
         foreach (var member in members.OrderBy(m => m.Specification)) {
-            var settled = await db.ExecuteScalarAsync<bool>(new CommandDefinition("""
-                SELECT CONVERT(bit, CASE WHEN EXISTS (
-                    SELECT 1 FROM dbo.ProductDelivery d WITH (UPDLOCK, HOLDLOCK)
+            var settledMode = await db.QuerySingleOrDefaultAsync<int?>(new CommandDefinition("""
+                SELECT COALESCE(TRY_CONVERT(int, JSON_VALUE(deliveryJob.payload, '$.Mode')), 2)
+                    FROM dbo.ProductDelivery d WITH (UPDLOCK, HOLDLOCK)
                     JOIN dbo.ProductExportTrack t WITH (UPDLOCK, HOLDLOCK) ON t.product_export_track_id = d.product_export_track_id
                     JOIN dbo.Product p ON p.product_id = t.product_id
                     JOIN dbo.ProductRevision r ON r.product_revision_id = d.product_revision_id
+                    JOIN dbo.Job deliveryJob ON deliveryJob.job_id = d.job_id
                     WHERE p.dataset_name = @DatasetName AND t.product_specification = @Specification
                       AND d.product_revision_id = @RevisionId
                       AND (d.status = 'Accepted' AND t.state = @Accepted OR d.status = 'Delivered' AND t.state = @InTransit)
                       AND t.candidate_edition = r.edition_number AND t.candidate_update = r.update_number AND
                       r.product_revision_id = (SELECT TOP (1) newer.product_revision_id FROM dbo.ProductRevision newer
                           WHERE newer.product_export_track_id = t.product_export_track_id ORDER BY created_at_utc DESC, product_revision_id DESC)
-                    ) THEN 1 ELSE 0 END);
                 """, new { member.DatasetName, Specification = member.Specification.ToString(), member.RevisionId,
                     Accepted = ProductState.AcceptedForDistribution, InTransit = ProductState.InTransit }, tx, cancellationToken: token));
-            if (settled)
+            if (settledMode.HasValue) {
+                // Never combine a real delivery with a simulated acceptance in the same package.
+                if (settledMode.Value != (int)work.Mode)
+                    return null;
                 continue;
+            }
             var delivery = await IcEncDeliveryRepository.ReserveScheduledAsync(db, tx, member.DatasetName, member.Specification, member.Edition,
-                member.Update, jobKey, clock.GetUtcNow().UtcDateTime, token, packageId, member.RevisionId);
+                member.Update, jobKey, clock.GetUtcNow().UtcDateTime, token, packageId, member.RevisionId, work.Mode);
             if (delivery is null)
                 return null;
             deliveries.Add(delivery);
@@ -119,7 +149,7 @@ public sealed class ScheduledPublication(ScheduledJobRepository jobs, IOptionsMo
     }
 
     private bool ModeMatches(PublicationWork work) =>
-        work.Mode == SendToIcEncMode.Live && enc.CurrentValue.Mode == SendToIcEncMode.Live;
+        (work.Mode is SendToIcEncMode.Live or SendToIcEncMode.Simulation) && enc.CurrentValue.Mode == work.Mode;
 
     private async Task<bool> IsCurrentAsync(PublicationWork work, CancellationToken token, bool refreshCatalogue = false) {
         foreach (var member in work.Members) {

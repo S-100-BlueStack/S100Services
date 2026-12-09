@@ -7,7 +7,7 @@ using S100FC.ProductCatalogue;
 namespace ProductCatalogue.Scheduler.Jobs;
 
 /// <summary>Writes accepted ENC pairs to S-128 using the Scheduler's dedicated writer account.</summary>
-internal sealed class EncPublicationWriter(ProductCatalogueClient client, IConfiguration configuration, ILogger<EncPublicationWriter> logger) : IDisposable
+internal sealed class EncPublicationWriter(ProductCatalogueClient client, IConfiguration configuration, ILogger<EncPublicationWriter> logger, IHostEnvironment environment) : IDisposable
 {
     private IProductManager? _manager;
 
@@ -35,6 +35,9 @@ internal sealed class EncPublicationWriter(ProductCatalogueClient client, IConfi
             await using (var metadata = OpenEntry(zip, "plan.json", 64 * 1024))
                 plan = await JsonSerializer.DeserializeAsync<AcceptedEncPublication>(metadata, cancellationToken: token)
                     ?? throw new InvalidDataException("The authoritative application plan is missing.");
+            var mode = configuration.GetValue<SendToIcEncMode>("SendToIcEnc:Mode");
+            if (plan.Mode == SendToIcEncMode.Simulation || mode == SendToIcEncMode.Simulation)
+                PublicationExecutor.EnsureMode(plan.Mode, mode, environment.IsDevelopment());
             using var yaml = new StreamReader(OpenEntry(zip, "dataset.yaml", 256 * 1024 * 1024));
             var datasetYaml = await yaml.ReadToEndAsync(token);
             var index = await ReadBytesAsync(zip, "index", token);
@@ -42,7 +45,7 @@ internal sealed class EncPublicationWriter(ProductCatalogueClient client, IConfi
 
             if (await client.CheckAsync(job, renew: false, token) is not { LeaseLifetime.Ticks: > 0 })
                 return null;
-            logger.LogInformation("Applying accepted revisions to S-128. JobId: {JobId}. PackageId: {PackageId}. S101DatasetName: {S101DatasetName}.", job.JobId, plan.PackageId, plan.S101DatasetName);
+            logger.LogInformation("Applying accepted revisions to S-128. JobId: {JobId}. PackageId: {PackageId}. S101DatasetName: {S101DatasetName}. Mode: {Mode}.", job.JobId, plan.PackageId, plan.S101DatasetName, plan.Mode);
             await writer.PublishAcceptedEncPackageAsync(new(plan.PackageId, plan.S57DatasetName, plan.S57Edition, plan.S57Update,
                 plan.S101DatasetName, plan.S101Edition, plan.S101Update, plan.DetectedAtUtc, datasetYaml, index, signature,
                 (plan.S57BaseEdition, plan.S57BaseUpdate, plan.S101BaseEdition, plan.S101BaseUpdate)) {

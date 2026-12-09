@@ -14,7 +14,9 @@ public enum IcEncAcknowledgementSource {
     /// <summary>A verified provider mailbox notice.</summary>
     Email,
     /// <summary>An authenticated operator's verified external notice.</summary>
-    Manual
+    Manual,
+    /// <summary>A synthetic acceptance of a persisted development-only simulated delivery.</summary>
+    Simulation
 }
 
 /// <summary>
@@ -51,6 +53,7 @@ public sealed class IcEncAcknowledgementService(IEncPackageAcknowledgementReposi
             string.IsNullOrWhiteSpace(acknowledgement.DatasetName) || acknowledgement.DatasetName.Length > 64 ||
             acknowledgement.Edition < 0 || acknowledgement.Update < 0 ||
             !Enum.IsDefined(acknowledgement.Decision) || !Enum.IsDefined(acknowledgement.Source) ||
+            acknowledgement.Source == IcEncAcknowledgementSource.Simulation ||
             string.IsNullOrWhiteSpace(acknowledgement.NoticeReference) || acknowledgement.NoticeReference.Length > 256 ||
             acknowledgement.Reason?.Length > 1000 ||
             (acknowledgement.Source == IcEncAcknowledgementSource.Email &&

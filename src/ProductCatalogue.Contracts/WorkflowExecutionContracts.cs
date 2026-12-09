@@ -45,6 +45,10 @@ public sealed record EncSnapshotResult(JobLease Lease, string Yaml, string[] Inc
     public string[]? PriorPublishedMembers { get; init; }
 }
 
-/// <summary>Captures an immutable live delivery after it has been reserved by the API.</summary>
-public sealed record PublicationInput(Guid DeliveryId, string DatasetName, string Specification, int Edition, int Update, Guid RevisionId);
+/// <summary>Captures an immutable delivery after it has been reserved by the API.</summary>
+public sealed record PublicationInput(Guid DeliveryId, string DatasetName, string Specification, int Edition, int Update, Guid RevisionId)
+{
+    /// <summary>Mode persisted at admission; a worker must never substitute its local mode.</summary>
+    public SendToIcEncMode Mode { get; init; }
+}
 

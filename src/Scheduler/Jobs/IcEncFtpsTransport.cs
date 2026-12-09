@@ -12,7 +12,7 @@ internal sealed class IcEncFtpsTransport(IOptionsMonitor<SendToIcEncOptions> opt
 {
     internal async Task UploadAsync(PublicationInput delivery, Stream exchangeSet, CancellationToken cancellationToken) {
         var settings = options.CurrentValue;
-        if (settings.Mode != SendToIcEncMode.Live)
+        if (settings.Mode != SendToIcEncMode.Live || delivery.Mode != SendToIcEncMode.Live)
             throw new InvalidOperationException("Live IC-ENC delivery is no longer configured.");
 
         // Extract only the exchange-set root. The S-57 build ZIP also contains working YAML.

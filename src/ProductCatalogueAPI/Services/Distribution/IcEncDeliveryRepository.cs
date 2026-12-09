@@ -13,7 +13,7 @@ public sealed class IcEncDeliveryRepository(DbConnectionFactory connectionFactor
     /// <summary>Reserves the selected revision under the current publication attempt transaction.</summary>
     internal static async Task<PublicationInput?> ReserveScheduledAsync(IDbConnection connection, IDbTransaction transaction,
         string datasetName, ProductSpecification specification, int edition, int update, Guid jobId, DateTime nowUtc,
-        CancellationToken cancellationToken, Guid? packageId = null, Guid? revisionId = null) {
+        CancellationToken cancellationToken, Guid? packageId = null, Guid? revisionId = null, SendToIcEncMode mode = SendToIcEncMode.Live) {
         // A package must still own the exact candidate when the transfer is reserved.
         if (!packageId.HasValue && await connection.ExecuteScalarAsync<bool>(new CommandDefinition("""
             SELECT CONVERT(bit, CASE WHEN EXISTS (SELECT 1 FROM dbo.EncPackage WITH (UPDLOCK, HOLDLOCK)
@@ -78,16 +78,18 @@ public sealed class IcEncDeliveryRepository(DbConnectionFactory connectionFactor
             WHERE product_export_track_id = @TrackId;
             INSERT INTO dbo.ProductStateHistory
                 (product_state_history_id, product_export_track_id, state, edition_number, update_number, owner, occurred_at_utc)
-            VALUES (@HistoryId, @TrackId, @State, @Edition, @Update, 'IC-ENC delivery', @NowUtc);
+            VALUES (@HistoryId, @TrackId, @State, @Edition, @Update, @Owner, @NowUtc);
             """, new { DeliveryId = deliveryId, TrackId = track.Id, artifact.RevisionId, JobId = jobId,
                        NowUtc = nowUtc, artifact.ArtifactId, State = ProductState.InTransit, Edition = edition, Update = update,
-                       HistoryId = Guid.NewGuid() }, transaction, cancellationToken: cancellationToken));
-        return new PublicationInput(deliveryId, datasetName, specification.ToString(), edition, update, artifact.RevisionId);
+                       HistoryId = Guid.NewGuid(), Owner = mode == SendToIcEncMode.Simulation ? "Distributor simulation" : "IC-ENC delivery" }, transaction, cancellationToken: cancellationToken));
+        return new PublicationInput(deliveryId, datasetName, specification.ToString(), edition, update, artifact.RevisionId) { Mode = mode };
     }
 
     /// <inheritdoc/>
     public async Task<bool> ReconcileOrphanedEncAsync(Guid deliveryId, Guid revisionId, Guid jobId, bool received,
-        string evidenceReference, string? owner, CancellationToken token, string datasetName) {
+        string evidenceReference, string? owner, CancellationToken token, string datasetName, SendToIcEncMode mode = SendToIcEncMode.Live) {
+        if (mode is not (SendToIcEncMode.Live or SendToIcEncMode.Simulation) || (mode == SendToIcEncMode.Simulation && received))
+            return false;
         await using var connection = (Microsoft.Data.SqlClient.SqlConnection)connectionFactory.Create();
         await connection.OpenAsync(token);
         await using var tx = await connection.BeginTransactionAsync(IsolationLevel.Serializable, token);
@@ -98,7 +100,9 @@ public sealed class IcEncDeliveryRepository(DbConnectionFactory connectionFactor
             JOIN dbo.ProductExportTrack t WITH (UPDLOCK, HOLDLOCK) ON t.product_export_track_id = d.product_export_track_id
             JOIN dbo.Product p ON p.product_id = t.product_id
             JOIN dbo.ProductRevision r ON r.product_revision_id = d.product_revision_id AND r.product_export_track_id = t.product_export_track_id
-            WHERE p.dataset_name = @DatasetName AND d.delivery_id = @DeliveryId AND d.product_revision_id = @RevisionId AND d.job_id = @JobId
+            JOIN dbo.Job deliveryJob ON deliveryJob.job_id = d.job_id
+            WHERE COALESCE(TRY_CONVERT(int, JSON_VALUE(deliveryJob.payload, '$.Mode')), 2) = @Mode
+                AND p.dataset_name = @DatasetName AND d.delivery_id = @DeliveryId AND d.product_revision_id = @RevisionId AND d.job_id = @JobId
                 AND d.status IN ('Sending','Uncertain') AND t.product_specification IN ('S57','S101') AND t.state = @InTransit
                 AND t.candidate_edition = r.edition_number AND t.candidate_update = r.update_number
                 AND NOT EXISTS (SELECT 1 FROM dbo.ProductRevision newer WHERE newer.product_export_track_id = t.product_export_track_id
@@ -112,7 +116,7 @@ public sealed class IcEncDeliveryRepository(DbConnectionFactory connectionFactor
                 owner, occurred_at_utc, error_code, error_message)
             VALUES (NEWID(), @TrackId, @TrackState, @Edition, @Update, @Owner, @Now, 'IC_ENC_ORPHAN_RECONCILED', @Evidence);
             SELECT 1;
-            """, new { DatasetName = datasetName, DeliveryId = deliveryId, RevisionId = revisionId, JobId = jobId, InTransit = ProductState.InTransit,
+            """, new { DatasetName = datasetName, DeliveryId = deliveryId, RevisionId = revisionId, JobId = jobId, Mode = (int)mode, InTransit = ProductState.InTransit,
                 Status = received ? "Delivered" : "NotDelivered", TrackState = received ? ProductState.InTransit : ProductState.ReadyForDistribution,
                 Owner = owner, Evidence = $"{(received ? "Receipt confirmed" : "Absence confirmed")}. Evidence: {evidenceReference}." },
             tx, cancellationToken: token));

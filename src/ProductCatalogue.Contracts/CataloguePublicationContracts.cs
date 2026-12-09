@@ -5,6 +5,9 @@ public sealed record AcceptedEncPublication(Guid PackageId, string? S57DatasetNa
     string S101DatasetName, int S101Edition, int S101Update, DateTime DetectedAtUtc, string DatasetYaml,
     byte[] CompilerIndex, byte[] CatalogueSignature, int S57BaseEdition, int S57BaseUpdate, int S101BaseEdition, int S101BaseUpdate)
 {
+    /// <summary>Distinguishes real distributor evidence from development-only simulated acceptance.</summary>
+    public SendToIcEncMode Mode { get; init; } = SendToIcEncMode.Live;
+
     /// <summary>Earliest source observation that must be replayed after publishing the pair.</summary>
     public DateTime? ReplayFromUtc { get; init; }
 

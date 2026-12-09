@@ -19,9 +19,11 @@ public sealed class SqlDashboardReportingRepository(DbConnectionFactory connecti
                    d.reserved_at_utc AS ReservedAtUtc, d.completed_at_utc AS CompletedAtUtc,
                    d.acknowledged_at_utc AS AcknowledgedAtUtc
             FROM dbo.ProductDelivery d
+            INNER JOIN dbo.Job deliveryJob ON deliveryJob.job_id = d.job_id
             INNER JOIN dbo.ProductExportTrack t ON t.product_export_track_id = d.product_export_track_id
             INNER JOIN dbo.Product p ON p.product_id = t.product_id
             WHERE (@DatasetName IS NULL OR p.dataset_name = @DatasetName)
+              AND COALESCE(JSON_VALUE(deliveryJob.payload, '$.Mode'), '2') <> '1'
               AND ((d.completed_at_utc >= @FromUtc AND d.completed_at_utc < @ToUtc)
                    OR (d.acknowledged_at_utc >= @FromUtc AND d.acknowledged_at_utc < @ToUtc)
                    OR (d.status = 'Uncertain' AND d.reserved_at_utc >= @FromUtc AND d.reserved_at_utc < @ToUtc));

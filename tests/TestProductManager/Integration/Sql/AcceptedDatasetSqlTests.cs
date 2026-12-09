@@ -6,6 +6,9 @@ using ProductCatalogueAPI.Data.Models;
 using ProductCatalogueAPI.Data.Repositories;
 using ProductCatalogueAPI.Options;
 using ProductCatalogueAPI.Services.Distribution;
+using ProductCatalogueAPI.Services.Dashboard;
+using System.IO.Compression;
+using System.Text.Json;
 using ProductCatalogueAPI.Services.Scheduling;
 using S100FC.ProductCatalogue;
 using S100FC.S128.FeatureTypes;
@@ -21,17 +24,21 @@ public sealed class AcceptedDatasetSqlTests
 
     /// <summary>Acceptance queues one application only after every required member is accepted.</summary>
     [DpcSqlTheory]
-    [InlineData(false, false)]
-    [InlineData(true, false)]
-    [InlineData(true, true)]
-    public async Task AcceptanceAndApplicationFollowExactDelivery(bool paired, bool rejectLast) {
+    [InlineData(false, false, false)]
+    [InlineData(true, false, false)]
+    [InlineData(true, true, false)]
+    [InlineData(false, false, true)]
+    [InlineData(true, false, true)]
+    public async Task AcceptanceAndApplicationFollowExactDelivery(bool paired, bool rejectLast, bool simulation) {
         await using var db = await DpcSqlDatabase.CreateAsync();
         var queue = db.CreateScheduledJobs();
         var catalogue = new Catalogue(paired);
         var fence = new EncCatalogueVersionFence(queue, catalogue);
-        var publication = new ScheduledPublication(queue, new LiveOptions(), fence, TimeProvider.System);
+        var mode = simulation ? SendToIcEncMode.Simulation : SendToIcEncMode.Live;
+        var options = new DeliveryOptions(mode);
+        var publication = new ScheduledPublication(queue, options, fence, TimeProvider.System);
         var decisions = new EncPackageAcknowledgementRepository(db.ConnectionFactory, queue);
-        var apply = new AcceptedEncPublicationWorkflow(queue, catalogue, TimeProvider.System);
+        var apply = new AcceptedEncPublicationWorkflow(queue, catalogue, TimeProvider.System, options);
         await db.Workflows.GetOrCreateTrackAsync(Source, ProductSpecification.S101, ExportEngineKind.IsoIec8211, 3, 0);
         if (paired)
             await db.Workflows.GetOrCreateTrackAsync(Mapped, ProductSpecification.S57, ExportEngineKind.IsoIec8211, 6, 0);
@@ -56,36 +63,69 @@ public sealed class AcceptedDatasetSqlTests
             }
             members.Add(new(member.DatasetName, Enum.Parse<ProductSpecification>(member.Specification), member.Edition, member.Update, member.RevisionId));
         }
-        var jobId = await publication.QueuePairAsync(Source, package.Id, members.ToArray(), default);
+        var jobId = await publication.QueuePairAsync(Source, package.Id, members.ToArray(), default, mode);
         Assert.Equal(Source, (await queue.GetAsync(jobId, default))!.DatasetName);
         var delivery = await ClaimAsync(queue, ScheduledJobType.PublishDataset);
         Assert.Equal(jobId, delivery.JobId);
+        if (simulation) {
+            options.CurrentValue.Mode = SendToIcEncMode.Live;
+            Assert.Null(await publication.PrepareAsync(jobId, delivery.Lease, Sid, default));
+            Assert.Equal(0, await db.QueryAsync<int>("SELECT COUNT(*) FROM dbo.ProductDelivery;"));
+            options.CurrentValue.Mode = mode;
+        }
         var transfers = await publication.PrepareAsync(jobId, delivery.Lease, Sid, default);
         Assert.NotNull(transfers);
         Assert.Equal(paired ? 2 : 1, transfers.Length);
+        Assert.All(transfers, transfer => Assert.Equal(mode, transfer.Mode));
         Assert.Null(await publication.PrepareAsync(jobId, delivery.Lease, Sid, default));
         Assert.Equal(1, catalogue.FreshReads); // Preparation reads the pair once.
         Assert.True(await publication.IsTransferCurrentAsync(jobId, delivery.Lease, Sid, default, refreshCatalogue: true));
         Assert.Equal(2, catalogue.FreshReads); // One additional live observation for the entire pair.
 
         var outcomes = transfers.Select(input => new PublicationOutcome(input.DeliveryId, true)).ToArray();
-        Assert.Equal(ScheduledJobState.Succeeded, (await publication.SubmitAsync(jobId, Sid, delivery.Lease, outcomes, default))?.State);
-        Assert.Equal(0, await db.QueryAsync<int>("SELECT COUNT(*) FROM dbo.ProductDelivery WHERE status = 'Accepted';"));
-        Assert.Equal(ProductState.InTransit, (await db.Workflows.GetTrackAsync(Source, ProductSpecification.S101))!.State);
+        if (simulation) {
+            options.CurrentValue.Mode = SendToIcEncMode.Live;
+            Assert.Null(await publication.SubmitAsync(jobId, Sid, delivery.Lease, outcomes, default));
+            options.CurrentValue.Mode = mode;
+        }
+        var receipt = await publication.SubmitAsync(jobId, Sid, delivery.Lease, outcomes, default);
+        Assert.Equal(ScheduledJobState.Succeeded, receipt?.State);
+        Assert.Equal(receipt, await publication.SubmitAsync(jobId, Sid, delivery.Lease, outcomes, default));
+        Assert.Null(await publication.SubmitAsync(jobId, Sid, delivery.Lease,
+            outcomes.Select(outcome => outcome with { Delivered = false }).ToArray(), default));
+        Assert.Equal(simulation ? transfers.Length : 0, await db.QueryAsync<int>("SELECT COUNT(*) FROM dbo.ProductDelivery WHERE status = 'Accepted';"));
+        Assert.Equal(simulation ? ProductState.AcceptedForDistribution : ProductState.InTransit,
+            (await db.Workflows.GetTrackAsync(Source, ProductSpecification.S101))!.State);
 
         Guid? applicationId = null;
-        for (var index = 0; index < transfers.Length; index++) {
-            var input = transfers[index];
-            var decision = rejectLast && index == transfers.Length - 1 ? IcEncDecision.Rejected : IcEncDecision.Accepted;
-            var notice = new IcEncAcknowledgement(input.DatasetName, Enum.Parse<ProductSpecification>(input.Specification),
-                input.Edition, input.Update, decision, $"notice-{index}", IcEncAcknowledgementSource.Manual, DeliveryId: input.DeliveryId);
-            var result = await decisions.RecordAsync(notice, at, default);
-            Assert.NotNull(result);
-            applicationId = result.ApplicationJobId;
-            if (index < transfers.Length - 1 || decision == IcEncDecision.Rejected)
-                Assert.Null(applicationId);
-            else
-                Assert.Equal(applicationId, (await decisions.RecordAsync(notice, at, default))?.ApplicationJobId);
+        if (simulation) {
+            applicationId = await db.QueryAsync<Guid>("SELECT job_id FROM dbo.Job WHERE job_type = 6;");
+            var history = await new ProductIcEncDeliveryHistoryRepository(db.ConnectionFactory).GetAsync(Source, "S101", default);
+            var item = Assert.Single(history.Items);
+            Assert.True(item.IsSimulation);
+            Assert.Equal("Simulation", item.Decision?.Source);
+            Assert.Equal("Accepted", item.Decision?.Outcome);
+            var reporting = await new SqlDashboardReportingRepository(db.ConnectionFactory).LoadAsync(at.AddMinutes(-1), DateTime.UtcNow.AddMinutes(1), null, default);
+            Assert.Empty(reporting.Deliveries);
+            var input = transfers[0];
+            var manual = new IcEncAcknowledgement(input.DatasetName, Enum.Parse<ProductSpecification>(input.Specification), input.Edition,
+                input.Update, IcEncDecision.Accepted, "not-a-real-notice", IcEncAcknowledgementSource.Manual, DeliveryId: input.DeliveryId);
+            Assert.Null(await decisions.RecordAsync(manual, at, default));
+        }
+        else {
+            for (var index = 0; index < transfers.Length; index++) {
+                var input = transfers[index];
+                var decision = rejectLast && index == transfers.Length - 1 ? IcEncDecision.Rejected : IcEncDecision.Accepted;
+                var notice = new IcEncAcknowledgement(input.DatasetName, Enum.Parse<ProductSpecification>(input.Specification),
+                    input.Edition, input.Update, decision, $"notice-{index}", IcEncAcknowledgementSource.Manual, DeliveryId: input.DeliveryId);
+                var result = await decisions.RecordAsync(notice, at, default);
+                Assert.NotNull(result);
+                applicationId = result.ApplicationJobId;
+                if (index < transfers.Length - 1 || decision == IcEncDecision.Rejected)
+                    Assert.Null(applicationId);
+                else
+                    Assert.Equal(applicationId, (await decisions.RecordAsync(notice, at, default))?.ApplicationJobId);
+            }
         }
 
         Assert.Equal(rejectLast ? 0 : 1, await db.QueryAsync<int>("SELECT COUNT(*) FROM dbo.Job WHERE job_type = 6;"));
@@ -97,10 +137,21 @@ public sealed class AcceptedDatasetSqlTests
         var application = await ClaimAsync(queue, ScheduledJobType.ApplyAcceptedDataset);
         Assert.Equal(applicationId, application.JobId);
         Assert.Equal(Source, (await queue.GetAsync(application.JobId, default))!.DatasetName);
+        if (simulation) {
+            options.CurrentValue.Mode = SendToIcEncMode.Live;
+            Assert.False(await apply.IsModeCurrentAsync(application.JobId, application.Lease, Sid, default));
+            Assert.Null(await apply.PrepareAsync(application.JobId, application.Lease, Sid, default));
+            options.CurrentValue.Mode = mode;
+        }
+        Assert.True(await apply.IsModeCurrentAsync(application.JobId, application.Lease, Sid, default));
         Assert.Null(await apply.CompleteAsync(application.JobId, application.Lease, Sid, default));
         Assert.Equal(3, catalogue.FreshReads);
         await using var bytes = await apply.PrepareAsync(application.JobId, application.Lease, Sid, default);
         Assert.NotNull(bytes);
+        using (var archive = new ZipArchive(bytes, ZipArchiveMode.Read, leaveOpen: true)) {
+            await using var metadata = archive.GetEntry("plan.json")!.Open();
+            Assert.Equal(mode, (await JsonSerializer.DeserializeAsync<AcceptedEncPublication>(metadata))!.Mode);
+        }
         catalogue.Written = true;
         Assert.Equal(3, (await catalogue.ReadMappedEncVersionsAsync(Source, default)).S101!.Edition);
         await db.ExecuteAsync("""
@@ -114,9 +165,9 @@ public sealed class AcceptedDatasetSqlTests
         Assert.NotEqual(application.Lease, retry.Lease);
         await using var retryBytes = await apply.PrepareAsync(retry.JobId, retry.Lease, Sid, default);
         Assert.NotNull(retryBytes);
-        var receipt = await apply.CompleteAsync(retry.JobId, retry.Lease, Sid, default);
-        Assert.Equal(ScheduledJobState.Succeeded, receipt?.State);
-        Assert.Equal(receipt, await apply.CompleteAsync(retry.JobId, retry.Lease, Sid, default));
+        var applicationReceipt = await apply.CompleteAsync(retry.JobId, retry.Lease, Sid, default);
+        Assert.Equal(ScheduledJobState.Succeeded, applicationReceipt?.State);
+        Assert.Equal(applicationReceipt, await apply.CompleteAsync(retry.JobId, retry.Lease, Sid, default));
         Assert.Equal(4, catalogue.FreshReads); // Replay does not scan again.
         // Both package-level jobs keep their source identity even after the live package is retired.
         Assert.Equal(0, await db.QueryAsync<int>("SELECT COUNT(*) FROM dbo.EncPackage WHERE package_id = @Id;", new { package.Id }));
@@ -160,9 +211,9 @@ public sealed class AcceptedDatasetSqlTests
         System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
     }
 
-    private sealed class LiveOptions : IOptionsMonitor<SendToIcEncOptions>
+    private sealed class DeliveryOptions(SendToIcEncMode mode) : IOptionsMonitor<SendToIcEncOptions>
     {
-        public SendToIcEncOptions CurrentValue { get; } = new() { Mode = SendToIcEncMode.Live };
+        public SendToIcEncOptions CurrentValue { get; } = new() { Mode = mode };
         public SendToIcEncOptions Get(string? name) => CurrentValue;
         public IDisposable? OnChange(Action<SendToIcEncOptions, string?> listener) => null;
     }

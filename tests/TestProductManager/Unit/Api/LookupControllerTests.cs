@@ -2,6 +2,8 @@ using SendToIcEncMode = ProductCatalogue.Contracts.SendToIcEncMode;
 using System.Text.Json;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Options;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.FileProviders;
 using ProductCatalogueAPI.Contracts;
 using ProductCatalogueAPI.Controllers;
 using ProductCatalogueAPI.Options;
@@ -52,6 +54,35 @@ namespace TestProductCatalogueAPI.Unit.Api
             Assert.Equal("Disabled", response.SendToIcEnc.Mode);
             Assert.False(response.SendToIcEnc.Available);
             Assert.Equal("Publication is disabled.", response.SendToIcEnc.Reason);
+        }
+
+        /// <summary>Simulation is advertised as available without claiming live distributor access.</summary>
+        [Fact]
+        public void SimulationCapabilityIsAvailable() {
+            var result = Assert.IsType<OkObjectResult>(Controller(SendToIcEncMode.Simulation).GetCapabilities());
+            var response = Assert.IsType<ProductCatalogueCapabilitiesResponse>(result.Value);
+            Assert.Equal("Simulation", response.SendToIcEnc.Mode);
+            Assert.True(response.SendToIcEnc.Available);
+            Assert.Null(response.SendToIcEnc.Reason);
+        }
+
+        /// <summary>Only the development host can enable synthetic distributor decisions without an operator key.</summary>
+        [Theory]
+        [InlineData("Development", true)]
+        [InlineData("Production", false)]
+        [InlineData("Staging", false)]
+        public void SimulationRequiresDevelopment(string environment, bool allowed) {
+            var validator = new SendToIcEncOptionsValidator(new TestEnvironment { EnvironmentName = environment });
+            Assert.Equal(allowed, validator.Validate(null, new SendToIcEncOptions { Mode = SendToIcEncMode.Simulation }).Succeeded);
+            Assert.False(validator.Validate(null, new SendToIcEncOptions { Mode = SendToIcEncMode.Live }).Succeeded);
+        }
+
+        private sealed class TestEnvironment : IHostEnvironment
+        {
+            public string EnvironmentName { get; set; } = "Production";
+            public string ApplicationName { get; set; } = "Tests";
+            public string ContentRootPath { get; set; } = AppContext.BaseDirectory;
+            public IFileProvider ContentRootFileProvider { get; set; } = new NullFileProvider();
         }
 
         private static LookupController Controller(SendToIcEncMode mode) => new(

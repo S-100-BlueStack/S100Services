@@ -16,6 +16,7 @@ using ProductCatalogueAPI;
 using ProductCatalogueAPI.Controllers;
 using ProductCatalogueAPI.Data.Models;
 using ProductCatalogueAPI.Data.Repositories;
+using ProductCatalogueAPI.Options;
 using ProductCatalogueAPI.Services.Artifacts;
 using ProductCatalogueAPI.Services.Detection;
 using ProductCatalogueAPI.Services.Distribution;
@@ -38,11 +39,12 @@ public sealed class ManualEncExportHttpTests
 
     /// <summary>Verifies exact compiler reservations, automatic SevenCs work, stale lease rejection, and downloadable output.</summary>
     [DpcSqlTheory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task ManualExportStoresResultsAndValidationOnTheReservedRevision(bool passed) {
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    public async Task ManualExportStoresResultsAndValidationOnTheReservedRevision(bool passed, bool simulatePublication) {
         await using var db = await DpcSqlDatabase.CreateAsync();
-        await using var api = await StartApiAsync(db);
+        await using var api = await StartApiAsync(db, simulatePublication: simulatePublication);
         using var http = OpenClient(api);
 
         using var accepted = await http.PostAsync(Export, null);
@@ -82,7 +84,8 @@ public sealed class ManualEncExportHttpTests
         Assert.Equal(Encoding.Unicode.GetBytes(Snapshot), await ReadInputAsync(http, s101));
         Assert.Equal(Encoding.Unicode.GetBytes(Snapshot), await ReadInputAsync(http, s57));
 
-        Assert.Equal(ScheduledJobState.Succeeded, await SubmitAsync(http, s57, null, ("ExchangeSet", Mapped + ".zip", ExchangeSet(s57))));
+        var s57ExchangeSet = ExchangeSet(s57);
+        Assert.Equal(ScheduledJobState.Succeeded, await SubmitAsync(http, s57, null, ("ExchangeSet", Mapped + ".zip", s57ExchangeSet)));
         using var noValidation = await http.PutAsJsonAsync("jobs/claim", new ClaimJobRequest(_instance, Guid.NewGuid(), ScheduledJobType.ValidateDataset));
         Assert.Equal(HttpStatusCode.NoContent, noValidation.StatusCode);
 
@@ -133,6 +136,33 @@ public sealed class ManualEncExportHttpTests
         Assert.Equal(exchangeSet, await http.GetByteArrayAsync($"artifact/{storedExchangeSet.ArtifactId}/download"));
         var storedDiagnostic = Assert.Single(files, f => f.Kind == "ValidationDiagnostic");
         Assert.Equal(diagnostic, await http.GetByteArrayAsync($"artifact/{storedDiagnostic.ArtifactId}/download"));
+
+        if (simulatePublication) {
+            var packageId = await db.QueryAsync<Guid>("SELECT package_id FROM dbo.EncPackage;");
+            using var publish = await http.PutAsJsonAsync($"publication/{Source}", new PublishRequest(packageId));
+            var publishId = await ReadAcceptedJobAsync(publish);
+            var publication = await ClaimAsync(http, ScheduledJobType.PublishDataset);
+            Assert.Equal(publishId, publication.JobId);
+            using var prepared = await http.PutAsJsonAsync($"jobs/{publishId}/verify", new VerifyJobRequest(publication.Lease, Prepare: true));
+            var transfers = (await ReadAsync<JobLeaseStatus>(prepared)).Publication!;
+            Assert.Equal(2, transfers.Length);
+            Assert.All(transfers, transfer => Assert.Equal(SendToIcEncMode.Simulation, transfer.Mode));
+            foreach (var transfer in transfers) {
+                using var input = await http.PostAsJsonAsync($"jobs/{publishId}/input", new JobInputRequest(publication.Lease, transfer.DeliveryId));
+                Assert.Equal(HttpStatusCode.OK, input.StatusCode);
+                Assert.Equal(transfer.Specification == "S101" ? exchangeSet : s57ExchangeSet, await input.Content.ReadAsByteArrayAsync());
+            }
+            var outcome = new CompleteJobRequest(publication.Lease, Transfers: transfers.Select(t => new PublicationOutcome(t.DeliveryId, true)).ToArray());
+            using var receipt = await http.PutAsJsonAsync($"jobs/{publishId}/receipt", outcome);
+            Assert.Equal(ScheduledJobState.Succeeded, (await ReadAsync<JobReceipt>(receipt)).State);
+            Assert.Equal(2, await db.QueryAsync<int>("SELECT COUNT(*) FROM dbo.ProductDelivery WHERE status = 'Accepted';"));
+            var application = await ClaimAsync(http, ScheduledJobType.ApplyAcceptedDataset);
+            using var bytes = await http.PostAsJsonAsync($"jobs/{application.JobId}/input", new JobInputRequest(application.Lease));
+            Assert.Equal(HttpStatusCode.OK, bytes.StatusCode);
+            using var archive = new ZipArchive(new MemoryStream(await bytes.Content.ReadAsByteArrayAsync()));
+            using var metadata = archive.GetEntry("plan.json")!.Open();
+            Assert.Equal(SendToIcEncMode.Simulation, (await System.Text.Json.JsonSerializer.DeserializeAsync<AcceptedEncPublication>(metadata))!.Mode);
+        }
     }
 
     /// <summary>Claims only inspect readiness and SQL; verification uses cached versions and rejects stale reservations.</summary>
@@ -236,15 +266,15 @@ public sealed class ManualEncExportHttpTests
         Assert.Equal(0, await db.QueryAsync<int>("SELECT COUNT(*) FROM dbo.JobRunState;"));
     }
 
-    private static async Task<WebApplication> StartApiAsync(DpcSqlDatabase db, IS128Catalogue? catalogue = null) {
-        var builder = WebApplication.CreateSlimBuilder();
+    private static async Task<WebApplication> StartApiAsync(DpcSqlDatabase db, IS128Catalogue? catalogue = null, bool simulatePublication = false) {
+        var builder = WebApplication.CreateSlimBuilder(new WebApplicationOptions { EnvironmentName = simulatePublication ? "Development" : "Production" });
         builder.WebHost.ConfigureKestrel(server => server.Listen(IPAddress.Loopback, 0));
         builder.Services.AddControllers().AddApplicationPart(typeof(ExportController).Assembly);
         builder.Services.AddProblemDetails();
         builder.Services.AddExceptionHandler<CustomExceptionHandler>();
         builder.Services.AddAuthentication("test").AddScheme<AuthenticationSchemeOptions, Credentials>("test", _ => { });
         builder.Services.AddAuthorization(policies => {
-            foreach (var policy in new[] { "manage", "access", "execute" })
+            foreach (var policy in new[] { "manage", "access", "execute", "distribute" })
                 policies.AddPolicy($"productmanager:{policy}", p => p.RequireClaim(ClaimTypes.Role, policy));
         });
         builder.Services.AddSingleton(TimeProvider.System);
@@ -259,6 +289,11 @@ public sealed class ManualEncExportHttpTests
         builder.Services.AddSingleton<ScheduledEncWorkflow>();
         builder.Services.AddSingleton<ScheduledPublication>();
         builder.Services.AddSingleton<AcceptedEncPublicationWorkflow>();
+        builder.Services.AddSingleton<IValidateOptions<SendToIcEncOptions>, SendToIcEncOptionsValidator>();
+        builder.Services.AddOptions<SendToIcEncOptions>().Configure(settings => settings.Mode = simulatePublication ? SendToIcEncMode.Simulation : SendToIcEncMode.Disabled);
+        builder.Services.AddSingleton<IEncPackageAcknowledgementRepository, EncPackageAcknowledgementRepository>();
+        builder.Services.AddSingleton<IcEncAcknowledgementService>();
+        builder.Services.AddSingleton<IcEncDeliveryRepository>();
         var api = builder.Build();
         api.UsePathBase("/pc");
         api.UseExceptionHandler();
@@ -403,7 +438,7 @@ public sealed class ManualEncExportHttpTests
         protected override Task<AuthenticateResult> HandleAuthenticateAsync() {
             var identity = new ClaimsIdentity([
                 new(ClaimTypes.PrimarySid, "S-1-5-21-1-2-3-1001"), new(ClaimTypes.Role, "manage"),
-                new(ClaimTypes.Role, "access"), new(ClaimTypes.Role, "execute")
+                new(ClaimTypes.Role, "access"), new(ClaimTypes.Role, "execute"), new(ClaimTypes.Role, "distribute")
             ], Scheme.Name);
             return Task.FromResult(AuthenticateResult.Success(new AuthenticationTicket(new ClaimsPrincipal(identity), Scheme.Name)));
         }

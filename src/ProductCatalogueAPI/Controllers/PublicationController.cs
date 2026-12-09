@@ -24,7 +24,8 @@ public sealed class PublicationController(ScheduledPublication publication, IEnc
     /// <summary>Queues shipment of the exact source package and its currently eligible members.</summary>
     [HttpPut("{datasetName}")]
     public async Task<IActionResult> PublishAsync(string datasetName, PublishRequest request, CancellationToken token) {
-        if (AccessFailure() is { } failure)
+        var settings = options.CurrentValue;
+        if (AccessFailure(settings) is { } failure)
             return failure;
         if (!ScheduledEncWorkflow.ValidName(datasetName) || request.PackageId == Guid.Empty)
             return BadRequest();
@@ -50,15 +51,18 @@ public sealed class PublicationController(ScheduledPublication publication, IEnc
         }
         if (!ready)
             return Conflict("The package has no ready candidate to send.");
-        var jobId = await publication.QueuePairAsync(package.SourceDatasetName, package.Id, members.ToArray(), token);
+        var jobId = await publication.QueuePairAsync(package.SourceDatasetName, package.Id, members.ToArray(), token, settings.Mode);
         return AcceptedAtRoute(JobsController.StatusRoute, new { id = jobId }, new { jobId });
     }
 
     /// <summary>Records the distributor's verified decision for an exact delivered revision.</summary>
     [HttpPut("{datasetName}/decision")]
     public async Task<IActionResult> DecisionAsync(string datasetName, DeliveryDecisionRequest request, CancellationToken token) {
-        if (AccessFailure() is { } failure)
+        var settings = options.CurrentValue;
+        if (AccessFailure(settings) is { } failure)
             return failure;
+        if (settings.Mode == SendToIcEncMode.Simulation)
+            return Conflict("Simulation decisions are recorded automatically; external decisions require Live mode.");
         if (!ScheduledEncWorkflow.ValidName(datasetName) || !Enum.TryParse<ProductSpecification>(request.ProductSpecification, true, out var specification) ||
             specification is not (ProductSpecification.S57 or ProductSpecification.S101) || request.DeliveryId == Guid.Empty ||
             !(string.Equals(request.Decision, "Accepted", StringComparison.OrdinalIgnoreCase) ||
@@ -79,7 +83,8 @@ public sealed class PublicationController(ScheduledPublication publication, IEnc
     /// <summary>Resolves an uncertain handoff after provider verification and confirmation that the original worker stopped.</summary>
     [HttpPut("{datasetName}/transfer")]
     public async Task<IActionResult> ResolveTransferAsync(string datasetName, TransferResolutionRequest request, CancellationToken token) {
-        if (AccessFailure() is { } failure)
+        var settings = options.CurrentValue;
+        if (AccessFailure(settings) is { } failure)
             return failure;
         if (!ScheduledEncWorkflow.ValidName(datasetName) || !request.WorkerStopped || request.Received is null ||
             request.JobId == Guid.Empty || request.DeliveryId == Guid.Empty || request.RevisionId == Guid.Empty ||
@@ -87,14 +92,19 @@ public sealed class PublicationController(ScheduledPublication publication, IEnc
             request.EvidenceReference.Any(ch => !char.IsAsciiLetterOrDigit(ch) && ch is not ('-' or '_' or '.' or '#' or '/')))
             return BadRequest("Provide the stopped worker, original delivery and revision IDs, and a verified intake outcome.");
 
+        // A simulated handoff has no provider receipt. Only reset an interrupted attempt to ready.
+        if (settings.Mode == SendToIcEncMode.Simulation && request.Received == true)
+            return BadRequest("An interrupted simulation can only be reset as not delivered.");
         return await jobs.IsTerminalPublicationAsync(request.JobId, token) &&
             await deliveries.ReconcileOrphanedEncAsync(request.DeliveryId, request.RevisionId, request.JobId,
-                request.Received.Value, request.EvidenceReference, User.Identity?.Name, token, datasetName)
+                request.Received.Value, request.EvidenceReference, User.Identity?.Name, token, datasetName, settings.Mode)
             ? NoContent() : Conflict();
     }
 
-    private IActionResult? AccessFailure() {
-        var settings = options.CurrentValue;
+    private IActionResult? AccessFailure(SendToIcEncOptions settings) {
+        // The options validator restricts Simulation to Development; the Windows distribute policy still applies.
+        if (settings.Mode == SendToIcEncMode.Simulation)
+            return null;
         if (settings.Mode != SendToIcEncMode.Live)
             return StatusCode(StatusCodes.Status503ServiceUnavailable);
         var provided = Request.Headers["X-ICENC-Operator-Key"].ToString();
