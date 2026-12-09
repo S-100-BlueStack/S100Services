@@ -9,9 +9,10 @@ Documentation-audit snapshot: `ff807a4923fcef01dccae85d2e8db5c594eb612a`
 The previous reconciliation snapshot was `2d8c1637425e971572bd09d98de9e29e45745de4` (2026-10-27).
 Current documentation reconciliation: `7898a0b110e9e7ff7d67d9127bec82ed849979f1`
 (2026-12-03; developer-accepted PC-UX-POLISH-01A–01F; no new runtime tests).
-The developer deferred a standalone demo-verification exercise in favor of
-focused tooltip and Introduction reviews. Retain the matrix for future targeted
-regression checks; do not interpret this decision as deployment acceptance.
+PC-TOOLTIP-REVIEW-01 was developer-tested, accepted and committed at
+`56b883895f1b78254de5db40ef8623df377819d1`. [PC-ONBOARDING-REVIEW-01](fi-043-onboarding-refresh.md#pc-onboarding-review-01-current-guidance-candidate)
+is a focused Introduction candidate pending developer acceptance. The matrix remains
+a reference for targeted regression checks.
 
 Scope: **stabilize existing behavior only**. No SDK upgrade, new map visualization, alternate test framework or broad refactor in the demo stabilization branch.
 

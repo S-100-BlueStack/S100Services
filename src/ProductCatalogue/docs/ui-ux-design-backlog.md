@@ -65,13 +65,13 @@ screens while keeping the actions visible. Developer-accepted at
 `7898a0b110e9e7ff7d67d9127bec82ed849979f1`, including the committed SevenCs split-sizing
 correction. PC-UX-POLISH-01A–01F are complete.
 
-### PC-TOOLTIP-REVIEW-01 – Focused hover guidance (candidate)
+### PC-TOOLTIP-REVIEW-01 – Focused hover guidance (accepted)
 
 Visible labels carry ordinary control names. Icon-only actions, contextual help,
 unavailable-action reasons and explicit metric help remain available. Click focus
 leaves native control focus intact without pinning hover help on pointer leave.
-See the [tooltip contract](../src/shared/ui/tooltips/README.md). Local acceptance
-is pending before the separate Introduction review.
+Developer-tested, accepted and committed at `56b883895f1b78254de5db40ef8623df377819d1`.
+See the [tooltip contract](../src/shared/ui/tooltips/README.md).
 
 ### Historical PC-UX-R04 – Analyze/Review information hierarchy (candidate record)
 
@@ -110,7 +110,7 @@ and geographic provider contracts are unchanged.
 
 The demo branch prioritizes the accepted application, targeted regression fixes and truthful unavailable states. The planned general November UI-polish work is complete; new work is driven by observed browser usage and feedback. Do **not** introduce SDK/Calcite upgrades, map labels, Linked Annotations, Sonda, Vitest/Playwright migration, FeatureEffect, React or broad UI refactors as prerequisites for the demonstration.
 
-- **Current follow-up (2026-12-03):** Review unnecessary hover help, then check the existing Introduction steps against the accepted design. Preserve accepted FI-043 lifecycle behavior. The full demo regression matrix remains a reference, not a scheduled standalone task.
+- **Current follow-up (2026-12-09):** Validate the [focused Introduction candidate](fi-043-onboarding-refresh.md#pc-onboarding-review-01-current-guidance-candidate). Preserve accepted FI-043 lifecycle behavior. The demo regression matrix remains available for targeted checks.
 - **Preserve:** the accepted interaction contracts below, separate search workflows, Product identity, backend-owned status, generation-safe state, keyboard/focus/Escape and light/dark mode.
 - **Do not overstate:** FI-029 icon-row parity does not mean non-package Product mutations are operational. Mutations remain disabled when a source-owned authorization/dispatch contract is missing.
 - **Separate work:** FI-030 progress/chunk discovery, FI-016 error-classification palette, FI-020 related Product relationships, FI-023 mutation capabilities, remaining report-to-activity attribution/live verification and FI-018 cross-repository deployment review.
@@ -283,11 +283,11 @@ Accepted at `e235a15b6d86dc3c5313a4a151fa8c5146612a3a`. Reuse `pc-scrollbar` in 
 
 ### FI-043 - onboarding refresh after the UI/UX redesign
 
-Implemented and developer-accepted at `9280c650` (with Back/Forward lifecycle correction accepted at `69b0d329`). Introduction is independently persisted per route, can be replayed from Preferences, skips missing targets safely and restores tour-owned panel/focus state. Its steps must reflect Product search versus Locator, shared Preferences, Dashboard and Analyze/Review content. Preserve [the detailed onboarding specification](fi-043-onboarding-refresh.md) during the focused guidance review; acceptance of FI-043 does not imply a complete deployment verification.
+Implemented and developer-accepted at `9280c650` (with Back/Forward lifecycle correction accepted at `69b0d329`). Introduction is independently persisted per route, can be replayed from Preferences, skips missing targets safely and restores tour-owned panel/focus state. Its steps must reflect Product search versus Locator, shared Preferences, Dashboard and Analyze/Review content. Validate the [focused guidance candidate](fi-043-onboarding-refresh.md#pc-onboarding-review-01-current-guidance-candidate); acceptance of FI-043 does not imply a complete deployment verification.
 
 ### FI-044 - Preferences information architecture and usability
 
-Accepted at `79616f8af0cda91db8e4b1fa90c0248aef4fef41`. Theme uses Light/Dark with sun/moon endpoints. Scale hiding is Main-map-only. Auto-save persists saved preferences; Reset is independent and restores the declarative defaults, including conservative Idle filter exclusion. Start introduction is a separate secondary action. [Verification contract](fi-044-verification.md).
+Accepted at `79616f8af0cda91db8e4b1fa90c0248aef4fef41`. Theme uses Light/Dark with sun/moon endpoints. Scale hiding is Main-map-only. Auto-save persists saved preferences. Restore defaults restores the declarative defaults, including conservative Idle filter exclusion, independently of Auto-save. Start introduction is a separate secondary action. [Verification contract](fi-044-verification.md).
 
 ## Cross-cutting UI rules
 

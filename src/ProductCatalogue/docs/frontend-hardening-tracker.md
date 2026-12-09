@@ -21,7 +21,7 @@ This compact tracker replaces the accumulated implementation diary. For historic
 | ---------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | FI-027 / FI-012 search and Locator | FI-027 accepted at `a0fde73c`; light-theme hover correction at `c4b0f7e1`. R03B (`540141e0`) supersedes the persistent input with separate Search/Locator actions.                 | Product search and geographic Locator are separate workflows. Verify hover, keyboard/focus, Escape, light/dark and geographic navigation.                                                                                                 |
 | FI-029 popup presentation          | Shared Pause/Resume, Discard, Send/Accept and Tools icon row committed at `dbc1466400d18b92d5589d8d7392bd27ae6be86c`; owner reported the ENC-package UI regression looked correct. | **Presentation is accepted, not universal mutation dispatch.** Ordinary non-package Product mutations remain disabled absent a verified source-owned backend eligibility/dispatcher contract. No legacy Freeze/Export route substitution. |
-| FI-043 Introduction                | Route onboarding accepted at `9280c650`; Back/Forward replay correction accepted at `69b0d329` (developer-reported).                                                               | Previously accepted tour interactions remain intact. A focused guidance review follows the completed design work; full-system demo smoke is not documented.                                                                               |
+| FI-043 Introduction                | Route onboarding accepted at `9280c650`; Back/Forward replay correction accepted at `69b0d329` (developer-reported).                                                               | Previously accepted tour interactions remain intact. PC-ONBOARDING-REVIEW-01 is pending developer acceptance; full-system demo smoke is not documented.                                                                                   |
 | Existing routes / workspaces       | Dashboard, Analyze, Review, Product Collection and History features have accepted implementations with independent refresh and source-aware ownership.                             | Retain the regression matrix for future use; no separate full-system demo-verification task is scheduled. Node checks alone do not establish demo readiness.                                                                              |
 | Deployment and branding            | FI-017 environment-configurable logo/favicon is accepted; neutral repository fallback remains.                                                                                     | Local ignored `public/branding/` asset or reachable deployment URL may serve development branding. Never commit organization-specific assets or secrets inadvertently.                                                                    |
 | Demo-only scope                    | Stable existing functionality; **no new SDK, labels, Linked Annotations, Sonda, Vitest, FeatureEffect, React or broad refactoring**.                                               | Explore separately after freezing an accepted demonstration baseline.                                                                                                                                                                     |
@@ -96,13 +96,16 @@ byte-for-byte in this export. See the [validation viewer contract](../src/featur
 
 ## Current open, blocked and deferred work
 
-**PC-TOOLTIP-REVIEW-01** is delivered as a candidate based on `8d74a723e211fc5a13ceb221f2b7c21661428a3c`.
-Architect review and developer acceptance are pending. See the [tooltip contract](../src/shared/ui/tooltips/README.md).
-The separate Introduction review follows tooltip acceptance.
+**PC-TOOLTIP-REVIEW-01** was developer-tested, accepted and committed at
+`56b883895f1b78254de5db40ef8623df377819d1`. See the [tooltip contract](../src/shared/ui/tooltips/README.md).
+
+**PC-ONBOARDING-REVIEW-01** is a candidate against that baseline, pending developer
+acceptance. It updates route guidance, adds the Dashboard overview step and retains
+the existing replay and welcome state. See [current Introduction scope](fi-043-onboarding-refresh.md#pc-onboarding-review-01-current-guidance-candidate).
 
 | ID                   | Status                                                                              | Next action or blocker                                                                                                                                                                                                                                                                                      |
 | -------------------- | ----------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **FI-043**           | Accepted at `9280c650`; DSA-04 accepted at `69b0d329`                               | Preserve accepted route onboarding; review current step copy and targets after the tooltip review. See [FI-043 contract](fi-043-onboarding-refresh.md).                                                                                                                                                     |
+| **FI-043**           | Accepted at `9280c650`; DSA-04 accepted at `69b0d329`                               | Preserve accepted route onboarding and validate the focused Introduction candidate. See [FI-043 contract](fi-043-onboarding-refresh.md).                                                                                                                                                                    |
 | **FI-029**           | UI complete; non-package dispatch unverified                                        | Obtain authoritative source-owned mutation eligibility/dispatch and test non-package Products before claiming identical functionality. Popup controls must fail closed.                                                                                                                                     |
 | **FI-010**           | Implemented; local verification pending in the recorded tracker                     | Confirm Dashboard Time/Product/Activity/Status server-side sorting, stable cursor/paging and the actual local acceptance record before marking fully accepted.                                                                                                                                              |
 | **FI-011**           | Source-aware foundation and production transport integrated; dependent parts open   | Keep independently scoped S-57 and S-101 sources, stable `{ sourceId, productKey }`, central context, source lifecycle and mock-source fail-closed boundaries. Do not revive historical combined-AOI assumptions. Final error classification/related-Product and mutation contracts are separately blocked. |
@@ -158,15 +161,12 @@ fits long messages within the viewport and keeps its existing actions.
 
 Developer-reported commits after FI-043: DSA-01/02 `914c57a9`, DSA-03 `20cb5c60`, DSA-04 `69b0d329`, DSA-05/06 `12a6e084`, DSA-07 v2 `bfcb5ecc`, and DSA-08 `2d8c1637`. These focused API, search, status, onboarding, Dashboard, Collection and workspace-loading corrections are accepted, but **the complete browser/deployment demo smoke and freeze decision remain outstanding**. DSA-09/10 is a separate test/documentation cleanup task, not evidence of a runtime smoke pass.
 
-### Current priorities (2026-12-03)
+### Current priorities (2026-12-09)
 
 PC-UX-POLISH-01A–01F are complete. No further general UI redesign or standalone
-full-system demo-verification task is scheduled. The developer requested a focused
-review of excessive hover help, followed by a review of the Introduction tutorials
-against the accepted design. Review the current source, including accessible names,
-explicit contextual help, disabled reasons, route-specific tour targets and session
-ownership. Approve only evidence-supported changes; do not reopen accepted behavior
-or introduce a new guidance framework.
+full-system demo-verification task is scheduled. The tooltip review is accepted.
+Validate the focused Introduction candidate for route copy, conditional targets,
+placement and preserved welcome and replay behavior.
 
 ProductCatalogue backend development is parked because job execution is moving to a
 separate project. PC-BACKEND-READINESS-01 is a completed read-only investigation;

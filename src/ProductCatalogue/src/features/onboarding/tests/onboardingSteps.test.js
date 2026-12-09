@@ -26,6 +26,7 @@ const expected = {
     "navigation",
     "range",
     "refresh",
+    "overview",
     "filters",
     "sorting",
     "paging",
@@ -74,7 +75,7 @@ for (const [route, suffixes] of Object.entries(expected)) {
     const copy = steps.map((step) => step.description).join(" ");
     assert.match(copy, /Light \(sun\).*Dark \(moon\)/);
     assert.match(copy, /Auto-save/);
-    assert.match(copy, /Reset restores defaults independently/);
+    assert.match(copy, /Restore defaults.*without changing Auto-save/);
     assert.match(copy, /Start introduction/);
     if (route !== "main") {
       assert.doesNotMatch(copy, /Scale hiding|Ctrl|Cmd/);
@@ -165,11 +166,17 @@ test("conditional workspace guidance uses route-stable empty-state anchors", () 
     ".pc-dashboard-activity-links",
     ".pc-dashboard-activity-table__links-heading",
   ]);
-  assert.match(dashboardLinks.description, /When activity rows are available/);
+  assert.match(
+    dashboardLinks.description,
+    /When rows are available.*in Actions.*Links opens Analyze or Review in a new tab/
+  );
 
   const analyzeCards = analyze.find((step) => step.id === "analyze-product-cards");
   assert.deepEqual(analyzeCards.selectors, [".analyze-products"]);
-  assert.match(analyzeCards.description, /When Products are loaded/);
+  assert.match(
+    analyzeCards.description,
+    /Open loaded Product cards.*IC-ENC and Internal validation.*View report opens the viewer.*download retrieves the original file/
+  );
 
   const reviewProducts = review.find((step) => step.id === "review-product-list");
   assert.deepEqual(reviewProducts.selectors, [".pc-review-product-list"]);
@@ -228,11 +235,18 @@ test("all configured targets exist in authoritative application-owned renderers"
     const selectors = [
       ...step.selectors,
       ...(step.highlightSelectors ?? []),
+      ...(step.positionSelectors ?? []),
       ...(step.reveal ? [step.reveal.triggerSelector, step.reveal.openSelector] : []),
     ];
     for (const selector of selectors) {
-      if (selector.startsWith("[")) assert.match(sources, /onboardingTarget = "product-search"/);
-      else assert.ok(sources.includes(selector.slice(1)), `${step.id}: ${selector}`);
+      if (selector === "[data-onboarding-target='product-search']") {
+        assert.match(sources, /onboardingTarget = "product-search"/);
+      } else if (selector.startsWith("[data-analyze-reading-key=")) {
+        const key = selector.split("'")[1];
+        assert.match(sources, new RegExp(`markReadingKey\\(\\w+, "${key}"\\)`));
+      } else {
+        assert.ok(sources.includes(selector.slice(1)), `${step.id}: ${selector}`);
+      }
     }
   }
 });
@@ -374,8 +388,10 @@ test("workspace guidance reflects automatic ranges, current content controls and
       .join(" ");
   assert.match(descriptions("dashboard"), /valid committed changes apply automatically/);
   assert.match(descriptions("dashboard"), /last successful load/);
+  assert.match(descriptions("dashboard"), /Failed events.*select it again to clear/);
+  assert.match(descriptions("dashboard"), /After the introduction.*information icons/);
   assert.match(descriptions("dashboard"), /sortable column/);
-  assert.match(descriptions("dashboard"), /page size/);
+  assert.match(descriptions("dashboard"), /Previous and Next.*Rows per page/);
   assert.doesNotMatch(
     getOnboardingSteps("dashboard").find((step) => step.id === "dashboard-filters").description,
     /summary row/
@@ -384,7 +400,15 @@ test("workspace guidance reflects automatic ranges, current content controls and
   assert.match(descriptions("analyze"), /Refresh.*enabled Products/);
   assert.match(descriptions("review"), /History, IC-ENC and Validation for all Products/);
   assert.match(descriptions("review"), /override the workspace choices/);
-  assert.match(descriptions("review"), /Scroll within a Product column/);
+  assert.match(descriptions("review"), /Scroll down for details and across the board/);
+  assert.match(
+    descriptions("review"),
+    /independently by default.*Sync scrolling.*matching content/
+  );
+  assert.match(
+    descriptions("main"),
+    /Product Collection in a Product popup.*Select its name in the tray.*open its popup/
+  );
 });
 
 test("places below-target guidance above a low control when it fits there", () => {
@@ -398,5 +422,111 @@ test("places below-target guidance above a low control when it fits there", () =
       minimumTop: 60,
     }),
     { centered: false, top: 228, left: 15 }
+  );
+});
+
+test("Activity Actions placement keeps a low card out of a neighboring desktop detail pane", () => {
+  const step = getOnboardingSteps("dashboard").find(
+    (step) => step.id === "dashboard-activity-links"
+  );
+  const targetRect = { left: 825, right: 1000, top: 630, bottom: 662, width: 175, height: 32 };
+  const card = { width: 340, height: 215 };
+  const position = calculatePopoverPosition({
+    popoverRect: card,
+    targetRect,
+    protectedRect: targetRect,
+    placement: step.placement,
+    viewportWidth: 1440,
+    viewportHeight: 780,
+    minimumTop: 72,
+  });
+  assert.ok(position.left + card.width <= targetRect.right);
+  assert.ok(position.top + card.height <= targetRect.top);
+});
+
+test("Analyze short-screen fallback minimizes unavoidable overlap above the lower heading", () => {
+  const card = { width: 296, height: 164 };
+  const targetRect = { left: 12, right: 308, top: 157, bottom: 194, width: 296, height: 37 };
+  const protectedRect = { ...targetRect, bottom: 241, height: 84 };
+  const dimensions = {
+    popoverRect: card,
+    targetRect,
+    placement: "adjacent-horizontal",
+    viewportWidth: 320,
+    viewportHeight: 250,
+    minimumTop: 72,
+  };
+  const ordinary = calculatePopoverPosition(dimensions);
+  const position = calculatePopoverPosition({ ...dimensions, protectedRect });
+  assert.equal(position.top, 72);
+  assert.ok(position.top + card.height <= 250 - 12);
+  assert.ok(position.top < ordinary.top);
+  assert.ok(position.top + card.height > protectedRect.top, "some overlap is unavoidable");
+});
+
+const dashboardActionsRect = {
+  left: 735,
+  right: 900,
+  top: 248,
+  bottom: 280,
+  width: 165,
+  height: 32,
+};
+const dashboardActionsPlacement = {
+  popoverRect: { width: 340, height: 215 },
+  targetRect: dashboardActionsRect,
+  protectedRect: dashboardActionsRect,
+  placement: "below-end",
+  viewportWidth: 1440,
+  viewportHeight: 430,
+  minimumTop: 72,
+};
+
+test("Activity Actions uses a clear left fallback when neither vertical position fits", () => {
+  const position = calculatePopoverPosition(dashboardActionsPlacement);
+  assert.deepEqual(position, { centered: false, left: 383, top: 203 });
+  assert.equal(position.left + dashboardActionsPlacement.popoverRect.width + 12, 735);
+});
+
+test("Activity Actions keeps a fitting below or above position even when the left side fits", () => {
+  assert.deepEqual(
+    calculatePopoverPosition({ ...dashboardActionsPlacement, viewportHeight: 780 }),
+    { centered: false, left: 560, top: 292 }
+  );
+
+  const lowerActions = { ...dashboardActionsRect, top: 328, bottom: 360 };
+  assert.deepEqual(
+    calculatePopoverPosition({
+      ...dashboardActionsPlacement,
+      targetRect: lowerActions,
+      protectedRect: lowerActions,
+      viewportHeight: 540,
+    }),
+    { centered: false, left: 560, top: 101 }
+  );
+});
+
+test("Activity Actions keeps the best-effort position when a narrow viewport cannot fit the left fallback", () => {
+  const narrowActions = { ...dashboardActionsRect, left: 95, right: 260 };
+  assert.deepEqual(
+    calculatePopoverPosition({
+      ...dashboardActionsPlacement,
+      targetRect: narrowActions,
+      protectedRect: narrowActions,
+      viewportWidth: 390,
+    }),
+    { centered: false, left: 12, top: 203 }
+  );
+});
+
+test("the Activity Actions left fallback leaves other placement modes unchanged", () => {
+  assert.deepEqual(calculatePopoverPosition({ ...dashboardActionsPlacement, placement: "below" }), {
+    centered: false,
+    left: 647.5,
+    top: 203,
+  });
+  assert.deepEqual(
+    calculatePopoverPosition({ ...dashboardActionsPlacement, placement: "adjacent-horizontal" }),
+    { centered: false, left: 912, top: 203 }
   );
 });

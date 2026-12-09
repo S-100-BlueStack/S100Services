@@ -3,6 +3,7 @@ import { afterEach, beforeEach, test } from "node:test";
 import { getOnboardingSteps } from "../config/onboardingSteps.js";
 import { resolveOnboardingTarget } from "../domain/onboardingInteraction.js";
 import { getOnboardingService, initOnboarding } from "../services/onboardingService.js";
+import { readOnboardingState } from "../state/onboardingStorage.js";
 import { bindHelpTooltip } from "../../../shared/ui/tooltips/helpTooltip.js";
 
 // The tour uses application-owned light DOM. Native button activation is modeled
@@ -1014,4 +1015,251 @@ test("Main-map preselected Products do not skip guidance on refresh", () => {
   assert.equal(popover().dataset.stepId, "main-map");
   activate("next");
   assert.equal(popover().dataset.stepId, "main-popup-actions");
+});
+
+for (const [completed, dismissedWelcome] of [
+  [true, false],
+  [false, true],
+  [true, true],
+  [false, false],
+]) {
+  test(`Dashboard v3 replay preserves legacy state (completed=${completed}, dismissed=${dismissedWelcome})`, () => {
+    const keyName = "pc.onboarding.dashboard.v3";
+    const savedState = { version: 3, completed, dismissedWelcome };
+    const storage = new Map([
+      [keyName, JSON.stringify(savedState)],
+      ["pc.onboarding.main.v6", '{"version":6,"completed":true,"dismissedWelcome":false}'],
+      ["pc.onboarding.analyze.v3", '{"version":3,"completed":false,"dismissedWelcome":true}'],
+      ["pc.onboarding.review.v3", '{"version":3,"completed":true,"dismissedWelcome":true}'],
+    ]);
+    const original = new Map(storage);
+    const writes = [];
+    window.localStorage = {
+      getItem: (name) => storage.get(name) ?? null,
+      setItem(name, value) {
+        writes.push(name);
+        storage.set(name, value);
+      },
+      removeItem(name) {
+        writes.push(name);
+        storage.delete(name);
+      },
+    };
+    assert.deepEqual(readOnboardingState("dashboard"), savedState);
+
+    for (const step of getOnboardingSteps("dashboard").slice(0, -2)) {
+      addTarget(step.selectors[0]);
+    }
+    const replayButton = preferencesPanel.querySelector(
+      ".pc-preferences-panel__introduction-action"
+    );
+    const bindReplay = (service) => {
+      replayButton.addEventListener("click", () => service.startCurrentRoute({ manual: true }), {
+        once: true,
+      });
+    };
+    const service = initOnboarding({ routeName: "dashboard" });
+    service.setRouteReady();
+    const welcome = document.querySelector(".pc-onboarding-welcome__dialog");
+    assert.equal(Boolean(welcome), !completed && !dismissedWelcome);
+    assert.equal(popover(), null);
+    if (welcome) activate("later", welcome);
+
+    preferences.click();
+    replayButton.focus();
+    bindReplay(service);
+    replayButton.click();
+    assert.equal(popover().dataset.stepId, "dashboard-navigation");
+    for (let i = 0; i < 3; i++) activate("next");
+    assert.equal(popover().dataset.stepId, "dashboard-overview");
+    assert.equal(
+      popover().querySelector(".pc-onboarding-popover__meta").textContent,
+      "Step 4 of 10"
+    );
+    activate("next");
+    assert.equal(popover().dataset.stepId, "dashboard-filters");
+    activate("back");
+    assert.equal(popover().dataset.stepId, "dashboard-overview");
+    activate("back");
+    assert.equal(popover().dataset.stepId, "dashboard-refresh");
+    assert.equal(key("Escape").defaultPrevented, true);
+    assert.equal(popover(), null);
+    assert.equal(document.activeElement, replayButton);
+
+    bindReplay(service);
+    replayButton.click();
+    activate("close");
+    assert.equal(popover(), null);
+    assert.equal(document.activeElement, replayButton);
+    assert.deepEqual(writes, []);
+    assert.deepEqual(storage, original);
+
+    bindReplay(service);
+    replayButton.click();
+    for (const id of [
+      "navigation",
+      "range",
+      "refresh",
+      "overview",
+      "filters",
+      "sorting",
+      "paging",
+      "activity-links",
+      "preferences",
+      "saved-preferences",
+    ]) {
+      assert.equal(popover().dataset.stepId, `dashboard-${id}`);
+      assert.equal(
+        popover().querySelector("[data-action='next']").textContent,
+        id === "saved-preferences" ? "Finish" : "Next"
+      );
+      activate("next");
+    }
+    assert.equal(popover(), null);
+    assert.deepEqual(writes, [keyName]);
+    assert.deepEqual(readOnboardingState("dashboard"), { ...savedState, completed: true });
+    original.set(keyName, storage.get(keyName));
+    assert.deepEqual(storage, original);
+    assert.equal(preferencesPanel.hidden, false);
+    assert.equal(document.activeElement, replayButton);
+
+    const reloaded = initOnboarding({ routeName: "dashboard" });
+    reloaded.setRouteReady();
+    reloaded.setRouteReady();
+    assert.equal(document.querySelector(".pc-onboarding-welcome__dialog"), null);
+    assert.equal(popover(), null);
+    assert.deepEqual(writes, [keyName]);
+  });
+}
+
+function setBounds(element, left, top, width, height) {
+  element.bounds = { left, top, width, height, right: left + width, bottom: top + height };
+  return element;
+}
+
+function highlights() {
+  return document.querySelector(".pc-onboarding-highlight-layer").children;
+}
+
+test("Dashboard Activities use visible row actions or the Actions heading through overflow and reloads", () => {
+  window.innerWidth = 390;
+  window.innerHeight = 430;
+  window.getComputedStyle = (node) => node.style;
+  setBounds(addTarget("#header"), 0, 0, 390, 58);
+  const wrapper = setBounds(addTarget(".pc-dashboard-activity__table-wrapper"), 0, 270, 370, 140);
+  wrapper.style.overflowX = wrapper.style.overflowY = "auto";
+  const heading = setBounds(
+    addTarget(".pc-dashboard-activity-table__links-heading", wrapper),
+    300,
+    270,
+    120,
+    35
+  );
+  const row = setBounds(addTarget(".pc-dashboard-activity-links", wrapper), 390, 350, 110, 30);
+  start("dashboard");
+  assert.equal(popover().dataset.stepId, "dashboard-activity-links");
+  assert.equal(highlights()[0].style.top, "266px");
+  const headingCardTop = parseFloat(popover().style.top);
+  assert.ok(
+    headingCardTop >= heading.bounds.bottom ||
+      headingCardTop + popover().bounds.height <= heading.bounds.top
+  );
+
+  setBounds(row, 310, 350, 110, 30);
+  flushRefresh();
+  assert.equal(highlights()[0].style.top, "346px");
+  assert.ok(parseFloat(popover().style.left) + popover().bounds.width <= 390 - 12);
+  assert.ok(parseFloat(popover().style.top) + popover().bounds.height <= row.bounds.top);
+
+  row.remove();
+  flushRefresh();
+  assert.equal(popover().dataset.stepId, "dashboard-activity-links");
+  assert.equal(highlights()[0].style.top, "266px");
+});
+
+test("Analyze places guidance beside cards or clear of action and heading on a short narrow screen", () => {
+  setBounds(addTarget("#header"), 0, 0, 390, 62);
+  addTarget(".analyze-dataset-list__item");
+  const products = setBounds(addTarget(".analyze-products"), 12, 295, 350, 125);
+  const actions = setBounds(addTarget(".analyze-products__actions", products), 12, 305, 350, 34);
+  const openAll = setBounds(new TestElement("button"), 125, 305, 95, 34);
+  openAll.setAttribute("data-analyze-reading-key", "open-all");
+  actions.append(openAll);
+  addTarget(".analyze-workspace-refresh", actions);
+  const summary = setBounds(
+    addTarget(".analyze-product-card__summary", products),
+    12,
+    345,
+    350,
+    43
+  );
+  start("analyze");
+  assert.equal(popover().dataset.stepId, "analyze-product-cards");
+  assert.equal(highlights().length, 2);
+  assert.ok(parseFloat(popover().style.left) >= actions.bounds.right);
+
+  window.innerWidth = 390;
+  window.innerHeight = 390;
+  setBounds(popover(), 0, 0, 340, 174);
+  flushRefresh();
+  const top = parseFloat(popover().style.top);
+  assert.ok(top >= 72);
+  assert.ok(top + popover().bounds.height <= actions.bounds.top);
+  assert.equal(highlights()[1].style.top, "341px");
+
+  openAll.hidden = true;
+  summary.remove();
+  flushRefresh();
+  assert.equal(popover().dataset.stepId, "analyze-product-cards");
+  assert.equal(highlights().length, 1);
+  assert.equal(highlights()[0].style.top, "291px");
+  actions.hidden = true;
+  flushRefresh();
+  assert.ok(parseFloat(popover().style.top) + popover().bounds.height <= products.bounds.top);
+});
+
+test("Review highlights Sync scrolling and its label only while available", () => {
+  const sync = setBounds(
+    addTarget("#preferences-review-sync-scrolling", preferencesPanel),
+    180,
+    190,
+    40,
+    30
+  );
+  const label = setBounds(
+    addTarget("#preferences-review-sync-scrolling-label", preferencesPanel),
+    20,
+    190,
+    145,
+    30
+  );
+  start("review");
+  assert.equal(popover().dataset.stepId, "review-preferences");
+  assert.equal(highlights().length, 3);
+  assert.equal(highlights()[2].style.left, "176px");
+
+  sync.remove();
+  label.remove();
+  flushRefresh();
+  assert.equal(popover().dataset.stepId, "review-preferences");
+  assert.equal(highlights().length, 1);
+  assert.equal(preferencesPanel.hidden, false);
+});
+
+test("Dashboard overview remains a tour target with zero counts and skips when hidden", () => {
+  addTarget(".pc-dashboard-refresh-status");
+  addTarget(".pc-dashboard-filters");
+  const overview = addTarget(".pc-dashboard-summary");
+  overview.textContent = "Activities 0, Products touched 0, Failed events 0, Reports 0";
+  start("dashboard");
+  assert.equal(popover().dataset.stepId, "dashboard-refresh");
+  activate("next");
+  assert.equal(popover().dataset.stepId, "dashboard-overview");
+  assert.equal(highlights().length, 1);
+  assert.equal(highlights()[0].style.top, "96px");
+  overview.hidden = true;
+  flushRefresh();
+  assert.equal(popover().dataset.stepId, "dashboard-filters");
+  activate("back");
+  assert.equal(popover().dataset.stepId, "dashboard-refresh");
 });

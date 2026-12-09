@@ -58,8 +58,8 @@ Preferences simplification (`1ac36e4`), responsive navbar and Dashboard calendar
 (`dfd38de`), and confirmation/Notice Center accessibility (`63c89ff0`). These commit
 records are **not evidence of a new full-system demo smoke**. PC-UX-POLISH-01A–01F are
 accepted, ending at `7898a0b110e9e7ff7d67d9127bec82ed849979f1`. Retain the regression matrix
-as reference; focused tooltip and Introduction reviews take priority over a standalone
-demo-verification task. Existing source permissions and server integration boundaries
+as reference for targeted checks. The tooltip review is accepted and the focused Introduction
+candidate awaits developer acceptance. Existing source permissions and server integration boundaries
 remain unchanged; no additional runtime verification is asserted.
 
 Keep Product/package aggregate status distinct from S-101/S-57 Export Candidate status.
@@ -398,9 +398,16 @@ not approved implementation tasks:
 
 Controlled user testing showed that users need concise explanations of what actions and controls do.
 
-The frontend provides hover help/tooltips for common clickable controls and icon-only actions. Tooltip text should explain consequence or context, not just duplicate the visible label. New clickable controls should include explicit text, an `aria-label`, or a tooltip entry in the global hover-help registry.
+Visible labels provide ordinary control names. Use accessible names for icon-only
+actions and reserve inferred hover help for eligible icon-only controls. Explicit
+help covers meaningful context, dynamic values, source-qualified actions and
+disabled or busy reasons. Dashboard metric information opens on demand. The
+[application-owned tooltip contract](src/shared/ui/tooltips/README.md) includes
+keyboard-visible focus, pointer-leave cleanup and suppression during Introduction.
 
-FI-043 status: **Developer-accepted** at `9280c650`, with Back/Forward replay correction accepted at `69b0d329`. Full-system demo acceptance is not documented, and a separate verification task is not scheduled. Review the current Introduction targets and wording after the accepted design refinements without reopening its accepted lifecycle.
+FI-043 was developer-accepted at `9280c650`, with the Back/Forward replay correction
+accepted at `69b0d329`. The focused PC-ONBOARDING-REVIEW-01 candidate updates the
+following guidance and awaits developer acceptance.
 
 One shared Introduction owner provides route-specific guidance on Main map, Dashboard, Analyze
 and Review. Start introduction at the bottom of Preferences replays the current route. Existing
@@ -408,12 +415,15 @@ route completion/dismissal state is preserved.
 
 - Main map separates Product search from Locator and covers sources, filters, hover/normal click,
   overlap selection, optional Ctrl/Cmd-click and Ctrl+Enter/Cmd+Enter on the current transient
-  highlighted Product, popup actions, Product Collection and workspace navigation.
-- Dashboard covers automatic valid range changes, Refresh/last-successful time, filtering,
-  sorting, page size and Product workflow links.
-- Analyze covers composition, enabled Products, cards/content and Refresh. Review covers
-  composition, workspace History/IC-ENC/Validation toggles, per-Product overrides and Refresh.
-- All routes explain FI-044 Theme, Auto-save and independent Reset. Only Main map describes
+  highlighted Product, popup actions, adding Products to Collection, locating a Product by name
+  from the tray and opening the collection in a supported workspace.
+- Dashboard covers automatic valid range changes, Refresh and the last successful load, the
+  overview and Failed events filter, sorting, Rows per page and the Actions column.
+- Analyze covers composition, enabled Products, Refresh, cards, History, IC-ENC and Internal validation.
+  View report opens the viewer and download retrieves the original file when available.
+- Review covers composition, workspace History/IC-ENC/Validation toggles, per-Product overrides,
+  Refresh and optional Sync scrolling for matching content across Product columns.
+- All routes explain Theme, Auto-save, Restore defaults and Start introduction. Only Main map describes
   Scale hiding. Relevant Data sources, Filters and Preferences panels open through their existing
   application-owned triggers for the step; the tour never changes settings or Product state, and
   panels opened by the tour are closed when their guidance ends.
@@ -760,7 +770,7 @@ The earlier implementation history below is preserved for reference:
 - fail-closed mutation preflight
 - popup-preserving layer, action and dropdown refresh
 - release-readiness smoke-test hardening
-- hover help/tooltips for clickable controls
+- contextual help and eligible icon-only hover help
 - route-specific onboarding and Preferences replay
 - user-facing Product/Products terminology audit
 - layer capability foundation
