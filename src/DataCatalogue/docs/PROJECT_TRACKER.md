@@ -156,23 +156,20 @@ integration details.
   skips or failures after correcting the test identity. Verified source intake
   matched nine BE-01 candidate files byte for byte and the exact single-line
   test identity correction in the tenth. Deployment remains unverified.
-- DC-ASSIGN-MATCH-PREVIEW-FE-01 is a candidate on that baseline awaiting local
-  acceptance. Live Package Assignment previews unsaved Workstream additions
-  through the [authorized read](BACKEND_CONTRACTS.md#dc-assign-match-preview-be-01---prospective-workspace-matches).
-  It compares the evaluated AOI with existing authorized geometry evidence,
-  displays verified names in the row and uses a separate gray dashed overlay.
-  Save reconciles binding membership independently. The v2 correction
-  reconciles coherent Editor AOI reads even before the first geometry Save.
-  Assignment reevaluates only after the updated AOI is displayed. The v3
-  correction accepts validated native ArcGIS precision metadata in both
-  AOI evidence and preview responses while preserving exact XY comparison.
-  The user confirmed that v3 works locally. The v4 presentation candidate
-  uses the **Expected Workspace matches** wording and labels the preview
-  polygons with the Workspace names returned by the existing read.
+- DC-ASSIGN-MATCH-PREVIEW-FE-01 was locally accepted and committed at
+  `425170a1410f06c99b427a409bfa9ee3f0c4455c`, as reported by the user. It retains
+  **Expected Workspace matches** and the gray 14 pt bold Workspace labels.
+  Compatible deployment remains unverified.
+- JOB-01-BE-01 is a backend candidate on `425170a1`. It adds contextual
+  Compilation status and History v4. Windows x64/CoreHost acceptance is pending.
+  JOB-01-FE-01 follows with live status consumption, conflict reconciliation and
+  History v4. Compilation/QC remains design-only pending the functional QC task.
+  The user accepts process-local event loss on restart for current development.
+  STORE-01 remains separate and does not block this sequence.
 - Dated candidate and demo entries retain the state at delivery. Read newer
   acceptance records above those entries for current status.
 
-### Current functional priorities (2026-12-08)
+### Current functional priorities (2026-12-09)
 
 | Priority | Task                                     | Current planning status                                                                                                           |
 | -------- | ---------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
@@ -181,13 +178,13 @@ integration details.
 | 2a       | DC-PACKAGE-EDITOR-BE-02                  | Accepted and committed at `f309b6f4` (user-reported Windows x64/CoreHost acceptance). Deployment remains unverified.              |
 | 2b       | DC-PACKAGE-EDITOR-FE-02                  | Accepted and committed at `5e290ba6` (user-reported). Deployment remains unverified.                                              |
 | 3a       | DC-ASSIGN-MATCH-PREVIEW-BE-01            | Accepted at `7fb5a3e2` (user-reported Windows x64/CoreHost acceptance). Deployment unverified.                                    |
-| 3b       | DC-ASSIGN-MATCH-PREVIEW-FE-01            | Frontend candidate on `7fb5a3e2`; local browser acceptance and compatible deployment pending.                                     |
-| 4        | JOB-01                                   | Durable contextual Job status, terminal outcomes and history.                                                                     |
+| 3b       | DC-ASSIGN-MATCH-PREVIEW-FE-01            | Accepted at `425170a1` (user-reported). Compatible deployment remains unverified. |
+| 4a       | JOB-01-BE-01                            | Candidate for contextual Compilation status, revision-checked writes and History v4. Windows acceptance pending. |
+| 4b       | JOB-01-FE-01                            | Next after backend acceptance. Wire live status, History v4 and targeted reconciliation before functional QC. |
 | 5        | DC-PACKAGE-QC-01                         | Functional Compilation/QC after authoritative scope and status semantics. The design preview is accepted.                         |
 | 6        | Archive import and external integrations | Verify deferred contracts for WorkZone, Notices to Mariners and other integrations.                                               |
 
-Parallel backend work covers STORE-01, Source URI, BIND-02 and the authoritative
-Job/QC model. PAGE-02 remains measurement-driven after acceptance of Main Map
+Parallel backend work covers STORE-01, Source URI and BIND-02. PAGE-02 remains measurement-driven after acceptance of Main Map
 PERF-01 and SYNC-01. Creator UI/UX review remains deferred.
 
 The 2026-11-23 first-look proposal for a separate historical entry is superseded.

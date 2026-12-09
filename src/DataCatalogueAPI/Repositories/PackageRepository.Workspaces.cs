@@ -15,7 +15,7 @@ public partial class PackageRepository
         spatialQueryMs = result.SpatialQueryMs;
         packageHydrationMs = result.PackageHydrationMs;
         if (result.Error is { } exception) { System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(exception).Throw(); }
-        return (result.Items, result.TotalCount);
+        return (result.Items.Select(item => (item.PackageId, item.ShortId, item.AoiJson)).ToArray(), result.TotalCount);
     }
 
     /// <summary>Reads independent Workspace package pages with one connection and spatial feature class.</summary>
@@ -38,23 +38,24 @@ public partial class PackageRepository
             try {
                 read.CancellationToken.ThrowIfCancellationRequested();
                 var queryTimer = Stopwatch.StartNew();
-                IReadOnlyList<PackageState> matches;
+                IReadOnlyList<(PackageState Package, ulong BindingPosition)> matches;
                 try {
                     matches = this.FindWorkspacePackages(read.PipelineId, read.Geometry, fc, definition, read.CancellationToken);
                 }
                 finally { spatialQueryMs = queryTimer.Elapsed.TotalMilliseconds; }
 
                 var hydrationTimer = Stopwatch.StartNew();
-                IReadOnlyList<(string PackageId, string? ShortId, string AoiJson)> items;
+                IReadOnlyList<WorkspacePackageRow> items;
                 try {
                     var offset = ((long)read.Page - 1) * read.PageSize;
                     if (offset >= matches.Count) { items = []; }
                     else {
-                        var pageItems = new List<(string PackageId, string? ShortId, string AoiJson)>(Math.Min(read.PageSize, matches.Count));
-                        foreach (var package in matches.Skip((int)offset).Take(read.PageSize)) {
+                        var pageItems = new List<WorkspacePackageRow>(Math.Min(read.PageSize, matches.Count));
+                        foreach (var (package, bindingPosition) in matches.Skip((int)offset).Take(read.PageSize)) {
                             read.CancellationToken.ThrowIfCancellationRequested();
                             // Only the current AOI references that passed the spatial filter are hydrated.
-                            pageItems.Add((package.Id!.Value, package.MetaData?.ShortId, this.ReadAoi(connector, package, read.CancellationToken)));
+                            pageItems.Add(new(package.Id!.Value, package.MetaData?.ShortId,
+                                this.ReadAoi(connector, package, read.CancellationToken), bindingPosition));
                         }
                         items = pageItems;
                     }
@@ -71,20 +72,20 @@ public partial class PackageRepository
         return results;
     }
 
-    private IReadOnlyList<PackageState> FindWorkspacePackages(
+    private IReadOnlyList<(PackageState Package, ulong BindingPosition)> FindWorkspacePackages(
         string pipelineId, Polygon workspace, FeatureClass featureClass, FeatureClassDefinition definition, CancellationToken cancellationToken) {
         // Filter the indexed AOI rows using the requested Workspace polygon, then retain
         // active Pipeline bindings and current AOI references exactly as in the single read.
         var matches = this.FindIntersectingAois(workspace, featureClass, definition, cancellationToken);
-        var candidates = new List<PackageState>();
+        var candidates = new List<(PackageState Package, ulong BindingPosition)>();
         foreach (var match in matches) {
             cancellationToken.ThrowIfCancellationRequested();
-            if (this._assignments.Contains(match.Key, pipelineId)
+            if (this._assignments.GetActiveBindingPosition(match.Key, pipelineId) is { } bindingPosition
                 && this._packages.TryGetValue(match.Key, out var package) && package.GeometryRef is { } reference && match.Value.Contains(reference)) {
-                candidates.Add(package);
+                candidates.Add((package, bindingPosition));
             }
         }
-        return candidates.OrderBy(package => package.Id!.Value, StringComparer.Ordinal).ToArray();
+        return candidates.OrderBy(candidate => candidate.Package.Id!.Value, StringComparer.Ordinal).ToArray();
     }
 
     /// <summary>Tests only the package's current AOI reference; no detail geometry is loaded.</summary>

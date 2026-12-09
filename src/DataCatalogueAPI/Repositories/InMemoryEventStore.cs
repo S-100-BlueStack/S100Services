@@ -12,7 +12,7 @@ namespace DataCatalague.Api.Repositories
     /// <summary>
     /// In-memory event store implementation intended for development and testing.
     /// </summary>
-    public sealed class InMemoryEventStore : IEventStore
+    public sealed partial class InMemoryEventStore : IEventStore
     {
         private readonly object _gate = new();
         private readonly ConcurrentDictionary<StreamName, InMemoryStream> _storage = new();
@@ -59,7 +59,9 @@ namespace DataCatalague.Api.Repositories
             ExpectedStreamVersion expectedVersion, IReadOnlyCollection<NewStreamEvent> events) {
             var appendedEvents = existing.AppendEvents(expectedVersion, events);
             foreach (var streamEvent in appendedEvents) {
-                this.RecordCommittedEvent(stream, (string)stream, streamEvent, (ulong)this._global.Count);
+                var position = (ulong)this._global.Count;
+                existing.ProjectJobBinding(streamEvent, position);
+                this.RecordCommittedEvent(stream, (string)stream, streamEvent, position);
             }
             return new AppendEventsResult((ulong)(this._global.Count - 1), existing.Version);
         }
@@ -117,6 +119,7 @@ namespace DataCatalague.Api.Repositories
             var packageId = streamEvent.Payload switch {
                 DispatcherEvents.V1.Binded bound => bound.PackageId,
                 DispatcherEvents.V1.Unbound unbound => unbound.PackageId,
+                DispatcherEvents.V1.JobStatusChanged change => change.PackageId,
                 _ => null,
             };
             if (packageId is null) { return; }
@@ -261,6 +264,7 @@ namespace DataCatalague.Api.Repositories
                                 DispatcherEvents.V1.Binded bound => bound.PackageId == packageId,
                                 DispatcherEvents.V1.Unbound unbound => unbound.PackageId == packageId,
                                 DispatcherEvents.V1.BindingCommentAdded comment => comment.PackageId == packageId,
+                                DispatcherEvents.V1.JobStatusChanged change => change.PackageId == packageId,
                                 _ => false,
                             }));
                         }
@@ -390,6 +394,22 @@ namespace DataCatalague.Api.Repositories
         public int Version { get; private set; } = -1;
 
         public string Name { get; } = name;
+
+        internal BindingJobProjection? JobBinding { get; private set; }
+
+        internal void ProjectJobBinding(StreamEvent item, ulong position) {
+            switch (item.Payload) {
+                case DispatcherEvents.V1.Binded bound:
+                    this.JobBinding = new(bound, item.Id, checked((int)(ulong)item.Revision), position);
+                    break;
+                case DispatcherEvents.V1.Unbound unbound when this.JobBinding?.Matches(unbound.BindingId, unbound.PackageId, unbound.PipelineId) == true:
+                    this.JobBinding = null;
+                    break;
+                case DispatcherEvents.V1.JobStatusChanged change:
+                    this.JobBinding?.Record(item, change);
+                    break;
+            }
+        }
 
         public void CheckVersion(ExpectedStreamVersion expectedVersion) {
             if (expectedVersion != ExpectedStreamVersion.Any &&
@@ -539,6 +559,9 @@ namespace DataCatalague.Api.Repositories
             StreamTruncatePosition position) {
             this.CheckVersion(version);
             this._events.RemoveAll(x => x.Position <= position.Value);
+            // Truncation removes a prefix. A retained current bind still covers every
+            // status in its projection; if the bind is gone there is no provable round.
+            if (this.JobBinding is { } binding && binding.Revision <= position.Value) { this.JobBinding = null; }
         }
     }
 

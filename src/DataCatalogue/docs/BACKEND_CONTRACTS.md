@@ -10,11 +10,79 @@ overview and Package geometry reads.
 
 The authorized binding comments, Package history and optional actor profile
 contracts are below.
-Persistent contextual Job status, functional Compilation/QC and archived
-Package lifecycle remain separate [backend gaps](DC_API_BACKEND_GAPS.md).
+The contextual Compilation status candidate is documented below. Functional
+QC and archived Package lifecycle remain separate [backend gaps](DC_API_BACKEND_GAPS.md).
 The prospective Workspace intersection route was locally accepted on Windows.
-Live Assignment consumes it in the FE-01 candidate. Compatible deployment
-remains unverified. Dated integration notes reflect the state at delivery.
+Live Assignment uses it in the user-reported accepted frontend commit
+`425170a1`. Compatible deployment remains unverified. Dated integration notes
+reflect the state at delivery.
+
+## JOB-01-BE-01 - Contextual Compilation status (candidate)
+
+The bounded Workspace overview, paginated Workspace Packages route and read-only
+MCP `list_workspace_packages` expose the same `jobStatus` object on current
+membership rows. `packageId`, `shortId`, `aoi`, ordering and paging are unchanged.
+
+```json
+{
+  "status": "open",
+  "revision": "opaque-context-revision",
+  "updatedAtUtc": null,
+  "updatedBy": null
+}
+```
+
+The example shows the initial state of a valid current assignment round. A
+committed transition, including a return to Open, supplies the observed actor
+and UTC timestamp. `done` and `noUpdate` are eligible for future QC. Membership
+is derived from the active binding and current stored AOI. An AOI change may
+remove a row; membership regained in the same round recovers its prior status.
+Actual unbind and rebind starts a new round for that Package–Pipeline pair.
+
+`PUT /v1/pipelines/{id}/workspaces/{workspace}/packages/{packageId}/status`
+accepts `{"status":"done","expectedRevision":"<revision from this row>"}`. Use a
+canonical Package ID, Pipeline ID and Workspace GUID scoped to the Pipeline.
+Valid status values are `open`, `done` and `noUpdate`. The current token is a
+64-character uppercase hexadecimal digest. Clients should retain it as an
+opaque string. The operation uses Windows SSO, `datacatalogue:access`, and the
+named authenticated principal. Workspace locks are advisory. Unexpected body
+properties, including an actor, are invalid. The operation returns
+`Cache-Control: no-store`.
+
+| HTTP | Result |
+| --- | --- |
+| 200 | Authoritative `status`, `revision`, `updatedAtUtc`, `updatedBy` and `changed`. A valid same-status request returns `changed: false` with the original evidence. |
+| 400 | Invalid identifiers, status, revision or body. |
+| 401 / 403 | Existing authorization policy or missing named principal. |
+| 404 | Unknown Package, Pipeline or Workspace within that Pipeline. |
+| 409 | `reason: jobStatusRevisionConflict` for a stale token on a valid member, including a same-status request. |
+| 409 | `reason: jobMembershipChanged` when the Package is discarded, unassigned or no longer intersects. |
+| 500 | Native geometry or event-store evidence could not be verified, or persistence failed. |
+
+**JOB-01-FE-01 reconciliation.** Apply a success receipt to the exact contextual
+row, then feed the accepted result through existing list/map/count reconciliation.
+On conflict, clear pending presentation, show a brief notification and refresh
+the affected Workspace membership scope using its existing packages route.
+Start with the loaded page and reconcile the associated total and loaded page
+boundaries. Absence from one page does not prove loss of membership. When a
+changed total or page boundary invalidates the loaded slice, reload the
+necessary Workspace pages using the existing pagination flow. For an uncertain
+request outcome after timeout or disconnect, verify membership and status
+before enabling another explicit mutation. Never replay the original write
+automatically. Neither a per-Job read nor per-Job polling is required.
+
+**History contract v4.** Send exactly one `contractVersion=4` to the existing
+Package History route and verify response `contractVersion: 4`. Existing
+description and geometry evidence is retained. A `jobStatusChanged` event
+contains the stored event ID, Pipeline ID, actor and timestamp plus
+`jobStatusChange` with `workspaceId`, `assignmentRoundId`, `before` and `after`.
+Current Pipeline and Workspace labels may be returned when available. The
+existing event-scoped profile read continues to use the recorded actor.
+A Package with retained Job events returns HTTP 409 with
+`reason: historyContractUpgradeRequired` for versions 1 through 3 on every
+page. Existing v1 description upgrade rules still apply to Packages without
+Job events. Roll out compatible v4 readers before normal status writes.
+Event retention is process-local pending STORE-01.
 
 ## DC-ASSIGN-MATCH-PREVIEW-BE-01 - Prospective Workspace matches
 

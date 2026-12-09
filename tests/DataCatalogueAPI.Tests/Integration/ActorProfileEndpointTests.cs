@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Json;
+using DataCatalague.Api.Models;
 using DataCatalague.Api.Models.V1;
 using DataCatalague.Api.Services;
 using DataCatalogue.Api.Tests.Infrastructure;
@@ -58,6 +59,49 @@ public sealed class ActorProfileEndpointTests(CatalogueFixture runtime)
         Assert.Equal(actor, profile.Actor);
         Assert.Equal("Example user", profile.DisplayName);
         Assert.Equal(actor, (await client.GetFromJsonAsync<ActorProfileResponse>($"/v1/packages/{package.Id}/history/{severity.Id}/profile"))!.Actor);
+        Assert.Equal(1, directory.Calls);
+    }
+
+    [Fact]
+    public async Task Job_status_history_resolves_the_recorded_actor_without_enriching_writes_or_pages() {
+        var directory = new DirectoryStub();
+        await using var app = await CatalogueApplication.CreateAsync(runtime, configureServices: services => {
+            services.RemoveAll<IActorProfileDirectory>();
+            services.AddSingleton<IActorProfileDirectory>(directory);
+        });
+        var client = app.Client;
+        await app.CreateAsync<CategoryResponse>("/v1/dispatcher/categories", new { id = "test", displayName = "Test", description = "Test fixtures", prefix = "TT" });
+        var pipeline = await app.CreateAsync<PipelineResponse>("/v1/pipelines", new { displayName = "Pipeline", description = "Test" });
+        var withWorkspace = await app.CreateAsync<PipelineResponse>($"/v1/pipelines/{pipeline.Id}/workspaces", new {
+            displayName = "Workspace", displayScale = new { maximumDisplayScale = 1, minimumDisplayScale = 20000000 }, esriJSON = CatalogueTest.Geometry,
+        });
+        var workspace = Assert.Single(withWorkspace.Workspaces);
+        var package = await app.CreateAsync<PackageResponse>("/v1/packages", new {
+            category = "test", absoluteUri = "https://example.org/input.zip", esriJSON = CatalogueTest.Geometry,
+        });
+        await app.CreateAsync<BindingResponse>("/v1/dispatcher/bindings", new { packageId = package.Id, pipelineId = pipeline.Id });
+        var packages = $"/v1/pipelines/{pipeline.Id}/workspaces/{workspace.Id}/packages";
+        async Task<PagedResponse<WorkspacePackageResponse>> ReadMembers() =>
+            (await client.GetFromJsonAsync<PagedResponse<WorkspacePackageResponse>>(packages))!;
+        await app.EventuallyAsync(async () => (await ReadMembers()).TotalCount == 1);
+
+        const string actor = @"PROD\B123456";
+        client.DefaultRequestHeaders.Remove(TestAuthentication.UserHeader);
+        client.DefaultRequestHeaders.Add(TestAuthentication.UserHeader, actor);
+        using var write = await client.PutAsJsonAsync($"{packages}/{package.Id}/status", new {
+            status = "noUpdate", expectedRevision = Assert.Single((await ReadMembers()).Items).JobStatus.Revision,
+        });
+        Assert.Equal(HttpStatusCode.OK, write.StatusCode);
+
+        client.DefaultRequestHeaders.Remove(TestAuthentication.UserHeader);
+        client.DefaultRequestHeaders.Add(TestAuthentication.UserHeader, @"PROD\reader");
+        var history = $"/v1/packages/{package.Id}/history";
+        var entry = Assert.Single((await client.GetFromJsonAsync<PackageHistoryResponse>(history + "?contractVersion=4"))!.Items,
+            item => item.EventType == "jobStatusChanged");
+        Assert.Equal(actor, entry.Actor);
+        Assert.Equal(0, directory.Calls);
+        var profile = await client.GetFromJsonAsync<ActorProfileResponse>($"{history}/{entry.Id}/profile?actor=spoofed");
+        Assert.Equal(actor, profile!.Actor);
         Assert.Equal(1, directory.Calls);
     }
 

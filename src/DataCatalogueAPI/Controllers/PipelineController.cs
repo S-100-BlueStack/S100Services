@@ -176,6 +176,7 @@ namespace DataCatalague.Api.Controllers.V1
 
             /// <summary>Lists bound packages and their simple Esri JSON AOIs intersecting this workspace.</summary>
             [HttpGet("{id}/workspaces/{workspace}/packages")]
+            [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
             [TypeFilter(typeof(WorkspacePackagesResultTimingFilter))]
             [ProducesResponseType<PagedResponse<WorkspacePackageResponse>>(StatusCodes.Status200OK)]
             [ProducesResponseType<ProblemDetails>(StatusCodes.Status400BadRequest)]
@@ -188,6 +189,40 @@ namespace DataCatalague.Api.Controllers.V1
                 catch (KeyNotFoundException exception) { return this.Problem(title: exception.Message, statusCode: StatusCodes.Status404NotFound); }
                 catch (InvalidDataException exception) { return this.Problem(title: exception.Message, statusCode: StatusCodes.Status400BadRequest); }
                 catch (WorkspaceConflictException exception) { return this.Problem(title: exception.Message, statusCode: StatusCodes.Status409Conflict); }
+            }
+
+            /// <summary>Sets the contextual Compilation status of a current Workspace member.</summary>
+            [HttpPut("{id}/workspaces/{workspace}/packages/{packageId}/status")]
+            [Consumes("application/json")]
+            [RequestSizeLimit(4 * 1024)]
+            [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+            [ProducesResponseType<JobStatusMutationResponse>(StatusCodes.Status200OK)]
+            [ProducesResponseType<ProblemDetails>(StatusCodes.Status400BadRequest)]
+            [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+            [ProducesResponseType(StatusCodes.Status403Forbidden)]
+            [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
+            [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict)]
+            [ProducesResponseType<ProblemDetails>(StatusCodes.Status500InternalServerError)]
+            public async Task<ActionResult<JobStatusMutationResponse>> SetJobStatus(
+                string id, string workspace, string packageId, [FromBody] JobStatusRequest request, CancellationToken cancellationToken) {
+                this.Response.Headers.CacheControl = "no-store";
+                if (PackageHistoryActor.FromPrincipal(this.User) is not { } actor) { return this.Forbid(); }
+                try {
+                    return this.Ok(await workspaceService.SetJobStatusAsync(id, workspace, packageId, request, actor, cancellationToken));
+                }
+                catch (InvalidDataException exception) { return this.Problem(title: exception.Message, statusCode: StatusCodes.Status400BadRequest); }
+                catch (KeyNotFoundException exception) { return this.Problem(title: exception.Message, statusCode: StatusCodes.Status404NotFound); }
+                catch (JobStatusConflictException exception) {
+                    var problem = new ProblemDetails { Title = exception.Message, Status = StatusCodes.Status409Conflict };
+                    problem.Extensions["reason"] = exception.Reason;
+                    return this.Conflict(problem);
+                }
+                catch (Exception exception) when (exception is not OperationCanceledException) {
+                    logger.LogError(exception, "Could not set Job status. PipelineId: {PipelineId}, WorkspaceId: {WorkspaceId}, PackageId: {PackageId}.",
+                        id, workspace, packageId);
+                    return this.Problem(title: "Could not set Job status. Refresh Workspace membership to confirm the current status.",
+                        statusCode: StatusCodes.Status500InternalServerError);
+                }
             }
 
             /// <summary>Claims the Workspace for the authenticated caller, optionally checking the observed owner.</summary>

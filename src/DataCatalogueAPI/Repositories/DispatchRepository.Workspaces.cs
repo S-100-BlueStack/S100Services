@@ -75,7 +75,7 @@ public partial class DispatchRepository
             try {
                 read.CancellationToken.ThrowIfCancellationRequested();
                 var polygon = ReadCoverage(fc, globalIdField, read.Reference, read.CancellationToken,
-                    read.OwnerPipelineId, out var owner, out var ownerError);
+                    read.OwnerPipelineId, out var owner, out var ownerError, read.IncludeOwner);
                 results[index] = new(polygon, timer.Elapsed.TotalMilliseconds, null, owner, ownerError);
             }
             catch (Exception exception) {
@@ -99,7 +99,7 @@ public partial class DispatchRepository
     }
 
     private static Polygon ReadCoverage(FeatureClass fc, string globalIdField, string reference, CancellationToken cancellationToken,
-        string? ownerPipelineId, out string? owner, out Exception? ownerError) {
+        string? ownerPipelineId, out string? owner, out Exception? ownerError, bool includeOwner = true) {
         owner = null;
         ownerError = null;
         var id = ParseWorkspaceReference(reference);
@@ -115,7 +115,7 @@ public partial class DispatchRepository
                     throw new InvalidOperationException("Duplicate Workspace lock coverage.");
                 }
                 ValidateWorkspaceOwnerRow(feature, id, ownerPipelineId);
-                owner = GetStoredOwner(feature);
+                if (includeOwner) { owner = GetStoredOwner(feature); }
             }
             catch (Exception exception) { ownerError = exception; }
         }

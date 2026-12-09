@@ -27,6 +27,42 @@
   Dated notes below describe changes in their delivery context. The preserved
   mock workflow retains its separate Feature/Work stream domain.
 
+## JOB-01-BE-01 - Compilation status in Binding streams (candidate)
+
+The in-memory event store projects the latest committed bind and the latest
+status envelope per Workspace in its round. Stream appends update this
+projection with retained event envelopes under the existing store monitor.
+The stored `Binded` event GUID identifies the round, including older events
+and automatic assignment at creation. Unbind ends that projection, and a
+later bind starts a fresh one. Truncating the current bind removes round
+evidence. The contextual revision is SHA-256 over an unambiguous JSON tuple
+of canonical context IDs, bind GUID and optional last status event GUID.
+Comments, other Workspace changes and Package content stay outside the token.
+
+Membership keeps the existing native spatial matcher, assignment index and
+page hydration. An internal bind global position travels with the captured
+row. The current projection must match that exact position before returning
+status. A missing or changed round invalidates the membership page; overview
+retains its unavailable Package evidence for that Workspace. Each returned
+page performs one bounded batch under the event-store monitor, with constant
+projection lookups per row, no history replay, no extra native read or
+dispatcher entry, and no directory read. Reads remain eventually consistent
+with the catalogue projection across requests and pages.
+
+Status acquires the shared geometry edit gate before the assignment gate,
+validates authoritative Package and Pipeline streams, and runs the existing
+native coverage/intersection check while both gates are held. Neither gate
+owner acquires the other. The STA action does not wait on either gate. The
+store monitor is acquired only for synchronous lookup and append, outside
+the awaited dispatcher action. The append checks the contextual revision
+under that monitor and submits the actual current Binding stream version.
+A concurrent change in another Workspace or a comment can advance the
+stream without creating a contextual conflict. Acquire with cancellation
+and release both gates in reverse order. Automatic assignment is published
+atomically with a new Package ID and uses a new Binding stream. There is no
+existing Package Native AOI or assignment to race on that creation path.
+These guarantees are process-local. See the [status and History contract](BACKEND_CONTRACTS.md#job-01-be-01---contextual-compilation-status-candidate).
+
 ## DC-PACKAGE-EDITOR-BE-01 - Authoritative metadata edits
 
 The controller opts into one Package stream snapshot for current metadata,

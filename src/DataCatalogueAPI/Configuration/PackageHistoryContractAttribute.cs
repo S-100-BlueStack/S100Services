@@ -10,7 +10,10 @@ internal sealed class PackageHistoryContractAttribute : Attribute, IResourceFilt
 
     internal static int? Read(IQueryCollection query) {
         if (query.TryGetValue(PackageEditContract.QueryName, out var values) &&
-            values.Count == 1 && values[0] == "3") { return 3; }
+            values.Count == 1) {
+            if (values[0] == "4") { return 4; }
+            if (values[0] == "3") { return 3; }
+        }
         return PackageEditContract.Read(query);
     }
 
@@ -18,7 +21,7 @@ internal sealed class PackageHistoryContractAttribute : Attribute, IResourceFilt
         context.HttpContext.Response.Headers.CacheControl = "no-store";
         if (Read(context.HttpContext.Request.Query) is null) {
             context.Result = new BadRequestObjectResult(new ProblemDetails {
-                Status = StatusCodes.Status400BadRequest, Title = "Supply contractVersion once as 1, 2 or 3.",
+                Status = StatusCodes.Status400BadRequest, Title = "Supply contractVersion once as 1, 2, 3 or 4.",
             });
         }
     }

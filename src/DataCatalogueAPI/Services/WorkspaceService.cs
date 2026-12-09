@@ -10,7 +10,7 @@ using System.Diagnostics;
 namespace DataCatalague.Api.Services;
 
 /// <summary>Coordinates pipeline workspace events and geometry operations on the ArcGIS thread.</summary>
-public sealed class WorkspaceService(IEventStore eventStore, StreamNameMap streams, ICommandService<PipelineState> commands, DispatchRepository coverage, PackageRepository packages, ArcGisDispatcher dispatcher, WorkspacePackageReadBatcher readBatcher, ILogger<WorkspaceService> logger)
+public sealed class WorkspaceService(InMemoryEventStore eventStore, StreamNameMap streams, ICommandService<PipelineState> commands, DispatchRepository coverage, PackageRepository packages, ArcGisDispatcher dispatcher, WorkspacePackageReadBatcher readBatcher, ILogger<WorkspaceService> logger)
 {
     // The current host has one in-memory event store. Eventuous still checks stream
     // versions; this gate also prevents two local requests allocating duplicate coverage.
@@ -359,8 +359,7 @@ public sealed class WorkspaceService(IEventStore eventStore, StreamNameMap strea
             var responseTimer = Stopwatch.StartNew();
             IReadOnlyList<WorkspacePackageResponse> items;
             try {
-                items = pageData.Items.Select(item => new WorkspacePackageResponse(
-                    item.PackageId, item.ShortId, JsonSerializer.Deserialize<JsonElement>(item.AoiJson))).ToArray();
+                items = BuildPackageRows(pipelineId, workspace.Id, pageData.Items, cancellationToken);
             }
             finally { responseBuildMs = responseTimer.Elapsed.TotalMilliseconds; }
             cancellationToken.ThrowIfCancellationRequested();
@@ -464,16 +463,15 @@ public sealed class WorkspaceService(IEventStore eventStore, StreamNameMap strea
                         if (packagePage.Error is null) {
                             try {
                                 pageData = new PagedResponse<WorkspacePackageResponse> {
-                                    Items = packagePage.Items.Select(item => new WorkspacePackageResponse(
-                                        item.PackageId, item.ShortId, JsonSerializer.Deserialize<JsonElement>(item.AoiJson))).ToArray(),
+                                    Items = BuildPackageRows(pipelineId, selected[index].Id, packagePage.Items, cancellationToken),
                                     Page = 1,
                                     PageSize = PackageRepository.MaximumPageSize,
                                     TotalCount = packagePage.TotalCount,
                                 };
                             }
-                            catch (Exception exception) {
+                            catch (Exception exception) when (exception is not OperationCanceledException) {
                                 logger.LogWarning(exception,
-                                    "Workspace overview Package serialization unavailable. PipelineId: {PipelineId}, WorkspaceId: {WorkspaceId}.",
+                                    "Workspace overview Package evidence unavailable. PipelineId: {PipelineId}, WorkspaceId: {WorkspaceId}.",
                                     pipelineId, selected[index].Id);
                             }
                         }
@@ -508,6 +506,85 @@ public sealed class WorkspaceService(IEventStore eventStore, StreamNameMap strea
         return new PagedResponse<WorkspaceOverviewResponse> {
             Items = items, Page = page, PageSize = pageSize, TotalCount = allWorkspaces.Length,
         };
+    }
+
+    internal async Task<JobStatusMutationResponse> SetJobStatusAsync(
+        string pipelineId, string workspaceId, string packageId, JobStatusRequest request, string actor, CancellationToken token) {
+        ValidateContextId(packageId);
+        ValidateContextId(pipelineId);
+        if (workspaceId.Length > 36 || !Guid.TryParseExact(workspaceId, "D", out _)) {
+            throw new InvalidDataException("Supply a Workspace GUID.");
+        }
+        if (!JobStatus.IsValid(request.Status) || !JobStatus.IsRevision(request.ExpectedRevision)) {
+            throw new InvalidDataException("Supply status as open, done or noUpdate and a valid expectedRevision.");
+        }
+
+        // Assignment owns Bind/Unbind and Discard/Reopen. Geometry replacement owns
+        // the current AOI. Wait for geometry first so a queued Job write does not
+        // hold up assignment while an existing geometry edit completes.
+        await PackageGeometryService.EditGate.WaitAsync(token);
+        try {
+            await PipelineAssignmentService.MutationGate.WaitAsync(token);
+            try {
+                var pipeline = await GetPipelineAsync(pipelineId, token);
+                var workspace = FindWorkspace(pipeline, workspaceId);
+                var id = new PackageId(packageId);
+                if (!await eventStore.StreamExists(streams.GetStreamName(id), token)) { throw new KeyNotFoundException("Package not found."); }
+                var package = (await eventStore.LoadState<PackageState, PackageId>(streams, id, true, token)).State;
+                if (package.Id?.Value != packageId || pipeline.Id?.Value != pipelineId) {
+                    throw new InvalidOperationException("Job context identity could not be verified.");
+                }
+                var context = new JobContext(packageId, pipelineId, workspace.Id);
+                if (package.IsDiscarded || !eventStore.HasJobBinding(context, streams, token)) {
+                    throw new JobStatusConflictException(membershipChanged: true);
+                }
+
+                // Reuse the native stored-AOI predicate and prove both shapes are usable.
+                // Coverage scope is verified without reading the advisory lock owner.
+                bool intersects;
+                try {
+                    intersects = await dispatcher.ExecuteAsync(() => {
+                        var row = coverage.ReadWorkspaceGeometryBatch(
+                            [new(workspace.GeometryRef, token, pipelineId, IncludeOwner: false)], out _)[0];
+                        if (row.Error is { } geometryError) { throw geometryError; }
+                        if (row.OwnerError is { } scopeError) { throw scopeError; }
+                        var polygon = PackageRepository.RequireUsablePreviewPolygon(row.Geometry);
+                        return packages.EvaluatePreviewIntersections(package.GeometryRef, [polygon], token).Intersections[0];
+                    });
+                }
+                catch (Exception exception) when (exception is not OperationCanceledException) {
+                    throw new InvalidOperationException("Current Job membership could not be verified.", exception);
+                }
+                token.ThrowIfCancellationRequested();
+                if (!intersects) { throw new JobStatusConflictException(membershipChanged: true); }
+
+                var (current, changed) = eventStore.ChangeJobStatus(
+                    context, request.Status!, request.ExpectedRevision!, actor, streams, token);
+                return new(current.Status, current.Revision, current.UpdatedAtUtc, current.UpdatedBy, changed);
+            }
+            finally { PipelineAssignmentService.MutationGate.Release(); }
+        }
+        finally { PackageGeometryService.EditGate.Release(); }
+    }
+
+    private IReadOnlyList<WorkspacePackageResponse> BuildPackageRows(
+        string pipelineId, string workspaceId, IReadOnlyList<WorkspacePackageRow> rows, CancellationToken token) {
+        var statuses = eventStore.ReadJobStatuses(pipelineId, workspaceId,
+            rows.Select(row => new InMemoryEventStore.JobMembership(row.PackageId, row.BindingPosition)).ToArray(), streams, token);
+        var result = new WorkspacePackageResponse[rows.Count];
+        for (var index = 0; index < result.Length; index++) {
+            token.ThrowIfCancellationRequested();
+            var row = rows[index];
+            result[index] = new(row.PackageId, row.ShortId, JsonSerializer.Deserialize<JsonElement>(row.AoiJson),
+                JobStatusResponse.FromSnapshot(statuses[index]));
+        }
+        return result;
+    }
+
+    private static void ValidateContextId(string id) {
+        if (string.IsNullOrWhiteSpace(id) || id.Length > 200 || id != id.Trim() || id.Contains("::") || id.Any(char.IsControl)) {
+            throw new InvalidDataException("Supply valid Package and Pipeline identifiers.");
+        }
     }
 
     private static Workspace FindWorkspace(PipelineState pipeline, string workspaceId) {

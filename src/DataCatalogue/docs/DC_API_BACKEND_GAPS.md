@@ -2,9 +2,9 @@
 
 Use the [tracker](PROJECT_TRACKER.md) for current priorities and acceptance,
 and [backend contracts](BACKEND_CONTRACTS.md) for source-verified resources.
-Current follow-ups include functional Compilation/QC, persistent contextual
-status and completion history, archived Package discovery, prospective
-Workspace matching, deployed search verification, broader binding concurrency and
+Current follow-ups include Windows acceptance of contextual Compilation status,
+its frontend integration and History v4 rollout, functional QC, archived Package
+discovery, deployed search verification, broader binding concurrency and
 Workspace lock deployment verification. The tracker records local acceptance of COMMENT-01.
 Earlier candidate notes preserve the gaps known at delivery. Later entries
 record the verified geometry and binding reads that superseded the original
@@ -14,6 +14,22 @@ proposals.
 > Pipeline remains the technical backend entity and API terminology throughout
 > this gap register. Workspace remains a distinct entity. No backend gap is
 > resolved by the display terminology change.
+
+## JOB-01 - Backend acceptance, frontend rollout and durability
+
+JOB-01-BE-01 adds process-local authoritative Compilation status and History v4.
+The candidate requires Windows x64/CoreHost acceptance. JOB-01-FE-01 still owns
+consumption of membership statuses, revision-checked writes, targeted conflict
+or uncertain-outcome reconciliation and coordinated rollout of History v4
+consumers before normal writes. The current live frontend still uses temporary
+status simulation. Functional QC is a later scope. Neither Compilation outcome
+establishes whole-Package completion or archival.
+
+Restart loss in `InMemoryEventStore` is accepted for current development.
+STORE-01 remains separate. It must preserve committed event identities and
+versions, assignment-round boundaries, actors and contextual statuses during
+a future provider migration. The existing legacy geometry PUT revision gap
+remains independent.
 
 ## PAGE-01 - Retained search and historical lifecycle (2026-12-01)
 
@@ -236,8 +252,9 @@ x64 build, 10 focused endpoint tests and 573 full backend tests. The known
 test-identity correction is included in `7fb5a3e2`. Compatible deployment
 remains unverified.
 
-FE-01 is a candidate awaiting local acceptance. The live Assignment page
-renders prospective matches for unsaved additions in an independent layer.
+The user reported local FE-01 acceptance and commit at `425170a1`.
+The live Assignment page renders prospective matches for unsaved additions
+in an independent layer.
 A missing or incompatible evaluated AOI, an unsupported display geometry or
 an unavailable API produces a visible preview state. Save still depends on
 authoritative binding readback.

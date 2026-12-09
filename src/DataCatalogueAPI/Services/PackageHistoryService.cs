@@ -21,9 +21,13 @@ public sealed class PackageHistoryService(InMemoryEventStore store, StreamNameMa
         ArgumentException.ThrowIfNullOrWhiteSpace(packageId);
         ArgumentOutOfRangeException.ThrowIfLessThan(pageSize, 1);
         ArgumentOutOfRangeException.ThrowIfGreaterThan(pageSize, MaximumPageSize);
-        if (contractVersion is not (1 or 2 or 3)) { throw new ArgumentOutOfRangeException(nameof(contractVersion)); }
+        if (contractVersion is not (1 or 2 or 3 or 4)) { throw new ArgumentOutOfRangeException(nameof(contractVersion)); }
         var events = store.ReadPackageEvents(packageId, streams.GetStreamName(new PackageId(packageId)), cancellationToken, out var initialSeverityId);
         if (events is null || !events.Any(item => item.Payload is PackagesEvents.V1.PackageCreated created && created.PackageId == packageId)) { return null; }
+
+        if (contractVersion < 4 && events.Any(item => item.Payload is DispatcherEvents.V1.JobStatusChanged change && change.PackageId == packageId)) {
+            throw new PackageHistoryUpgradeException(4);
+        }
 
         // Domain timestamps reflect the operation order even when creation and automatic
         // binding streams are committed in a different order within one atomic append.
@@ -49,16 +53,22 @@ public sealed class PackageHistoryService(InMemoryEventStore store, StreamNameMa
         var page = ordered.Skip(offset).Take(pageSize)
             .Select(item => {
                 var response = WithDescriptionChange(item, validated, cancellationToken);
-                if (contractVersion != 3 || item.Event.Payload is not GeometryReplaced { GeometryChange: { } evidence }) {
+                if (contractVersion < 3 || item.Event.Payload is not GeometryReplaced { GeometryChange: { } evidence }) {
                     return response;
                 }
                 if (!evidence.IsValid()) { throw new PackageHistoryGeometryException(); }
                 return response with { GeometryChange = evidence };
             }).ToArray();
         if (page.Any(item => item.PipelineId is not null)) {
-            var names = (await pipelines.GetPipelinesAsync(cancellationToken)).ToDictionary(item => item.Id!.Value, item => item.DisplayName, StringComparer.Ordinal);
-            page = page.Select(item => item.PipelineId is not null && names.TryGetValue(item.PipelineId, out var name)
-                ? item with { PipelineName = name } : item).ToArray();
+            var current = (await pipelines.GetPipelinesAsync(cancellationToken))
+                .ToDictionary(item => item.Id!.Value, StringComparer.Ordinal);
+            page = page.Select(item => {
+                if (item.PipelineId is null || !current.TryGetValue(item.PipelineId, out var pipeline)) { return item; }
+                var response = item with { PipelineName = pipeline.DisplayName };
+                if (item.JobStatusChange is not { } change) { return response; }
+                var workspace = pipeline.Workspaces.FirstOrDefault(candidate => candidate.Id == change.WorkspaceId);
+                return workspace is null ? response : response with { JobStatusChange = change with { WorkspaceName = workspace.DisplayName } };
+            }).ToArray();
         }
         cancellationToken.ThrowIfCancellationRequested();
         return new PackageHistoryResponse(packageId, page, offset + page.Length < ordered.Length ? page[^1].Id : null) {
@@ -90,7 +100,7 @@ public sealed class PackageHistoryService(InMemoryEventStore store, StreamNameMa
         // Derive prior values in that order, independently of sorting and cursor pagination.
         foreach (var item in events) {
             token.ThrowIfCancellationRequested();
-            if (item.Payload is not (DispatcherEvents.V1.Binded or DispatcherEvents.V1.Unbound or DispatcherEvents.V1.BindingCommentAdded)) {
+            if (item.Payload is not (DispatcherEvents.V1.Binded or DispatcherEvents.V1.Unbound or DispatcherEvents.V1.BindingCommentAdded or DispatcherEvents.V1.JobStatusChanged)) {
                 if ((ulong)item.Revision != nextPackageRevision ||
                     item.Payload is not (PackageCreated or MetadataUpdated or SeverityUpdated or PackageDiscarded
                         or PackageReopened or GeometryReplaced or DetailedGeometryAdded or DescriptionsUpdated)) {
@@ -190,13 +200,17 @@ public sealed class PackageHistoryService(InMemoryEventStore store, StreamNameMa
             DispatcherEvents.V1.Unbound unbound when unbound.PackageId == packageId => Entry("pipelineUnassigned", unbound.UTC, unbound.Actor, unbound.PipelineId),
             DispatcherEvents.V1.BindingCommentAdded comment when comment.PackageId == packageId
                 => Entry("bindingCommentAdded", comment.UTC, comment.Actor, comment.PipelineId, commentText: comment.Text),
+            DispatcherEvents.V1.JobStatusChanged change when change.PackageId == packageId
+                => Entry("jobStatusChanged", change.UTC, change.Actor, change.PipelineId) with {
+                    JobStatusChange = new(change.WorkspaceId, change.AssignmentRoundId, change.Before, change.After),
+                },
             _ => null,
         };
     }
 }
 
-internal sealed class PackageHistoryUpgradeException()
-    : Exception("The requested History contract cannot represent all retained events. Use contractVersion=2.") { }
+internal sealed class PackageHistoryUpgradeException(int requiredVersion = 2)
+    : Exception($"The requested History contract cannot represent all retained events. Use contractVersion={requiredVersion}.") { }
 
 internal sealed class PackageHistoryGeometryException : Exception { }
 
