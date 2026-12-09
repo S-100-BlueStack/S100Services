@@ -88,6 +88,29 @@ public sealed class ExportToolDiagnosticsTests
             });
     }
 
+    /// <summary>Both failure streams respect the display limit without losing the final diagnostic or exposing credentials.</summary>
+    [Fact]
+    public async Task FailedExportLimitsDisplayedOutputPerStream() {
+        var text = string.Concat(Enumerable.Repeat("verbose compiler progress\n", 200)) +
+            "PrivateKey: test-key-material\nlast compiler error";
+        using var reader = new StringReader(text);
+        var output = await ExportToolDiagnostics.CaptureOutputAsync(reader, CancellationToken.None);
+        Assert.Equal((long)text.Length, output.CharacterCount);
+        Assert.True(output.Text.Length > ExportToolDiagnostics.MaximumLoggedOutputCharacters);
+        var logger = new RecordingLogger();
+
+        ExportToolDiagnostics.LogFailedTools(logger, "101DK001", [new("s100compiler.exe", output, output)]);
+
+        Assert.Equal(2, logger.Entries.Count);
+        Assert.All(logger.Entries, entry => {
+            var logged = Assert.IsType<string>(entry.Properties["CompilerOutput"]);
+            Assert.Equal(ExportToolDiagnostics.MaximumLoggedOutputCharacters, logged.Length);
+            Assert.StartsWith("[truncated]\n", logged);
+            Assert.EndsWith("last compiler error", logged);
+            Assert.DoesNotContain("test-key-material", logged);
+        });
+    }
+
     /// <summary>Large output is drained but bounded, retaining the final complete diagnostic line.</summary>
     [Fact]
     public async Task LargeOutputRetainsFinalDiagnostic() {

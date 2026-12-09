@@ -9,6 +9,8 @@ internal static class ExportToolDiagnostics
     // Limit console volume without stopping the pipe reader or hiding the final compiler error.
     /// <summary>Maximum retained characters per compiler stream before truncation markers.</summary>
     internal const int MaximumOutputCharacters = 16_384;
+    /// <summary>Maximum displayed characters per failed compiler stream, including its truncation marker.</summary>
+    internal const int MaximumLoggedOutputCharacters = 2_048;
     private const int MaximumInventoryFiles = 100;
     private static readonly Regex SensitiveText = new(@"(?i)\b(?:password|passwd|pwd|username|user\s*id|client[_ -]?secret|secret|private[_ -]?key|certificate|access[_ -]?token|refresh[_ -]?token|api[_ -]?key|authorization|connection\s*string|java_tool_options)\s*[:=]|\bbearer\s+|://[^\s/@]+@|-----BEGIN [^-\r\n]*PRIVATE KEY-----", RegexOptions.CultureInvariant);
 
@@ -105,7 +107,7 @@ internal static class ExportToolDiagnostics
         return clean.Length > MaximumOutputCharacters ? clean[..MaximumOutputCharacters] + " [truncated]" : clean;
     }
 
-    /// <summary>Reports a non-empty captured stream when the enclosing export has failed.</summary>
+    /// <summary>Reports a short tail of a non-empty captured stream when the enclosing export has failed.</summary>
     /// <param name="logger">Local Scheduler logger.</param>
     /// <param name="compilerName">Executable file name.</param>
     /// <param name="datasetName">Dataset associated with this invocation.</param>
@@ -113,9 +115,18 @@ internal static class ExportToolDiagnostics
     /// <param name="output">Previously captured and filtered output.</param>
     /// <param name="level">Severity assigned to the failed export diagnostics.</param>
     internal static void LogOutput(ILogger logger, string compilerName, string datasetName, string streamName, CapturedOutput output, LogLevel level) {
-        if (!string.IsNullOrWhiteSpace(output.Text))
-            logger.Log(level, "Export tool {StreamName}. CompilerName: {CompilerName}. DatasetName: {DatasetName}. Output: {CompilerOutput}",
-                streamName, compilerName, datasetName, output.Text);
+        if (string.IsNullOrWhiteSpace(output.Text))
+            return;
+
+        // The failure is often at the end of the stream. Bound only the displayed text so
+        // pipe draining and credential filtering remain independent of the logging limit.
+        const string truncationMarker = "[truncated]\n";
+        var text = output.Text.Length > MaximumLoggedOutputCharacters
+            ? truncationMarker + output.Text[^(MaximumLoggedOutputCharacters - truncationMarker.Length)..]
+            : output.Text;
+
+        logger.Log(level, "Export tool {StreamName}. CompilerName: {CompilerName}. DatasetName: {DatasetName}. Output: {CompilerOutput}",
+            streamName, compilerName, datasetName, text);
     }
 
     /// <summary>Logs local compiler failures and inventories generated files for a retained workspace.</summary>
