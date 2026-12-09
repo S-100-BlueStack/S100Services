@@ -295,3 +295,57 @@ test("An inactive Workstream exposes immutable plain-text comments in the existi
     restore();
   }
 });
+
+test("Expected match status and Retry retain native row, comment focus and literal display names", async () => {
+  const restore = fakeDom();
+  const { session } = createFixture();
+  let row;
+  let retries = 0;
+  try {
+    await session.select("D");
+    row = createPipelineRow({ id: "p", name: "Pipeline" }, session, () => retries++);
+    session.subscribe(row.update);
+    const { matches, pipelineCheckbox, status, list, comment, commentInput } = nodes(row);
+    const retry = matches.children[2];
+    let rowFocus = 0;
+    pipelineCheckbox.focus = () => rowFocus++;
+    commentInput.focus = () => {
+      document.activeElement = commentInput;
+    };
+    pipelineCheckbox.checked = true;
+    pipelineCheckbox.dispatch("change");
+    comment.dispatch("click");
+    assert.equal(document.activeElement, commentInput);
+    row.updatePreview({ status: "loading", message: "Checking Workspace matches…" });
+    assert.match(status.textContent, /Checking/);
+    row.updatePreview({ status: "ready", names: ["<script>Area</script>", ""] });
+    assert.equal(status.textContent, "2 expected Workspace matches");
+    assert.equal(matches.getAttribute("aria-label"), "Expected Workspace matches for Pipeline");
+    assert.equal(
+      matches.getAttribute("aria-description"),
+      "The server recalculates matches at Save."
+    );
+    assert.deepEqual(
+      list.children.map((item) => item.textContent),
+      ["<script>Area</script>", "Unnamed Workspace"]
+    );
+    assert.equal(document.activeElement, commentInput);
+    const firstItem = list.children[0];
+    row.update(session.snapshot());
+    assert.equal(list.children[0], firstItem, "Unrelated session changes keep the same list");
+
+    row.updatePreview({ status: "error", message: "Could not verify prospects." });
+    assert.equal(retry.hidden, false);
+    assert.equal(list.children.length, 0);
+    retry.dispatch("click");
+    assert.equal(retries, 1);
+    assert.equal(rowFocus, 1);
+    row.updatePreview({ status: "ready", names: [] });
+    assert.equal(status.textContent, "No matching Workspaces");
+    assert.equal(retry.hidden, true);
+  } finally {
+    row?.destroy();
+    session.destroy();
+    restore();
+  }
+});

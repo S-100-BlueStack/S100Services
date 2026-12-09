@@ -98,10 +98,50 @@ in decimal degrees or degrees and decimal minutes. Use View original for the rea
 one explicit opt-in read for the current revision, then reuses that result.
 The saved Modified comparison is distinct from the pending draft.
 
-Editing and preview actions perform no DataCatalogue requests. A valid
+Editor drawing and draft preview actions perform no DataCatalogue requests. A valid
 geometry receipt updates the selected overlay without an ordinary geometry
 read. Detailed-only changes invalidate History and leave Workspace matches
 alone. Actual AOI changes trigger a saved match read while preserving the
 binding draft. A lagging or failed projection is visible and can be retried.
 Both History views read v3, with before and after geometry summaries for
 new sparse geometry events and generic rows for legacy geometry events.
+
+## Expected Workspace matches
+
+Checking an unsaved Workstream on a retained live Package requests its
+expected automatic matches after the selected Package AOI is verified.
+The row shows loading, complete names, a verified empty response or a failure
+with Retry. The server recalculates the binding on Save. Saved coverage stays
+solid orange through pending removal and is replaced through authoritative
+binding reconciliation. The separate gray dashed layer uses the same swatch
+as the map legend and labels the returned Workspace names in that color using
+native polygon placement and collision handling. Labels follow the preview
+polygons and are optional when the map cannot render them. The Assignment map
+does not navigate on preview changes.
+
+The preview owner allows two concurrent reads. Preview work is cancelled when
+its Workstream is unchecked, the selection changes, the workflow leaves, the
+stored AOI changes or binding outcomes become uncertain. Current geometry
+reads, accepted Editor receipts and coherent Editor context reads supply
+independent AOI evidence. Opening the Editor can reveal an external AOI change.
+Assignment retires previous previews immediately and evaluates again after
+the map displays the updated AOI. An equivalent AOI keeps the existing preview,
+including after metadata and Detailed-only changes. Matching requires equal
+horizontal reference, coordinates and ordered rings or curve segments. The
+browser does not calculate intersections. Retry the Assignment map when
+current AOI evidence is unavailable or the response disagrees. A map retry can
+reuse a ready result after verifying equivalent AOI evidence.
+
+The preview accepts complete responses within an 8-million-character JSON and
+150,000-coordinate display budget, with at most 10,000 rings per polygon.
+Mixed geometry forms, inconsistent references and malformed rings are rejected.
+Multipart rings and holes retain their order. Valid Z/M ordinates can be omitted
+for a horizontal display. The adapter recognizes the declared Web Mercator
+aliases and compares custom WKT literally. Native ArcGIS tolerances and unit
+scales must be finite and positive, and false origins must be finite. These
+optional precision fields are omitted from the horizontal comparison. Received
+XY coordinates and ring or curve order remain exact. True curves are displayed
+only when the view already uses a compatible reference and the public SDK
+round-trips the curve structure. Projection of native curves would densify them. Unsupported
+geometry fails the affected Workstream without clipping the list or drawing
+partial results. Mock Assignment has no prospective preview.

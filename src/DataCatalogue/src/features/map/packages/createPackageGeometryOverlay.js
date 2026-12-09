@@ -7,6 +7,7 @@ export function createPackageGeometryOverlay({
   renderer,
   onStatus = () => {},
   onReceiptReconciled = () => {},
+  onAoiEvidence,
   receipts = createPackageGeometryReceipts(),
 }) {
   let alive = true;
@@ -57,6 +58,7 @@ export function createPackageGeometryOverlay({
 
   function publishError(error, retained = false) {
     focusPending = false;
+    onAoiEvidence?.(selectedId, "unavailable");
     publish({
       hasGeometry: false,
       hasAoi: false,
@@ -96,6 +98,7 @@ export function createPackageGeometryOverlay({
     if (displayedId !== id) prepared = null;
     focusPending = autoFocus;
     if (!id) {
+      onAoiEvidence?.(id, "empty");
       clearDisplayedGeometry();
       publish({ status: "empty", hasGeometry: false, hasAoi: false, detailCount: 0 });
       return currentState;
@@ -119,9 +122,12 @@ export function createPackageGeometryOverlay({
         : currentState;
     }
     publish({ status: "loading", hasGeometry: false, hasAoi: false, detailCount: 0 });
+    if (!receipt) onAoiEvidence?.(id, "pending");
     let reading = !receipt;
     try {
-      const geometry = receipt ?? (await source.load(id, { signal }));
+      const geometry =
+        receipt ??
+        (await source.load(id, { signal, ...(onAoiEvidence && { includeAoiEvidence: true }) }));
       reading = false;
       if (!canPublish()) return useNewerReceipt();
       const next = await renderer.prepare(geometry, { shouldApply: canPublish });
@@ -137,6 +143,9 @@ export function createPackageGeometryOverlay({
         detailCount: next.detailCount,
       };
       publish(displayedState);
+      if (canPublish()) {
+        onAoiEvidence?.(id, "ready", receipt ? geometry.aoi : geometry.rawAoi);
+      }
       if (!receipt && receipts.capture(id) === evidence && isCurrent(current, signal)) {
         receipts.reconcile(id, evidence);
         if (retainedReceipt) onReceiptReconciled(id, retainedReceipt, geometry);

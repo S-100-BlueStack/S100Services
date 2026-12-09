@@ -1,3 +1,4 @@
+import { createBindingPreviewOwner } from "../../assignments/state/createBindingPreviewOwner.js";
 import { createPackageGeometryReceipts } from "../../map/packages/createPackageGeometryReceipts.js";
 import {
   geometryFromGroups,
@@ -50,6 +51,7 @@ export function createAssignmentPage({
   basemapSettings,
 }) {
   const live = services.source === "live";
+  const readPreview = live ? services.assignments?.readPreview : null;
   const editService = live ? services.editor : null;
   const entityName = live ? "Package" : "Feature";
   // Live workStreams lists backend Pipelines, not the historical mock Workspace concept.
@@ -121,7 +123,7 @@ export function createAssignmentPage({
           </button>
         </div>
         <p data-map-status role="status"></p>
-        ${assignmentMapLegendMarkup(live)}
+        ${assignmentMapLegendMarkup(live, Boolean(readPreview))}
       </section>
     </div>
     <footer class="dc-prototype-toolbar dc-assignment-toolbar"><span>Mock data · Prototype user · Saved comments are immutable</span><button type="button" data-fail-load>Fail next load</button><button type="button" data-fail-save>Fail next save</button><button type="button" data-reset>Reset mock data</button><span data-test-status role="status"></span></footer>`;
@@ -190,29 +192,62 @@ export function createAssignmentPage({
         host: element,
         service: editService,
         createGeometryMap,
+        onGeometryPreviewUncertain(id, uncertain) {
+          previews?.setGeometryUncertain(id, uncertain);
+        },
+        captureGeometryReadback(id) {
+          const access = packageGeometryReceipts.capture(id);
+          const generation = mapGeneration;
+          const observation = mapAoiObservation;
+          // A paired Editor read must not replace a later map read or access decision.
+          // Completion of a map read already in flight does not supersede it.
+          return () =>
+            alive &&
+            active &&
+            displayedId === id &&
+            generation === mapGeneration &&
+            observation === mapAoiObservation &&
+            access === packageGeometryReceipts.capture(id);
+        },
         onGeometryReadback(current, evidence = {}) {
-          if (!alive || !active) return;
-          const access = packageGeometryReceipts.capture(current.id);
+          const { id } = current;
+          if (!alive || !active || displayedId !== id || evidence.canPublish?.() === false) return;
+          const access = packageGeometryReceipts.capture(id);
           const previous = access?.receipt;
-          if (!previous && !access?.denied && evidence.recoveryKind !== "geometry") return;
           const geometry = geometryFromGroups(current.groups);
-          if (sameGeometryValue(previous, geometry)) return;
-          packageGeometryReceipts.remember(current.id, geometry);
-          map?.publishPackageGeometry?.(current.id, geometry);
+          const needsPublication = previews?.stageGeometryReadback(id, geometry.aoi);
+          if (!previous && !access?.denied && evidence.recoveryKind !== "geometry") {
+            if (needsPublication) map?.publishPackageGeometry?.(id, geometry);
+            return;
+          }
+          if (sameGeometryValue(previous, geometry)) {
+            if (needsPublication) map?.publishPackageGeometry?.(id, geometry);
+            if (evidence.recoveryKind === "geometry" && !evidence.recoveryAttempt)
+              previews?.setGeometryUncertain(id, false);
+            return;
+          }
+          packageGeometryReceipts.remember(id, geometry);
+          map?.publishPackageGeometry?.(id, geometry);
+          if (evidence.recoveryKind === "geometry" && !evidence.recoveryAttempt)
+            previews?.setGeometryUncertain(id, false);
           const spatialReadback =
             evidence.recoveryKind === "geometry" &&
             !evidence.recoveryAttempt &&
             evidence.aoiChanged;
           if (spatialReadback) {
-            pendingMatches.set(current.id, { uncertain: true, current });
-            refreshGeometryMatches(current.id);
+            pendingMatches.set(id, { uncertain: true, current });
+            refreshGeometryMatches(id);
           }
-          onPackageGeometryReadback?.(current.id, geometry, { spatialReadback });
+          onPackageGeometryReadback?.(id, geometry, { spatialReadback });
         },
         onGeometryOutcome(outcome) {
           if (!alive) return;
           const { id, receipt, aoiChanged } = outcome;
           const geometry = receipt && geometryFromGroups(receipt.groups);
+          if (geometry && aoiChanged) {
+            previews?.observe(id, "unavailable");
+            previews?.setGeometryUncertain(id, false);
+          }
           if (geometry) {
             packageGeometryReceipts.remember(id, geometry);
             map?.publishPackageGeometry?.(id, geometry);
@@ -323,10 +358,19 @@ export function createAssignmentPage({
   const featureRows = new Map();
   const workStreamRows = new Map();
   let map = null;
+  const previews = readPreview
+    ? createBindingPreviewOwner({
+        read: readPreview,
+        onStatus(pipelineId, status) {
+          workStreamRows.get(pipelineId)?.updatePreview(status);
+        },
+      })
+    : null;
   const pendingMatches = new Map();
   let membershipRead;
   let membershipMessage = "";
   let mapGeneration = 0;
+  let mapAoiObservation = 0;
   let lastAssignmentKey = "";
   let lastScopeKey = "";
   let searchTimer;
@@ -347,13 +391,14 @@ export function createAssignmentPage({
     return resetting || session.snapshot().saving || metadataEditor?.isOpen();
   }
 
-  function makeMap() {
+  function makeMap({ retryPreviews = false } = {}) {
+    const current = ++mapGeneration;
+    previews?.setRenderer(null);
     map?.view?.ui?.remove?.(mapRetryControl);
     get("map").parentElement?.append(mapRetryControl);
     basemapSelector?.setView(null);
     map?.destroy();
     map = null;
-    const current = ++mapGeneration;
     lastAssignmentKey = "";
 
     try {
@@ -363,6 +408,20 @@ export function createAssignmentPage({
         basemapSettings,
         workStreams: services.workStreams,
         packageGeometryReceipts,
+        ...(previews && {
+          onAoiEvidence(id, status, aoi) {
+            if (!alive || current !== mapGeneration) return;
+            if (status !== "ready") mapAoiObservation++;
+            previews.observe(id, status, aoi);
+            if (retryPreviews && status === "ready") {
+              retryPreviews = false;
+              previews.setGeometryUncertain(id, false);
+            }
+          },
+          onProspectiveLayerError() {
+            if (alive && current === mapGeneration) previews.rendererFailed();
+          },
+        }),
         onReceiptReconciled(id, _receipt, currentGeometry) {
           if (!alive || current !== mapGeneration) return;
           onPackageGeometryReadback?.(id, currentGeometry, { reconciled: true });
@@ -376,8 +435,11 @@ export function createAssignmentPage({
       });
       basemapSelector?.setView(map.view ?? null);
       map.view?.ui?.add?.(mapRetryControl, { position: "top-right", index: 2 });
+      previews?.setRenderer(map.prospective, { retry: retryPreviews });
       syncMap(session.snapshot());
     } catch {
+      const id = session.snapshot().feature?.id;
+      previews?.observe(id, "unavailable");
       get("map-status").textContent = "Map initialization failed. Retry map when ready.";
     }
   }
@@ -768,14 +830,24 @@ export function createAssignmentPage({
         if (!workStreamRows.has(workStream.id)) {
           workStreamRows.set(
             workStream.id,
-            live ? createPipelineRow(workStream, session) : createWorkStreamRow(workStream, session)
+            live
+              ? createPipelineRow(
+                  workStream,
+                  session,
+                  previews ? () => previews.retry(workStream.id) : null
+                )
+              : createWorkStreamRow(workStream, session)
           );
         }
         return workStreamRows.get(workStream.id);
       });
 
       const latest = session.snapshot();
-      for (const row of rows) row.update(latest);
+      for (const workStream of result.items) {
+        const row = workStreamRows.get(workStream.id);
+        row.update(latest);
+        if (previews) row.updatePreview(previews.status(workStream.id));
+      }
       rowsFeatureId = state.feature.id;
       reconcileRows(
         get("work-streams"),
@@ -896,6 +968,7 @@ export function createAssignmentPage({
   }
 
   const unsubscribe = session.subscribe((state, change) => {
+    previews?.sync(state);
     packageControls?.update(state);
     informationTabs?.update(state);
     if (editAction) {
@@ -1205,7 +1278,7 @@ export function createAssignmentPage({
     mapRetryControl,
     "click",
     createMapRetryHandler(() => {
-      makeMap();
+      makeMap({ retryPreviews: true });
       refreshGeometryMatches(session.snapshot().feature?.id);
     })
   );
@@ -1290,6 +1363,7 @@ export function createAssignmentPage({
       active = true;
       informationTabs?.setActive(true);
       if (!map) makeMap();
+      previews?.setActive(true);
       const revision = getPackageListRevision();
       if (
         (live && listNeedsRead) ||
@@ -1305,6 +1379,7 @@ export function createAssignmentPage({
         membershipRead?.abort();
         membershipRead = null;
         active = false;
+        previews?.setActive(false);
         retireFeatureRead();
         informationTabs.setActive(false);
       }
@@ -1329,6 +1404,7 @@ export function createAssignmentPage({
     },
     destroy() {
       alive = false;
+      previews?.destroy();
       membershipRead?.abort();
       categoryRequests.destroy();
       retireFeatureRead();

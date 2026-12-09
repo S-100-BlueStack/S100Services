@@ -12,13 +12,13 @@ The authorized binding comments, Package history and optional actor profile
 contracts are below.
 Persistent contextual Job status, functional Compilation/QC and archived
 Package lifecycle remain separate [backend gaps](DC_API_BACKEND_GAPS.md).
-The prospective Workspace intersection backend candidate is documented below;
-its Windows acceptance and frontend integration remain pending. Dated
-integration and demo notes retain the semantics and limitations known at delivery.
+The prospective Workspace intersection route was locally accepted on Windows.
+Live Assignment consumes it in the FE-01 candidate. Compatible deployment
+remains unverified. Dated integration notes reflect the state at delivery.
 
 ## DC-ASSIGN-MATCH-PREVIEW-BE-01 - Prospective Workspace matches
 
-The additive v1 candidate exposes
+The accepted v1 implementation exposes
 `GET /v1/dispatcher/bindings/preview?packageId={packageId}&pipelineId={pipelineId}`.
 The route uses the existing `datacatalogue:access` policy and Windows
 authentication; both query IDs are required exactly once. They are canonical,
@@ -35,7 +35,15 @@ Illustrative successful response (IDs and coordinates are examples):
   "packageId": "example-package",
   "pipelineId": "example-pipeline",
   "aoi": {
-    "rings": [[[12, 55], [12, 56], [13, 56], [13, 55], [12, 55]]],
+    "rings": [
+      [
+        [12, 55],
+        [12, 56],
+        [13, 56],
+        [13, 55],
+        [12, 55]
+      ]
+    ],
     "spatialReference": { "wkid": 4326 }
   },
   "workspaces": [
@@ -43,7 +51,15 @@ Illustrative successful response (IDs and coordinates are examples):
       "id": "example-workspace",
       "displayName": "Area A",
       "geometry": {
-        "rings": [[[12, 55], [12, 56], [13, 56], [13, 55], [12, 55]]],
+        "rings": [
+          [
+            [12, 55],
+            [12, 56],
+            [13, 56],
+            [13, 55],
+            [12, 55]
+          ]
+        ],
         "spatialReference": { "wkid": 4326 }
       }
     }

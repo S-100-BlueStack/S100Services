@@ -150,16 +150,25 @@ integration details.
   colleague-facing document. The architect provided it and the user
   acknowledged it. No separate Editor handover is outstanding; this does not
   establish a newly verified scoped backend diff or deployment.
-- DC-ASSIGN-MATCH-PREVIEW-BE-01 is a source candidate on baseline
-  `5e290ba6f7f7df665631f5d879b5f7bcb099b2c1`. The authorized read-only
-  preview route returns the evaluated stored AOI and complete matched Workspace
-  polygons using the existing intersection predicate. It performs no writes,
-  rejects incomplete evaluation, and keeps saved binding behavior unchanged.
-  Windows x64/CoreHost acceptance and deployment are pending. Node tests
-  reproduce the baseline (967 passed, 3 missing-ArcGIS import failures, 3
-  skipped); npm format/check are blocked by missing Prettier. FE-01 must wait
-  for the accepted BE-01 commit and final contract; the executable frontend
-  has no prospective preview. See [backend contracts](BACKEND_CONTRACTS.md#dc-assign-match-preview-be-01---prospective-workspace-matches).
+- DC-ASSIGN-MATCH-PREVIEW-BE-01 is accepted in user-reported commit
+  `7fb5a3e2acb48338a6684607352804b997e6b04d`. The user reported a successful
+  Windows x64 build and 10/10 focused and 573/573 full backend tests, with no
+  skips or failures after correcting the test identity. Verified source intake
+  matched nine BE-01 candidate files byte for byte and the exact single-line
+  test identity correction in the tenth. Deployment remains unverified.
+- DC-ASSIGN-MATCH-PREVIEW-FE-01 is a candidate on that baseline awaiting local
+  acceptance. Live Package Assignment previews unsaved Workstream additions
+  through the [authorized read](BACKEND_CONTRACTS.md#dc-assign-match-preview-be-01---prospective-workspace-matches).
+  It compares the evaluated AOI with existing authorized geometry evidence,
+  displays verified names in the row and uses a separate gray dashed overlay.
+  Save reconciles binding membership independently. The v2 correction
+  reconciles coherent Editor AOI reads even before the first geometry Save.
+  Assignment reevaluates only after the updated AOI is displayed. The v3
+  correction accepts validated native ArcGIS precision metadata in both
+  AOI evidence and preview responses while preserving exact XY comparison.
+  The user confirmed that v3 works locally. The v4 presentation candidate
+  uses the **Expected Workspace matches** wording and labels the preview
+  polygons with the Workspace names returned by the existing read.
 - Dated candidate and demo entries retain the state at delivery. Read newer
   acceptance records above those entries for current status.
 
@@ -171,8 +180,8 @@ integration details.
 | 1b       | DC-PACKAGE-EDITOR-DESCRIPTIONS-FE-01     | Accepted and committed at `32d85c61` (user-reported). Geometry UI was outside acceptance. Coordinated rollout remains unverified. |
 | 2a       | DC-PACKAGE-EDITOR-BE-02                  | Accepted and committed at `f309b6f4` (user-reported Windows x64/CoreHost acceptance). Deployment remains unverified.              |
 | 2b       | DC-PACKAGE-EDITOR-FE-02                  | Accepted and committed at `5e290ba6` (user-reported). Deployment remains unverified.                                              |
-| 3a       | DC-ASSIGN-MATCH-PREVIEW-BE-01            | Read-only backend candidate; Windows x64/CoreHost acceptance and deployment pending.                                              |
-| 3b       | DC-ASSIGN-MATCH-PREVIEW-FE-01            | Pending accepted BE-01 commit and verified contract. No executable frontend change in BE-01.                                      |
+| 3a       | DC-ASSIGN-MATCH-PREVIEW-BE-01            | Accepted at `7fb5a3e2` (user-reported Windows x64/CoreHost acceptance). Deployment unverified.                                    |
+| 3b       | DC-ASSIGN-MATCH-PREVIEW-FE-01            | Frontend candidate on `7fb5a3e2`; local browser acceptance and compatible deployment pending.                                     |
 | 4        | JOB-01                                   | Durable contextual Job status, terminal outcomes and history.                                                                     |
 | 5        | DC-PACKAGE-QC-01                         | Functional Compilation/QC after authoritative scope and status semantics. The design preview is accepted.                         |
 | 6        | Archive import and external integrations | Verify deferred contracts for WorkZone, Notices to Mariners and other integrations.                                               |

@@ -227,20 +227,20 @@ No event types, field names or ordering contract are asserted by the example
 list. At that stage the history read remained open. See the history entry above
 for the implemented read, actor attribution and profile deployment checks.
 
-## DC-ASSIGN-MATCH-PREVIEW-01 - Backend candidate and frontend dependency
+## DC-ASSIGN-MATCH-PREVIEW-01 - Deployment and frontend acceptance
 
-The approved BE-01 candidate implements the authorized read-only
-`GET /v1/dispatcher/bindings/preview` contract for one Package/Pipeline pair.
-See [backend contracts](BACKEND_CONTRACTS.md#dc-assign-match-preview-be-01---prospective-workspace-matches)
-for exact query, response, error, snapshot and no-write semantics. Existing
-saved binding reads and mutations are unchanged. Invalid or missing coverage
-fails evaluation, including an empty Pipeline with a missing AOI. The result
-is not an assignment eligibility guarantee. Windows x64/CoreHost build,
-focused integration tests, complete backend regression and deployment remain
-unverified. FE-01 is pending the accepted BE-01 commit and final contract;
-it must not infer prospective matches from current saved bindings or perform
-client-side intersection. Separate gray dashed preview and lifecycle ownership
-remain future frontend work. No manual Workspace selection is authorized.
+BE-01 supplies an authorized, read-only snapshot for one Package/Pipeline
+pair. See the [backend contract](BACKEND_CONTRACTS.md#dc-assign-match-preview-be-01---prospective-workspace-matches)
+for exact input, output and failures. The user accepted BE-01 after a Windows
+x64 build, 10 focused endpoint tests and 573 full backend tests. The known
+test-identity correction is included in `7fb5a3e2`. Compatible deployment
+remains unverified.
+
+FE-01 is a candidate awaiting local acceptance. The live Assignment page
+renders prospective matches for unsaved additions in an independent layer.
+A missing or incompatible evaluated AOI, an unsupported display geometry or
+an unavailable API produces a visible preview state. Save still depends on
+authoritative binding readback.
 
 ---
 

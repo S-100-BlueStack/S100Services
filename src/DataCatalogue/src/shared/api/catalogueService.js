@@ -1,3 +1,4 @@
+import { normalizeBindingPreview, validateBindingPreviewIds } from "./bindingPreview.js";
 import {
   normalizeGeometryEdit,
   serializeGeometryEdit,
@@ -395,10 +396,29 @@ export function createCatalogueService(client) {
       });
       return validateGeometryReceipt(base, normalizeGeometryEdit(raw, base.id), operations);
     },
-    async packageGeometry(id, { signal } = {}) {
-      return normalizePackageGeometry(
-        await client.request(`/v1/packages/${segment(id)}/geometry`, { signal, cache: "no-store" })
-      );
+    async packageGeometry(id, { signal, includeAoiEvidence = false } = {}) {
+      const raw = await client.request(`/v1/packages/${segment(id)}/geometry`, {
+        signal,
+        cache: "no-store",
+      });
+      const geometry = normalizePackageGeometry(raw);
+      return includeAoiEvidence ? { ...geometry, rawAoi: raw.aoi } : geometry;
+    },
+    async bindingPreview(packageId, pipelineId, { signal } = {}) {
+      validateBindingPreviewIds(packageId, pipelineId);
+      signal?.throwIfAborted();
+      const raw = await client.request("/v1/dispatcher/bindings/preview", {
+        query: { packageId, pipelineId },
+        signal,
+        cache: "no-store",
+      });
+      try {
+        return normalizeBindingPreview(raw, packageId, pipelineId);
+      } catch {
+        throw new CatalogueApiError("API returned invalid or unsupported Workspace preview data.", {
+          kind: "contract",
+        });
+      }
     },
     async pipelines({ signal } = {}) {
       const page = normalizePage(await client.request("/v1/pipelines", { signal }), (item) => ({

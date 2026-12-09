@@ -52,10 +52,10 @@ A **Package** is an assignment unit with a generalized AOI reference and detaile
 geographic **Features**. A Package may be bound to several **Workstreams**
 (backend Pipelines). A **Workspace** is a Workstream-scoped geographic work area.
 The backend computes Package membership from saved Package/Pipeline bindings
-and generalized AOI intersection. The current Package Assignment requirement allows **only automatic
-Workspace matches**, read-only from the saved Pipeline binding. The earlier
-manual include/exclude concept is not active scope and must not be prototyped
-without a new explicit decision and verified backend contract.
+and generalized AOI intersection. Package Assignment presents saved Workspace
+matches as read-only results. For an unsaved Workstream addition, an authorized
+read can preview the result of automatic matching against the current stored
+AOI. The server independently recalculates membership on Save.
 
 A **Job** is a Package within one `(packageId, pipelineId, workspaceId)` context.
 That complete tuple is its internal identity. Package Severity is shared across
@@ -137,9 +137,10 @@ keyboard/Escape behavior and saved binding reconciliation:
    Package and saved records load; it publishes the replacement atomically.
 4. **Map:** the assignment map renders Workspace geography from saved binding
    intersections and the selected Package's generalized AOI and available
-   detailed geometry from the verified Package geometry read. The Workspace
-   overlay represents saved matches only. Prospective matches require their
-   own verified read.
+   detailed geometry from the verified Package geometry read. Saved Workspace
+   matches use solid orange outlines. Expected Workspace matches use a
+   separate gray dashed layer, Workspace name labels and row status until
+   Save reconciliation.
 
 Save performs a preflight read, independent add/remove mutations and authoritative
 reconciliation. Partial definitive errors preserve individual results. Binding

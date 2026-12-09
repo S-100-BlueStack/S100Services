@@ -137,12 +137,12 @@ or change to Job status persistence occurs.
 The Package Assignment map renders **saved auto-matched** Workspace polygons
 with a solid orange outline from `workspaceCoverageSymbol.js`, separate from
 the main-map count palette and the Package AOI/detail geometry. Gray dashed
-outlines are reserved for **prospective unsaved** Workspace matches, which are
-not calculated or displayed by the current backend contract. Its native
-disclosure legend uses the same orange saved-match color and a visible
-`Map legend` summary, initially expanded and non-persistent. The user accepted these legend and
-saved-match updates. See the [tracker](../../../../docs/PROJECT_TRACKER.md)
-for acceptance and the remaining prospective-match task.
+outlines show **prospective unsaved** Workspace matches in the FE-01 candidate.
+The Assignment map owns a separate transient layer beneath saved coverage.
+A Workspace ID can appear independently in several Workstreams.
+The native, initially expanded `Map legend` disclosure uses the same colors
+as the two layer symbols. See the [tracker](../../../../docs/PROJECT_TRACKER.md)
+for acceptance status.
 
 ## DC-MAP-POPUP-05 - Workspace popup from the committed baseline
 

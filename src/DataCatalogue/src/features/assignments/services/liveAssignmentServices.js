@@ -361,6 +361,20 @@ export function createLiveAssignmentServices(
   }
 
   const assignments = {
+    ...(typeof catalogue.bindingPreview === "function"
+      ? {
+          readPreview(packageId, pipelineId, { signal } = {}) {
+            return request(
+              "Workspace preview",
+              ({ signal: requestSignal }) => {
+                requestSignal.throwIfAborted();
+                return catalogue.bindingPreview(packageId, pipelineId, { signal: requestSignal });
+              },
+              signal
+            );
+          },
+        }
+      : {}),
     ...(supportsComments
       ? { loadComments: (id, { signal } = {}) => readComments(id, signal) }
       : {}),

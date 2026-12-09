@@ -11,13 +11,16 @@ export function createPackageGeometrySource({ catalogue, requestTimeoutMs = 20_0
   }
 
   return {
-    async load(packageId, { signal } = {}) {
+    async load(packageId, { signal, includeAoiEvidence } = {}) {
       signal?.throwIfAborted();
       const timeout = new AbortController();
       const timer = setTimeout(() => timeout.abort(), requestTimeoutMs);
       const readSignal = signal ? AbortSignal.any([signal, timeout.signal]) : timeout.signal;
       try {
-        const result = await catalogue.packageGeometry(packageId, { signal: readSignal });
+        const result = await catalogue.packageGeometry(packageId, {
+          signal: readSignal,
+          ...(includeAoiEvidence && { includeAoiEvidence }),
+        });
         signal?.throwIfAborted();
         if (timeout.signal.aborted) {
           throw new Error(

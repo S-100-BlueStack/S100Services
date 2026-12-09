@@ -8,7 +8,9 @@
 - Main Map Work Scope connects Packages and Workspace visibility. The map
   feature owns the existing ArcGIS views, layers, geometry and labels. Package
   Assignment owns Workstream binding drafts and shows backend-derived saved
-  Workspace matches on its own map. See [live scope](FEATURE_WORKSPACE_SCOPE.md)
+  Workspace matches on its own map. The live preview owner tracks unsaved
+  additions outside binding drafts and publishes to an Assignment-only
+  layer. See [live scope](FEATURE_WORKSPACE_SCOPE.md)
   and the [Workspace map README](../src/features/map/workspaces/README.md).
 - In Main Map Package Details, the left panel owns contextual actions and
   Package History. The right overlay shows the selected Package's read-only
@@ -616,17 +618,23 @@ selected Package, and has no local Workspace include/exclude preview controls.
 `assignmentDraft.js` and `createAssignmentSession.js` own only Pipeline and comment
 edits; `liveAssignmentServices` refuses any unsupported manual Workspace edit
 payload before network operations. The saved-binding map and Jobs lifecycle are
-independent of assignment drafts. Removing the preview eliminates its own
-asynchronous generation/cancellation boundary; selection publication remains
-owned by the existing session and page lifecycle.
+independent of assignment drafts.
 
-DC-ASSIGN-MATCH-PREVIEW-BE-01 adds a backend-only read candidate for prospective
-matches. It resolves captured Package/Pipeline event state, validates native
-coverage and shares the saved-binding intersection predicate on the ArcGIS
-STA. The response includes the evaluated AOI and matching Workspace polygons
-without writes. See the [contract](BACKEND_CONTRACTS.md#dc-assign-match-preview-be-01---prospective-workspace-matches).
-The current executable frontend still has no prospective preview owner or
-request; FE-01 is deferred until the backend candidate is accepted.
+DC-ASSIGN-MATCH-PREVIEW-BE-01 provides an authorized read for prospective
+matches. It returns the evaluated AOI and matching Workspace polygons using
+the saved-binding intersection predicate on the ArcGIS STA. See the
+[contract](BACKEND_CONTRACTS.md#dc-assign-match-preview-be-01---prospective-workspace-matches).
+
+The FE-01 candidate uses the Assignment session's saved bindings and desired
+Workstreams to derive unsaved additions. Its preview owner handles request
+identity, cancellation, AOI evidence and explicit retries. The existing
+selected-geometry overlay exposes raw AOI evidence from current authorized
+reads or verified receipts, without another request. Geometry normalization
+belongs to the catalogue adapter. The Assignment map owns per-Workstream
+projection and atomic publication to its transient graphics layer. A local
+label layer uses the same placed polygons and the Workspace names from the
+preview response. Label failures stay within presentation. Saved coverage,
+Editor receipts and binding reconciliation retain their own owners.
 
 The older DC-UX-01 v2/v3 Workspace preview descriptions below are retained as
 historical implementation evidence and are superseded for active behavior.

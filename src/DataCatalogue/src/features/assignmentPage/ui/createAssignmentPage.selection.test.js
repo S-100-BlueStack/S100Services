@@ -1,3 +1,4 @@
+import { previewAoiKey } from "../../../shared/api/bindingPreview.js";
 import { createPackageGeometryOverlay } from "../../map/packages/createPackageGeometryOverlay.js";
 import { createPackageGeometryReceipts } from "../../map/packages/createPackageGeometryReceipts.js";
 import test from "node:test";
@@ -2510,6 +2511,10 @@ test("Direct description controls preserve raw HTML, undo edits, and keep list a
 test("first lost AOI acknowledgement reaches both map publication seams before the Editor closes", async () => {
   const dom = fakeDom();
   const write = deferred();
+  const recovery = deferred();
+  let geometryReads = 0;
+  let previewDrawn = false;
+  const previewReads = [];
   let head = "A".repeat(64);
   const aoi = (end) => ({
     rings: [
@@ -2555,6 +2560,7 @@ test("first lost AOI acknowledgement reaches both map publication seams before t
         },
         async readGeometry() {
           calls.push("Geometry");
+          if (++geometryReads > 1) await recovery.promise;
           return {
             id: "A",
             groups: [savedAoi, [point], null, null],
@@ -2587,21 +2593,43 @@ test("first lost AOI acknowledgement reaches both map publication seams before t
       },
       assignments: {
         load: async () => record(false),
+        async readPreview(id, pipelineId) {
+          previewReads.push([id, pipelineId, savedAoi]);
+          return { aoiKey: previewAoiKey(savedAoi), workspaces: [] };
+        },
         async readGeometryMatches() {
           calls.push("Workspace matches");
           return record(false);
         },
       },
-      workStreams: { list: async () => ({ items: [], total: 0 }) },
-    },
-    createMap: () => ({
-      view: null,
-      selectContext() {},
-      publishPackageGeometry(id, geometry) {
-        assignmentGeometry.push([id, geometry.aoi]);
+      workStreams: {
+        list: async () => ({ items: [{ id: "ENC", name: "ENC" }], total: 1 }),
       },
-      destroy() {},
-    }),
+    },
+    createMap({ onAoiEvidence }) {
+      let selected;
+      return {
+        view: null,
+        prospective: {
+          async set() {
+            previewDrawn = true;
+          },
+          remove() {
+            previewDrawn = false;
+          },
+        },
+        selectContext(feature) {
+          if (!feature || feature.id === selected) return;
+          selected = feature.id;
+          onAoiEvidence(selected, "ready", savedAoi);
+        },
+        publishPackageGeometry(id, geometry) {
+          assignmentGeometry.push([id, geometry.aoi]);
+          onAoiEvidence(id, "ready", geometry.aoi);
+        },
+        destroy() {},
+      };
+    },
     onPackageGeometryReadback(id, geometry) {
       mainGeometry.push([id, geometry.aoi]);
     },
@@ -2612,6 +2640,13 @@ test("first lost AOI acknowledgement reaches both map publication seams before t
   try {
     page.activate();
     await page.selectPackage("A");
+    await flush();
+    const [checkbox] = descendants(dom.get("work-streams"), "INPUT");
+    checkbox.checked = true;
+    checkbox.listeners.get("change")();
+    await flush();
+    assert.equal(previewDrawn, true);
+    assert.deepEqual(previewReads, [["A", "ENC", aoi(2)]]);
     const opener = dom.get("package-editor-actions").children[1];
     opener.isConnected = true;
     opener.click();
@@ -2652,6 +2687,15 @@ test("first lost AOI acknowledgement reaches both map publication seams before t
     assert.equal(dialog.open, true);
     write.resolve();
     await flush();
+    assert.equal(previewDrawn, false, "Retire the preview before the recovery read finishes");
+    assert.equal(previewReads.length, 1);
+    recovery.resolve();
+    await flush();
+    assert.equal(previewDrawn, true);
+    assert.deepEqual(previewReads, [
+      ["A", "ENC", aoi(2)],
+      ["A", "ENC", aoi(4)],
+    ]);
     assert.equal(dialog.open, true);
     assert.deepEqual(assignmentGeometry, [["A", aoi(4)]]);
     assert.deepEqual(mainGeometry, assignmentGeometry);
@@ -2751,5 +2795,561 @@ test("Assignment Retry recreates the map with the shared receipt revoked by its 
   } finally {
     page.destroy();
     dom.restore();
+  }
+});
+
+test("Assignment wires draft-only previews to existing AOI reads and keeps Save independent", async () => {
+  const dom = fakeDom();
+  const pending = deferred();
+  const aoi = {
+    rings: [
+      [
+        [0, 0],
+        [0, 2],
+        [2, 2],
+        [2, 0],
+        [0, 0],
+      ],
+    ],
+    spatialReference: { wkid: 4326 },
+  };
+  const calls = [];
+  const selections = [];
+  const draws = new Map();
+  let ordinaryGeometryReads = 0;
+  let bindingReads = 0;
+  let savedCoverageReads = 0;
+  let mapCount = 0;
+  const page = createAssignmentPage({
+    services: {
+      source: "live",
+      categories: async () => [],
+      features: {
+        search: async () => ({ items: [], page: 0, total: 0, pageSize: 25 }),
+        get: async (id) => packageData(id),
+      },
+      assignments: {
+        async load() {
+          bindingReads++;
+          return record(true);
+        },
+        async readGeometryMatches() {
+          savedCoverageReads++;
+          return record(true);
+        },
+        readPreview(id, pipelineId, { signal }) {
+          calls.push({ id, pipelineId, signal });
+          if (pipelineId === "waiting") return pending.promise;
+          return Promise.resolve({
+            aoiKey: previewAoiKey(aoi),
+            workspaces: [{ id: "W", displayName: "Gray preview" }],
+          });
+        },
+        async save(id, draft) {
+          assert.equal(id, "A");
+          assert.deepEqual(draft.activeIds, ["ENC", "preview", "waiting"]);
+          return {
+            relations: {
+              ...record(true).relations,
+              preview: { active: true, workspaces: [{ name: "Orange saved" }] },
+              waiting: { active: true, workspaces: [] },
+            },
+          };
+        },
+      },
+      workStreams: {
+        list: async () => ({
+          items: ["ENC", "preview", "waiting"].map((id) => ({ id, name: id })),
+          total: 3,
+        }),
+      },
+    },
+    createMap({ onAoiEvidence }) {
+      mapCount++;
+      let selected;
+      return {
+        selectContext(feature, record) {
+          selections.push(Object.keys(record?.relations ?? {}));
+          if (!feature || feature.id === selected) return;
+          selected = feature.id;
+          ordinaryGeometryReads++;
+          onAoiEvidence(selected, "pending");
+          queueMicrotask(() => onAoiEvidence(selected, "ready", aoi));
+        },
+        prospective: {
+          async set(pipeline, workspaces) {
+            draws.set(pipeline, workspaces);
+          },
+          remove(pipeline) {
+            draws.delete(pipeline);
+          },
+        },
+        destroy() {},
+      };
+    },
+  });
+  const toggle = (row, value) => {
+    const checkbox = descendants(row, "INPUT")[0];
+    checkbox.checked = value;
+    checkbox.listeners.get("change")();
+  };
+  try {
+    page.activate();
+    await page.selectPackage("A");
+    await flush();
+    const [saved, introducing, waiting] = dom.get("work-streams").children;
+    assert.equal(calls.length, 0);
+    toggle(saved, false);
+    assert.deepEqual(selections.at(-1), ["ENC"]);
+    toggle(saved, true);
+    toggle(introducing, true);
+    await flush();
+    assert.match(nodeText(introducing), /1 expected Workspace match/);
+    assert.equal(calls.length, 1);
+    assert.deepEqual(selections.at(-1), ["ENC"]);
+    const cancelled = page.selectPackage("B");
+    const guard = page.element.children.find(({ tagName }) => tagName === "DIALOG");
+    assert.equal(guard.open, true);
+    guard.returnValue = "cancel";
+    guard.close();
+    assert.equal(await cancelled, false);
+    assert.equal(draws.size, 1);
+
+    dom.get("map-retry").click();
+    await flush();
+    assert.equal(mapCount, 2);
+    assert.equal(calls.length, 1, "Map retry reuses an equivalent verified snapshot");
+    assert.equal(draws.size, 1);
+    toggle(waiting, true);
+    await flush();
+    assert.equal(calls.length, 2);
+    assert.equal(dom.get("save").disabled, false);
+    dom.get("save").click();
+    await flush();
+    assert.equal(calls[1].signal.aborted, true);
+    pending.resolve({ aoiKey: previewAoiKey(aoi), workspaces: [] });
+    await flush();
+    assert.equal(draws.size, 0);
+    assert.match(nodeText(introducing), /Orange saved/);
+    assert.deepEqual(selections.at(-1), ["ENC", "preview", "waiting"]);
+    assert.equal(ordinaryGeometryReads, 2, "Selection and explicit map retry only");
+    assert.equal(bindingReads, 1);
+    assert.equal(savedCoverageReads, 0);
+    assert.equal(calls.length, 2);
+  } finally {
+    page.destroy();
+    dom.restore();
+  }
+});
+
+function editorAoiFixture() {
+  const dom = fakeDom();
+  const receipts = createPackageGeometryReceipts();
+  const editorReads = [];
+  const previewReads = [];
+  const mapReads = [];
+  const mapPublications = [];
+  const displayedAois = [];
+  const draws = new Map();
+  const prepares = new Map();
+  const previewPrepares = new Map();
+  const reconciliations = [];
+  const mutations = [];
+  const aoi = (size) => ({
+    rings: [
+      [
+        [0, 0],
+        [0, size],
+        [size, size],
+        [size, 0],
+        [0, 0],
+      ],
+    ],
+    spatialReference: { wkid: 4326 },
+  });
+  const aoiSize = ({ rings }) => rings[0][1][1];
+  let revision = "A".repeat(64);
+  let currentAoi = aoi(2);
+  let point = 1;
+  let pendingEditorGeometry;
+  let selectedOverlay;
+  let failDraw = false;
+  const detail = () => ({
+    ...packageData("A"),
+    category: "GeneralSubmission",
+    editContext: {
+      current: { "metaData.title": "Package A" },
+      editableFields: ["metaData.title"],
+      editRevision: revision,
+      readOnlyReason: null,
+      modifiedFields: [],
+    },
+  });
+  const page = createAssignmentPage({
+    packageGeometryReceipts: receipts,
+    services: {
+      source: "live",
+      categories: async () => [],
+      features: {
+        get: async () => detail(),
+        search: async () => ({ items: [], total: 0, page: 0, pageSize: 25 }),
+      },
+      editor: {
+        async read() {
+          editorReads.push("Details");
+          return detail();
+        },
+        async readGeometry() {
+          editorReads.push("Geometry");
+          const response = {
+            id: "A",
+            groups: [
+              currentAoi,
+              [{ x: point, y: 1, spatialReference: { wkid: 4326 } }],
+              null,
+              null,
+            ],
+            context: {
+              editRevision: revision,
+              readOnlyReason: null,
+              fields: Array.from({ length: 4 }, () => ({
+                allowedModes: [],
+                current: { present: false },
+              })),
+            },
+          };
+          if (pendingEditorGeometry) await pendingEditorGeometry.promise;
+          return response;
+        },
+        isGuarded: () => false,
+      },
+      assignments: {
+        load: async () => record(false),
+        async readGeometryMatches() {
+          reconciliations.push("bindings");
+          return record(false);
+        },
+        readPreview(id, pipelineId, { signal }) {
+          const pending = deferred();
+          const seen = currentAoi;
+          previewReads.push({
+            id,
+            pipelineId,
+            signal,
+            finish() {
+              pending.resolve({
+                aoiKey: previewAoiKey(seen),
+                workspaces: [{ id: "W", displayName: `Match for ${aoiSize(seen)}` }],
+              });
+            },
+          });
+          return pending.promise;
+        },
+      },
+      workStreams: {
+        list: async () => ({
+          items: ["ENC", "S102"].map((id) => ({ id, name: id })),
+          total: 2,
+        }),
+      },
+    },
+    createMap({ onAoiEvidence, onReceiptReconciled }) {
+      const overlay = createPackageGeometryOverlay({
+        receipts,
+        onAoiEvidence,
+        onReceiptReconciled,
+        source: {
+          async load(id) {
+            mapReads.push(id);
+            return { aoi: currentAoi, rawAoi: currentAoi, detailedGeometry: null };
+          },
+        },
+        renderer: {
+          stop() {},
+          clear() {},
+          destroy() {},
+          async prepare({ aoi: geometry }) {
+            const size = aoiSize(geometry);
+            await prepares.get(size)?.promise;
+            if (failDraw) throw new Error("Cannot draw the current Package AOI");
+            return { graphics: [size], detailCount: 0 };
+          },
+          replace({ graphics }) {
+            displayedAois.push(graphics[0]);
+          },
+        },
+      });
+      selectedOverlay = overlay;
+      return {
+        selectContext: (feature) => void overlay.setPackage(feature?.id),
+        publishPackageGeometry(id, geometry) {
+          mapPublications.push([id, aoiSize(geometry.aoi)]);
+          void overlay.setPackage(id, { receipt: geometry });
+        },
+        prospective: {
+          async set(pipelineId, workspaces, { signal }) {
+            await previewPrepares.get(workspaces[0]?.displayName)?.promise;
+            signal.throwIfAborted();
+            draws.set(pipelineId, workspaces);
+          },
+          remove: (pipelineId) => draws.delete(pipelineId),
+        },
+        destroy: overlay.destroy,
+      };
+    },
+    onPackageGeometryReadback(id, _geometry, evidence) {
+      reconciliations.push([id, evidence]);
+    },
+    onPackageGeometryInvalidated: (outcome) => mutations.push(outcome),
+  });
+  return {
+    dom,
+    page,
+    receipts,
+    editorReads,
+    previewReads,
+    mapReads,
+    mapPublications,
+    displayedAois,
+    draws,
+    prepares,
+    previewPrepares,
+    reconciliations,
+    mutations,
+    get overlay() {
+      return selectedOverlay;
+    },
+    advance(size, nextPoint = point) {
+      currentAoi = aoi(size);
+      point = nextPoint;
+      revision = String.fromCharCode(revision.charCodeAt(0) + 1).repeat(64);
+    },
+    holdEditorGeometry() {
+      pendingEditorGeometry = deferred();
+      return () => {
+        pendingEditorGeometry.resolve();
+        pendingEditorGeometry = undefined;
+      };
+    },
+    setDrawFailure(value) {
+      failDraw = value;
+    },
+    async start() {
+      page.activate();
+      await page.selectPackage("A");
+      await flush();
+      this.toggle(0);
+      await flush();
+    },
+    toggle(index) {
+      const row = dom.get("work-streams").children[index];
+      const checkbox = descendants(row, "INPUT")[0];
+      checkbox.checked = !checkbox.checked;
+      checkbox.listeners.get("change")();
+    },
+    openEditor() {
+      dom.get("package-editor-actions").children[1].click();
+      return page.element.children.find((child) => child.className?.includes("dc-package-editor"));
+    },
+    closeEditor(dialog) {
+      dialog.listeners.get("cancel")({ preventDefault() {} });
+    },
+    destroy() {
+      page.destroy();
+      dom.restore();
+    },
+  };
+}
+
+test("A coherent Editor read refreshes an externally changed AOI without a previous receipt", async () => {
+  const f = editorAoiFixture();
+  try {
+    await f.start();
+    f.previewReads[0].finish();
+    await flush();
+    assert.equal(f.receipts.capture("A"), undefined);
+    assert.deepEqual(f.displayedAois, [2]);
+    assert.match(nodeText(f.dom.get("work-streams")), /Match for 2/);
+
+    const publication = deferred();
+    f.prepares.set(4, publication);
+    f.advance(4);
+    f.openEditor();
+    await flush();
+    assert.deepEqual(f.mapPublications, [["A", 4]]);
+    assert.equal(f.draws.size, 0);
+    assert.doesNotMatch(nodeText(f.dom.get("work-streams")), /Match for 2/);
+    assert.equal(f.previewReads.length, 1, "The old AOI is still on the map");
+    assert.deepEqual(f.displayedAois, [2]);
+
+    publication.resolve();
+    await flush();
+    assert.deepEqual(f.displayedAois, [2, 4]);
+    assert.equal(f.previewReads.length, 2);
+    f.previewReads[1].finish();
+    await flush();
+    assert.match(nodeText(f.dom.get("work-streams")), /Match for 4/);
+    assert.deepEqual(f.editorReads, ["Details", "Geometry"]);
+    assert.deepEqual(f.mapReads, ["A"]);
+    assert.deepEqual(f.mutations, []);
+    assert.deepEqual(f.reconciliations, []);
+  } finally {
+    f.destroy();
+  }
+});
+
+test("Equivalent AOI from ordinary Editor open or a new Detailed revision preserves the ready preview", async () => {
+  const f = editorAoiFixture();
+  try {
+    await f.start();
+    f.previewReads[0].finish();
+    await flush();
+    const match = f.draws.get("ENC");
+    const dialog = f.openEditor();
+    await flush();
+    assert.equal(dialog.open, true);
+    f.closeEditor(dialog);
+    assert.equal(dialog.open, false);
+
+    f.advance(2, 2);
+    f.openEditor();
+    await flush();
+    assert.deepEqual(f.editorReads, ["Details", "Geometry", "Details", "Geometry"]);
+    assert.deepEqual(f.mapPublications, []);
+    assert.deepEqual(f.displayedAois, [2]);
+    assert.equal(f.draws.get("ENC"), match);
+    assert.equal(f.previewReads.length, 1);
+    assert.deepEqual(f.mapReads, ["A"]);
+  } finally {
+    f.destroy();
+  }
+});
+
+test("A changed Editor AOI aborts a pending preview and a failed display requires map Retry", async () => {
+  const f = editorAoiFixture();
+  try {
+    await f.start();
+    f.advance(5);
+    f.setDrawFailure(true);
+    f.openEditor();
+    await flush();
+    assert.equal(f.previewReads[0].signal.aborted, true);
+    f.previewReads[0].finish();
+    await flush();
+    assert.equal(f.previewReads.length, 1);
+    assert.equal(f.draws.size, 0);
+    assert.match(nodeText(f.dom.get("work-streams")), /Retry the Assignment map/);
+    assert.deepEqual(f.mapReads, ["A"]);
+
+    f.setDrawFailure(false);
+    f.dom.get("map-retry").click();
+    await flush();
+    assert.deepEqual(f.mapReads, ["A", "A"]);
+    assert.deepEqual(f.displayedAois, [2, 5]);
+    assert.equal(f.previewReads.length, 2);
+    f.previewReads[1].finish();
+    await flush();
+    assert.match(nodeText(f.dom.get("work-streams")), /Match for 5/);
+  } finally {
+    f.destroy();
+  }
+});
+
+test("Obsolete Editor readback cannot replace newer authorized AOI or revive revoked evidence", async (t) => {
+  for (const outcome of ["newer", "denied"]) {
+    await t.test(outcome, async () => {
+      const f = editorAoiFixture();
+      try {
+        await f.start();
+        f.previewReads[0].finish();
+        await flush();
+        f.advance(3);
+        const release = f.holdEditorGeometry();
+        f.openEditor();
+        await flush();
+
+        if (outcome === "newer") {
+          f.advance(6);
+          await f.overlay.setPackage("A", { reload: true });
+        } else {
+          f.receipts.deny("A", f.receipts.capture("A"), new Error("Access denied"));
+        }
+        release();
+        await flush();
+        assert.deepEqual(f.mapPublications, []);
+        assert.deepEqual(f.mutations, []);
+        assert.equal(f.receipts.capture("A")?.denied, outcome === "denied" ? true : undefined);
+        if (outcome === "newer") {
+          assert.deepEqual(f.displayedAois, [2, 6]);
+          assert.equal(f.previewReads.length, 2);
+          f.previewReads[1].finish();
+          await flush();
+          assert.match(nodeText(f.dom.get("work-streams")), /Match for 6/);
+        } else {
+          assert.deepEqual(f.displayedAois, [2]);
+          assert.equal(f.previewReads.length, 1);
+          assert.equal(f.draws.size, 0);
+        }
+      } finally {
+        f.destroy();
+      }
+    });
+  }
+});
+
+test("A late preview preparation cannot draw over the new Editor AOI", async () => {
+  const f = editorAoiFixture();
+  try {
+    await f.start();
+    const oldPaint = deferred();
+    f.previewPrepares.set("Match for 2", oldPaint);
+    f.previewReads[0].finish();
+    await flush();
+    assert.equal(f.draws.size, 0);
+    f.advance(4);
+    f.openEditor();
+    await flush();
+    f.previewReads[1].finish();
+    await flush();
+    oldPaint.resolve();
+    await flush();
+    assert.deepEqual(f.displayedAois, [2, 4]);
+    assert.match(nodeText(f.dom.get("work-streams")), /Match for 4/);
+    assert.deepEqual(f.draws.get("ENC"), [{ id: "W", displayName: "Match for 4" }]);
+    assert.deepEqual(f.mapReads, ["A"]);
+  } finally {
+    f.destroy();
+  }
+});
+
+test("Geometry prepared before the Editor read cannot replace its later verified AOI", async () => {
+  const f = editorAoiFixture();
+  try {
+    await f.start();
+    f.previewReads[0].finish();
+    await flush();
+    const oldGeometry = deferred();
+    f.prepares.set(2, oldGeometry);
+    const olderRead = f.overlay.setPackage("A", { reload: true });
+    await flush();
+
+    f.advance(4);
+    f.openEditor();
+    await flush();
+    assert.deepEqual(f.displayedAois, [2, 4]);
+    assert.equal(f.previewReads.length, 2);
+    f.previewReads[1].finish();
+    oldGeometry.resolve();
+    await olderRead;
+    await flush();
+    assert.deepEqual(f.displayedAois, [2, 4]);
+    assert.match(nodeText(f.dom.get("work-streams")), /Match for 4/);
+    assert.deepEqual(
+      f.mapReads,
+      ["A", "A"],
+      "Only selection and the explicit reload read geometry"
+    );
+  } finally {
+    f.destroy();
   }
 });

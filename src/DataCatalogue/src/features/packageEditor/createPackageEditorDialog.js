@@ -23,7 +23,9 @@ export function createPackageEditorDialog({
   onOpenChange,
   createGeometryMap,
   onGeometryOutcome,
+  captureGeometryReadback,
   onGeometryReadback,
+  onGeometryPreviewUncertain,
 }) {
   const combined = typeof service.readGeometry === "function";
   const dialog = document.createElement("dialog");
@@ -365,7 +367,9 @@ export function createPackageEditorDialog({
     onReadback,
     onReview,
     onGeometryOutcome,
+    captureGeometryReadback,
     onGeometryReadback,
+    onGeometryPreviewUncertain,
   });
 
   function allowClose() {

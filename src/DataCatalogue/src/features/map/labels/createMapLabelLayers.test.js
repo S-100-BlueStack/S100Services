@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { PROSPECTIVE_WORKSPACE_SYMBOL } from "../assignment/prospectiveWorkspaceSymbol.js";
 import { createMapLabelLayers, MAP_LABEL_STYLES } from "./createMapLabelLayers.js";
 
 function polygon(wkid = 4326) {
@@ -11,7 +12,7 @@ function polygon(wkid = 4326) {
   };
 }
 
-function fixture(kind = "workspace") {
+function fixture(kind = "workspace", color) {
   const map = {
     layers: [],
     add(layer) {
@@ -34,7 +35,7 @@ function fixture(kind = "workspace") {
       Object.assign(this, options);
     }
   }
-  const labels = createMapLabelLayers({ map, FeatureLayer, Graphic, kind });
+  const labels = createMapLabelLayers({ map, FeatureLayer, Graphic, kind, color });
   return { map, labels };
 }
 
@@ -178,5 +179,32 @@ test("Detailed point labels use exact point anchors and their supplied numbers",
   labels.destroy();
   labels.replace(entries);
   assert.equal(replacement.destroyed, true);
+  assert.equal(map.layers.length, 0);
+});
+
+test("Expected Workspace labels use compact native polygon placement and the preview color", () => {
+  const { color } = PROSPECTIVE_WORKSPACE_SYMBOL.outline;
+  const { map, labels } = fixture("prospectiveWorkspace", color);
+  const geometry = polygon();
+  labels.replace([
+    { id: '["enc","shared"]', text: "Actual Workspace α", geometry },
+    { id: '["paper","shared"]', text: "Actual Workspace β", geometry },
+  ]);
+  const [layer] = map.layers;
+  assert.equal(layer.geometryType, "polygon");
+  assert.equal(layer.source[0].geometry, geometry);
+  assert.deepEqual(
+    layer.source.map(({ attributes }) => attributes.labelText),
+    ["Actual Workspace α", "Actual Workspace β"]
+  );
+  const [labelClass] = layer.labelingInfo;
+  assert.equal(labelClass.labelPlacement, "always-horizontal");
+  assert.equal(labelClass.deconflictionStrategy, "static");
+  assert.deepEqual(labelClass.symbol.color, color);
+  assert.ok(labelClass.symbol.font.size < MAP_LABEL_STYLES.workspace.size);
+  assert.equal(labelClass.symbol.font.weight, "bold");
+  assert.equal(layer.popupEnabled, false);
+  assert.equal(layer.legendEnabled, false);
+  labels.destroy();
   assert.equal(map.layers.length, 0);
 });

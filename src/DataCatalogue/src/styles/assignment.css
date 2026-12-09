@@ -739,7 +739,7 @@ html[data-theme="dark"] .dc-assignment-page button.dc-assignment-map-retry:hover
   }
 }
 
-/* Saved Workspace matches are semantic text, never draft selection controls. */
+/* Workspace matches are presented as read-only text. */
 .dc-pipeline-binding-row {
   position: relative;
   padding-block: 3px;
@@ -765,6 +765,10 @@ html[data-theme="dark"] .dc-assignment-page button.dc-assignment-map-retry:hover
 .dc-auto-workspaces__item {
   padding: 2px 0;
   overflow-wrap: anywhere;
+}
+.dc-assignment-page button.dc-auto-workspaces__retry {
+  margin-block-start: 2px;
+  padding: 1px 5px;
 }
 .dc-work-stream-row__selection input {
   margin: 0;

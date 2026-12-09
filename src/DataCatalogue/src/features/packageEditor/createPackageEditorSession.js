@@ -48,7 +48,9 @@ export function createPackageEditorSession({
   onReadback,
   onReview,
   onGeometryOutcome,
+  captureGeometryReadback,
   onGeometryReadback,
+  onGeometryPreviewUncertain,
 }) {
   let alive = true;
   let state = null;
@@ -56,6 +58,7 @@ export function createPackageEditorSession({
   let originalRequest = null;
   let siblingRequest = null;
   let unfinishedGeometryRecovery = null;
+  let canPublishFreshGeometry;
   const combined = typeof service.readGeometry === "function";
   const revision = (item) => item?.editContext?.editRevision;
   const coherent = () =>
@@ -116,6 +119,8 @@ export function createPackageEditorSession({
     const id = state.id;
     const previousGeometry = state.geometry;
     const recoveryKind = state.recoveryKind;
+    const canPublish = combined ? captureGeometryReadback?.(id) : undefined;
+    canPublishFreshGeometry = undefined;
     readRequest = controller;
     publish({
       loading: true,
@@ -164,12 +169,18 @@ export function createPackageEditorSession({
     if (!alive || state?.id !== id) return;
     if (current && !mismatch) onReadback?.(current, review, recoveryKind);
     if (!paired(id, current, currentGeometry)) return;
+    if (review) canPublishFreshGeometry = canPublish;
     if (!review || recoveryKind === "geometry") {
       const aoiChanged = Boolean(
         previousGeometry &&
         !sameGeometryValue(previousGeometry.groups[0], currentGeometry.groups[0])
       );
-      onGeometryReadback?.(currentGeometry, { recoveryKind, recoveryAttempt, aoiChanged });
+      onGeometryReadback?.(currentGeometry, {
+        recoveryKind,
+        recoveryAttempt,
+        aoiChanged,
+        canPublish,
+      });
     }
     return currentGeometry;
   }
@@ -284,6 +295,7 @@ export function createPackageEditorSession({
       });
       if (!spatial) onReview?.(current.base, state.review);
       if (spatial && uncertain) {
+        if (current.operations.aoi) onGeometryPreviewUncertain?.(current.id, true);
         const finishRecovery = (verified) => {
           if (!alive || unfinishedGeometryRecovery !== finishRecovery) return;
           unfinishedGeometryRecovery = null;
@@ -301,6 +313,9 @@ export function createPackageEditorSession({
             aoiChanged: Boolean(observedAoiChange || (mightStillCommit && current.operations.aoi)),
             observedAoiChange: Boolean(observedAoiChange),
           });
+          if (current.operations.aoi && verified && !mightStillCommit) {
+            onGeometryPreviewUncertain?.(current.id, false);
+          }
         };
         unfinishedGeometryRecovery = finishRecovery;
         finishRecovery(await read({ recoveryAttempt: true }));
@@ -345,6 +360,7 @@ export function createPackageEditorSession({
     let fresh = null;
     let freshGeometry = null;
     const controller = new AbortController();
+    const canPublish = captureGeometryReadback?.(current.id);
     siblingRequest = controller;
     try {
       if (spatial) {
@@ -364,6 +380,7 @@ export function createPackageEditorSession({
     const safe = spatial
       ? !Object.keys(current.draft).length || detailsProof(current.base, fresh)
       : geometryProof(current.geometry, freshGeometry, current.operations);
+    canPublishFreshGeometry = matches && !safe ? canPublish : undefined;
     if (matches && safe) publish({ base: fresh, geometry: freshGeometry, pending: false });
     else
       publish({
@@ -498,7 +515,8 @@ export function createPackageEditorSession({
           ? "Drafts reapplied. Review each panel before saving."
           : "Draft reapplied. Review it and select Save changes to submit.",
       });
-      if (combined) onGeometryReadback?.(state.geometry);
+      if (combined) onGeometryReadback?.(state.geometry, { canPublish: canPublishFreshGeometry });
+      canPublishFreshGeometry = undefined;
       return true;
     },
     read,

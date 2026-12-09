@@ -2,6 +2,13 @@
 // FeatureLayers supply native label placement/deconfliction without an API read.
 export const MAP_LABEL_STYLES = Object.freeze({
   workspace: Object.freeze({ title: "Workspace labels", minScale: 5_000_000, size: 10 }),
+  prospectiveWorkspace: Object.freeze({
+    title: "Expected Workspace labels",
+    minScale: 0,
+    size: 14,
+    haloSize: 1,
+    weight: "bold",
+  }),
   package: Object.freeze({ title: "Package labels", minScale: 3_000_000, size: 8 }),
   detailedPoint: Object.freeze({ title: "Detailed point labels", minScale: 0, size: 9 }),
 });
@@ -22,10 +29,11 @@ function sameEntries(previous, next) {
   );
 }
 
-export function createMapLabelLayers({ map, FeatureLayer, Graphic, kind }) {
+export function createMapLabelLayers({ map, FeatureLayer, Graphic, kind, color }) {
   const style = MAP_LABEL_STYLES[kind];
   if (!style) throw new Error("Unsupported map label kind.");
-  const isWorkspace = kind === "workspace";
+  const isPreview = kind === "prospectiveWorkspace";
+  const usesPolygon = kind === "workspace" || isPreview;
   const isDetailedPoint = kind === "detailedPoint";
   let layers = [];
   let currentEntries = [];
@@ -33,6 +41,7 @@ export function createMapLabelLayers({ map, FeatureLayer, Graphic, kind }) {
 
   function clearLayers() {
     for (const layer of layers) {
+      if (isPreview) layer.visible = false;
       map.remove(layer);
       layer.destroy();
     }
@@ -61,9 +70,9 @@ export function createMapLabelLayers({ map, FeatureLayer, Graphic, kind }) {
     for (const entry of next) {
       try {
         const geometry =
-          isWorkspace || isDetailedPoint ? entry.geometry : entry.geometry.extent?.center;
+          usesPolygon || isDetailedPoint ? entry.geometry : entry.geometry.extent?.center;
         if (!geometry?.spatialReference) continue;
-        if (!isWorkspace && ![geometry.x, geometry.y].every(Number.isFinite)) continue;
+        if (!usesPolygon && ![geometry.x, geometry.y].every(Number.isFinite)) continue;
         const spatialReference = geometry.spatialReference;
         const key = JSON.stringify(spatialReference.toJSON());
         if (!groups.has(key)) groups.set(key, { spatialReference, entries: [] });
@@ -91,7 +100,7 @@ export function createMapLabelLayers({ map, FeatureLayer, Graphic, kind }) {
             },
           ],
           objectIdField: "ObjectID",
-          geometryType: isWorkspace ? "polygon" : "point",
+          geometryType: usesPolygon ? "polygon" : "point",
           spatialReference: group.spatialReference,
           minScale: style.minScale,
           listMode: "hide",
@@ -100,7 +109,7 @@ export function createMapLabelLayers({ map, FeatureLayer, Graphic, kind }) {
           renderer: {
             type: "simple",
             symbol: {
-              ...(isWorkspace
+              ...(usesPolygon
                 ? { type: "simple-fill", style: "none" }
                 : { type: "simple-marker", style: "circle", size: isDetailedPoint ? 8 : 1 }),
               color: [0, 0, 0, 0],
@@ -111,7 +120,7 @@ export function createMapLabelLayers({ map, FeatureLayer, Graphic, kind }) {
           labelingInfo: [
             {
               labelExpressionInfo: { expression: "$feature.labelText" },
-              labelPlacement: isWorkspace
+              labelPlacement: usesPolygon
                 ? "always-horizontal"
                 : isDetailedPoint
                   ? "below-center"
@@ -119,10 +128,10 @@ export function createMapLabelLayers({ map, FeatureLayer, Graphic, kind }) {
               deconflictionStrategy: "static",
               symbol: {
                 type: "text",
-                color: isWorkspace || isDetailedPoint ? "#24303d" : "#174b75",
+                color: color ?? (usesPolygon || isDetailedPoint ? "#24303d" : "#174b75"),
                 haloColor: "#ffffff",
-                haloSize: 1.5,
-                font: { family: "Arial", size: style.size, weight: "bold" },
+                haloSize: style.haloSize ?? 1.5,
+                font: { family: "Arial", size: style.size, weight: style.weight ?? "bold" },
               },
             },
           ],
@@ -133,6 +142,7 @@ export function createMapLabelLayers({ map, FeatureLayer, Graphic, kind }) {
         // Labels are optional presentation. A label-layer failure must not
         // invalidate the already published authoritative geometry or popup.
         if (layer) {
+          if (isPreview) layer.visible = false;
           map.remove(layer);
           layer.destroy();
         }

@@ -723,3 +723,12 @@ then starts a native Sketch update for an eligible current graphic. The
 read-only outline can keep its visual stacking position. Drawing, handles
 and active-operation tools remain in Sketch. The Creator's native selection
 path is unchanged.
+
+### DC-ASSIGN-MATCH-PREVIEW-FE-01 - Expected Workspace match status and Retry (candidate)
+
+The Workstream row uses its existing native status region and read-only list
+for expected match results. A native text Retry button keeps the same
+compact styling and keyboard focus rules as the existing Assignment controls.
+The map legend retains its native disclosure and shares the prospective outline
+color and width with the ArcGIS symbol. The expected Workspace names use
+native ArcGIS polygon labels with the same outline color.

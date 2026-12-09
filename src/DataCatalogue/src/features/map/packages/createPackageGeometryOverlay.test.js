@@ -16,7 +16,11 @@ const deferred = () => {
   return { promise, resolve, reject };
 };
 
-function fixture({ onReceiptReconciled, receipts = createPackageGeometryReceipts() } = {}) {
+function fixture({
+  onReceiptReconciled,
+  onAoiEvidence,
+  receipts = createPackageGeometryReceipts(),
+} = {}) {
   const requests = new Map();
   const published = [];
   const draws = [];
@@ -24,9 +28,9 @@ function fixture({ onReceiptReconciled, receipts = createPackageGeometryReceipts
   let disposed = false;
   const overlay = createPackageGeometryOverlay({
     source: {
-      load(id, { signal }) {
+      load(id, { signal, includeAoiEvidence }) {
         const request = deferred();
-        requests.set(id, { ...request, signal });
+        requests.set(id, { ...request, signal, includeAoiEvidence });
         return request.promise;
       },
     },
@@ -54,6 +58,7 @@ function fixture({ onReceiptReconciled, receipts = createPackageGeometryReceipts
     },
     onStatus: (state) => published.push(state),
     onReceiptReconciled,
+    onAoiEvidence,
     receipts,
   });
   return { overlay, requests, published, draws, focused, receipts };
@@ -373,4 +378,34 @@ test("a locally superseded denial cannot clear newer geometry", async () => {
   assert.equal(oldRead.signal.aborted, true);
   assert.equal(receipts.get("A"), receipt);
   assert.deepEqual(draws.filter(Array.isArray), [["replace", receipt.graphics]]);
+});
+
+test("Only current authorized raw AOI evidence is published for Assignment previews", async () => {
+  const events = [];
+  const { overlay, requests } = fixture({ onAoiEvidence: (...args) => events.push(args) });
+  const aoi = { rings: [[[0, 0, 8]]], hasZ: true };
+  const old = overlay.setPackage("A");
+  assert.equal(requests.get("A").includeAoiEvidence, true);
+  await overlay.setPackage("A", { receipt: { aoi, graphics: ["new"] } });
+  requests.get("A").resolve({ rawAoi: {}, aoi: {}, graphics: ["old"] });
+  await old;
+  assert.deepEqual(events, [
+    ["A", "pending"],
+    ["A", "ready", aoi],
+  ]);
+
+  const read = overlay.setPackage("A", { reload: true });
+  const ordinaryRaw = { rings: [[[0, 0, 9]]], hasZ: true };
+  requests.get("A").resolve({ rawAoi: ordinaryRaw, aoi: {}, graphics: ["current"] });
+  await read;
+  const rejected = overlay.setPackage("A", { reload: true });
+  requests.get("A").reject(Object.assign(new Error("Denied"), { status: 403 }));
+  await rejected;
+  assert.deepEqual(events.slice(2), [
+    ["A", "pending"],
+    ["A", "ready", ordinaryRaw],
+    ["A", "pending"],
+    ["A", "unavailable"],
+  ]);
+  overlay.destroy();
 });
