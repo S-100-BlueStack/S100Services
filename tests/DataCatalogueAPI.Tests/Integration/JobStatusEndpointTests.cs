@@ -64,7 +64,7 @@ public sealed class JobStatusEndpointTests(CatalogueFixture runtime) : Catalogue
         Assert.Equal(siblingBefore, (await this.ReadPage(Members(pipeline.Id, sibling.Id))).Items.Single(item => item.PackageId == row.PackageId).JobStatus);
 
         var latest = Assert.Single((await this.ReadPage(members + "?pageSize=1")).Items);
-        Assert.Equal(new JobStatusResponse(written.Status, written.Revision, written.UpdatedAtUtc, written.UpdatedBy), latest.JobStatus);
+        Assert.Equal(new JobStatusResponse(written.Status, written.Revision, written.UpdatedAtUtc, written.UpdatedBy, written.Qc), latest.JobStatus);
         var overview = (await this.Client.GetFromJsonAsync<PagedResponse<WorkspaceOverviewResponse>>($"/v1/pipelines/{pipeline.Id}/workspaces/overview"))!;
         var overviewMember = overview.Items.Single(item => item.Workspace.Id == workspace.Id).Packages!.Items.Single(item => item.PackageId == row.PackageId);
         var mcp = new CatalogueReadTools(this.App.Services.GetRequiredService<IDataCatalogueReadService>(),
@@ -141,7 +141,7 @@ public sealed class JobStatusEndpointTests(CatalogueFixture runtime) : Catalogue
     }
 
     [Fact]
-    public async Task Editor_changes_preserve_status_and_history_v4_retains_all_editor_evidence() {
+    public async Task Editor_changes_preserve_approval_and_history_v5_retains_all_editor_evidence() {
         await this.CategoryAsync("GeneralSubmission", "GS");
         var pipeline = await this.PipelineAsync();
         var workspace = await this.WorkspaceAsync(pipeline.Id);
@@ -154,6 +154,7 @@ public sealed class JobStatusEndpointTests(CatalogueFixture runtime) : Catalogue
         var first = (await this.Client.GetFromJsonAsync<PackageResponse>(editQuery))!.EditContext!.EditRevision!;
         var status = await this.Write(Status(membership, package.Id), "noUpdate",
             Assert.Single((await this.ReadPage(membership)).Items).JobStatus.Revision);
+        var approved = await this.Review($"{membership}/{package.Id}/qc", "approve", status.Revision);
         Assert.Equal(first, (await this.Client.GetFromJsonAsync<PackageResponse>(editQuery))!.EditContext!.EditRevision);
 
         using var edit = await this.Client.PatchAsJsonAsync(path + "?contractVersion=2", new {
@@ -172,8 +173,11 @@ public sealed class JobStatusEndpointTests(CatalogueFixture runtime) : Catalogue
         });
         Assert.Equal(HttpStatusCode.OK, details.StatusCode);
         Assert.Equal(current, (await this.PackageStateAsync(package.Id)).GeometryRef);
-        Assert.Equal(status.Revision, Assert.Single((await this.ReadPage(membership)).Items).JobStatus.Revision);
-        var history = (await this.Client.GetFromJsonAsync<PackageHistoryResponse>(path + "/history?contractVersion=4"))!;
+        var member = Assert.Single((await this.ReadPage(membership)).Items).JobStatus;
+        Assert.Equal(approved.Revision, member.Revision);
+        Assert.Equal(approved.Qc, member.Qc);
+        var history = (await this.Client.GetFromJsonAsync<PackageHistoryResponse>(path + "/history?contractVersion=5"))!;
+        Assert.Single(history.Items, item => item.EventType == "jobQcChanged");
         Assert.Single(history.Items, item => item.EventType == "jobStatusChanged");
         Assert.NotNull(Assert.Single(history.Items, item => item.EventType == "descriptionsUpdated").DescriptionChange);
         Assert.NotNull(Assert.Single(history.Items, item => item.EventType == "geometryReplaced").GeometryChange);
@@ -191,6 +195,8 @@ public sealed class JobStatusEndpointTests(CatalogueFixture runtime) : Catalogue
         var path = Status(membership, package.Id);
         await this.WaitForCount(membership, 1);
         var done = await this.Write(path, "done", Assert.Single((await this.ReadPage(membership)).Items).JobStatus.Revision);
+        var qcPath = $"{membership}/{package.Id}/qc";
+        var approved = await this.Review(qcPath, "approve", done.Revision);
         var geometry = $"/v1/packages/{package.Id}/geometry";
         var dispatcher = this.Runtime.Dispatcher;
         var queued = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -205,6 +211,7 @@ public sealed class JobStatusEndpointTests(CatalogueFixture runtime) : Catalogue
         var status = services.GetRequiredService<WorkspaceService>();
         Task<PackageState?>? move = null;
         Task<JobStatusMutationResponse>? pending = null;
+        Task<JobStatusMutationResponse>? pendingQc = null;
         try {
             await queued.Task.WaitAsync(TimeSpan.FromSeconds(10));
             // The real geometry writer owns EditGate while its native update is queued.
@@ -212,21 +219,28 @@ public sealed class JobStatusEndpointTests(CatalogueFixture runtime) : Catalogue
                 Aoi = DistantGeometry, Points = DistantDetailPoints,
             }, default, Actor);
             pending = status.SetJobStatusAsync(pipeline.Id, workspace.Id, package.Id,
-                new("open", done.Revision), Actor, default);
+                new("open", approved.Revision), Actor, default);
+            pendingQc = status.SetJobQcAsync(pipeline.Id, workspace.Id, package.Id,
+                new("undoApproval", approved.Revision, null), Actor, default);
             Assert.False(pending.IsCompleted);
+            Assert.False(pendingQc.IsCompleted);
         }
         finally { release.Set(); }
         await blocking.WaitAsync(TimeSpan.FromSeconds(10));
         Assert.NotNull(await move!.WaitAsync(TimeSpan.FromSeconds(10)));
         var lost = await Assert.ThrowsAsync<JobStatusConflictException>(() => pending!.WaitAsync(TimeSpan.FromSeconds(10)));
         Assert.Equal("jobMembershipChanged", lost.Reason);
+        Assert.Equal("jobMembershipChanged", (await Assert.ThrowsAsync<JobStatusConflictException>(() =>
+            pendingQc!.WaitAsync(TimeSpan.FromSeconds(10)))).Reason);
         await this.WaitForCount(membership, 0);
         await this.ExpectConflict(path, "open", done.Revision, "jobMembershipChanged");
 
         using var back = await this.Client.PutAsJsonAsync(geometry, new { aoi = Geometry, points = OriginalDetailPoints });
         Assert.Equal(HttpStatusCode.OK, back.StatusCode);
         await this.WaitForCount(membership, 1);
-        Assert.Equal(done.Revision, Assert.Single((await this.ReadPage(membership)).Items).JobStatus.Revision);
+        var rematched = Assert.Single((await this.ReadPage(membership)).Items).JobStatus;
+        Assert.Equal(approved.Revision, rematched.Revision);
+        Assert.Equal(approved.Qc, rematched.Qc);
 
         var decision = $"/v1/packages/{package.Id}/discarded";
         using var blockedDiscard = await this.Client.PutAsJsonAsync(decision, new { operationId = Guid.NewGuid(), discarded = true, reason = "Still assigned" });
@@ -243,10 +257,13 @@ public sealed class JobStatusEndpointTests(CatalogueFixture runtime) : Catalogue
         await this.WaitForCount(membership, 1);
         var current = Assert.Single((await this.ReadPage(membership)).Items).JobStatus;
         Assert.Equal("open", current.Status);
+        Assert.Equal("notReady", current.Qc.Status);
         Assert.Null(current.UpdatedBy);
         await this.ExpectConflict(path, "open", done.Revision, "jobStatusRevisionConflict");
-        var timeline = (await this.Client.GetFromJsonAsync<PackageHistoryResponse>($"/v1/packages/{package.Id}/history?contractVersion=4"))!;
+        await this.ExpectQcConflict(qcPath, "approve", approved.Revision, "jobStatusRevisionConflict");
+        var timeline = (await this.Client.GetFromJsonAsync<PackageHistoryResponse>($"/v1/packages/{package.Id}/history?contractVersion=5"))!;
         Assert.Single(timeline.Items, item => item.EventType == "jobStatusChanged");
+        Assert.Single(timeline.Items, item => item.EventType == "jobQcChanged");
     }
 
     [Fact]
@@ -265,9 +282,13 @@ public sealed class JobStatusEndpointTests(CatalogueFixture runtime) : Catalogue
         await assignment.WaitAsync();
         try {
             var pending = status.SetJobStatusAsync(pipeline.Id, workspace.Id, package.Id, new("done", revision), Actor, token.Token);
+            var pendingQc = status.SetJobQcAsync(pipeline.Id, workspace.Id, package.Id,
+                new("approve", revision, null), Actor, token.Token);
             Assert.False(pending.IsCompleted);
+            Assert.False(pendingQc.IsCompleted);
             token.Cancel();
             await Assert.ThrowsAnyAsync<OperationCanceledException>(() => pending.WaitAsync(TimeSpan.FromSeconds(10)));
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => pendingQc.WaitAsync(TimeSpan.FromSeconds(10)));
         }
         finally { assignment.Release(); }
         Assert.True((await this.Write(Status(membership, package.Id), "noUpdate", revision).WaitAsync(TimeSpan.FromSeconds(10))).Changed);
@@ -341,6 +362,10 @@ public sealed class JobStatusEndpointTests(CatalogueFixture runtime) : Catalogue
             new { status = "done", expectedRevision = revision });
         Assert.Equal(HttpStatusCode.InternalServerError, broken.StatusCode);
         Assert.DoesNotContain("GlobalID", await broken.Content.ReadAsStringAsync());
+        using var brokenQc = await this.Client.PostAsJsonAsync($"{Members(pipeline.Id, other.Id)}/{package.Id}/qc",
+            new { action = "reject", expectedRevision = revision, reason = "Private QC text" });
+        Assert.Equal(HttpStatusCode.InternalServerError, brokenQc.StatusCode);
+        Assert.DoesNotContain("Private QC text", await brokenQc.Content.ReadAsStringAsync());
 
         var store = this.App.Services.GetRequiredService<InMemoryEventStore>();
         var streams = this.App.Services.GetRequiredService<StreamNameMap>();
@@ -348,8 +373,169 @@ public sealed class JobStatusEndpointTests(CatalogueFixture runtime) : Catalogue
         await store.DeleteStream(streams.GetStreamName(new BindingId(binding.Id!)), ExpectedStreamVersion.Any, default);
         using var direct = await this.Client.GetAsync(membership);
         Assert.Equal(HttpStatusCode.InternalServerError, direct.StatusCode);
+        using var unprovableQc = await this.Client.PostAsJsonAsync($"{membership}/{package.Id}/qc",
+            new { action = "approve", expectedRevision = revision });
+        Assert.Equal(HttpStatusCode.InternalServerError, unprovableQc.StatusCode);
         var overview = (await this.Client.GetFromJsonAsync<PagedResponse<WorkspaceOverviewResponse>>($"/v1/pipelines/{pipeline.Id}/workspaces/overview"))!;
         Assert.Null(overview.Items.Single(item => item.Workspace.Id == workspace.Id).Packages);
+    }
+
+    [Fact]
+    public async Task Qc_receipts_and_history_agree_across_current_member_reads() {
+        await this.CategoryAsync();
+        var pipeline = await this.PipelineAsync();
+        var workspace = await this.WorkspaceAsync(pipeline.Id);
+        var package = await this.PackageAsync();
+        await this.Bind(package.Id, pipeline.Id);
+        var members = Members(pipeline.Id, workspace.Id);
+        await this.WaitForCount(members, 1);
+        var qcPath = $"{members}/{package.Id}/qc";
+        var statusPath = Status(members, package.Id);
+        var initial = Assert.Single((await this.ReadPage(members)).Items).JobStatus;
+        Assert.Equal(new JobQcResponse("notReady", null, null, null), initial.Qc);
+        await this.ExpectQcConflict(qcPath, "approve", initial.Revision, "jobQcTransitionConflict");
+
+        this.User(@"PROD\B100001");
+        using var claim = await this.Client.PostAsJsonAsync($"/v1/pipelines/{pipeline.Id}/workspaces/{workspace.Id}/lock", new { expectedOwner = (string?)null });
+        Assert.Equal(HttpStatusCode.OK, claim.StatusCode);
+        this.User(Actor);
+        var completed = await this.Write(statusPath, "noUpdate", initial.Revision);
+        var approved = await this.Review(qcPath, "approve", completed.Revision);
+        Assert.True(approved.Changed);
+        Assert.Equal("noUpdate", approved.Status);
+        Assert.Equal("approved", approved.Qc.Status);
+        Assert.Equal(Actor, approved.Qc.UpdatedBy);
+        Assert.Equal(completed.UpdatedAtUtc, approved.UpdatedAtUtc);
+        Assert.Equal(approved with { Changed = false }, await this.Review(qcPath, "approve", approved.Revision));
+        await this.ExpectConflict(statusPath, "noUpdate", completed.Revision, "jobStatusRevisionConflict");
+        await this.ExpectQcConflict(qcPath, "reject", approved.Revision, "jobQcTransitionConflict", "Correction");
+
+        var undone = await this.Review(qcPath, "undoApproval", approved.Revision);
+        Assert.Equal("pending", undone.Qc.Status);
+        const string reason = "Ret geometri.\nPrøv igen.";
+        this.User(@"PROD\B100003");
+        var rejected = await this.Review(qcPath, "reject", undone.Revision, $"  {reason}  ");
+        Assert.Equal("open", rejected.Status);
+        Assert.Equal("notReady", rejected.Qc.Status);
+        Assert.Equal(reason, rejected.Qc.Rejection!.Reason);
+        Assert.Equal(rejected.UpdatedAtUtc, rejected.Qc.UpdatedAtUtc);
+        Assert.Equal(@"PROD\B100003", rejected.UpdatedBy);
+        Assert.Equal(rejected.UpdatedBy, rejected.Qc.Rejection.Actor);
+        await this.ExpectQcConflict(qcPath, "reject", undone.Revision, "jobStatusRevisionConflict", reason);
+        var expected = new JobStatusResponse(rejected.Status, rejected.Revision, rejected.UpdatedAtUtc, rejected.UpdatedBy, rejected.Qc);
+        var pageMember = Assert.Single((await this.ReadPage(members + "?pageSize=1")).Items);
+        var overview = (await this.Client.GetFromJsonAsync<PagedResponse<WorkspaceOverviewResponse>>($"/v1/pipelines/{pipeline.Id}/workspaces/overview"))!;
+        var overviewWorkspace = Assert.Single(overview.Items, item => item.Workspace.Id == workspace.Id);
+        var overviewMember = Assert.Single(overviewWorkspace.Packages!.Items);
+        var mcp = new CatalogueReadTools(this.App.Services.GetRequiredService<IDataCatalogueReadService>(),
+            new HttpContextAccessor(), NullLogger<CatalogueReadTools>.Instance);
+        var toolMember = Assert.Single((await mcp.ListWorkspacePackages(pipeline.Id, workspace.Id, default, pageSize: 1)).Items);
+        Assert.Equal(expected, pageMember.JobStatus);
+        Assert.Equal(expected, overviewMember.JobStatus);
+        Assert.Equal(expected, toolMember.JobStatus);
+        Assert.Equal(pageMember.Aoi.GetRawText(), overviewMember.Aoi.GetRawText());
+        Assert.Equal(pageMember.Aoi.GetRawText(), toolMember.Aoi.GetRawText());
+
+        var history = $"/v1/packages/{package.Id}/history";
+        foreach (var query in new[] { "05", "%205", "5&contractVersion=5", "6" }) {
+            using var invalid = await this.Client.GetAsync(history + "?contractVersion=" + query);
+            Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
+        }
+        foreach (var version in new[] { 1, 2, 3, 4 }) {
+            using var old = await this.Client.GetAsync(history + $"?contractVersion={version}&before={rejected.Qc.Rejection.EventId}");
+            Assert.Equal(HttpStatusCode.Conflict, old.StatusCode);
+            Assert.Equal("historyContractUpgradeRequired", await Reason(old));
+        }
+        var timeline = (await this.Client.GetFromJsonAsync<PackageHistoryResponse>(history + "?contractVersion=5"))!;
+        Assert.Equal(5, timeline.ContractVersion);
+        Assert.Equal(3, timeline.Items.Count(item => item.EventType == "jobQcChanged"));
+        var entry = Assert.Single(timeline.Items, item => item.Id == rejected.Qc.Rejection.EventId);
+        Assert.Equal("jobQcChanged", entry.EventType);
+        Assert.Equal(rejected.Qc.Rejection.Actor, entry.Actor);
+        Assert.Equal(rejected.Qc.Rejection.OccurredAtUtc, entry.OccurredAtUtc);
+        Assert.Equal(workspace.DisplayName, entry.JobQcChange!.WorkspaceName);
+        Assert.Equal(pipeline.DisplayName, entry.PipelineName);
+        Assert.Equal(reason, entry.JobQcChange.Reason);
+
+        var recompiled = await this.Write(statusPath, "done", rejected.Revision);
+        Assert.Null(recompiled.Qc.Rejection);
+        var reapproved = await this.Review(qcPath, "approve", recompiled.Revision);
+        var reopened = await this.Write(statusPath, "open", reapproved.Revision);
+        Assert.Equal(new JobQcResponse("notReady", null, null, null), reopened.Qc);
+        var refreshed = (await this.Client.GetFromJsonAsync<PackageHistoryResponse>(history + "?contractVersion=5"))!;
+        var invalidation = Assert.Single(refreshed.Items, item => item.JobQcChange?.Action == "compilationChanged");
+        Assert.Equal(reopened.UpdatedBy, invalidation.Actor);
+        Assert.Equal(reopened.UpdatedAtUtc, invalidation.OccurredAtUtc);
+        Assert.Equal(("done", "open", "approved", "notReady"), (invalidation.JobQcChange!.CompilationBefore,
+            invalidation.JobQcChange.CompilationAfter, invalidation.JobQcChange.QcBefore, invalidation.JobQcChange.QcAfter));
+        Assert.Contains(refreshed.Items, item => item.Id == entry.Id && item.JobQcChange?.Reason == reason);
+    }
+
+    [Fact]
+    public async Task Qc_rejects_bad_requests_before_membership_and_does_not_change_the_current_revision() {
+        await this.CategoryAsync();
+        var pipeline = await this.PipelineAsync();
+        var workspace = await this.WorkspaceAsync(pipeline.Id);
+        var package = await this.PackageAsync();
+        var members = Members(pipeline.Id, workspace.Id);
+        var path = $"{members}/{package.Id}/qc";
+        var shapedToken = new string('A', 64);
+        await this.ExpectQcConflict(path, "approve", shapedToken, "jobMembershipChanged");
+        await this.Bind(package.Id, pipeline.Id);
+        await this.WaitForCount(members, 1);
+        var initial = Assert.Single((await this.ReadPage(members)).Items).JobStatus;
+        var completed = await this.Write(Status(members, package.Id), "done", initial.Revision);
+        object[] invalid = [
+            new { action = "Approve", expectedRevision = completed.Revision },
+            new { action = "compilationChanged", expectedRevision = completed.Revision },
+            new { action = "approve", expectedRevision = new string('a', 64) },
+            new { action = "approve", expectedRevision = completed.Revision, reason = "" },
+            new { action = "undoApproval", expectedRevision = completed.Revision, reason = "Extra" },
+            new { action = "reject", expectedRevision = completed.Revision },
+            new { action = "reject", expectedRevision = shapedToken, reason = " \n " },
+            new { action = "reject", expectedRevision = completed.Revision, reason = new string(' ', 4000) + "x" },
+            new { action = "reject", expectedRevision = completed.Revision, reason = new string('x', 4001) },
+            new { action = "approve", expectedRevision = completed.Revision, actor = "spoofed" },
+            new { action = "approve", expectedRevision = completed.Revision, occurredAtUtc = DateTimeOffset.UtcNow },
+            new { action = "reject", expectedRevision = completed.Revision, reason = 12 },
+        ];
+        foreach (var body in invalid) {
+            using var response = await this.Client.PostAsJsonAsync(path, body);
+            Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        }
+        var valid = new { action = "approve", expectedRevision = completed.Revision };
+        using var missing = await this.Client.PostAsJsonAsync($"{members}/unknown/qc", valid);
+        using var malformed = await this.Client.PostAsJsonAsync($"{Members(pipeline.Id, "wrong")}/{package.Id}/qc", valid);
+        Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, malformed.StatusCode);
+
+        this.Client.DefaultRequestHeaders.Add("X-Test-DenyAccess", "true");
+        using var forbidden = await this.Client.PostAsJsonAsync(path, valid);
+        Assert.Equal(HttpStatusCode.Forbidden, forbidden.StatusCode);
+        this.Client.DefaultRequestHeaders.Remove("X-Test-DenyAccess");
+        this.Client.DefaultRequestHeaders.Remove(TestAuthentication.UserHeader);
+        using var unauthorized = await this.Client.PostAsJsonAsync(path, valid);
+        Assert.Equal(HttpStatusCode.Unauthorized, unauthorized.StatusCode);
+        this.User(Actor);
+
+        Assert.Equal(completed.Revision, Assert.Single((await this.ReadPage(members)).Items).JobStatus.Revision);
+        var maximum = string.Concat(Enumerable.Repeat("😀", 2000));
+        Assert.Equal(4000, maximum.Length);
+        Assert.Equal(maximum, (await this.Review(path, "reject", completed.Revision, maximum)).Qc.Rejection!.Reason);
+    }
+
+    private async Task<JobStatusMutationResponse> Review(string path, string action, string expectedRevision, string? reason = null) {
+        using var response = await this.Client.PostAsJsonAsync(path, new { action, expectedRevision, reason });
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.True(response.Headers.CacheControl?.NoStore == true);
+        return (await response.Content.ReadFromJsonAsync<JobStatusMutationResponse>())!;
+    }
+
+    private async Task ExpectQcConflict(string path, string action, string revision, string conflict, string? reason = null) {
+        using var response = await this.Client.PostAsJsonAsync(path, new { action, expectedRevision = revision, reason });
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        Assert.True(response.Headers.CacheControl?.NoStore == true);
+        Assert.Equal(conflict, await Reason(response));
     }
 
     private Task<BindingResponse> Bind(string packageId, string pipelineId) =>

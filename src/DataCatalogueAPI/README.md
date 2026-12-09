@@ -37,6 +37,30 @@ unchanged. To verify the IIS deployment and local configuration, see
 
 
 
+## Contextual Compilation and quality control
+
+The bounded Workspace overview, paginated Workspace Packages and read-only
+MCP `list_workspace_packages` share the current Job workflow projection.
+Status is scoped to the canonical Package, Pipeline, Workspace and assignment
+round. Use the existing status PUT to change Compilation and the sibling
+`POST /api/v1/pipelines/{id}/workspaces/{workspace}/packages/{packageId}/qc`
+to approve, undo approval or reject. Both require the current shared revision
+and return the full authoritative workflow snapshot plus `changed`.
+Use the recorded Workspace membership to reconcile an uncertain outcome.
+
+Approval and undo preserve the Compilation outcome. Rejection atomically
+returns the affected context to Open and records its reason. The same access
+policy supports self-review independently of advisory Workspace locks.
+Actual Compilation changes clear QC evidence. The current rejection remains
+available until the next real Compilation change or new assignment round.
+
+QC is a backend candidate pending Windows x64/CoreHost acceptance. Use
+isolated data until all History consumers support `contractVersion=5`.
+The event store is process-local for current development. See the
+[wire contract](../DataCatalogue/docs/BACKEND_CONTRACTS.md#dc-package-qc-01-be-01---contextual-quality-control)
+for actions, errors and History compatibility. Related rework-Package
+creation, functional QC frontend, role separation and STORE-01 are deferred.
+
 ## Read and append Workstream binding comments
 
 `GET /api/v1/packages/{id}/binding-comments` returns retained comments for a

@@ -21,10 +21,13 @@ public sealed class PackageHistoryService(InMemoryEventStore store, StreamNameMa
         ArgumentException.ThrowIfNullOrWhiteSpace(packageId);
         ArgumentOutOfRangeException.ThrowIfLessThan(pageSize, 1);
         ArgumentOutOfRangeException.ThrowIfGreaterThan(pageSize, MaximumPageSize);
-        if (contractVersion is not (1 or 2 or 3 or 4)) { throw new ArgumentOutOfRangeException(nameof(contractVersion)); }
+        if (contractVersion is not (1 or 2 or 3 or 4 or 5)) { throw new ArgumentOutOfRangeException(nameof(contractVersion)); }
         var events = store.ReadPackageEvents(packageId, streams.GetStreamName(new PackageId(packageId)), cancellationToken, out var initialSeverityId);
         if (events is null || !events.Any(item => item.Payload is PackagesEvents.V1.PackageCreated created && created.PackageId == packageId)) { return null; }
 
+        if (contractVersion < 5 && events.Any(item => item.Payload is DispatcherEvents.V1.JobQcChanged change && change.PackageId == packageId)) {
+            throw new PackageHistoryUpgradeException(5);
+        }
         if (contractVersion < 4 && events.Any(item => item.Payload is DispatcherEvents.V1.JobStatusChanged change && change.PackageId == packageId)) {
             throw new PackageHistoryUpgradeException(4);
         }
@@ -65,9 +68,13 @@ public sealed class PackageHistoryService(InMemoryEventStore store, StreamNameMa
             page = page.Select(item => {
                 if (item.PipelineId is null || !current.TryGetValue(item.PipelineId, out var pipeline)) { return item; }
                 var response = item with { PipelineName = pipeline.DisplayName };
-                if (item.JobStatusChange is not { } change) { return response; }
-                var workspace = pipeline.Workspaces.FirstOrDefault(candidate => candidate.Id == change.WorkspaceId);
-                return workspace is null ? response : response with { JobStatusChange = change with { WorkspaceName = workspace.DisplayName } };
+                var workspaceId = item.JobStatusChange?.WorkspaceId ?? item.JobQcChange?.WorkspaceId;
+                if (workspaceId is null) { return response; }
+                var workspace = pipeline.Workspaces.FirstOrDefault(candidate => candidate.Id == workspaceId);
+                if (workspace is null) { return response; }
+                return item.JobStatusChange is { } status
+                    ? response with { JobStatusChange = status with { WorkspaceName = workspace.DisplayName } }
+                    : response with { JobQcChange = item.JobQcChange! with { WorkspaceName = workspace.DisplayName } };
             }).ToArray();
         }
         cancellationToken.ThrowIfCancellationRequested();
@@ -100,7 +107,7 @@ public sealed class PackageHistoryService(InMemoryEventStore store, StreamNameMa
         // Derive prior values in that order, independently of sorting and cursor pagination.
         foreach (var item in events) {
             token.ThrowIfCancellationRequested();
-            if (item.Payload is not (DispatcherEvents.V1.Binded or DispatcherEvents.V1.Unbound or DispatcherEvents.V1.BindingCommentAdded or DispatcherEvents.V1.JobStatusChanged)) {
+            if (item.Payload is not (DispatcherEvents.V1.Binded or DispatcherEvents.V1.Unbound or DispatcherEvents.V1.BindingCommentAdded or DispatcherEvents.V1.JobStatusChanged or DispatcherEvents.V1.JobQcChanged)) {
                 if ((ulong)item.Revision != nextPackageRevision ||
                     item.Payload is not (PackageCreated or MetadataUpdated or SeverityUpdated or PackageDiscarded
                         or PackageReopened or GeometryReplaced or DetailedGeometryAdded or DescriptionsUpdated)) {
@@ -203,6 +210,11 @@ public sealed class PackageHistoryService(InMemoryEventStore store, StreamNameMa
             DispatcherEvents.V1.JobStatusChanged change when change.PackageId == packageId
                 => Entry("jobStatusChanged", change.UTC, change.Actor, change.PipelineId) with {
                     JobStatusChange = new(change.WorkspaceId, change.AssignmentRoundId, change.Before, change.After),
+                },
+            DispatcherEvents.V1.JobQcChanged change when change.PackageId == packageId
+                => Entry("jobQcChanged", change.UTC, change.Actor, change.PipelineId) with {
+                    JobQcChange = new(change.WorkspaceId, change.AssignmentRoundId, change.Action, change.CompilationBefore,
+                        change.CompilationAfter, change.QcBefore, change.QcAfter, change.Reason),
                 },
             _ => null,
         };

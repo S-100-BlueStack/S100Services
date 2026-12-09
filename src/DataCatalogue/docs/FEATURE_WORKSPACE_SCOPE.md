@@ -60,11 +60,19 @@ AOI. The server independently recalculates membership on Save.
 A **Job** is a Package within one `(packageId, pipelineId, workspaceId)` context.
 That complete tuple is its internal identity. Package Severity is shared across
 contexts. Live Compilation status belongs to the current assignment round
-of the full tuple. `Done` and `No update` are eligible for future QC. Pressing
+of the full tuple. `Done` and `No update` are eligible for QC. Pressing
 the active outcome sends an explicit Open request. AOI loss and re-match
 preserve progress within the round. Actual unbind and rebind starts Open.
 Work Scope, Workspace colors, open counts and list filtering use the same
-verified contextual snapshot. Ownership, QC and binding state remain independent.
+verified contextual snapshot. Ownership and binding state stay independent.
+
+The contextual QC backend candidate uses the same assignment round and revision
+as Compilation. Approve preserves the outcome. Undo approval returns QC to
+pending. Reject returns the affected Job to Open and records the reason.
+Actual Compilation changes reset QC eligibility. Content edits and overlap
+loss/regain preserve QC evidence within the same round. The existing Main
+Map still presents the accepted design preview until FE-01. See the
+[QC contract](BACKEND_CONTRACTS.md#dc-package-qc-01-be-01---contextual-quality-control).
 
 OWNER-01-BE-01 defines an advisory Workspace lock. Catalogue users with a
 mapped B-number may take responsibility, including takeover from an existing

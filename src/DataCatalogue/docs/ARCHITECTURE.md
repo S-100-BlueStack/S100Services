@@ -569,8 +569,25 @@ is live Main Map list-only; no mock data or Assignment changes are introduced.
 The user accepted and committed the design preview (`d038defa009814f60e6c25c660f232a2dce6a722`),
 subsequently merged at `d91b54b2a0cbe1ff00a60f483a5f0f39f5d3a3fc`. Functional QC
 filtering remains open.
-A future verified QC contract must extend the existing scope/filter pipeline
-rather than installing a second visibility owner.
+The later FE-01 integration owns mode filtering through the existing
+scope/filter pipeline.
+
+### Contextual QC backend candidate
+
+`WorkspaceService` runs both writes through the same geometry edit and assignment
+mutation gates, in that order. It reads the stored AOI and Workspace on the
+existing native dispatcher and captures the active binding position before
+the intersection. The event store synchronously checks the round and shared
+revision under its monitor, then appends one event with the current stream
+version. Comments, independent contexts and Package edits do not affect that
+revision. Each returned membership row performs a bounded projection lookup.
+
+The binding stream's `JobQcChanged` event updates the same per-Workspace
+projection as `JobStatusChanged`. An event captures both outcomes so
+rejection and approval invalidation have a single commit boundary. QC-only
+decisions retain the Compilation actor and timestamp. Package History v5
+reads both events through the existing retained binding stream index.
+Deployment of v5 readers and functional QC mode are tracked separately.
 
 ---
 

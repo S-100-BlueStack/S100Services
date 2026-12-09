@@ -42,6 +42,9 @@ public sealed record PackageHistoryEventResponse(Guid Id, string EventType, Date
 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public PackageHistoryJobStatusChangeResponse? JobStatusChange { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public PackageHistoryJobQcChangeResponse? JobQcChange { get; init; }
 }
 
 /// <summary>Compilation status changed in a specific Workspace and assignment round.</summary>
@@ -49,6 +52,15 @@ public sealed record PackageHistoryJobStatusChangeResponse(
     string WorkspaceId, Guid AssignmentRoundId, string Before, string After)
 {
     /// <summary>The current Workspace label when available.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? WorkspaceName { get; init; }
+}
+
+/// <summary>QC workflow evidence from one committed contextual Job event.</summary>
+public sealed record PackageHistoryJobQcChangeResponse(
+    string WorkspaceId, Guid AssignmentRoundId, string Action, string CompilationBefore, string CompilationAfter,
+    string QcBefore, string QcAfter, string? Reason)
+{
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? WorkspaceName { get; init; }
 }

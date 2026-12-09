@@ -165,6 +165,36 @@ public sealed class JobStatusTests
             await Assert.ThrowsAsync<PackageHistoryUpgradeException>(() => history.GetAsync(A.PackageId, page.NextBefore, 1, default, version));
             Assert.NotNull(await history.GetAsync("unrelated", null, 1, default, version));
         }
+        Assert.Equal(5, (await history.GetAsync(A.PackageId, null, 100, default, 5))!.ContractVersion);
+
+        var second = Read(store, A, secondRound);
+        var approval = store.ChangeJobQc(A, "approve", null, second.Revision, Actor, Streams, default).Status;
+        var undone = store.ChangeJobQc(A, "undoApproval", null, approval.Revision, Actor, Streams, default).Status;
+        var rejected = store.ChangeJobQc(A, "reject", "Correct data", undone.Revision, Actor, Streams, default).Status;
+        (await bindings.Handle(new DispatcherCommands.Unbind(BindingKey), default)).ThrowIfError();
+        (await bindings.Handle(new DispatcherCommands.RestoreBinding(BindingKey), default)).ThrowIfError();
+        var full = (await history.GetAsync(A.PackageId, null, 100, default, 5))!;
+        var rejection = Assert.Single(full.Items, item => item.Id == rejected.Qc.Rejection!.EventId);
+        Assert.Equal("jobQcChanged", rejection.EventType);
+        Assert.Equal(Actor, rejection.Actor);
+        Assert.Equal(rejected.UpdatedAtUtc, rejection.OccurredAtUtc);
+        Assert.Equal((A.WorkspaceId, "reject", "noUpdate", "open", "pending", "notReady", "Correct data"),
+            (rejection.JobQcChange!.WorkspaceId, rejection.JobQcChange.Action, rejection.JobQcChange.CompilationBefore,
+             rejection.JobQcChange.CompilationAfter, rejection.JobQcChange.QcBefore, rejection.JobQcChange.QcAfter, rejection.JobQcChange.Reason));
+        Assert.Contains(full.Items, item => item.Id == rejection.JobQcChange.AssignmentRoundId && item.EventType == "pipelineAssigned");
+        Assert.Equal("Correct data", history.FindEvent(A.PackageId, rejection.Id, default)!.JobQcChange!.Reason);
+        Assert.Null(history.FindEvent("unrelated", rejection.Id, default));
+        var oldest = full.Items[^1].Id;
+        Assert.Empty((await history.GetAsync(A.PackageId, oldest, 1, default, 5))!.Items);
+        foreach (var version in new[] { 1, 2, 3, 4 }) {
+            foreach (var cursor in new Guid?[] { null, rejection.Id, oldest }) {
+                var exception = await Assert.ThrowsAsync<PackageHistoryUpgradeException>(() =>
+                    history.GetAsync(A.PackageId, cursor, 1, default, version));
+                Assert.Contains("contractVersion=5", exception.Message);
+            }
+        }
+        Assert.NotNull(Assert.Single(full.Items, item => item.EventType == "descriptionsUpdated").DescriptionChange);
+        Assert.Same(evidence, Assert.Single(full.Items, item => item.EventType == "geometryReplaced").GeometryChange);
     }
 
     [Fact]
@@ -182,6 +212,162 @@ public sealed class JobStatusTests
         Assert.Throws<JobStatusConflictException>(() => Write(store, A, "done", original.Revision));
         await store.TruncateStream(BindingStream(), new StreamTruncatePosition(0), ExpectedStreamVersion.Any, default);
         Assert.Throws<InvalidOperationException>(() => Read(store, A, currentPosition));
+    }
+
+    [Theory]
+    [InlineData("done", "noUpdate")]
+    [InlineData("noUpdate", "done")]
+    [InlineData("done", "open")]
+    [InlineData("noUpdate", "open")]
+    public async Task Qc_transitions_keep_separate_evidence_and_replay_one_event_per_change(string outcome, string nextOutcome) {
+        const string reviewer = @"PROD\B100002";
+        var store = new InMemoryEventStore();
+        var position = await Bind(store);
+        var initial = Read(store, A, position);
+        var independent = Read(store, B, position);
+        Assert.Equal(new JobQcSnapshot("notReady"), initial.Qc);
+        foreach (var action in new[] { "approve", "undoApproval", "reject" }) {
+            Assert.Throws<JobQcTransitionException>(() => Review(action, initial.Revision, action == "reject" ? "Reason" : null));
+        }
+        var completed = Write(store, A, outcome, initial.Revision).Status;
+        Assert.Equal(new JobQcSnapshot("pending"), completed.Qc);
+        Assert.Equal((completed, false), Review("undoApproval", completed.Revision));
+
+        var (approved, approvedChanged) = Review("approve", completed.Revision);
+        Assert.True(approvedChanged);
+        Assert.NotEqual(completed.Revision, approved.Revision);
+        Assert.Equal("approved", approved.Qc.Status);
+        Assert.Equal(outcome, approved.Status);
+        Assert.Equal(completed.UpdatedAtUtc, approved.UpdatedAtUtc);
+        Assert.Equal(Actor, approved.UpdatedBy);
+        Assert.Equal(reviewer, approved.Qc.UpdatedBy);
+        Assert.NotNull(approved.Qc.UpdatedAtUtc);
+        Assert.Equal((approved, false), Write(store, A, outcome, approved.Revision));
+        Assert.Equal((approved, false), Review("approve", approved.Revision));
+        Assert.Equal("jobStatusRevisionConflict",
+            Assert.Throws<JobStatusConflictException>(() => Review("approve", completed.Revision)).Reason);
+        Assert.Throws<JobQcTransitionException>(() => Review("reject", approved.Revision, "Reason"));
+        Assert.Equal(approved, Read(store, A, position));
+
+        var (pending, undone) = Review("undoApproval", approved.Revision);
+        Assert.True(undone);
+        Assert.Equal("pending", pending.Qc.Status);
+        Assert.Equal(reviewer, pending.Qc.UpdatedBy);
+        Assert.NotNull(pending.Qc.UpdatedAtUtc);
+        Assert.Equal(completed.UpdatedAtUtc, pending.UpdatedAtUtc);
+        Assert.Equal((pending, false), Review("undoApproval", pending.Revision));
+        var (rejected, rejectionChanged) = Review("reject", pending.Revision, "  Ret geometri.\nPrøv igen.  ");
+        Assert.True(rejectionChanged);
+        Assert.Equal("open", rejected.Status);
+        Assert.Equal("notReady", rejected.Qc.Status);
+        Assert.Equal(rejected.UpdatedAtUtc, rejected.Qc.UpdatedAtUtc);
+        Assert.Equal(reviewer, rejected.UpdatedBy);
+        Assert.Equal(reviewer, rejected.Qc.UpdatedBy);
+        var rejection = Assert.IsType<JobQcRejection>(rejected.Qc.Rejection);
+        Assert.Equal("Ret geometri.\nPrøv igen.", rejection.Reason);
+        Assert.Equal(rejected.UpdatedAtUtc, rejection.OccurredAtUtc);
+        Assert.Equal(reviewer, rejection.Actor);
+        Assert.Equal((rejected, false), Write(store, A, "open", rejected.Revision));
+        Assert.Equal("jobStatusRevisionConflict",
+            Assert.Throws<JobStatusConflictException>(() => Review("reject", pending.Revision, "Reason")).Reason);
+
+        var recompleted = Write(store, A, outcome, rejected.Revision).Status;
+        Assert.Equal(new JobQcSnapshot("pending"), recompleted.Qc);
+        var reapproved = Review("approve", recompleted.Revision).Status;
+        var switched = Write(store, A, nextOutcome, reapproved.Revision).Status;
+        Assert.Equal(nextOutcome, switched.Status);
+        Assert.Equal(Actor, switched.UpdatedBy);
+        var nextQc = nextOutcome == "open" ? "notReady" : "pending";
+        Assert.Equal(new JobQcSnapshot(nextQc), switched.Qc);
+        Assert.Equal(independent, Read(store, B, position));
+
+        var events = await ReadBindingEvents(store);
+        var decisions = events.Where(item => item.Payload is JobQcChanged).ToArray();
+        Assert.Equal(new[] { "approve", "undoApproval", "reject", "approve", "compilationChanged" },
+            decisions.Select(item => ((JobQcChanged)item.Payload!).Action));
+        Assert.Equal(rejection.EventId, decisions[2].Id);
+        var invalidation = Assert.IsType<JobQcChanged>(decisions[^1].Payload);
+        Assert.Equal((outcome, nextOutcome, "approved", nextQc), (invalidation.CompilationBefore,
+            invalidation.CompilationAfter, invalidation.QcBefore, invalidation.QcAfter));
+        Assert.Equal(8, events.Count);
+
+        var replay = new InMemoryEventStore();
+        await replay.AppendEvents(BindingStream(), ExpectedStreamVersion.NoStream,
+            events.Select(item => new NewStreamEvent(item.Id, item.Payload!, new())).ToArray(), default);
+        Assert.Equal(switched, Read(replay, A, 0));
+        Assert.True((await replay.LoadState<BindingState, BindingId>(Streams, new(BindingKey), true, default)).State.IsActive);
+        await replay.TruncateStream(BindingStream(), new StreamTruncatePosition(0), ExpectedStreamVersion.Any, default);
+        Assert.Throws<InvalidOperationException>(() => Read(replay, A, 0));
+
+        (JobStatusSnapshot Status, bool Changed) Review(string action, string token, string? reason = null) =>
+            store.ChangeJobQc(A, action, reason, token, reviewer, Streams, default);
+    }
+
+    [Theory]
+    [InlineData("approve", false)]
+    [InlineData("approve", true)]
+    [InlineData("reject", false)]
+    [InlineData("reject", true)]
+    [InlineData("undoApproval", false)]
+    [InlineData("undoApproval", true)]
+    public async Task Qc_and_compilation_compare_the_same_revision_in_both_commit_orders(string action, bool qcFirst) {
+        var store = new InMemoryEventStore();
+        var position = await Bind(store);
+        var current = Write(store, A, "done", Read(store, A, position).Revision).Status;
+        if (action == "undoApproval") {
+            current = store.ChangeJobQc(A, "approve", null, current.Revision, Actor, Streams, default).Status;
+        }
+        var eventsBefore = (await ReadBindingEvents(store)).Count;
+
+        (JobStatusSnapshot Status, bool Changed) Review() =>
+            store.ChangeJobQc(A, action, action == "reject" ? "Correct data" : null, current.Revision, Actor, Streams, default);
+        (JobStatusSnapshot Status, bool Changed) Compile() => Write(store, A, "noUpdate", current.Revision);
+        var winner = qcFirst ? Review() : Compile();
+        Assert.True(winner.Changed);
+        Assert.Equal("jobStatusRevisionConflict", Assert.Throws<JobStatusConflictException>(() => {
+            _ = qcFirst ? Compile() : Review();
+        }).Reason);
+        Assert.Equal(winner.Status, Read(store, A, position));
+        Assert.Equal(eventsBefore + 1, (await ReadBindingEvents(store)).Count);
+        using var canceled = new CancellationTokenSource();
+        canceled.Cancel();
+        Assert.ThrowsAny<OperationCanceledException>(() =>
+            store.ChangeJobQc(A, "approve", null, winner.Status.Revision, Actor, Streams, canceled.Token));
+        Assert.Equal(eventsBefore + 1, (await ReadBindingEvents(store)).Count);
+    }
+
+    [Theory]
+    [InlineData("approve")]
+    [InlineData("reject")]
+    [InlineData("undoApproval")]
+    public async Task Simultaneous_qc_and_compilation_writers_commit_once_while_a_sibling_can_write(string action) {
+        var store = new InMemoryEventStore();
+        var position = await Bind(store);
+        var current = Write(store, A, "done", Read(store, A, position).Revision).Status;
+        if (action == "undoApproval") {
+            current = store.ChangeJobQc(A, "approve", null, current.Revision, Actor, Streams, default).Status;
+        }
+        var sibling = Write(store, B, "noUpdate", Read(store, B, position).Revision).Status;
+        var count = (await ReadBindingEvents(store)).Count;
+        var comments = new BindingCommandService(store);
+        (await comments.Handle(new DispatcherCommands.AddBindingComment(BindingKey, Guid.NewGuid(), "Independent comment", Actor), default)).ThrowIfError();
+
+        var start = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Task<bool> Compete(Func<(JobStatusSnapshot Status, bool Changed)> operation) => Task.Run(async () => {
+            await start.Task;
+            try { return operation().Changed; }
+            catch (JobStatusConflictException exception) when (exception.Reason == "jobStatusRevisionConflict") { return false; }
+        });
+        var compilation = Compete(() => Write(store, A, "noUpdate", current.Revision));
+        var review = Compete(() => store.ChangeJobQc(A, action, action == "reject" ? "Correct data" : null,
+            current.Revision, Actor, Streams, default));
+        var independent = Compete(() => store.ChangeJobQc(B, "approve", null, sibling.Revision, Actor, Streams, default));
+        start.SetResult();
+        var results = await Task.WhenAll(compilation, review, independent).WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.NotEqual(results[0], results[1]);
+        Assert.True(results[2]);
+        Assert.Equal("approved", Read(store, B, position).Qc.Status);
+        Assert.Equal(count + 3, (await ReadBindingEvents(store)).Count);
     }
 
     private static async Task<ulong> Bind(InMemoryEventStore store, JobContext? context = null) {

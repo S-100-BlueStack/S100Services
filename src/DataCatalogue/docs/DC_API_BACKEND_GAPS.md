@@ -2,8 +2,8 @@
 
 Use the [tracker](PROJECT_TRACKER.md) for current priorities and acceptance,
 and [backend contracts](BACKEND_CONTRACTS.md) for source-verified resources.
-Current follow-ups include local frontend acceptance and coordinated History v4
-rollout for contextual Compilation status, functional QC, archived Package
+Current follow-ups include QC backend acceptance, coordinated History v5
+rollout and functional QC frontend, archived Package
 discovery, deployed search verification, broader binding concurrency and
 Workspace lock deployment verification. The tracker records local acceptance of COMMENT-01.
 Earlier candidate notes preserve the gaps known at delivery. Later entries
@@ -18,16 +18,22 @@ proposals.
 ## JOB-01 - Backend acceptance, frontend rollout and durability
 
 JOB-01-BE-01 is accepted at `9505e0145dce1dc41d5dcd2ae1bff350c9fc44d6`.
-JOB-01-FE-01 is a frontend candidate awaiting local acceptance. It consumes
-membership statuses, uses revision-checked writes and reconciles conflicts
-or uncertain outcomes against the affected Workspace. Deployment remains
-unverified. Upgrade all History readers to v4 before ordinary status writes.
-Functional QC and whole-Package completion or archival require separate
-contracts.
+JOB-01-FE-01 was accepted locally and committed at
+`0e7c7c7e9f19c60c0265f0b64489ee27a628ece4`. It reconciles status conflict
+and uncertain outcomes against the affected Workspace. Deployment remains
+unverified. History v4 readers are required for ordinary Compilation writes.
+
+The contextual QC backend candidate adds a shared workflow revision,
+rejection to Open and History v5. Local Windows acceptance is pending. Use
+isolated data until FE-01 and other consumers support v5, including shared
+Discard/Reopen verification. Whole-Package completion and archival remain
+separate. QC role separation is deferred. `DC-QC-REWORK-PACKAGE-01` tracks
+future related-Package creation on rejection, including decisions on copied
+content, references, assignment, source lifecycle and atomic retry safety.
 
 Restart loss in `InMemoryEventStore` is accepted for current development.
 STORE-01 remains separate. It must preserve committed event identities and
-versions, assignment-round boundaries, actors and contextual statuses during
+versions, assignment-round boundaries, actors and contextual Compilation/QC evidence during
 a future provider migration. The existing legacy geometry PUT revision gap
 remains independent.
 

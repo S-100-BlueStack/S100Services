@@ -20,8 +20,8 @@ public sealed class PackageHistoryController(PackageHistoryService history) : Co
     /// <param name="cancellationToken">Cancels the read.</param>
     /// <param name="before">Optional event identifier from the previous page's nextBefore.</param>
     /// <param name="pageSize">Maximum events to return, from 1 to 100.</param>
-    /// <param name="contractVersion">Exact query value 1 (default), 2, 3 or 4. Version 4 adds contextual Job status events to version 3.</param>
-    /// <remarks>Events are read from the current in-memory event store. Actors are taken from committed events. Older events without an actor remain unattributed. Metadata and Severity changes expose scalar before and after values. Severity values are exact decimal strings. Version 2 description changes carry ordered snapshots in descriptionChange. Events from one edit share editOperationId. Version 1 fails with 409 historyContractUpgradeRequired on all pages of a Package with a retained description edit. Versions 1 through 3 require an upgrade when a Package has retained Job status events.</remarks>
+    /// <param name="contractVersion">Exact query value 1 (default), 2, 3, 4 or 5. Version 5 includes contextual Job QC events.</param>
+    /// <remarks>Events are read from the current in-memory event store. Actors are taken from committed events. Older events without an actor remain unattributed. Metadata and Severity changes expose scalar before and after values. Severity values are exact decimal strings. Version 2 description changes carry ordered snapshots in descriptionChange. Events from one edit share editOperationId. Version 1 fails with 409 historyContractUpgradeRequired on all pages of a Package with a retained description edit. Versions 1 through 3 require an upgrade when a Package has retained Job status events. Versions 1 through 4 require version 5 when any QC event is retained.</remarks>
     [HttpGet]
     [PackageHistoryContractAttribute]
     [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]

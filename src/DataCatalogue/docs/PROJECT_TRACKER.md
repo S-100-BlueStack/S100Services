@@ -165,12 +165,20 @@ integration details.
   x64/CoreHost projects built and all backend tests passed after changing the
   unsupported History-version expectation from 4 to 5. Final rerun counts
   were not supplied. Deployment remains unverified.
-- JOB-01-FE-01 is a candidate awaiting local acceptance. Live status is
-  authoritative per Package, Workstream and Workspace, with conditional writes,
-  affected-Workspace readback and History v4 across shared readers. The
-  Compilation/QC mode control retains its design preview. Functional QC follows
-  frontend acceptance. The user accepts process-local event loss on restart
-  for development. STORE-01 remains separate.
+- JOB-01-FE-01 was locally accepted and committed at
+  `0e7c7c7e9f19c60c0265f0b64489ee27a628ece4`, as reported by the user and
+  verified against the source export. Live status uses conditional writes,
+  affected-Workspace readback and History v4 across shared readers.
+  Deployment remains unverified.
+- DC-PACKAGE-QC-01-BE-01 is a backend candidate pending Windows acceptance.
+  The shared revision covers both Compilation and QC in each contextual
+  assignment round. Reject requires a reason and returns that context to Open.
+  Use isolated data until readers compatible with History v5 are accepted and
+  deployed. FE-01 follows backend acceptance and retains the accepted preview
+  design. QC role separation and STORE-01 are separate.
+- DC-QC-REWORK-PACKAGE-01 is deferred. A future design must settle copied
+  content, references, assignment, original Package lifecycle, atomicity
+  and retry safety before rejection can create a related rework Package.
 - Dated candidate and demo entries retain the state at delivery. Read newer
   acceptance records above those entries for current status.
 
@@ -185,8 +193,8 @@ integration details.
 | 3a       | DC-ASSIGN-MATCH-PREVIEW-BE-01            | Accepted at `7fb5a3e2` (user-reported Windows x64/CoreHost acceptance). Deployment unverified.                                    |
 | 3b       | DC-ASSIGN-MATCH-PREVIEW-FE-01            | Accepted at `425170a1` (user-reported). Compatible deployment remains unverified.                                                 |
 | 4a       | JOB-01-BE-01                             | Accepted at `9505e014` (user-reported Windows x64/CoreHost acceptance). Deployment unverified.                                    |
-| 4b       | JOB-01-FE-01                             | Candidate awaiting local acceptance. Coordinate History v4 rollout before ordinary status writes.                                 |
-| 5        | DC-PACKAGE-QC-01                         | Functional Compilation/QC after authoritative scope and status semantics. The design preview is accepted.                         |
+| 4b       | JOB-01-FE-01                             | Accepted at `0e7c7c7e`. Coordinate History v4 rollout before ordinary Compilation writes.                                         |
+| 5        | DC-PACKAGE-QC-01                         | BE-01 candidate pending Windows acceptance. FE-01 and History v5 reader rollout follow.                                           |
 | 6        | Archive import and external integrations | Verify deferred contracts for WorkZone, Notices to Mariners and other integrations.                                               |
 
 Parallel backend work covers STORE-01, Source URI and BIND-02. PAGE-02 remains measurement-driven after acceptance of Main Map

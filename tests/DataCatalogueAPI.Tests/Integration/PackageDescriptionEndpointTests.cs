@@ -181,7 +181,7 @@ public sealed class PackageDescriptionEndpointTests(CatalogueFixture runtime) : 
                 Assert.Equal(3, historyV3.RootElement.GetProperty("contractVersion").GetInt32());
             }
         }
-        using var invalidHistoryVersion = await this.Client.GetAsync(path + "/history?contractVersion=5");
+        using var invalidHistoryVersion = await this.Client.GetAsync(path + "/history?contractVersion=6");
         Assert.Equal(HttpStatusCode.BadRequest, invalidHistoryVersion.StatusCode);
         Assert.True(invalidHistoryVersion.Headers.CacheControl?.NoStore == true);
         using var noOptIn = await this.Client.GetAsync(path + V2);

@@ -120,6 +120,7 @@ namespace DataCatalague.Api.Repositories
                 DispatcherEvents.V1.Binded bound => bound.PackageId,
                 DispatcherEvents.V1.Unbound unbound => unbound.PackageId,
                 DispatcherEvents.V1.JobStatusChanged change => change.PackageId,
+                DispatcherEvents.V1.JobQcChanged change => change.PackageId,
                 _ => null,
             };
             if (packageId is null) { return; }
@@ -265,6 +266,7 @@ namespace DataCatalague.Api.Repositories
                                 DispatcherEvents.V1.Unbound unbound => unbound.PackageId == packageId,
                                 DispatcherEvents.V1.BindingCommentAdded comment => comment.PackageId == packageId,
                                 DispatcherEvents.V1.JobStatusChanged change => change.PackageId == packageId,
+                                DispatcherEvents.V1.JobQcChanged change => change.PackageId == packageId,
                                 _ => false,
                             }));
                         }
@@ -396,16 +398,21 @@ namespace DataCatalague.Api.Repositories
         public string Name { get; } = name;
 
         internal BindingJobProjection? JobBinding { get; private set; }
+        internal bool JobBindingEvidenceMissing { get; private set; }
 
         internal void ProjectJobBinding(StreamEvent item, ulong position) {
             switch (item.Payload) {
                 case DispatcherEvents.V1.Binded bound:
                     this.JobBinding = new(bound, item.Id, checked((int)(ulong)item.Revision), position);
+                    this.JobBindingEvidenceMissing = false;
                     break;
                 case DispatcherEvents.V1.Unbound unbound when this.JobBinding?.Matches(unbound.BindingId, unbound.PackageId, unbound.PipelineId) == true:
                     this.JobBinding = null;
                     break;
                 case DispatcherEvents.V1.JobStatusChanged change:
+                    this.JobBinding?.Record(item, change);
+                    break;
+                case DispatcherEvents.V1.JobQcChanged change:
                     this.JobBinding?.Record(item, change);
                     break;
             }
@@ -561,7 +568,10 @@ namespace DataCatalague.Api.Repositories
             this._events.RemoveAll(x => x.Position <= position.Value);
             // Truncation removes a prefix. A retained current bind still covers every
             // status in its projection; if the bind is gone there is no provable round.
-            if (this.JobBinding is { } binding && binding.Revision <= position.Value) { this.JobBinding = null; }
+            if (this.JobBinding is { } binding && binding.Revision <= position.Value) {
+                this.JobBinding = null;
+                this.JobBindingEvidenceMissing = true;
+            }
         }
     }
 

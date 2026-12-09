@@ -10,8 +10,9 @@ overview and Package geometry reads.
 
 The authorized binding comments, Package history and optional actor profile
 contracts are below.
-The contextual Compilation status candidate is documented below. Functional
-QC and archived Package lifecycle remain separate [backend gaps](DC_API_BACKEND_GAPS.md).
+The accepted contextual Compilation contract and the contextual QC backend
+candidate are documented below. Functional QC in the frontend and the archived
+Package lifecycle remain [backend integration follow-ups](DC_API_BACKEND_GAPS.md).
 The prospective Workspace intersection route was locally accepted on Windows.
 Live Assignment uses it in the user-reported accepted frontend commit
 `425170a1`. Compatible deployment remains unverified. Dated integration notes
@@ -28,13 +29,19 @@ membership rows. `packageId`, `shortId`, `aoi`, ordering and paging are unchange
   "status": "open",
   "revision": "opaque-context-revision",
   "updatedAtUtc": null,
-  "updatedBy": null
+  "updatedBy": null,
+  "qc": {
+    "status": "notReady",
+    "updatedAtUtc": null,
+    "updatedBy": null,
+    "rejection": null
+  }
 }
 ```
 
 The example shows the initial state of a valid current assignment round. A
 committed transition, including a return to Open, supplies the observed actor
-and UTC timestamp. `done` and `noUpdate` are eligible for future QC. Membership
+and UTC timestamp. `done` and `noUpdate` are both eligible for QC. Membership
 is derived from the active binding and current stored AOI. An AOI change may
 remove a row; membership regained in the same round recovers its prior status.
 Actual unbind and rebind starts a new round for that Package–Pipeline pair.
@@ -49,15 +56,15 @@ named authenticated principal. Workspace locks are advisory. Unexpected body
 properties, including an actor, are invalid. The operation returns
 `Cache-Control: no-store`.
 
-| HTTP      | Result                                                                                                                                                          |
-| --------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 200       | Authoritative `status`, `revision`, `updatedAtUtc`, `updatedBy` and `changed`. A valid same-status request returns `changed: false` with the original evidence. |
-| 400       | Invalid identifiers, status, revision or body.                                                                                                                  |
-| 401 / 403 | Existing authorization policy or missing named principal.                                                                                                       |
-| 404       | Unknown Package, Pipeline or Workspace within that Pipeline.                                                                                                    |
-| 409       | `reason: jobStatusRevisionConflict` for a stale token on a valid member, including a same-status request.                                                       |
-| 409       | `reason: jobMembershipChanged` when the Package is discarded, unassigned or no longer intersects.                                                               |
-| 500       | Native geometry or event-store evidence could not be verified, or persistence failed.                                                                           |
+| HTTP      | Result                                                                                                                                                                |
+| --------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 200       | Authoritative `status`, `revision`, `updatedAtUtc`, `updatedBy`, `qc` and `changed`. A valid same-status request returns `changed: false` with the original evidence. |
+| 400       | Invalid identifiers, status, revision or body.                                                                                                                        |
+| 401 / 403 | Existing authorization policy or missing named principal.                                                                                                             |
+| 404       | Unknown Package, Pipeline or Workspace within that Pipeline.                                                                                                          |
+| 409       | `reason: jobStatusRevisionConflict` for a stale token on a valid member, including a same-status request.                                                             |
+| 409       | `reason: jobMembershipChanged` when the Package is discarded, unassigned or no longer intersects.                                                                     |
+| 500       | Native geometry or event-store evidence could not be verified, or persistence failed.                                                                                 |
 
 **JOB-01-FE-01 reconciliation.** The client captures the full row identity and
 revision and reserves both actions until its write and any required verification
@@ -86,6 +93,84 @@ A Package with retained Job events returns HTTP 409 with
 page. Existing v1 description upgrade rules still apply to Packages without
 Job events. Roll out compatible v4 readers before normal status writes.
 Event retention is process-local pending STORE-01.
+
+## DC-PACKAGE-QC-01-BE-01 - Contextual quality control
+
+Backend candidate pending Windows acceptance. QC belongs to the existing
+Package–Pipeline–Workspace Job in its current committed assignment round. It is
+`notReady` for `open`; `done` and `noUpdate` can be `pending` or `approved`.
+Legacy completed work derives `pending` with null QC actor, timestamp and
+rejection. An actual Compilation status change clears current QC evidence.
+
+`POST /v1/pipelines/{id}/workspaces/{workspace}/packages/{packageId}/qc`
+uses the same canonical IDs, Windows SSO, `datacatalogue:access`, named
+principal and stored-AOI membership as the status PUT. Self-review is allowed
+and Workspace locks are advisory. Prefix paths with `/api` when IIS supplies
+that PathBase. The JSON body limit is 32 KiB. Unexpected fields are invalid.
+
+```json
+{
+  "action": "reject",
+  "expectedRevision": "<64 uppercase hex characters from this row>",
+  "reason": "Correct the affected data."
+}
+```
+
+| Action         | Current QC | Committed result                      |
+| -------------- | ---------- | ------------------------------------- |
+| `approve`      | `pending`  | Keep Compilation, set QC `approved`.  |
+| `approve`      | `approved` | No-op.                                |
+| `undoApproval` | `approved` | Keep Compilation, set QC `pending`.   |
+| `undoApproval` | `pending`  | No-op.                                |
+| `reject`       | `pending`  | Atomically set `open` and `notReady`. |
+
+Actions are case-sensitive. Rejection requires nonblank plain text at most
+4,000 UTF-16 code units before trimming. Interior line breaks and wording are
+retained. For approve and undo, omit `reason` or send null. Invalid bodies,
+identifiers, revisions or reasons return 400, an oversized request can
+return 413, and missing resources and access failures follow the status route.
+A valid revision with any disallowed QC transition returns 409
+`jobQcTransitionConflict`. Both routes return 409 `jobStatusRevisionConflict`
+for a stale token on a valid member, and 409 `jobMembershipChanged` for loss
+of membership. An unverifiable native or event-store result returns 500.
+Read current Workspace membership before another write after conflict or
+uncertain outcome.
+
+Both mutation receipts return the full row's `jobStatus` fields at the top
+level plus `changed` and use `Cache-Control: no-store`. The shared `revision`
+changes for each committed Compilation or QC operation in that context.
+No-ops require the current token and preserve all evidence. The Compilation
+timestamp and actor describe the last actual Compilation change. Nested
+`qc.updatedAtUtc` and `qc.updatedBy` describe the applicable explicit decision,
+or are null for derived state. Only an active return to Open by QC carries
+`qc.rejection` with `eventId`, `reason`, `occurredAtUtc` and `actor`.
+Content edits, binding comments and AOI overlap loss/regain within the same
+round preserve QC and the token. Actual unbind/rebind starts fresh. The
+existing overview, Workspace Packages pages and MCP read expose the same
+evidence. The QC operation is REST-only.
+
+### Package History v5
+
+Send exactly one `contractVersion=5` and verify response `contractVersion: 5`.
+The existing `jobStatusChanged` entries and metadata, description, Severity
+and geometry evidence retain their shapes. A `jobQcChanged` entry carries
+the committed envelope `id`, Pipeline, recorded actor and UTC timestamp.
+Its `jobQcChange` has `workspaceId`, `assignmentRoundId`, `action`,
+`compilationBefore`, `compilationAfter`, `qcBefore`, `qcAfter`, and `reason`
+(null except for rejection). The current `workspaceName` is optional, as is
+the common current Pipeline label. Approval invalidation uses action
+`compilationChanged` in the same event that records the new Compilation
+outcome. Event-scoped profile lookup continues to use the recorded actor.
+Rejection evidence remains in retained History after subsequent transitions
+or rebinding.
+
+Any retained QC event in any assignment round requires v5 for every page,
+including older and empty pages. Valid v1–v4 requests then return HTTP 409
+`historyContractUpgradeRequired` with a title pointing to v5. Histories
+without QC still follow their earlier upgrade rules and can also be read
+with v5. Use isolated data until History v5-compatible readers have been
+accepted and deployed, including both History views and Discard/Reopen
+verification. Functional QC controls are deferred to FE-01.
 
 ## DC-ASSIGN-MATCH-PREVIEW-BE-01 - Prospective Workspace matches
 

@@ -19,7 +19,7 @@ public sealed class ActorProfileEndpointTests(CatalogueFixture runtime)
         public int Calls => Volatile.Read(ref this._calls);
         public ActorProfileResponse? Find(string actor) {
             Interlocked.Increment(ref this._calls);
-            return new ActorProfileResponse(actor, "Example user", null, null);
+            return actor == @"PROD\unavailable" ? null : new ActorProfileResponse(actor, "Example user", null, null);
         }
     }
 
@@ -63,7 +63,7 @@ public sealed class ActorProfileEndpointTests(CatalogueFixture runtime)
     }
 
     [Fact]
-    public async Task Job_status_history_resolves_the_recorded_actor_without_enriching_writes_or_pages() {
+    public async Task Job_workflow_history_resolves_recorded_actors_without_enriching_writes_or_pages() {
         var directory = new DirectoryStub();
         await using var app = await CatalogueApplication.CreateAsync(runtime, configureServices: services => {
             services.RemoveAll<IActorProfileDirectory>();
@@ -103,6 +103,22 @@ public sealed class ActorProfileEndpointTests(CatalogueFixture runtime)
         var profile = await client.GetFromJsonAsync<ActorProfileResponse>($"{history}/{entry.Id}/profile?actor=spoofed");
         Assert.Equal(actor, profile!.Actor);
         Assert.Equal(1, directory.Calls);
+
+        const string reviewer = @"PROD\unavailable";
+        client.DefaultRequestHeaders.Remove(TestAuthentication.UserHeader);
+        client.DefaultRequestHeaders.Add(TestAuthentication.UserHeader, reviewer);
+        var current = (await write.Content.ReadFromJsonAsync<JobStatusMutationResponse>())!;
+        using var rejected = await client.PostAsJsonAsync($"{packages}/{package.Id}/qc", new {
+            action = "reject", expectedRevision = current.Revision, reason = "Verify geometry",
+        });
+        Assert.Equal(HttpStatusCode.OK, rejected.StatusCode);
+        var timeline = (await client.GetFromJsonAsync<PackageHistoryResponse>(history + "?contractVersion=5"))!;
+        var decision = Assert.Single(timeline.Items, item => item.EventType == "jobQcChanged");
+        Assert.Equal(reviewer, decision.Actor);
+        Assert.Equal(1, directory.Calls);
+        using var unavailable = await client.GetAsync($"{history}/{decision.Id}/profile");
+        Assert.Equal(HttpStatusCode.NoContent, unavailable.StatusCode);
+        Assert.Equal(2, directory.Calls);
     }
 
     [Fact]

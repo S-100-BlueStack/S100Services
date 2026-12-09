@@ -508,17 +508,39 @@ public sealed class WorkspaceService(InMemoryEventStore eventStore, StreamNameMa
         };
     }
 
-    internal async Task<JobStatusMutationResponse> SetJobStatusAsync(
+    internal Task<JobStatusMutationResponse> SetJobStatusAsync(
         string pipelineId, string workspaceId, string packageId, JobStatusRequest request, string actor, CancellationToken token) {
+        ValidateJobIdentifiers(pipelineId, workspaceId, packageId);
+        if (!JobStatus.IsValid(request.Status) || !JobStatus.IsRevision(request.ExpectedRevision)) {
+            throw new InvalidDataException("Supply status as open, done or noUpdate and a valid expectedRevision.");
+        }
+
+        return this.MutateJobAsync(pipelineId, workspaceId, packageId, token, (context, position) =>
+            eventStore.ChangeJobStatus(context, request.Status!, request.ExpectedRevision!, actor, streams, token, position));
+    }
+
+    internal Task<JobStatusMutationResponse> SetJobQcAsync(
+        string pipelineId, string workspaceId, string packageId, JobQcRequest request, string actor, CancellationToken token) {
+        ValidateJobIdentifiers(pipelineId, workspaceId, packageId);
+        if (!JobStatus.IsRevision(request.ExpectedRevision)) {
+            throw new InvalidDataException("Supply a valid expectedRevision.");
+        }
+        var reason = JobQc.Validate(request.Action, request.Reason);
+        return this.MutateJobAsync(pipelineId, workspaceId, packageId, token, (context, position) =>
+            eventStore.ChangeJobQc(context, request.Action!, reason, request.ExpectedRevision!, actor, streams, token, position));
+    }
+
+    private static void ValidateJobIdentifiers(string pipelineId, string workspaceId, string packageId) {
         ValidateContextId(packageId);
         ValidateContextId(pipelineId);
         if (workspaceId.Length > 36 || !Guid.TryParseExact(workspaceId, "D", out _)) {
             throw new InvalidDataException("Supply a Workspace GUID.");
         }
-        if (!JobStatus.IsValid(request.Status) || !JobStatus.IsRevision(request.ExpectedRevision)) {
-            throw new InvalidDataException("Supply status as open, done or noUpdate and a valid expectedRevision.");
-        }
+    }
 
+    private async Task<JobStatusMutationResponse> MutateJobAsync(
+        string pipelineId, string workspaceId, string packageId, CancellationToken token,
+        Func<JobContext, ulong, (JobStatusSnapshot Status, bool Changed)> commit) {
         // Assignment owns Bind/Unbind and Discard/Reopen. Geometry replacement owns
         // the current AOI. Wait for geometry first so a queued Job write does not
         // hold up assignment while an existing geometry edit completes.
@@ -535,7 +557,7 @@ public sealed class WorkspaceService(InMemoryEventStore eventStore, StreamNameMa
                     throw new InvalidOperationException("Job context identity could not be verified.");
                 }
                 var context = new JobContext(packageId, pipelineId, workspace.Id);
-                if (package.IsDiscarded || !eventStore.HasJobBinding(context, streams, token)) {
+                if (package.IsDiscarded || eventStore.GetJobBindingPosition(context, streams, token) is not { } bindingPosition) {
                     throw new JobStatusConflictException(membershipChanged: true);
                 }
 
@@ -558,9 +580,7 @@ public sealed class WorkspaceService(InMemoryEventStore eventStore, StreamNameMa
                 token.ThrowIfCancellationRequested();
                 if (!intersects) { throw new JobStatusConflictException(membershipChanged: true); }
 
-                var (current, changed) = eventStore.ChangeJobStatus(
-                    context, request.Status!, request.ExpectedRevision!, actor, streams, token);
-                return new(current.Status, current.Revision, current.UpdatedAtUtc, current.UpdatedBy, changed);
+                return JobStatusMutationResponse.FromResult(commit(context, bindingPosition));
             }
             finally { PipelineAssignmentService.MutationGate.Release(); }
         }
