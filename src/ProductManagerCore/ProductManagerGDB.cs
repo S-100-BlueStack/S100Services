@@ -757,25 +757,27 @@ namespace S100FC.ProductCatalogue
             throw new InvalidOperationException("S-101 DataCoverage has no valid optimumDisplayScale; DPC preserved its watermark.");
         }
 
-        /// <summary>Reads the renamed S-101 feature scale column and rejects unusable archive selection data.</summary>
+        /// <summary>Reads an archive feature's compilation scale without requiring an assigned scale.</summary>
         /// <param name="row">The spatial feature or archive version being matched to products.</param>
         /// <param name="featureId">The stable identifier included in diagnostics.</param>
-        /// <returns>The positive integral compilation scale.</returns>
-        /// <exception cref="InvalidOperationException">The column is missing, null or contains an invalid scale.</exception>
+        /// <returns>The integral scale, or an unassigned scale of -1 or 0.</returns>
         private static long ReadCompilationScale(Row row, string featureId) {
-            if (row.FindField("compilationscale") < 0 || row.IsNull("compilationscale") ||
-                !TryReadScale(Convert.ToString(row["compilationscale"], CultureInfo.InvariantCulture), out var scale))
-                throw new InvalidOperationException($"S-101 archive feature '{featureId}' has no valid compilationscale; DPC preserved its watermark.");
+            var value = row.FindField("compilationscale") < 0 || row.IsNull("compilationscale")
+                ? null : Convert.ToString(row["compilationscale"], CultureInfo.InvariantCulture);
+            var scale = ParseCompilationScale(value);
+            if (scale <= 0)
+                Logger.Debug("S-101 archive feature {FeatureId} has no assigned compilation scale. CompilationScale: {CompilationScale}.", featureId, scale);
             return scale;
         }
 
-        private static bool TryReadScale(string? value, out long scale) {
-            scale = 0;
+        /// <summary>Normalizes missing or malformed feature scales to the unassigned value 0 while preserving -1 and valid integral scales.</summary>
+        /// <param name="value">The stored compilation scale, if present, in invariant culture.</param>
+        /// <returns>The parsed scale or 0 when no usable value is available.</returns>
+        internal static long ParseCompilationScale(string? value) {
             if (!decimal.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var number) ||
-                number <= 0 || number > long.MaxValue || number != decimal.Truncate(number))
-                return false;
-            scale = decimal.ToInt64(number);
-            return true;
+                number < -1 || number > long.MaxValue || number != decimal.Truncate(number))
+                return 0;
+            return decimal.ToInt64(number);
         }
 
         private void ScanConnectionForPendingEdits(Geodatabase connection, string connectionName, IEnumerable<DpcProductCoverage> products, ArchiveScanWindow window, Dictionary<string, Dictionary<string, ArchiveRow>> result, ArchiveHistory? history = null, CancellationToken cancellationToken = default) {
@@ -1095,10 +1097,12 @@ namespace S100FC.ProductCatalogue
         /// <summary>Preserves the existing timestamp reader contract using the configured SDK value clock.</summary>
         internal static DateTime? ReadArchiveUtc(object? value) => DpcArchiveClock.Value.ReadUtc(value);
 
-        /// <summary>Requires both matching coverage and the final S-128 AOI intersection at the feature's scale.</summary>
+        /// <summary>Matches assigned scales against DataCoverage and the final S-128 AOI; unassigned scales match no product.</summary>
         internal static IReadOnlyList<string> FindAffectedProductsAtScale(ArcGIS.Core.Geometry.Geometry feature, long compilationScale, IReadOnlyList<DpcProductCoverage> products, ArcGIS.Core.Geometry.Geometry? archivedCoverage = null, string? featureId = null, string? featureCode = null, string? tableName = null) {
+            // Export topology is selected by positive product scale. Treating an unassigned
+            // scale as a wildcard would require features that the verified snapshot cannot contain.
             if (compilationScale <= 0)
-                throw new InvalidOperationException($"Archive feature '{featureId}' has no positive compilationscale.");
+                return [];
             var eligible = products.Where(product => product.OptimumDisplayScale == compilationScale &&
                 (archivedCoverage is not null && GeometriesIntersect(archivedCoverage, product.Product.Aoi) ||
                  product.DataCoverages.Any(coverage => GeometriesIntersect(feature, coverage))))
