@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text.Json;
 using DataCatalague.Api.Domain;
 using DataCatalague.Api.Domain.Commands;
 using DataCatalague.Api.Repositories;
@@ -25,6 +27,7 @@ public sealed class JobStatusTests
         var bindingPosition = await Bind(store);
         var current = Read(store, A, bindingPosition);
         Assert.Equal("open", current.Status);
+        Assert.Null(current.CompilationEventId);
         Assert.Null(current.UpdatedBy);
         Assert.Null(current.UpdatedAtUtc);
         Assert.True(JobStatus.IsRevision(current.Revision));
@@ -40,6 +43,11 @@ public sealed class JobStatusTests
             Assert.Equal(desired, current.Status);
             Assert.Equal(Actor, current.UpdatedBy);
             Assert.NotNull(current.UpdatedAtUtc);
+            var retained = (await ReadBindingEvents(store))[^1];
+            var changeEvent = Assert.IsType<JobStatusChanged>(retained.Payload);
+            Assert.NotEqual(Guid.Empty, retained.Id);
+            Assert.Equal((retained.Id, changeEvent.Actor, changeEvent.UTC),
+                (current.CompilationEventId!.Value, current.UpdatedBy, current.UpdatedAtUtc!.Value));
             Assert.True(tokens.Add(current.Revision));
             Assert.Equal(current, Read(store, A, bindingPosition));
             Assert.Equal((current, false), Write(store, A, desired, current.Revision));
@@ -96,11 +104,15 @@ public sealed class JobStatusTests
         var events = await ReadBindingEvents(store);
         Assert.Single(events, item => item.Payload is BindingCommentAdded);
         Assert.Equal(2, events.Count(item => item.Payload is JobStatusChanged));
+        var winner = Read(store, A, position);
+        var winningEvent = Assert.Single(events, item => item.Payload is JobStatusChanged change && change.WorkspaceId == A.WorkspaceId);
+        Assert.Equal(winningEvent.Id, winner.CompilationEventId);
         using var canceled = new CancellationTokenSource();
         canceled.Cancel();
         Assert.ThrowsAny<OperationCanceledException>(() =>
             store.ChangeJobStatus(A, "open", Read(store, A, position).Revision, Actor, Streams, canceled.Token));
         Assert.Equal(events.Count, (await ReadBindingEvents(store)).Count);
+        Assert.Equal(winner, Read(store, A, position));
     }
 
     [Fact]
@@ -132,6 +144,7 @@ public sealed class JobStatusTests
         Assert.Throws<InvalidOperationException>(() => Read(store, A, firstRound));
         var reopened = Read(store, A, secondRound);
         Assert.Equal("open", reopened.Status);
+        Assert.Null(reopened.CompilationEventId);
         Assert.NotEqual(initial.Revision, reopened.Revision);
         Assert.Equal("jobStatusRevisionConflict", Assert.Throws<JobStatusConflictException>(() => Write(store, A, "open", done.Revision)).Reason);
         Write(store, A, "noUpdate", reopened.Revision);
@@ -156,7 +169,7 @@ public sealed class JobStatusTests
             Assert.Contains(all, item => item.EventType == "pipelineAssigned" && item.Id == change.JobStatusChange.AssignmentRoundId);
         });
         Assert.Contains(changes, item => item.JobStatusChange!.After == "noUpdate");
-        Assert.Contains(changes, item => item.JobStatusChange!.After == "done");
+        Assert.Contains(changes, item => item.Id == done.CompilationEventId && item.JobStatusChange!.After == "done");
         Assert.Contains(all, item => item.Severity == "18446744073709551615");
         Assert.Same(evidence, Assert.Single(all, item => item.EventType == "geometryReplaced").GeometryChange);
         Assert.NotNull(Assert.Single(all, item => item.EventType == "descriptionsUpdated").DescriptionChange);
@@ -172,10 +185,23 @@ public sealed class JobStatusTests
         var undone = store.ChangeJobQc(A, "undoApproval", null, approval.Revision, Actor, Streams, default).Status;
         var rejected = store.ChangeJobQc(A, "reject", "Correct data", undone.Revision, Actor, Streams, default).Status;
         (await bindings.Handle(new DispatcherCommands.Unbind(BindingKey), default)).ThrowIfError();
-        (await bindings.Handle(new DispatcherCommands.RestoreBinding(BindingKey), default)).ThrowIfError();
+        var lastRestore = await bindings.Handle(new DispatcherCommands.RestoreBinding(BindingKey), default);
+        lastRestore.ThrowIfError();
+        var latest = Read(store, A, lastRestore.Get()!.GlobalPosition);
+        Assert.Equal("open", latest.Status);
+        Assert.Null(latest.CompilationEventId);
+
+        var replay = new InMemoryEventStore();
+        await replay.AppendEvents(BindingStream(), ExpectedStreamVersion.NoStream,
+            (await ReadBindingEvents(store)).Select(item => new NewStreamEvent(item.Id, item.Payload!, new())).ToArray(), default);
+        var replayPosition = replay.GetJobBindingPosition(A, Streams, default);
+        Assert.NotNull(replayPosition);
+        Assert.Equal(latest, Read(replay, A, replayPosition.Value));
+
         var full = (await history.GetAsync(A.PackageId, null, 100, default, 5))!;
         var rejection = Assert.Single(full.Items, item => item.Id == rejected.Qc.Rejection!.EventId);
         Assert.Equal("jobQcChanged", rejection.EventType);
+        Assert.Equal(rejection.Id, rejected.CompilationEventId);
         Assert.Equal(Actor, rejection.Actor);
         Assert.Equal(rejected.UpdatedAtUtc, rejection.OccurredAtUtc);
         Assert.Equal((A.WorkspaceId, "reject", "noUpdate", "open", "pending", "notReady", "Correct data"),
@@ -239,6 +265,7 @@ public sealed class JobStatusTests
         Assert.Equal("approved", approved.Qc.Status);
         Assert.Equal(outcome, approved.Status);
         Assert.Equal(completed.UpdatedAtUtc, approved.UpdatedAtUtc);
+        Assert.Equal(completed.CompilationEventId, approved.CompilationEventId);
         Assert.Equal(Actor, approved.UpdatedBy);
         Assert.Equal(reviewer, approved.Qc.UpdatedBy);
         Assert.NotNull(approved.Qc.UpdatedAtUtc);
@@ -255,6 +282,8 @@ public sealed class JobStatusTests
         Assert.Equal(reviewer, pending.Qc.UpdatedBy);
         Assert.NotNull(pending.Qc.UpdatedAtUtc);
         Assert.Equal(completed.UpdatedAtUtc, pending.UpdatedAtUtc);
+        Assert.Equal(completed.CompilationEventId, pending.CompilationEventId);
+        Assert.Equal(Actor, pending.UpdatedBy);
         Assert.Equal((pending, false), Review("undoApproval", pending.Revision));
         var (rejected, rejectionChanged) = Review("reject", pending.Revision, "  Ret geometri.\nPrøv igen.  ");
         Assert.True(rejectionChanged);
@@ -286,15 +315,29 @@ public sealed class JobStatusTests
         Assert.Equal(new[] { "approve", "undoApproval", "reject", "approve", "compilationChanged" },
             decisions.Select(item => ((JobQcChanged)item.Payload!).Action));
         Assert.Equal(rejection.EventId, decisions[2].Id);
+        Assert.Equal(rejection.EventId, rejected.CompilationEventId);
+        Assert.Equal(events[1].Id, completed.CompilationEventId);
+        Assert.Equal(events[5].Id, recompleted.CompilationEventId);
+        Assert.Equal(recompleted.CompilationEventId, reapproved.CompilationEventId);
+        Assert.Equal(decisions[^1].Id, switched.CompilationEventId);
         var invalidation = Assert.IsType<JobQcChanged>(decisions[^1].Payload);
         Assert.Equal((outcome, nextOutcome, "approved", nextQc), (invalidation.CompilationBefore,
             invalidation.CompilationAfter, invalidation.QcBefore, invalidation.QcAfter));
         Assert.Equal(8, events.Count);
 
         var replay = new InMemoryEventStore();
-        await replay.AppendEvents(BindingStream(), ExpectedStreamVersion.NoStream,
-            events.Select(item => new NewStreamEvent(item.Id, item.Payload!, new())).ToArray(), default);
-        Assert.Equal(switched, Read(replay, A, 0));
+        JobStatusSnapshot[] expected = [initial, completed, approved, pending, rejected, recompleted, reapproved, switched];
+        for (var index = 0; index < events.Count; index++) {
+            var item = events[index];
+            await replay.AppendEvents(BindingStream(), new ExpectedStreamVersion(index - 1),
+                [new(item.Id, item.Payload!, new())], default);
+            var round = events[0].Id;
+            Guid? changeId = index == 0 ? null : item.Id;
+            var revision = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(
+                new { A.PackageId, A.PipelineId, A.WorkspaceId, round, changeId })));
+            Assert.Equal(revision, expected[index].Revision);
+            Assert.Equal(expected[index], Read(replay, A, 0));
+        }
         Assert.True((await replay.LoadState<BindingState, BindingId>(Streams, new(BindingKey), true, default)).State.IsActive);
         await replay.TruncateStream(BindingStream(), new StreamTruncatePosition(0), ExpectedStreamVersion.Any, default);
         Assert.Throws<InvalidOperationException>(() => Read(replay, A, 0));
@@ -334,6 +377,7 @@ public sealed class JobStatusTests
         Assert.ThrowsAny<OperationCanceledException>(() =>
             store.ChangeJobQc(A, "approve", null, winner.Status.Revision, Actor, Streams, canceled.Token));
         Assert.Equal(eventsBefore + 1, (await ReadBindingEvents(store)).Count);
+        Assert.Equal(winner.Status, Read(store, A, position));
     }
 
     [Theory]
@@ -352,6 +396,9 @@ public sealed class JobStatusTests
         var comments = new BindingCommandService(store);
         (await comments.Handle(new DispatcherCommands.AddBindingComment(BindingKey, Guid.NewGuid(), "Independent comment", Actor), default)).ThrowIfError();
 
+        Assert.Equal(current, Read(store, A, position));
+        Assert.Equal(sibling, Read(store, B, position));
+
         var start = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         Task<bool> Compete(Func<(JobStatusSnapshot Status, bool Changed)> operation) => Task.Run(async () => {
             await start.Task;
@@ -366,7 +413,9 @@ public sealed class JobStatusTests
         var results = await Task.WhenAll(compilation, review, independent).WaitAsync(TimeSpan.FromSeconds(10));
         Assert.NotEqual(results[0], results[1]);
         Assert.True(results[2]);
-        Assert.Equal("approved", Read(store, B, position).Qc.Status);
+        var approvedSibling = Read(store, B, position);
+        Assert.Equal("approved", approvedSibling.Qc.Status);
+        Assert.Equal(sibling.CompilationEventId, approvedSibling.CompilationEventId);
         Assert.Equal(count + 3, (await ReadBindingEvents(store)).Count);
     }
 

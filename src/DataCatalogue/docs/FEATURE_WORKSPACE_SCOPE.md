@@ -90,9 +90,10 @@ polygon is hidden.
 
 QC displays the recorded Compilation account for Done and No update. Approved
 contexts retain that attribution. A matching authorized profile already loaded
-for the Package can supply the display name and photo. The current status
-contract supplies no Compilation event reference for a standalone profile
-request. Compilation exposes active rejection feedback for the exact context,
+for the Package can supply the display name and photo. The actor BE-01
+candidate supplies a committed Compilation reference for the existing profile
+route. Direct list enrichment follows in FE-01 after backend acceptance.
+Compilation exposes active rejection feedback for the exact context,
 independent of Package–Workstream binding comments. Its recorded event is
 eligible for the existing optional actor profile read. The reason remains
 available through History after the active rejection clears. Displayed times

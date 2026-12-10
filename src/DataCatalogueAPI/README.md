@@ -54,12 +54,23 @@ policy supports self-review independently of advisory Workspace locks.
 Actual Compilation changes clear QC evidence. The current rejection remains
 available until the next real Compilation change or new assignment round.
 
-QC is a backend candidate pending Windows x64/CoreHost acceptance. Use
-isolated data until all History consumers support `contractVersion=5`.
-The event store is process-local for current development. See the
-[wire contract](../DataCatalogue/docs/BACKEND_CONTRACTS.md#dc-package-qc-01-be-01---contextual-quality-control)
-for actions, errors and History compatibility. Related rework-Package
-creation, functional QC frontend, role separation and STORE-01 are deferred.
+The actor BE-01 candidate adds nullable `compilationEventId` to Workspace
+membership, overview, MCP and both mutation receipts. The reference identifies
+the committed event for the current Compilation actor and timestamp. QC-only
+decisions preserve it, while rejection and approved-state Compilation changes
+supply their own event ID. New assignment rounds start with null. Replay uses
+original event IDs and the shared revision calculation is unchanged.
+
+Clients may use a nonnull reference with the canonical Package ID at the
+existing authorized `GET /api/v1/packages/{id}/history/{eventId}/profile`
+route. Directory lookup is optional and ordinary status reads and writes
+perform none. See the [wire contract](../DataCatalogue/docs/BACKEND_CONTRACTS.md#dc-package-qc-01-be-01---contextual-quality-control)
+for actions, errors and History compatibility. The user accepted QC through
+frontend commit `748b019f412cf36c6a28130d93ad75b76ba5b7f1`. The actor
+backend candidate awaits Windows x64/CoreHost acceptance, followed by
+frontend enrichment. Verify all History consumers support version 5 before
+shared rollout. The event store is process-local for current development.
+Related rework-Package creation, role separation and STORE-01 are deferred.
 
 ## Read and append Workstream binding comments
 

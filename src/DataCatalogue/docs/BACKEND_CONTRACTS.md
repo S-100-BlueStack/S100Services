@@ -30,6 +30,7 @@ membership rows. `packageId`, `shortId`, `aoi`, ordering and paging are unchange
   "revision": "opaque-context-revision",
   "updatedAtUtc": null,
   "updatedBy": null,
+  "compilationEventId": null,
   "qc": {
     "status": "notReady",
     "updatedAtUtc": null,
@@ -58,7 +59,7 @@ properties, including an actor, are invalid. The operation returns
 
 | HTTP      | Result                                                                                                                                                                |
 | --------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 200       | Authoritative `status`, `revision`, `updatedAtUtc`, `updatedBy`, `qc` and `changed`. A valid same-status request returns `changed: false` with the original evidence. |
+| 200       | Authoritative `status`, `revision`, `updatedAtUtc`, `updatedBy`, `compilationEventId`, `qc` and `changed`. A valid same-status request returns `changed: false` with the original evidence. |
 | 400       | Invalid identifiers, status, revision or body.                                                                                                                        |
 | 401 / 403 | Existing authorization policy or missing named principal.                                                                                                             |
 | 404       | Unknown Package, Pipeline or Workspace within that Pipeline.                                                                                                          |
@@ -151,12 +152,28 @@ round preserve QC and the token. Actual unbind/rebind starts fresh. The
 existing overview, Workspace Packages pages and MCP read expose the same
 evidence. The QC operation is REST-only.
 
-The active rejection carries its committed event ID. The frontend can use it
-with the canonical Package ID and recorded actor for optional enrichment via
-the existing History profile route. Compilation status carries a recorded
-actor and time and no Compilation event ID. The shared revision is an opaque
-concurrency token. A standalone compiler lookup for every visible QC context
-requires a separately approved contract extension. See the [gap register](DC_API_BACKEND_GAPS.md).
+### DC-QC-ACTOR-01-BE-01 - Compilation event reference
+
+The backend candidate adds nullable `compilationEventId` to the shared status
+and both mutation receipts. A nonempty GUID identifies the committed event for
+the current Compilation actor and UTC timestamp. Initial Open in an untouched
+context or new assignment round has null, as does unavailable Compilation event
+identity. A real Compilation change uses its `JobStatusChanged` or
+`JobQcChanged` envelope ID. On rejection it matches `qc.rejection.eventId`.
+Approval, undo, no-ops, content edits and same-round overlap changes preserve
+Compilation evidence. Replay uses original event IDs. Missing assignment-round
+evidence still fails the read or write. The existing revision digest still
+uses the latest shared workflow change and advances on real QC-only decisions.
+
+Use the canonical Package ID and a nonnull reference at
+`GET /v1/packages/{id}/history/{eventId}/profile`. The existing authorized,
+non-cacheable profile route uses the recorded event actor. It can be called
+directly without a History page or contract version. A missing event in the
+selected Package returns 404. A valid event with no available profile can
+return 204. The ID is independent of directory availability. Ordinary status
+reads and writes perform no History scans or directory work. History v5 and
+event records retain their existing contract. FE-01 follows local backend
+acceptance and a fresh committed baseline.
 
 ### Package History v5
 

@@ -568,7 +568,7 @@ Existing count, geometry, label and selection owners are unchanged. The preview
 is live Main Map list-only; no mock data or Assignment changes are introduced.
 The user accepted and committed the design preview (`d038defa009814f60e6c25c660f232a2dce6a722`),
 subsequently merged at `d91b54b2a0cbe1ff00a60f483a5f0f39f5d3a3fc`.
-The FE-01 candidate below supersedes the preview behavior.
+The accepted QC frontend below supersedes the preview behavior.
 
 ### Accepted contextual QC backend
 
@@ -583,12 +583,16 @@ revision. Each returned membership row performs a bounded projection lookup.
 The binding stream's `JobQcChanged` event updates the same per-Workspace
 projection as `JobStatusChanged`. An event captures both outcomes so
 rejection and approval invalidation have a single commit boundary. QC-only
-decisions retain the Compilation actor and timestamp. Package History v5
-reads both events through the existing retained binding stream index.
+decisions retain the Compilation actor and timestamp. The actor BE-01 candidate
+projects the corresponding committed event ID alongside them, using the
+original envelopes on replay. The latest shared workflow event still drives
+the revision. Package History v5 reads both event types through the existing
+retained binding stream index. The optional profile route stays separate from
+the projection, membership and mutation paths.
 The user reported local backend and frontend tests passed at
 `3adb2ba92e764571e46b0eb29efde2b714fb23e0`. Deployment is unverified.
 
-### Functional QC frontend candidate
+### Accepted functional QC frontend
 
 Work Scope owns the mode alongside Workstream, Workspace and Show empty.
 The existing Jobs snapshot drives list eligibility, counts, AOI union and
@@ -613,7 +617,9 @@ profile by that Package and its recorded event. The disclosure cancels
 superseded lookups and retains a bounded, expiring in-memory cache for
 authorized results and short-lived failures. Compilation attribution uses
 the recorded Compilation actor and can use existing matching profile evidence.
-Shared timestamp presentation formats local labels while retaining the
+The user accepted the QC frontend at `748b019f412cf36c6a28130d93ad75b76ba5b7f1`.
+Direct QC-list lookup via the Compilation reference is pending FE-01 on a
+fresh accepted backend baseline. Shared timestamp presentation formats local labels while retaining the
 original wire values for ordering, correlation and machine-readable times.
 
 The catalogue adapter validates the shared status evidence and receipts.

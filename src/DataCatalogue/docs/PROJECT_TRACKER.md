@@ -173,12 +173,13 @@ integration details.
 - DC-PACKAGE-QC-01-BE-01 was accepted at
   `3adb2ba92e764571e46b0eb29efde2b714fb23e0`. The user reported local backend
   and frontend tests passed. Deployment is unverified.
-- DC-PACKAGE-QC-01-FE-01 is a candidate awaiting local acceptance. Main Map uses
+- The user accepted DC-PACKAGE-QC-01-FE-01 and committed it at
+  `748b019f412cf36c6a28130d93ad75b76ba5b7f1`. Main Map uses
   Compilation and QC as Work Scope projections of the same catalogue. QC uses
   contextual conditional writes, Pending QC counts, and reason-required rejection
   to Open. Both History views and Discard/Reopen verification request v5.
-  Use isolated data until compatible deployment. QC role separation and STORE-01
-  remain separate.
+  Verify coordinated History v5 rollout across all consumers. QC role separation
+  and STORE-01 remain separate.
 - DC-PACKAGE-QC-01-FE-01-CORRECTION-01 v2 followed
   user testing of v1 and adds explicit list-only Status choices, aligned QC
   actions, recorded Compilation attribution and contextual QC feedback.
@@ -187,15 +188,22 @@ integration details.
   of the v2 button alignment and colors. The candidate shares Status between
   the list and Main Map Package AOI overview, pages the list at 25 Package
   groups, enriches active QC feedback through its recorded event, and displays
-  browser-local times. Local acceptance and compatible deployment remain open.
-  PAGE-02 and the compiler profile reference are separate follow-ups.
+  browser-local times.
+- DC-QC-ACTOR-01 follows the user's deployed observation that QC list rows
+  show the compiler B-number while Details and History show name and photo.
+  BE-01 is a candidate on `748b019f` for local Windows x64/CoreHost acceptance.
+  It adds `compilationEventId` through the shared projection and response
+  mappings. FE-01 follows the accepted backend commit and fresh context.
+  Final acceptance uses distinct compiler and reviewer accounts, with compiler
+  name and photo visible in the QC list before Details or History is opened.
+  Exact deployed versions and coordinated rollout remain unverified.
 - DC-QC-REWORK-PACKAGE-01 is deferred. A future design must settle copied
   content, references, assignment, original Package lifecycle, atomicity
   and retry safety before rejection can create a related rework Package.
 - Dated candidate and demo entries retain the state at delivery. Read newer
   acceptance records above those entries for current status.
 
-### Current functional priorities (2026-12-09)
+### Current functional priorities (2026-12-10)
 
 | Priority | Task                                     | Current planning status                                                                                                           |
 | -------- | ---------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
@@ -207,11 +215,47 @@ integration details.
 | 3b       | DC-ASSIGN-MATCH-PREVIEW-FE-01            | Accepted at `425170a1` (user-reported). Compatible deployment remains unverified.                                                 |
 | 4a       | JOB-01-BE-01                             | Accepted at `9505e014` (user-reported Windows x64/CoreHost acceptance). Deployment unverified.                                    |
 | 4b       | JOB-01-FE-01                             | Accepted at `0e7c7c7e`. History reader superseded by FE-01 v5.                                                                    |
-| 5        | DC-PACKAGE-QC-01                         | BE-01 accepted at `3adb2ba9`. FE-01 candidate awaits local acceptance and coordinated v5 rollout.                                 |
-| 6        | Archive import and external integrations | Verify deferred contracts for WorkZone, Notices to Mariners and other integrations.                                               |
+| 5        | DC-PACKAGE-QC-01                         | BE-01 accepted at `3adb2ba9`. FE-01 accepted at `748b019f` per the user.                                                          |
+| 6a       | DC-QC-ACTOR-01                           | Backend candidate for local Windows acceptance. FE-01 follows a fresh accepted backend baseline.                                  |
+| 6b       | PAGE-02A                                 | Discovery complete. Resume bounded Package metadata reads after actor BE/FE acceptance.                                           |
+| 7        | Archive import and external integrations | Verify deferred contracts for WorkZone, Notices to Mariners and other integrations.                                               |
 
-Parallel backend work covers STORE-01, Source URI and BIND-02. PAGE-02 remains measurement-driven after acceptance of Main Map
-PERF-01 and SYNC-01. Creator UI/UX review remains deferred.
+Parallel backend work covers STORE-01, Source URI and BIND-02. Creator UI/UX
+review remains deferred.
+
+### PAGE-02 discovery and approved direction (2026-12-10)
+
+The 25-group page bounds rendered DOM. Membership still loads through the
+Workspace overview and continuation. Large catalogues can fall back to
+one authoritative metadata request per Package. Prior discovery used the
+frontend loader with simulated transport across 2 Workstreams, 33 Workspaces
+and 20% extra Pipeline-bound nonmembers.
+
+| Unique member Packages               | 25      | 250     | 2,500    |
+| ------------------------------------ | ------- | ------- | -------- |
+| Total requests                       | 7       | 257     | 2,552    |
+| Individual metadata requests         | 0       | 250     | 2,500    |
+| Contextual memberships               | 58      | 563     | 5,625    |
+| Uncompressed synthetic payload       | 75 KB   | 610 KB  | 6.04 MB  |
+| Discarded membership AOIs            | 8 KB    | 79 KB   | 791 KB   |
+| Loader median                        | 5.6 ms  | 42.8 ms | 276.4 ms |
+| Local filter, group and count median | 0.09 ms | 0.41 ms | 4.01 ms  |
+| Store snapshot median                | 0.41 ms | 1.90 ms | 19.81 ms |
+
+Individual metadata reads account for about 98% of requests in the two large
+fixtures. These prior synthetic results have no native IIS, SSO, CoreHost, AD
+or browser timing. They exclude profile, History, lock and comment requests.
+
+- **A** starts after actor BE/FE acceptance. Design bounded authoritative
+  exact-ID metadata reads and retain the small-catalogue shortcut. A proposed
+  limit of 200 IDs gives an estimated 7, 9 and 65 total requests for the
+  fixtures. Route, contract and native performance still require approval
+  and measurement. Reuse discovery and check concrete source deltas.
+- **B** evaluates opt-in membership AOI omission and avoided native hydration
+  after A measurement. Existing REST/MCP defaults remain compatible.
+- **C** considers server-side filtering and complete-group pagination if
+  measurements justify it. Define consistent snapshot semantics, full map
+  eligibility and independent Workspace counts before selecting an approach.
 
 The 2026-11-23 first-look proposal for a separate historical entry is superseded.
 PAGE-01 searches retained Packages and reuses individual History. Durable
