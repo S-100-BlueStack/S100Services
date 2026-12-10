@@ -167,6 +167,14 @@ or unsupported status is **Unknown**. **Submitted** describes the backend export
 Candidate edition is the export revision's edition. Product Collection is session-only and uses
 the exact source-qualified identity. S-102 has no workspace, report or workflow capabilities.
 
+The popup header uses shared status tones through the registry's optional `readStatusHeaderColor`
+projection. Idle, Exporting, Error and Ready for distribution reuse their ProductStatus header
+colors. Sending and Submitted reuse the InTransit tone, while Delivery needs review uses the
+amber Hold tone. These are visual references only: the external status, label, filters and
+permissions remain unchanged, and Submitted does not imply acceptance or publication. Unknown
+keeps the existing neutral header fallback. The neutral footprint, overlap marker and sorting
+are unaffected.
+
 Keep the production build disabled until owners verify a sanitized nonempty AOI response,
 canonical identities and geometry, and effective isolation of delivery mode provenance. The
 current API selects the latest delivery without an active-mode filter. If environment isolation

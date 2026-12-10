@@ -27,13 +27,16 @@ export function resolveGraphicStatusPresentation(graphic) {
     };
   }
 
-  const labelField = graphic?.layer?.appSourceDefinition?.statusLabelField;
+  const source = graphic?.layer?.appSourceDefinition;
+  const labelField = source?.statusLabelField;
   if (labelField) {
+    const header = source.readStatusHeaderColor?.(graphic.attributes);
+    // External status domains may provide a header tone without changing their map or picker symbols.
     return {
       isPackage: false,
       status: null,
       label: graphic.attributes?.[labelField],
-      colors: null,
+      colors: header ? { header } : null,
     };
   }
 
