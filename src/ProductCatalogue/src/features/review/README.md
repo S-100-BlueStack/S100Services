@@ -111,7 +111,8 @@ and already-selected Product messages remain visible when relevant.
 
 Review explicitly opts the shared Product picker into its anchored results-overlay presentation. The
 listbox is positioned relative to the picker control and overlays the `Products` section without
-changing sidebar layout. Analyze and other picker consumers retain the default in-flow presentation.
+changing sidebar layout. Analyze now uses the same overlay presentation; the shared picker retains
+its default in-flow option for other consumers.
 
 The existing manual Refresh action is an icon-only native button in the `Products` header immediately
 before the counter. Its event, accessible name, title, loading/disabled rules, and FI-022 full-refresh

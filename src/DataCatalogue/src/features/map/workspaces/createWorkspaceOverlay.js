@@ -170,8 +170,8 @@ export function createWorkspaceOverlay({ source, renderer, onStatus = () => {} }
     setVisibleWorkspaces(workspaces) {
       if (alive) renderer.setVisibleWorkspaces?.(workspaces);
     },
-    setOpenJobCounts(counts) {
-      if (alive) renderer.setOpenJobCounts?.(counts);
+    setOpenJobCounts(counts, mode) {
+      if (alive) renderer.setOpenJobCounts?.(counts, mode);
     },
     destroy() {
       alive = false;
@@ -195,7 +195,7 @@ export function workspaceOverlayMessage(state) {
     state.status === "loading"
       ? `Loading ${state.total} Workspace polygon${state.total === 1 ? "" : "s"}…`
       : state.total
-        ? `${state.count} of ${state.total} Workspace polygons displayed. Workspace outlines show coverage; colors indicate open Packages on the main map.`
+        ? `${state.count} of ${state.total} Workspace polygons displayed. Workspace outlines show coverage; the legend explains Package counts on the main map.`
         : "",
     ...failures,
     state.failures.length > 3

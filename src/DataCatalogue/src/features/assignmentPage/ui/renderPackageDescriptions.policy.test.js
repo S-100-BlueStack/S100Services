@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { appendSanitizedHtml, isSafeDescriptionUrl } from "./renderPackageDescriptions.js";
+import {
+  appendSanitizedHtml,
+  editableDescriptionText,
+  isSafeDescriptionUrl,
+} from "./renderPackageDescriptions.js";
 
 class TestNode {
   constructor(tagName, { nodeType = 1, textContent = "", attributes = {} } = {}) {
@@ -117,4 +121,36 @@ test("URL policy rejects executable and non-web schemes, including whitespace-ob
   assert.equal(isSafeDescriptionUrl("ftp://example.org/file"), false);
   assert.equal(isSafeDescriptionUrl("java\tscript:alert(1)"), false);
   assert.equal(isSafeDescriptionUrl("DATA:text/html,unsafe"), false);
+});
+
+test("Editable prefill reads safe paragraphs, lists and tables without executing markup", () => {
+  const html =
+    "<p>A &amp; B<br>Second line</p><ul><li>Entry</li></ul>" +
+    "<table><tr><td>Port</td><td>Depth</td></tr></table><script>hidden</script>";
+  const parsed = documentWithParsedNodes([
+    element("p", { onclick: "example()" }, [text("A & B"), element("br"), text("Second line")]),
+    element("ul", {}, [element("li", {}, [text("Entry")])]),
+    element("table", {}, [
+      element("tr", {}, [element("td", {}, [text("Port")]), element("td", {}, [text("Depth")])]),
+    ]),
+    element("script", {}, [text("hidden")]),
+  ]);
+  assert.deepEqual(editableDescriptionText(html, parsed), {
+    text: "A & B\nSecond line\n• Entry\nPort\tDepth",
+    formatting: true,
+  });
+  assert.deepEqual(
+    editableDescriptionText(" <&amp;>\r\n", documentWithParsedNodes([text(" <&>\n")])),
+    {
+      text: " <&>\n",
+      formatting: true,
+    }
+  );
+  assert.deepEqual(
+    editableDescriptionText(" &lt;&amp;&gt;\r\n", documentWithParsedNodes([text(" <&>\n")])),
+    {
+      text: " <&>\n",
+      formatting: false,
+    }
+  );
 });

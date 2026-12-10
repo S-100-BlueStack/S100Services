@@ -23,11 +23,14 @@ The initial parser was verified against ten real Analyzer 5.5.0 Build 10 S-101 r
 
 The implementation does not extract or map the shapes ZIP, translate validation meanings through AI, or integrate the Encoding Guide. Those are separate follow-ups.
 
-## PC-UX-POLISH-01F presentation (candidate)
+## PC-UX-POLISH-01F presentation (accepted)
 
 The dialog gives the full artifact filename a clear line above its Product and revision metadata.
 Download and Close share a dedicated action group. The severity totals form one overview with
 the existing severity colors and pressed states. The checks list and selected detail keep separate
 scroll regions, stack on narrow viewports, and have a minimum usable height. The dialog can
 scroll when the available height is limited. Wide object tables scroll within their detail section.
-Developer acceptance is pending.
+Developer-accepted at `7898a0b110e9e7ff7d67d9127bec82ed849979f1`. The committed
+`.pc-vld-split` rule in `src/styles/validation-viewer.css` includes `contain: size;`
+to avoid content-driven desktop dialog overflow while retaining the existing
+short-viewport outer scrolling. No new real-data or deployment test is claimed.

@@ -16,7 +16,6 @@ test("S-101 presentation stays separate from the normalized product-resolved exp
     exportApi,
     productContext,
     exportTarget,
-    tooltips,
     productJob,
     exportConfig,
     actionConfig,
@@ -35,7 +34,6 @@ test("S-101 presentation stays separate from the normalized product-resolved exp
     readSource("src/features/data/api/exportApi.js"),
     readSource("src/features/products/domain/productContext.js"),
     readSource("src/features/data/domain/exportTarget.js"),
-    readSource("src/shared/ui/tooltips/globalHelpTooltips.js"),
     readSource("src/features/products/domain/productJob.js"),
     readSource("src/features/map/popups/popupExportConfig.js"),
     readSource("src/features/map/popups/popupActionConfig.js"),
@@ -108,9 +106,6 @@ test("S-101 presentation stays separate from the normalized product-resolved exp
   assert.match(exportTarget, /S101: "S101"/);
   assert.match(productJob, /S101: "S-101"/);
 
-  assert.match(tooltips, /"export-s100": "Export S-101"/);
-  assert.match(tooltips, /"s100-export-edition": "Export S-101 Edition"/);
-  assert.match(tooltips, /"s100-export-update": "Export S-101 Update"/);
   assert.match(popupHelpText, /tools: "More actions\."/);
   assert.match(actionDom, /action\.removeAttribute\("title"\)/);
 });

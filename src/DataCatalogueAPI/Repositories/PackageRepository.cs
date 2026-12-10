@@ -54,11 +54,11 @@ namespace DataCatalague.Api.Repositories
                 this.createGeodatabase = () => { return new Geodatabase(new DatabaseConnectionFile(new Uri(IO.Path.GetFullPath(IO.Path.Combine(AppDomain.CurrentDomain.BaseDirectory, geodatabase))))); };
             }
             else if (IO.Directory.Exists(geodatabase) && ".gdb".Equals(IO.Path.GetExtension(geodatabase), StringComparison.OrdinalIgnoreCase)) {
-                this.createGeodatabase = () => { return new Geodatabase(new FileGeodatabaseConnectionPath(new Uri(IO.Path.GetFullPath(IO.Path.Combine(AppDomain.CurrentDomain.BaseDirectory, geodatabase))))); };
+                this.createGeodatabase = () => { return new Geodatabase(new FileGeodatabaseConnectionPath(new Uri(ResolveGeodatabasePath(geodatabase)))); };
             }
             else if (".geodatabase".Equals(IO.Path.GetExtension(geodatabase), StringComparison.OrdinalIgnoreCase)) {
                 this.createGeodatabase = () => {
-                    return new Geodatabase(new MobileGeodatabaseConnectionPath(new Uri(IO.Path.GetFullPath(IO.Path.Combine(AppDomain.CurrentDomain.BaseDirectory, geodatabase)))));
+                    return new Geodatabase(new MobileGeodatabaseConnectionPath(new Uri(ResolveGeodatabasePath(geodatabase))));
                 };
             }
             else if (geodatabase.StartsWith("https://")) {
@@ -519,6 +519,8 @@ namespace DataCatalague.Api.Repositories
         public ValueTask<EventHandlingStatus> HandleEvent(IMessageConsumeContext context) {
             var status = context.Message switch {
                 PackagesEvents.V1.PackageCreated evt => this.Handle_PackageCreated(evt),
+                PackagesEvents.V1.DescriptionsUpdated evt => this.Handle_PackageUpdated(context.Stream.GetId(), evt),
+                PackagesEvents.V1.MetadataUpdated evt => this.Handle_PackageUpdated(context.Stream.GetId(), evt),
                 PackagesEvents.V1.SeverityUpdated evt => this.Handle_PackageUpdated(context.Stream.GetId(), evt),
                 PackagesEvents.V1.DetailedGeometryAdded evt => this.Handle_PackageUpdated(context.Stream.GetId(), evt),
                 PackagesEvents.V1.GeometryReplaced evt => this.Handle_PackageUpdated(context.Stream.GetId(), evt),

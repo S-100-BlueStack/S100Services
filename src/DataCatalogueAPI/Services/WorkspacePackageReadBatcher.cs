@@ -18,7 +18,7 @@ public sealed class WorkspacePackageReadBatcher(
     private bool _disposed;
 
     internal sealed record ReadResult(
-        IReadOnlyList<(string PackageId, string? ShortId, string AoiJson)> Items,
+        IReadOnlyList<WorkspacePackageRow> Items,
         int TotalCount,
         int BatchSize,
         double BatchWaitMs,

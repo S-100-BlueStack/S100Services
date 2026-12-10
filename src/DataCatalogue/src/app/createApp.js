@@ -1,3 +1,4 @@
+import { createPackageGeometryReceipts } from "../features/map/packages/createPackageGeometryReceipts.js";
 import { createCatalogueClient } from "../shared/api/catalogueClient.js";
 import { createManualPackageService } from "../shared/api/manualPackageCreation.js";
 import { createPackageCreatorPage } from "../features/packageCreator/createPackageCreatorPage.js";
@@ -6,8 +7,11 @@ import { createCatalogueService } from "../shared/api/catalogueService.js";
 import { loadWorkspaceOverview } from "../shared/api/loadWorkspaceOverview.js";
 import { createLiveJobServiceAdapter } from "../features/jobs/services/liveJobServiceAdapter.js";
 import {
-  countOpenJobsByWorkspace,
-  getVisiblePackageIdsForScope,
+  countOutstandingJobsByWorkspace,
+  filterJobsByPackageScope,
+  isQcMode,
+  filterJobsBySelectedStatus,
+  projectPackageOverview,
   filterWorkspacesByPackageScope,
 } from "../features/jobs/domain/packageScopeFilter.js";
 import { createJobService } from "../features/jobs/services/jobService.js";
@@ -42,11 +46,7 @@ import { createMapWorkspace } from "./ui/createMapWorkspace.js";
 import { createNavbarController } from "./ui/createNavbarController.js";
 import { applyAppBranding } from "./ui/appBranding.js";
 
-const CATALOGUE_TIME_FORMATTER = new Intl.DateTimeFormat("en-GB", {
-  hour: "2-digit",
-  minute: "2-digit",
-  hourCycle: "h23",
-});
+import { localClockLabel } from "../shared/domain/historyPresentation.js";
 
 export async function createApp(rootElement) {
   const runtimeConfig = getRuntimeConfig();
@@ -56,8 +56,17 @@ export async function createApp(rootElement) {
   const preferences = createPreferencesSettings();
   const themeStore = createThemeStore({ storage: preferences.themeStorage });
   let packageAoiOverview = null;
+  const packageGeometryReceipts = createPackageGeometryReceipts();
+  const unsubscribeGeometryDenial = packageGeometryReceipts.onDenied((id) => {
+    packageAoiOverview?.revokeGeometryReceipt(id);
+  });
   let mainMapActive = true;
-  let currentWorkScope = { pipelineIds: [], workspaceKeys: null, showEmptyWorkspaces: false };
+  let currentWorkScope = {
+    pipelineIds: [],
+    workspaceKeys: null,
+    showEmptyWorkspaces: false,
+    mode: "compilation",
+  };
   let scopeWorkspaces = [];
   let applyingWorkspaceCatalogue = false;
   const basemapSettings = createBasemapSettings({
@@ -92,7 +101,16 @@ export async function createApp(rootElement) {
   const selectedJobStore = createSelectedJobStore();
   const jobFilterStore = createJobFilterStore();
   const jobStore = createJobStore(
-    live ? { service: createJobService({ adapter: liveJobs }), coordinateLiveRefresh: true } : {}
+    live
+      ? {
+          service: createJobService({ adapter: liveJobs }),
+          coordinateLiveRefresh: true,
+          onPackageHistoryInvalidated(id) {
+            jobsPanel.invalidatePackageHistory(id);
+            workflowNavigation.invalidatePackageHistory(id);
+          },
+        }
+      : {}
   );
   const aoiMapFilterStore = createAoiMapFilterStore();
   const jobClusterSettingsStore = createJobClusterSettingsStore();
@@ -134,10 +152,21 @@ export async function createApp(rootElement) {
     readPackageHistoryProfile: live ? catalogue.packageHistoryProfile : undefined,
     readCommentAvailability: live ? catalogue.bindingCommentAvailability : undefined,
     readBindingComments: live ? catalogue.bindingComments : undefined,
-    onScopeChange(scope) {
+    onScopeChange(scope, { statusOnly = false } = {}) {
+      const modeChanged = currentWorkScope.mode !== scope.mode;
       currentWorkScope = scope;
-      mapController.clearWorkspaceHover();
+      if (statusOnly) {
+        updateScopedPackageAois();
+        mapController.refreshAoiPopupContent();
+        return;
+      }
+      if (!modeChanged) mapController.clearWorkspaceHover();
       if (!applyingWorkspaceCatalogue) applyWorkScopeToMap();
+      if (modeChanged) {
+        workspace.setWorkMode(scope.mode);
+        workspaceJobColorSync.setMode(scope.mode, jobStore.getSnapshot());
+        mapController.refreshAoiPopupContent();
+      }
     },
   });
   const lastUpdated = navbar.element.querySelector("#last-updated");
@@ -188,6 +217,10 @@ export async function createApp(rootElement) {
     onWorkspaceCoverageError(message) {
       showErrorNoticeAfterStartup({ title: "Workspace geometry unavailable", message });
     },
+    packageGeometryReceipts,
+    onPackageGeometryReconciled(id, geometry) {
+      packageAoiOverview?.reconcileGeometryReceipt(id, geometry.aoi);
+    },
     onPackageGeometryError(message) {
       showErrorNoticeAfterStartup({ title: "Package geometry unavailable", message });
     },
@@ -204,7 +237,8 @@ export async function createApp(rootElement) {
       });
     },
     getJobs() {
-      return jobStore.getSnapshot().jobs;
+      const { jobs } = jobStore.getSnapshot();
+      return live ? filterJobsBySelectedStatus(jobs, currentWorkScope) : jobs;
     },
     onShowRelatedJobs(selectedAoi) {
       const normalizedSelectedAoi = selectedAoiStore.selectAoi(selectedAoi);
@@ -254,6 +288,13 @@ export async function createApp(rootElement) {
       setJobsPanelOpen(true);
     },
     onShowJobDetails(selectedJob) {
+      if (
+        isQcMode(currentWorkScope) &&
+        !filterJobsByPackageScope(jobStore.getSnapshot().jobs, currentWorkScope).some(
+          (job) => job.id === selectedJob?.jobId
+        )
+      )
+        return;
       const normalizedSelectedJob = selectedJobStore.selectJob(selectedJob);
 
       if (!normalizedSelectedJob.jobId) {
@@ -277,7 +318,7 @@ export async function createApp(rootElement) {
 
   const workspaceJobColorSync = live
     ? createWorkspaceJobColorSync({
-        publishCounts: (counts) => mapController.setWorkspaceJobCounts(counts),
+        publishCounts: (counts, mode) => mapController.setWorkspaceJobCounts(counts, mode),
       })
     : null;
 
@@ -303,10 +344,9 @@ export async function createApp(rootElement) {
     // A Pipeline binding alone does not establish Workspace membership. Keep
     // the AOI overview consistent with the authoritative Workspace package lists.
     // Until a successful membership read, do not render Pipeline-only AOIs.
-    const packageIds =
-      snapshot.lastSuccessfulLoadAt !== null
-        ? getVisiblePackageIdsForScope(snapshot.jobs, currentWorkScope)
-        : [];
+    const jobs = snapshot.lastSuccessfulLoadAt !== null ? snapshot.jobs : [];
+    const { contexts, packageIds } = projectPackageOverview(jobs, currentWorkScope);
+    packageAoiOverview.setQcContexts(isQcMode(currentWorkScope) ? contexts : null);
     packageAoiOverview.setVisiblePackageIds(packageIds);
   }
 
@@ -316,15 +356,32 @@ export async function createApp(rootElement) {
     // Until the first successful catalogue read, unknown counts must not
     // incorrectly classify all Workspaces as empty.
     const counts =
-      snapshot.lastSuccessfulLoadAt !== null ? countOpenJobsByWorkspace(snapshot.jobs) : null;
+      snapshot.lastSuccessfulLoadAt !== null
+        ? countOutstandingJobsByWorkspace(snapshot.jobs, currentWorkScope.mode)
+        : null;
     mapController.setVisibleWorkspaces(
       filterWorkspacesByPackageScope(scopeWorkspaces, currentWorkScope, counts)
     );
+    if (isQcMode(currentWorkScope)) {
+      retireMissingMapSelection(filterJobsByPackageScope(snapshot.jobs, currentWorkScope));
+    }
     updateScopedPackageAois();
     packageAoiOverview?.setPipelineIds(currentWorkScope.pipelineIds, {
       reload: reloadPackageAois,
       supersede: membershipChanged,
     });
+  }
+
+  function retireMissingMapSelection(jobs) {
+    const selected = selectedJobStore.getSnapshot().selectedJob;
+    if (!selected?.jobId || jobs.some((job) => job.id === selected.jobId)) return;
+    cancelPendingMapRestores();
+    isSelectedJobMapScopeActive = false;
+    selectedJobStore.clearSelection();
+    mapController.closeJobPopup(selected);
+    mapController.clearJobHighlight();
+    mapController.clearAoiHighlight();
+    mapController.clearAoiJobScope();
   }
 
   const jobsPanelActions = createJobsPanelActions({
@@ -347,6 +404,43 @@ export async function createApp(rootElement) {
         basemapSettings,
         onMembershipInvalidated: live ? jobStore.invalidateMembership : undefined,
         onCommentsInvalidated: live ? jobsPanel.invalidateComments : undefined,
+        onPackageMetadataInvalidated: live
+          ? (item) => {
+              liveJobs.invalidateMetadata(item);
+              jobStore.invalidateMetadata(item);
+              jobsPanel.invalidatePackageHistory(item.id);
+            }
+          : undefined,
+        packageGeometryReceipts,
+        onPackageGeometryReadback: live
+          ? (id, geometry, { reconciled, spatialReadback } = {}) => {
+              if (reconciled) {
+                packageAoiOverview?.reconcileGeometryReceipt(id, geometry.aoi);
+                return;
+              }
+              mapController.publishPackageGeometry(id, geometry);
+              if (spatialReadback) {
+                packageAoiOverview?.retainGeometryReceipt(id, geometry.aoi);
+                liveJobs.invalidateGeometryMembership(id);
+                jobStore.invalidateMembership();
+              }
+            }
+          : undefined,
+        onPackageGeometryInvalidated: live
+          ? ({ id, receipt, current, aoiChanged, observedAoiChange }, geometry) => {
+              jobsPanel.invalidatePackageHistory(id);
+              if (geometry) mapController.publishPackageGeometry(id, geometry);
+              if (aoiChanged) {
+                liveJobs.invalidateGeometryMembership(id);
+                const verifiedAoi =
+                  receipt?.groups[0] ?? (observedAoiChange ? current?.groups[0] : null);
+                if (verifiedAoi && !packageGeometryReceipts.capture(id)?.denied) {
+                  packageAoiOverview?.retainGeometryReceipt(id, verifiedAoi);
+                }
+                jobStore.invalidateMembership();
+              }
+            }
+          : undefined,
         getPackageListRevision: live ? () => packageListRevision : undefined,
       }),
     createCreator: live
@@ -373,10 +467,15 @@ export async function createApp(rootElement) {
     onReturnMainMap: live
       ? ({ openJobs }) => {
           mainMapActive = true;
+          jobStore.resumeNavigation();
           const dirty = jobStore.hasPendingMembershipRefresh();
           mapController.setMainMapActive(true, { resumeCoverage: !dirty });
-          if (dirty || catalogueSequence === 0) {
-            void jobsPanel.refreshJobs({ afterAssignment: dirty });
+          const afterMetadata = jobStore.hasPendingMetadataRefresh();
+          if (dirty || afterMetadata || jobStore.hasUnverifiedStatus() || catalogueSequence === 0) {
+            void jobsPanel.refreshJobs({
+              afterAssignment: dirty,
+              afterMetadata: afterMetadata && hasLoadedJobCatalogue,
+            });
           }
           jobsPanel.setMainMapActive(true, { openJobs });
           // A dirty publication will request fresh AOIs after its new membership read.
@@ -468,6 +567,7 @@ export async function createApp(rootElement) {
     mapController.applyAoiMapFilters(snapshot.filters);
   });
 
+  let appliedWorkspaceReconciliation = 0;
   const unsubscribeJobStoreSync = jobStore.subscribe((snapshot, workspaceCatalogue) => {
     if (live) {
       const { sequence, type, membershipChanged, source } = snapshot.lastChange;
@@ -479,7 +579,7 @@ export async function createApp(rootElement) {
         catalogueSequence = sequence;
         const catalogueFailed = type === JOB_STORE_CHANGE_TYPE.JOBS_LOAD_FAILED;
         const loadedAt = snapshot.lastSuccessfulLoadAt;
-        const time = loadedAt === null ? "-" : CATALOGUE_TIME_FORMATTER.format(loadedAt);
+        const time = loadedAt === null ? "-" : localClockLabel(loadedAt);
         const failureLabel = loadedAt === null ? " (unavailable)" : " (stale)";
         lastUpdated.textContent = `Updated: ${time}${catalogueFailed ? failureLabel : ""}`;
         lastUpdated.title = catalogueFailed
@@ -487,6 +587,11 @@ export async function createApp(rootElement) {
           : "Last successful Packages catalogue read";
         mainMapRefresh.catalogueSettled({ loadedAt: catalogueFailed ? null : loadedAt });
       }
+      const scopedMembershipChanged =
+        type === JOB_STORE_CHANGE_TYPE.WORKSPACE_RECONCILED &&
+        sequence > appliedWorkspaceReconciliation &&
+        membershipChanged;
+      if (scopedMembershipChanged) appliedWorkspaceReconciliation = sequence;
       if (workspaceCatalogue) {
         hasLoadedJobCatalogue = true;
         // The store publishes the catalogue only with the successful, current Jobs
@@ -503,27 +608,23 @@ export async function createApp(rootElement) {
         void mapController.setWorkspaceCatalog(scopeWorkspaces, {
           reuseUnchanged: true,
           overview: workspaceCatalogue.overview,
-          automatic: source === "auto",
+          automatic: source === "auto" || source === "metadata-return",
         });
-        const selected = selectedJobStore.getSnapshot().selectedJob;
-        if (selected?.jobId && !snapshot.jobs.some((job) => job.id === selected.jobId)) {
-          cancelPendingMapRestores();
-          isSelectedJobMapScopeActive = false;
-          selectedJobStore.clearSelection();
-          mapController.closeJobPopup(selected);
-          mapController.clearJobHighlight();
-          mapController.clearAoiHighlight();
-          mapController.clearAoiJobScope();
-        }
       }
+      if (workspaceCatalogue || scopedMembershipChanged) retireMissingMapSelection(snapshot.jobs);
       workspaceJobColorSync.onJobsChanged(snapshot);
       applyWorkScopeToMap({
-        reloadPackageAois: Boolean(workspaceCatalogue),
-        membershipChanged: Boolean(workspaceCatalogue && membershipChanged),
+        reloadPackageAois: Boolean(
+          scopedMembershipChanged ||
+          (workspaceCatalogue && (source !== "metadata-return" || membershipChanged))
+        ),
+        membershipChanged: Boolean(
+          scopedMembershipChanged || (workspaceCatalogue && membershipChanged)
+        ),
       });
     }
     mapController.refreshAoiPopupContent();
-    void mapSyncCoordinator.syncMapAfterJobStoreChange(snapshot);
+    if (!live) void mapSyncCoordinator.syncMapAfterJobStoreChange(snapshot);
   });
 
   if (live) {
@@ -650,9 +751,10 @@ export async function createApp(rootElement) {
     (event) => {
       if (live && !mainMapActive) return;
       if (live && event.detail?.source === "manual") mapController.refreshWorkspaceLock();
-      if (live && event.detail?.source === "auto") return;
+      if (live && ["auto", "metadata-return"].includes(event.detail?.source)) return;
       void mapSyncCoordinator.refreshMapAfterJobsRefresh({
         jobs: event.detail?.jobs,
+        reconcileReceipt: live && event.detail?.source === "manual",
       });
     },
     {
@@ -796,6 +898,7 @@ export async function createApp(rootElement) {
 
   return {
     destroy() {
+      unsubscribeGeometryDenial();
       mainMapRefresh?.destroy();
       packageAoiOverview?.destroy();
       pipelineVisibility?.destroy();

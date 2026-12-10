@@ -7,11 +7,18 @@ import { createCatalogueService } from "../../../shared/api/catalogueService.js"
 const ids = (length) => Array.from({ length }, (_, index) => `pkg-${index}`);
 const packageItem = (id) => ({ id, severity: "18446744073709551614", title: `Title ${id}` });
 const page = (items, total, pageSize) => ({ items, total, page: 0, pageSize });
-const membership = (values) => ({
+const OPEN_STATUS = {
+  status: "todo",
+  revision: "A".repeat(64),
+  updatedAtUtc: null,
+  updatedBy: null,
+  qc: { status: "notReady", updatedAtUtc: null, updatedBy: null, rejection: null },
+};
+const membership = (values, jobStatus = OPEN_STATUS) => ({
   page: 0,
   pageSize: 200,
   total: values.length,
-  items: values.map((packageId) => ({ packageId, shortId: packageId })),
+  items: values.map((packageId) => ({ packageId, shortId: packageId, jobStatus })),
 });
 
 function catalogueFixture({ assignedIds, allIds = assignedIds } = {}) {
@@ -239,16 +246,22 @@ test("real catalogue normalization and paging preserve exact Severity and assign
   );
 });
 
-test("bulk metadata hydration retains each Workspace's temporary Job status on reload", async () => {
+test("bulk metadata hydration observes authoritative Job status on reload", async () => {
   const selected = ids(20);
   const catalogue = catalogueFixture({ assignedIds: selected });
   catalogue.workspacePackages = async () => membership(selected);
   const adapter = createLiveJobServiceAdapter({ catalogue });
   const workspace = { pipelineId: "enc", workspaceId: "east", pipelineName: "ENC", name: "East" };
   adapter.setWorkspaces([workspace]);
-  const first = await adapter.loadJobs();
-  await adapter.updateJobStatus(first.jobs[0].id, "done");
-  adapter.setWorkspaces([workspace]);
+  await adapter.loadJobs();
+  catalogue.workspacePackages = async () =>
+    membership(selected, {
+      status: "done",
+      revision: "C".repeat(64),
+      updatedAtUtc: "2026-12-09T10:00:00Z",
+      updatedBy: "B123456",
+      qc: { status: "pending", updatedAtUtc: null, updatedBy: null, rejection: null },
+    });
   const second = await adapter.loadJobs();
   assert.equal(second.jobs[0].status, "done");
   assert.equal(catalogue.calls.filter((call) => call.kind === "detail").length, 0);
@@ -308,4 +321,204 @@ test("Bulk and targeted metadata preserve the fields required by Package informa
   assert.equal(item.nauticalCharts, "123 / 456");
   assert.equal(item.publication, "Publication");
   assert.deepEqual(requests, ["/v1/packages", "/v1/packages", `/v1/packages/${selected[0]}`]);
+});
+
+test("Metadata protection matches only authoritative details and retires when the bulk projection catches up", async (t) => {
+  const { createPackageMetadataGuard } =
+    await import("../../../shared/domain/packageMetadataProjection.js");
+  const guard = createPackageMetadataGuard();
+  const members = Array.from({ length: 12 }, (_, index) => `pkg-${index}`);
+  const timestamp = "2026-12-01T10:00:00.1234567Z";
+  const item = (title, severity, lastUpdatedUtc = timestamp, extras = {}) => ({
+    id: members[0],
+    title,
+    severity,
+    lastUpdatedUtc,
+    ...extras,
+  });
+  const old = item("Old projection", "0");
+  const receipt = item("Saved title", "18446744073709551614");
+  const external = item("Different user's title", "9007199254740993");
+  const reverted = item("Old projection", "0", "2026-12-01T10:00:00.1234568Z");
+  let projection = old;
+  let authoritative = receipt;
+  let fail = false;
+  const calls = [];
+  const catalogue = {
+    async packages({ pageSize }) {
+      calls.push(["list", pageSize]);
+      return {
+        total: members.length,
+        page: 0,
+        items: [projection, ...members.slice(1).map((id) => ({ id }))].slice(0, pageSize),
+      };
+    },
+    async package(id) {
+      calls.push(["detail", id]);
+      if (fail) throw new Error("Readback unavailable");
+      return { id, ...authoritative };
+    },
+  };
+  guard.confirm(receipt);
+  const read = () =>
+    loadLivePackageMetadata(catalogue, [...members, members[0]], {
+      metadataGuard: guard,
+    });
+  assert.equal((await read()).get(members[0]).title, receipt.title);
+  assert.equal(guard.pending(members[0]), true);
+  authoritative = external;
+  projection = receipt;
+  assert.equal((await read()).get(members[0]).title, external.title);
+  assert.equal(guard.pending(members[0]), true, "Equal timestamps are insufficient");
+  fail = true;
+  await assert.rejects(read(), /Could not verify changed Package metadata/);
+  assert.equal(guard.pending(members[0]), true);
+  fail = false;
+  projection = external;
+  assert.equal((await read()).get(members[0]).severity, external.severity);
+  assert.equal(guard.pending(members[0]), false);
+  projection = reverted;
+  assert.equal((await read()).get(members[0]).severity, "0");
+  assert.deepEqual(calls, [
+    ["list", 1],
+    ["list", 12],
+    ["detail", members[0]],
+    ["list", 1],
+    ["list", 12],
+    ["detail", members[0]],
+    ["list", 1],
+    ["list", 12],
+    ["detail", members[0]],
+    ["list", 1],
+    ["list", 12],
+    ["detail", members[0]],
+    ["list", 1],
+    ["list", 12],
+  ]);
+  t.diagnostic(
+    "Each guarded bulk refresh: 2 existing list GETs plus 1 detail GET for the affected canonical ID; after proof of catch-up: 2 list GETs, 0 details."
+  );
+});
+
+test("Bulk and targeted reads protect ordered descriptions with equal scalars and timestamps", async (t) => {
+  const { createPackageMetadataGuard, mergeJobPackageMetadata } =
+    await import("../../../shared/domain/packageMetadataProjection.js");
+  const guard = createPackageMetadataGuard();
+  const members = ids(12);
+  const target = members[0];
+  const html = "<b>Stored</b>\r\n";
+  const entry = (language) => ({ language, description: html });
+  const item = (descriptions) => ({
+    id: target,
+    title: "Same title",
+    severity: "0",
+    lastUpdatedUtc: "2026-12-01T10:00:00.1234567Z",
+    descriptionEntries: descriptions,
+    details: html,
+  });
+  const receipt = item([entry("en"), entry(null)]);
+  const external = item([entry(null), entry("en")]);
+  let projection = receipt;
+  let authoritative = external;
+  const calls = [];
+  const catalogue = {
+    async packages({ pageSize }) {
+      calls.push(["list", pageSize]);
+      return {
+        total: members.length,
+        page: 0,
+        items: [projection, ...members.slice(1).map((id) => ({ id }))].slice(0, pageSize),
+      };
+    },
+    async package(id) {
+      calls.push(["detail", id]);
+      return structuredClone(authoritative);
+    },
+  };
+  guard.confirm(receipt);
+  const jobs = [
+    { id: "job-east", status: "Open" },
+    { id: "job-west", status: "Done" },
+  ].map((job) => ({ ...job, packageId: target, workspaceId: job.id, geometry: null }));
+  assert.deepEqual(
+    jobs.map((job) => {
+      const next = mergeJobPackageMetadata(job, receipt);
+      return [next.id, next.status, next.workspaceId, next.geometry, next.descriptionEntries];
+    }),
+    jobs.map((job) => [job.id, job.status, job.workspaceId, null, receipt.descriptionEntries])
+  );
+
+  const bulk = () => loadLivePackageMetadata(catalogue, members, { metadataGuard: guard });
+  assert.deepEqual((await bulk()).get(target).descriptionEntries, external.descriptionEntries);
+  assert.equal(
+    guard.pending(target),
+    true,
+    "Identical display text and scalars cannot prove catch-up"
+  );
+  projection = structuredClone(external);
+  assert.deepEqual((await bulk()).get(target).descriptionEntries, external.descriptionEntries);
+  assert.equal(
+    guard.pending(target),
+    false,
+    "Fresh arrays with equal ordered values can retire a guard"
+  );
+  await bulk();
+  authoritative = receipt;
+  const targeted = await loadLivePackageMetadata(catalogue, [target, target], {
+    metadataGuard: guard,
+  });
+  assert.deepEqual(targeted.get(target).descriptionEntries, receipt.descriptionEntries);
+  assert.deepEqual(calls, [
+    ["list", 1],
+    ["list", 12],
+    ["detail", target],
+    ["list", 1],
+    ["list", 12],
+    ["detail", target],
+    ["list", 1],
+    ["list", 12],
+    ["detail", target],
+  ]);
+  t.diagnostic(
+    "Description-only Main Map guard: 2 list GETs plus 1 detail GET until catch-up; 2 list GETs and 0 details thereafter. Duplicated targeted membership uses 1 detail GET."
+  );
+});
+
+test("Existing targeted metadata loads reuse their single detail and skip Packages outside scope", async () => {
+  const { createPackageMetadataGuard } =
+    await import("../../../shared/domain/packageMetadataProjection.js");
+  const guard = createPackageMetadataGuard();
+  guard.confirm({ id: "A", title: "Receipt" });
+  const calls = [];
+  const catalogue = {
+    async package(id) {
+      calls.push(id);
+      return { id, title: "External" };
+    },
+  };
+  await loadLivePackageMetadata(catalogue, ["B"], { metadataGuard: guard });
+  const result = await loadLivePackageMetadata(catalogue, ["A", "A"], { metadataGuard: guard });
+  assert.equal(result.get("A").title, "External");
+  assert.deepEqual(calls, ["B", "A"]);
+});
+
+test("A second receipt retires older detail publication while a projection check is in flight", async () => {
+  const { createPackageMetadataGuard } =
+    await import("../../../shared/domain/packageMetadataProjection.js");
+  const guard = createPackageMetadataGuard();
+  guard.confirm({ id: "A", title: "First receipt" });
+  let complete;
+  const older = guard.reconcile(
+    { id: "A", title: "Projection" },
+    {
+      read: () =>
+        new Promise((resolve) => {
+          complete = resolve;
+        }),
+    }
+  );
+  guard.confirm({ id: "A", title: "Second receipt" });
+  complete({ id: "A", title: "Late older detail" });
+  assert.equal((await older).item.title, "Second receipt");
+  assert.equal(guard.pending("A"), true);
 });

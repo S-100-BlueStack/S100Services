@@ -1,3 +1,4 @@
+import { createPackageEditorMap } from "../map/packageCreator/createPackageEditorMap.js";
 import { createLiveAssignmentServices } from "../assignments/services/liveAssignmentServices.js";
 import { createAssignmentMapFactory } from "../map/assignment/createAssignmentMapFactory.js";
 import { createLiveCatalogueMap } from "../map/assignment/createLiveCatalogueMap.js";
@@ -10,6 +11,10 @@ export function createAssignmentWorkflow(
   catalogue,
   {
     onPackageSelected,
+    onPackageMetadataInvalidated,
+    onPackageGeometryInvalidated,
+    onPackageGeometryReadback,
+    packageGeometryReceipts,
     basemapSettings,
     onMembershipInvalidated,
     onCommentsInvalidated,
@@ -33,6 +38,12 @@ export function createAssignmentWorkflow(
     runtimeConfig,
     basemapSettings,
     onPackageSelected,
+    onPackageMetadataInvalidated,
+    onPackageGeometryInvalidated,
+    onPackageGeometryReadback,
+    packageGeometryReceipts,
+    createGeometryMap: (options) =>
+      createPackageEditorMap({ ...options, runtimeConfig, basemapSettings }),
     getPackageListRevision,
   });
 }

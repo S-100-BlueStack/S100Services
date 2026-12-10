@@ -176,6 +176,7 @@ namespace DataCatalague.Api.Controllers.V1
 
             /// <summary>Lists bound packages and their simple Esri JSON AOIs intersecting this workspace.</summary>
             [HttpGet("{id}/workspaces/{workspace}/packages")]
+            [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
             [TypeFilter(typeof(WorkspacePackagesResultTimingFilter))]
             [ProducesResponseType<PagedResponse<WorkspacePackageResponse>>(StatusCodes.Status200OK)]
             [ProducesResponseType<ProblemDetails>(StatusCodes.Status400BadRequest)]
@@ -188,6 +189,80 @@ namespace DataCatalague.Api.Controllers.V1
                 catch (KeyNotFoundException exception) { return this.Problem(title: exception.Message, statusCode: StatusCodes.Status404NotFound); }
                 catch (InvalidDataException exception) { return this.Problem(title: exception.Message, statusCode: StatusCodes.Status400BadRequest); }
                 catch (WorkspaceConflictException exception) { return this.Problem(title: exception.Message, statusCode: StatusCodes.Status409Conflict); }
+            }
+
+            /// <summary>Sets the contextual Compilation status of a current Workspace member.</summary>
+            [HttpPut("{id}/workspaces/{workspace}/packages/{packageId}/status")]
+            [Consumes("application/json")]
+            [RequestSizeLimit(4 * 1024)]
+            [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+            [ProducesResponseType<JobStatusMutationResponse>(StatusCodes.Status200OK)]
+            [ProducesResponseType<ProblemDetails>(StatusCodes.Status400BadRequest)]
+            [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+            [ProducesResponseType(StatusCodes.Status403Forbidden)]
+            [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
+            [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict)]
+            [ProducesResponseType<ProblemDetails>(StatusCodes.Status500InternalServerError)]
+            public Task<ActionResult<JobStatusMutationResponse>> SetJobStatus(
+                string id, string workspace, string packageId, [FromBody] JobStatusRequest request, CancellationToken cancellationToken) =>
+                this.MutateJob(id, workspace, packageId,
+                    actor => workspaceService.SetJobStatusAsync(id, workspace, packageId, request, actor, cancellationToken));
+
+            /// <summary>Reviews the current Compilation outcome of a current Workspace member.</summary>
+            [HttpPost("{id}/workspaces/{workspace}/packages/{packageId}/qc")]
+            [Consumes("application/json")]
+            [RequestSizeLimit(32 * 1024)]
+            [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None, Order = int.MinValue)]
+            [ProducesResponseType<JobStatusMutationResponse>(StatusCodes.Status200OK)]
+            [ProducesResponseType<ProblemDetails>(StatusCodes.Status400BadRequest)]
+            [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+            [ProducesResponseType(StatusCodes.Status403Forbidden)]
+            [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
+            [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict)]
+            [ProducesResponseType(StatusCodes.Status413PayloadTooLarge)]
+            [ProducesResponseType<ProblemDetails>(StatusCodes.Status500InternalServerError)]
+            public Task<ActionResult<JobStatusMutationResponse>> SetJobQc(
+                string id, string workspace, string packageId, [FromBody] JobQcRequest request, CancellationToken cancellationToken) =>
+                this.MutateJob(id, workspace, packageId,
+                    actor => workspaceService.SetJobQcAsync(id, workspace, packageId, request, actor, cancellationToken),
+                    isQc: true);
+
+            private async Task<ActionResult<JobStatusMutationResponse>> MutateJob(
+                string id, string workspace, string packageId, Func<string, Task<JobStatusMutationResponse>> update, bool isQc = false) {
+                this.Response.Headers.CacheControl = "no-store";
+                if (PackageHistoryActor.FromPrincipal(this.User) is not { } actor) { return this.Forbid(); }
+                try {
+                    return this.Ok(await update(actor));
+                }
+                catch (InvalidDataException exception) { return this.Problem(title: exception.Message, statusCode: StatusCodes.Status400BadRequest); }
+                catch (KeyNotFoundException exception) { return this.Problem(title: exception.Message, statusCode: StatusCodes.Status404NotFound); }
+                catch (JobStatusConflictException exception) {
+                    return this.JobConflict(exception.Message, exception.Reason);
+                }
+                catch (JobQcTransitionException exception) {
+                    return this.JobConflict(exception.Message, "jobQcTransitionConflict");
+                }
+                catch (Exception exception) when (exception is not OperationCanceledException) {
+                    // QC can carry caller text. Log only the failure type and context for that path.
+                    if (isQc) {
+                        logger.LogError("Could not set Job QC. Failure: {FailureType}, PipelineId: {PipelineId}, WorkspaceId: {WorkspaceId}, PackageId: {PackageId}.",
+                            exception.GetType().Name, id, workspace, packageId);
+                    }
+                    else {
+                        logger.LogError(exception, "Could not set Job status. PipelineId: {PipelineId}, WorkspaceId: {WorkspaceId}, PackageId: {PackageId}.",
+                            id, workspace, packageId);
+                    }
+                    return this.Problem(title: isQc
+                        ? "Could not set Job QC. Refresh Workspace membership to confirm the current status."
+                        : "Could not set Job status. Refresh Workspace membership to confirm the current status.",
+                        statusCode: StatusCodes.Status500InternalServerError);
+                }
+            }
+
+            private ConflictObjectResult JobConflict(string title, string reason) {
+                var problem = new ProblemDetails { Title = title, Status = StatusCodes.Status409Conflict };
+                problem.Extensions["reason"] = reason;
+                return this.Conflict(problem);
             }
 
             /// <summary>Claims the Workspace for the authenticated caller, optionally checking the observed owner.</summary>

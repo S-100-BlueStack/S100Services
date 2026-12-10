@@ -55,6 +55,19 @@ public sealed class ProductManagerCoverageMatcherTests
         Assert.Equal(new[] { "SCALE_10000" }, ProductManagerGDB.FindAffectedProductsAtScale(projectedFeature, 10000, products));
     }
 
+    /// <summary>Unassigned feature scales must not throw or introduce false snapshot membership even inside valid coverage.</summary>
+    [Theory]
+    [InlineData(-1L)]
+    [InlineData(0L)]
+    public void UnassignedCompilationScaleDoesNotMatchProducts(long scale) {
+        var aoi = PolygonBuilderEx.CreatePolygon(EnvelopeBuilderEx.CreateEnvelope(0, 0, 10, 10, SpatialReferences.WGS84));
+        var products = new[] { new ProductManagerGDB.DpcProductCoverage(new("MATCH", aoi), 10000, [aoi]) };
+        var point = MapPointBuilderEx.CreateMapPoint(2, 2, SpatialReferences.WGS84);
+
+        Assert.Empty(ProductManagerGDB.FindAffectedProductsAtScale(point, scale, products));
+        Assert.Equal(new[] { "MATCH" }, ProductManagerGDB.FindAffectedProductsAtScale(point, 10000, products));
+    }
+
     [Fact]
     public void ArchivedDataCoverageStillMarksTheOldAoiAfterMovingOrDeletion() {
         var aoi = PolygonBuilderEx.CreatePolygon(EnvelopeBuilderEx.CreateEnvelope(0, 0, 10, 10, SpatialReferences.WGS84));

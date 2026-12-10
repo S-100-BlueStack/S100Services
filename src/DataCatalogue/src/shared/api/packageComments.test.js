@@ -1,3 +1,4 @@
+import { readConfirmedPackageOperations } from "../../features/assignments/services/packageOperationConfirmation.js";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createCatalogueService } from "./catalogueService.js";
@@ -23,8 +24,26 @@ test("Package decision sends only reason and operation UUID, with exact event-ba
       if (path.endsWith("/comments")) return { packageId: "pkg", items: [item], nextBefore: null };
       if (path.endsWith("/history"))
         return {
+          contractVersion: 5,
           packageId: "pkg",
           items: [
+            {
+              id: "cccc0000-0000-0000-0000-000000000001",
+              eventType: "jobQcChanged",
+              pipelineId: "ENC",
+              occurredAtUtc,
+              actor,
+              jobQcChange: {
+                workspaceId: "d06434d5-2159-42d2-b9d2-70fe47537c45",
+                assignmentRoundId: eventId,
+                action: "approve",
+                compilationBefore: "done",
+                compilationAfter: "done",
+                qcBefore: "pending",
+                qcAfter: "approved",
+                reason: null,
+              },
+            },
             {
               id: eventId,
               operationId,
@@ -52,8 +71,17 @@ test("Package decision sends only reason and operation UUID, with exact event-ba
   assert.equal(calls[0][0], "/v1/packages/pkg/discarded");
   assert.deepEqual(calls[0][1].body, { operationId, discarded: true, reason: "Reason" });
   assert.equal((await service.packageComments("pkg")).items[0].historyEventId, eventId);
-  const [history] = (await service.packageHistory("pkg")).items;
+  const [, history] = (await service.packageHistory("pkg")).items;
   assert.equal(history.id, eventId);
+  assert.deepEqual(
+    await readConfirmedPackageOperations(
+      service,
+      "pkg",
+      [{ id: operationId, kind: "discardReason", text: "Reason" }],
+      new AbortController().signal
+    ),
+    [operationId]
+  );
   assert.equal(history.operationId, operationId);
   assert.equal(history.commentText, "Reason");
   assert.equal(history.pipelineId, null);

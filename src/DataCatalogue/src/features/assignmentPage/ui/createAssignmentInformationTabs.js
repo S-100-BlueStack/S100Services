@@ -1,9 +1,14 @@
+import {
+  hasPackageModifications,
+  renderOriginalPackage,
+} from "../../packageEditor/packageEditorPresentation.js";
 import { createPackageHistoryLoader } from "../../jobs/services/createPackageHistoryLoader.js";
 import { createPackageHistory } from "../../jobs/ui/createPackageHistory.js";
 
 export function createAssignmentInformationTabs({
   tablist,
   details,
+  originalPanel,
   historyPanel,
   fallback,
   read,
@@ -12,6 +17,16 @@ export function createAssignmentInformationTabs({
   const events = new AbortController();
   const tabs = [
     { id: "details", label: "Details", panel: details },
+    ...(originalPanel
+      ? [
+          {
+            id: "original",
+            label: "Original",
+            panel: originalPanel,
+            visible: hasPackageModifications,
+          },
+        ]
+      : []),
     { id: "history", label: "History", panel: historyPanel },
   ];
   let feature = null;
@@ -21,6 +36,7 @@ export function createAssignmentInformationTabs({
   let saving = false;
   let stale = false;
   let refreshing = false;
+  let comparison = null;
   const notice = document.createElement("p");
   notice.setAttribute("role", "status");
 
@@ -75,9 +91,24 @@ export function createAssignmentInformationTabs({
       tab.button.hidden = !shown;
       tab.button.tabIndex = shown && tab === focused ? 0 : -1;
       tab.button.setAttribute("aria-selected", String(shown && tab === selected));
-      tab.panel.hidden = tab !== selected;
+      tab.panel.hidden = !shown || tab !== selected;
       tab.panel.tabIndex = shown && tab === selected ? 0 : -1;
     }
+  }
+
+  function updateVisibleTabs() {
+    const visible = visibleTabs();
+    if (!visible.length) return;
+    const focused = document.activeElement;
+    const focusedTab = tabs.find((tab) => tab.button === focused);
+    const hideSelected = !visible.includes(selected);
+    const moveFocus =
+      (hideSelected && selected.panel.contains(focused)) ||
+      (focusedTab && !visible.includes(focusedTab));
+    if (hideSelected) selected = tabs[0];
+    const tabStop = visible.includes(focusedTab) ? focusedTab : selected;
+    reflectTabs(visible, tabStop);
+    if (moveFocus) tabStop.button.focus({ preventScroll: true });
   }
 
   function choose(tab) {
@@ -104,7 +135,11 @@ export function createAssignmentInformationTabs({
   }
 
   function reset() {
-    if (tablist.contains(document.activeElement) || historyPanel.contains(document.activeElement)) {
+    if (
+      tablist.contains(document.activeElement) ||
+      historyPanel.contains(document.activeElement) ||
+      originalPanel?.contains(document.activeElement)
+    ) {
       fallback.focus({ preventScroll: true });
     }
     retireHistory();
@@ -174,12 +209,25 @@ export function createAssignmentInformationTabs({
       feature = committed;
       saving = state.saving;
       if (changed) reset();
+      else updateVisibleTabs();
+      if (originalPanel && (changed || comparison !== (committed?.editContext ?? null))) {
+        comparison = committed?.editContext ?? null;
+        if (hasPackageModifications(committed)) renderOriginalPackage(originalPanel, committed);
+        else originalPanel.replaceChildren();
+      }
       // A settled readback, partial success or uncertain write can affect saved History.
       if (active && selected.id === "history" && saving) {
         stale = true;
         refreshing = false;
         showNotice();
       }
+    },
+    invalidateHistory() {
+      if (!active || selected.id !== "history" || !feature) return;
+      stale = true;
+      refreshing = true;
+      showNotice();
+      void history.invalidate();
     },
     setActive(value) {
       if (active === value) return;

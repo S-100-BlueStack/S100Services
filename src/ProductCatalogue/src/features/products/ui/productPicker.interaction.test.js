@@ -149,6 +149,7 @@ function createReviewPicker() {
   return createProductPickerForm({
     id: "review-product-input",
     eventName: "pc-review-product-add",
+    overlayResults: true,
     suppressResultsOnCommit: true,
     products,
     requireCatalogMatch: true,
@@ -212,12 +213,13 @@ test("Review picker reopens by ArrowDown while the committed field is still focu
 
 for (const [workspace, suppressResultsOnCommit] of [
   ["Review", true],
-  ["Analyze", false],
+  ["Analyze", true],
 ]) {
   const createPicker = () =>
     createProductPickerForm({
       eventName: "pc-product-add",
       products,
+      overlayResults: true,
       suppressResultsOnCommit,
       requireCatalogMatch: true,
     });
@@ -227,6 +229,10 @@ for (const [workspace, suppressResultsOnCommit] of [
       const form = doc.body.appendChild(createPicker());
       const input = form.querySelector(".pc-product-picker__input");
       const results = form.querySelector(".pc-product-picker__results");
+      const control = input.closest(".pc-product-picker__control--overlay");
+      assert.ok(control);
+      assert.equal(results.parentElement, control);
+      assert.equal(results.hidden, true);
       let additions = 0;
       form.addEventListener("pc-product-add", () => additions++);
       input.focus();

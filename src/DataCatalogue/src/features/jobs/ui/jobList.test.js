@@ -10,6 +10,10 @@ import { createDraftNavigation } from "../../assignmentPage/ui/confirmDraftNavig
 import { createLiveAssignmentServices } from "../../assignments/services/liveAssignmentServices.js";
 import { createAssignmentSession } from "../../assignments/state/createAssignmentSession.js";
 import { subscribeToNotices } from "../../notices/services/noticeService.js";
+import {
+  countOutstandingJobsByWorkspace,
+  projectPackageOverview,
+} from "../domain/packageScopeFilter.js";
 import { createJobStore } from "../state/jobStore.js";
 
 class TestElement {
@@ -152,6 +156,14 @@ class TestElement {
     return { left: 336, right: 360, top: 140, bottom: 164 };
   }
 
+  showModal() {
+    this.open = true;
+  }
+
+  close() {
+    this.open = false;
+  }
+
   showPopover() {
     this.topLayerOpen = true;
     this.offsetWidth = 250;
@@ -264,7 +276,7 @@ test("Live Jobs list uses contextual shortId cards without redundant expansion c
     );
     assert.equal(findByClass(view.element, "job-card__date-chip").length, 0);
     assert.equal(findByClass(view.element, "job-card__actions").length, 1);
-    assert.equal(findByClass(view.element, "job-list__count")[0].textContent, "1 Packages");
+    assert.equal(findByClass(view.element, "job-list__count")[0].textContent, "1 Package");
     assert.equal(
       findByTag(view.element, "calcite-button").filter((e) => e.textContent === "Expand all")
         .length,
@@ -338,7 +350,7 @@ test("Different contextual Jobs link to the same canonical Package assignment", 
     );
     const groups = findByClass(view.element, "job-list__package-group");
     assert.equal(groups.length, 1);
-    assert.equal(findByClass(view.element, "job-list__count")[0].textContent, "1 Packages");
+    assert.equal(findByClass(view.element, "job-list__count")[0].textContent, "1 Package");
     assert.equal(groups[0].open, true);
     assert.equal(findByClass(groups[0], "job-list__package-title")[0].textContent, "NM1000");
     assert.equal(findByClass(groups[0], "job-list__package-meta")[0].textContent, "2 workstreams");
@@ -759,9 +771,9 @@ test("Disappearing focused Package falls back to the stable list container", () 
   });
 });
 
-test("Done and No update can each be set and toggled off without hiding the current card", async () => {
+test("Mock Done and No update can each be set and toggled off without hiding the current card", async () => {
   await withAsyncDocument(async () => {
-    const job = fixture("live").job;
+    const job = fixture("mock").job;
     const mutations = [];
     const store = createJobStore({
       service: {
@@ -773,7 +785,7 @@ test("Done and No update can each be set and toggled off without hiding the curr
       },
     });
     await store.loadJobs();
-    const view = createJobList({ store, sourceMode: "live" });
+    const view = createJobList({ store, sourceMode: "mock" });
     try {
       for (const [action, expectedStatus] of [
         ["status:done", "done"],
@@ -1237,7 +1249,46 @@ test("Live History reads only the canonical Package after opening Details", asyn
             pipelineId: "enc",
             pipelineName: "ENC",
           }),
-          recordedHistoryEvent("created", { occurredAtUtc: "2026-01-14T10:00:00Z" }),
+          recordedHistoryEvent("metadata", {
+            occurredAtUtc: "2026-01-14T10:00:00Z",
+            eventType: "metadataUpdated",
+            editOperationId: "operation",
+            actor: "System",
+            changes: [
+              {
+                field: "metaData.title",
+                previousValueAvailable: true,
+                before: null,
+                after: "<Title>",
+              },
+            ],
+          }),
+          recordedHistoryEvent("changed", {
+            occurredAtUtc: "2026-01-14T10:00:00Z",
+            eventType: "severityUpdated",
+            editOperationId: "operation",
+            actor: "System",
+            severity: "18446744073709551614",
+            changes: [
+              {
+                field: "severity",
+                previousValueAvailable: true,
+                before: "9007199254740993",
+                after: "18446744073709551614",
+              },
+            ],
+          }),
+          recordedHistoryEvent("descriptions", {
+            occurredAtUtc: "2026-01-14T10:00:00Z",
+            eventType: "descriptionsUpdated",
+            editOperationId: "operation",
+            actor: "System",
+            descriptionChange: {
+              previousValueAvailable: true,
+              before: [{ language: null, description: " <b>Raw</b>\r\n" }],
+              after: [],
+            },
+          }),
         ],
         nextBefore: null,
       });
@@ -1249,10 +1300,28 @@ test("Live History reads only the canonical Package after opening Details", asyn
       assert.equal(scroll.tabIndex, 0);
       assert.equal(scroll.attributes.get("role"), "region");
       assert.equal(scroll.attributes.get("aria-label"), "Package history, newest first");
-      assert.equal(findByTag(history, "li").length, 2);
+      assert.equal(findByTag(history, "li").length, 4);
       assert.match(elementText(history), /Workstream assigned/);
       assert.match(elementText(history), /Workstream: ENC/);
       assert.match(elementText(history), /Actor not recorded/);
+      assert.match(elementText(history), /Severity updated/);
+      assert.match(elementText(history), /Before: Severity 9007199254740993/);
+      assert.match(elementText(history), /After: Severity 18446744073709551614/);
+      assert.match(elementText(history), /Metadata updated/);
+      assert.match(elementText(history), /Descriptions updated/);
+      assert.match(elementText(history), /After: Empty list/);
+      const [stored] = findByTag(history, "details");
+      stored.open = true;
+      stored.dispatchEvent({ type: "toggle" });
+      assert.deepEqual(
+        findByTag(stored, "pre").map(({ textContent }) => textContent),
+        [" <b>Raw</b>\r\n"]
+      );
+      assert.equal(findByTag(stored, "b").length, 0);
+      assert.equal(calls.length, 1);
+
+      assert.match(elementText(history), /After: "<Title>"/);
+      assert.match(elementText(history), /Part of the same edit operation/);
       assert.doesNotMatch(elementText(history), /Design preview|fictional|Example user/);
       assert.equal(findByClass(overlay.packageInformationElement, "package-history").length, 0);
       overlay.clearSelectedJob();
@@ -1317,21 +1386,231 @@ test("History scroll and keyboard focus survive a same-context store emission on
   });
 });
 
-test("Temporary status mutations add no history reads or status-derived events", async () => {
+const descriptionHistoryEvent = () =>
+  recordedHistoryEvent("descriptions", {
+    eventType: "descriptionsUpdated",
+    actor: "PROD\\B123456",
+    descriptionChange: {
+      previousValueAvailable: true,
+      before: [{ language: "en", description: "<p>Original</p>\n".repeat(90) }],
+      after: [{ language: "da", description: "<p>Revised</p>\n".repeat(90) }],
+    },
+  });
+
+function openHistoryEvidence(disclosure, scrollTop) {
+  disclosure.open = true;
+  disclosure.dispatchEvent({ type: "toggle" });
+  disclosure.lastElementChild.scrollTop = scrollTop;
+}
+
+test("Main Map preserves expanded evidence and keyboard focus during same-Job automatic refresh", async () => {
   await withAsyncDocument(async () => {
-    const job = fixture("live").job;
+    const createElement = document.createElement;
+    document.createElement = (tagName) => {
+      const element = createElement(tagName);
+      let scrollTop;
+      // Model the browser clamping an offset when expanded evidence has not been mounted.
+      Object.defineProperty(element, "scrollTop", {
+        get: () => scrollTop,
+        set(value) {
+          scrollTop =
+            element.classList.contains("package-history__scroll") &&
+            !findByTag(element, "pre").length
+              ? 0
+              : value;
+        },
+      });
+      return element;
+    };
+
+    const { job } = fixture("live");
+    const samePackage = { ...job, id: '["package","enc","west"]', workspaceName: "West" };
+    const separatePackage = { ...job, id: "another-job", packageId: "another-package" };
+    const jobs = [job, samePackage, separatePackage];
+    const store = createJobStore({
+      coordinateLiveRefresh: true,
+      service: {
+        async loadJobs() {
+          return { ok: true, data: { jobs } };
+        },
+      },
+    });
+    const panel = new TestElement("div");
+    const calls = [];
+    const view = createJobList({
+      store,
+      sourceMode: "live",
+      scrollContainer: panel,
+      async readPackageHistory(id, { before }) {
+        calls.push([id, before]);
+        return { items: [descriptionHistoryEvent()], nextBefore: null };
+      },
+    });
+    const historyList = () => findByClass(view.element, "package-history__scroll")[0];
+    const disclosures = () => findByTag(historyList(), "details");
+    try {
+      await store.loadJobs();
+      await view.showJobDetails({ jobId: job.id });
+      const [before, after] = disclosures();
+      openHistoryEvidence(before, 42);
+      openHistoryEvidence(after, 19);
+      before.firstElementChild.focus();
+      view.element.dispatchEvent({ type: "keydown" });
+      historyList().scrollTop = 90;
+      panel.scrollTop = 60;
+
+      const assertReadingPosition = () => {
+        const [currentBefore, currentAfter] = disclosures();
+        assert.equal(currentBefore.open, true);
+        assert.equal(currentAfter.open, true);
+        assert.equal(
+          findByTag(currentBefore, "pre").length,
+          1,
+          "Restore materializes evidence synchronously"
+        );
+        assert.equal(currentBefore.lastElementChild.scrollTop, 42);
+        assert.equal(currentAfter.lastElementChild.scrollTop, 19);
+        assert.equal(historyList().scrollTop, 90);
+        assert.equal(panel.scrollTop, 60);
+        return currentBefore;
+      };
+
+      const refresh = view.refreshJobs({ automatic: true });
+      assert.equal(assertReadingPosition().firstElementChild, document.activeElement);
+      assert.equal((await refresh).ok, true);
+      assert.equal(assertReadingPosition().firstElementChild, document.activeElement);
+      assert.deepEqual(calls, [[job.packageId, null]]);
+
+      const unrelated = new TestElement("button");
+      unrelated.focus();
+      await view.refreshJobs({ automatic: true });
+      assertReadingPosition();
+      assert.equal(document.activeElement, unrelated);
+
+      await view.showJobDetails({ jobId: samePackage.id });
+      assert.ok(disclosures().every((disclosure) => !disclosure.open));
+      assert.equal(historyList().scrollTop ?? 0, 0);
+      assert.deepEqual(calls, [[job.packageId, null]]);
+      openHistoryEvidence(disclosures()[0], 24);
+      await view.showJobDetails({ jobId: separatePackage.id });
+      assert.ok(disclosures().every((disclosure) => !disclosure.open));
+      assert.deepEqual(calls, [
+        [job.packageId, null],
+        [separatePackage.packageId, null],
+      ]);
+    } finally {
+      view.destroy();
+      store.destroy();
+    }
+  });
+});
+
+test("History paging and profile enrichment preserve expanded evidence and the focused inner scroll region", async () => {
+  await withAsyncDocument(async () => {
+    const { job, store } = fixture("live");
+    const calls = [];
+    const profileCalls = [];
+    const panel = new TestElement("div");
+    const view = createJobList({
+      store,
+      sourceMode: "live",
+      scrollContainer: panel,
+      async readPackageHistory(id, { before }) {
+        calls.push([id, before]);
+        return before
+          ? {
+              items: [recordedHistoryEvent("older", { occurredAtUtc: "2026-01-14T10:00:00Z" })],
+              nextBefore: null,
+            }
+          : { items: [descriptionHistoryEvent()], nextBefore: "descriptions" };
+      },
+      readPackageHistoryProfile(id, eventId, { signal }) {
+        return new Promise((resolve) => profileCalls.push({ id, eventId, signal, resolve }));
+      },
+    });
+    try {
+      await view.showJobDetails({ jobId: job.id });
+      const history = findByClass(view.element, "package-history")[0];
+      const scroll = findByClass(history, "package-history__scroll")[0];
+      const [before, after] = findByTag(scroll, "details");
+      openHistoryEvidence(before, 33);
+      assert.equal(Boolean(after.open), false);
+      before.lastElementChild.focus();
+      scroll.scrollTop = 73;
+      panel.scrollTop = 63;
+
+      const assertReadingPosition = () => {
+        const [currentBefore, currentAfter] = findByTag(scroll, "details");
+        assert.equal(currentBefore.open, true);
+        assert.equal(Boolean(currentAfter.open), false);
+        assert.equal(findByTag(currentBefore, "pre").length, 1);
+        assert.equal(currentBefore.lastElementChild.scrollTop, 33);
+        assert.equal(document.activeElement, currentBefore.lastElementChild);
+        assert.equal(scroll.scrollTop, 73);
+        assert.equal(panel.scrollTop, 63);
+      };
+
+      const action = findByClass(history, "package-history__more")[0];
+      action.dispatchEvent({ type: "click" });
+      await Promise.resolve();
+      assertReadingPosition();
+      assert.equal(action.hidden, true);
+      assert.deepEqual(calls, [
+        [job.packageId, null],
+        [job.packageId, "descriptions"],
+      ]);
+      assert.equal(profileCalls.length, 2);
+      assert.equal(profileCalls[0].signal.aborted, true);
+      assert.deepEqual(
+        [profileCalls[1].id, profileCalls[1].eventId],
+        [job.packageId, "descriptions"]
+      );
+
+      profileCalls[1].resolve({ displayName: "Example user", photoSrc: null });
+      await Promise.resolve();
+      assertReadingPosition();
+      assert.match(elementText(history), /Example user/);
+      assert.equal(calls.length, 2);
+    } finally {
+      view.destroy();
+    }
+  });
+});
+
+test("Live status controls guard pending writes and refresh only mounted Package History", async () => {
+  await withAsyncDocument(async () => {
+    const job = {
+      ...fixture("live").job,
+      pipelineId: "enc",
+      workspaceId: "east",
+      jobStatus: { status: "todo", revision: "A".repeat(64), updatedAtUtc: null, updatedBy: null },
+    };
     let reads = 0;
     let historyReads = 0;
     let writes = 0;
+    let confirm;
+    const jobStatus = {
+      status: "done",
+      revision: "B".repeat(64),
+      updatedAtUtc: "2026-12-09T11:00:00Z",
+      updatedBy: "GST\\author",
+    };
     const store = createJobStore({
+      coordinateLiveRefresh: true,
+      onPackageHistoryInvalidated: (id) => overlay.invalidatePackageHistory(id),
       service: {
         async loadJobs() {
           reads++;
           return { ok: true, data: { jobs: [job] } };
         },
-        async updateJobStatus(id, status) {
+        async updateJobStatus(captured, status) {
           writes++;
-          return { ok: true, data: { job: { ...job, id, status }, createdJobs: [] } };
+          assert.equal(captured.jobStatus.revision, job.jobStatus.revision);
+          assert.equal(status, "done");
+          await new Promise((resolve) => {
+            confirm = resolve;
+          });
+          return { ok: true, data: { jobStatus, changed: true } };
         },
       },
     });
@@ -1339,23 +1618,55 @@ test("Temporary status mutations add no history reads or status-derived events",
     const overlay = createJobsOverlay({
       jobStore: store,
       sourceMode: "live",
-      async readPackageHistory() {
+      async readPackageHistory(id) {
+        assert.equal(id, job.packageId);
         historyReads++;
-        return recordedHistoryPage();
+        return historyReads === 1
+          ? recordedHistoryPage()
+          : {
+              items: [
+                recordedHistoryEvent("status", {
+                  eventType: "jobStatusChanged",
+                  pipelineId: "enc",
+                  pipelineName: "ENC",
+                  jobStatusChange: {
+                    workspaceId: "east",
+                    before: "open",
+                    after: "done",
+                  },
+                }),
+              ],
+              nextBefore: null,
+            };
       },
     });
     try {
+      assert.equal(historyReads, 0);
       await overlay.showJobDetails({ jobId: job.id });
-      const historyText = elementText(findByClass(overlay.element, "package-history")[0]);
-      assert.equal(reads, 1);
       assert.equal(historyReads, 1);
-      assert.equal(writes, 0);
-      await store.updateJobStatus(job.id, "done");
-      assert.equal(elementText(findByClass(overlay.element, "package-history")[0]), historyText);
-      await overlay.showJobDetails({ jobId: job.id });
-      assert.equal(reads, 1);
-      assert.equal(historyReads, 1);
+      const [done] = findByClass(overlay.element, "job-status-button");
+      done.dispatchEvent(new Event("click"));
+      assert.ok(
+        findByClass(overlay.element, "job-status-button").every((button) => button.disabled)
+      );
+      done.dispatchEvent(new Event("click"));
+      await Promise.resolve();
       assert.equal(writes, 1);
+      confirm();
+      await new Promise((resolve) => setImmediate(resolve));
+      assert.equal(reads, 1);
+      assert.equal(historyReads, 2);
+      assert.match(
+        elementText(findByClass(overlay.element, "package-history")[0]),
+        /Compilation: Open → Done/
+      );
+      assert.match(
+        elementText(findByClass(overlay.element, "package-history")[0]),
+        /Workstream: ENC · Workspace: east/
+      );
+      assert.ok(
+        findByClass(overlay.element, "job-status-button").every((button) => !button.disabled)
+      );
       assert.equal(overlay.packageInformationElement.hidden, false);
     } finally {
       overlay.destroy();
@@ -1438,13 +1749,13 @@ test("History list renders supplied text and optional context safely", () => {
       [
         {
           dateTime: "2026-01-15T10:00:00Z",
-          timeLabel: "15 Jan 2026, 10:00 UTC",
+          timeLabel: "15 Jan 2026, 10:00",
           title: "<img src=x onerror=alert(1)>",
           actor: "<script>Example</script>",
         },
         {
           dateTime: "2026-01-14T10:00:00Z",
-          timeLabel: "14 Jan 2026, 10:00 UTC",
+          timeLabel: "14 Jan 2026, 10:00",
           title: "Example event",
           actor: "B123456",
           actorIdentity: "PROD\\B123456",
@@ -1479,7 +1790,7 @@ test("History profiles preserve the recorded account and show an accessible avat
       [
         {
           dateTime: "2026-01-15T10:00:00Z",
-          timeLabel: "15 Jan 2026, 10:00 UTC",
+          timeLabel: "15 Jan 2026, 10:00",
           title: "Package created",
           actor: "B123456",
           actorIdentity: "PROD\\B123456",
@@ -1924,12 +2235,14 @@ test("CARIS and ESRI are separate popups; ENC and a different Package have no co
         );
       const east = find("caris-east");
       const west = find("caris-west");
-      const [viewer] = findByClass(overlay.element, "package-comment-viewer");
+      const viewer = findByClass(overlay.element, "package-comment-viewer").find(
+        (element) => element.id === "data-catalogue-package-comments"
+      );
       const list = findByClass(overlay.element, "job-list")[0];
       assert.equal(viewer.parent, overlay.element);
       assert.equal(list.contains(viewer), false);
       assert.equal(viewer.getAttribute("popover"), "manual");
-      assert.equal(east.parent.className, "job-card__badge-column");
+      assert.equal(east.parent.className, "job-card__evidence-actions");
       assert.equal(east.dataset.availability, "present");
       assert.equal(west.dataset.availability, "present");
       assert.equal(find("esri").dataset.availability, "present");
@@ -2106,6 +2419,814 @@ test("Automatic failures retain Packages and produce no notices; explicit Retry 
     } finally {
       unsubscribe();
       overlay.destroy();
+      store.destroy();
+    }
+  });
+});
+
+test("QC scope switches locally; reject keeps its draft across refresh and requires a newly confirmed revision", async (t) => {
+  await withAsyncDocument(async () => {
+    const utc = "2026-12-09T11:00:00Z";
+    const actor = "GST\\B654321";
+    const compiler = "GST\\B123456";
+    const qc = { status: "pending", updatedAtUtc: null, updatedBy: null, rejection: null };
+    const pending = {
+      ...fixture("live").job,
+      pipelineId: "enc",
+      workspaceId: "east",
+      status: "noUpdate",
+      jobStatus: {
+        status: "noUpdate",
+        revision: "A".repeat(64),
+        updatedAtUtc: utc,
+        updatedBy: compiler,
+        qc,
+      },
+    };
+    const approved = {
+      ...pending,
+      id: "approved-context",
+      workspaceId: "west",
+      workspaceName: "Western Denmark",
+      status: "done",
+      jobStatus: {
+        status: "done",
+        revision: "B".repeat(64),
+        updatedAtUtc: utc,
+        updatedBy: compiler,
+        qc: { ...qc, status: "approved", updatedAtUtc: utc, updatedBy: actor },
+      },
+    };
+    let items = [pending, approved];
+    let loadCount = 0;
+    const writes = [];
+    const store = createJobStore({
+      coordinateLiveRefresh: true,
+      service: {
+        async loadJobs() {
+          loadCount++;
+          return { ok: true, data: { jobs: items } };
+        },
+        async updateJobQc(job, action, reason) {
+          writes.push({ id: job.id, action, revision: job.jobStatus.revision, reason });
+          if (writes.length === 1) return { ok: false, error: { status: 413, kind: "http" } };
+          const jobStatus = {
+            status: "todo",
+            revision: "D".repeat(64),
+            updatedAtUtc: utc,
+            updatedBy: actor,
+            qc: {
+              status: "notReady",
+              updatedAtUtc: utc,
+              updatedBy: actor,
+              rejection: { reason, actor, occurredAtUtc: utc, eventId: "qc-event" },
+            },
+          };
+          return { ok: true, data: { jobStatus, changed: true } };
+        },
+      },
+    });
+    await store.loadJobs();
+    const host = new TestElement("aside");
+    let historyReads = 0;
+    const reasonText = "Check <source>\nReview the chart";
+    const list = createJobList({
+      store,
+      sourceMode: "live",
+      scrollContainer: host,
+      async readPackageHistory() {
+        historyReads++;
+        return {
+          items: [
+            recordedHistoryEvent("qc", {
+              eventType: "jobQcChanged",
+              pipelineId: "enc",
+              pipelineName: "ENC",
+              actor,
+              jobQcChange: {
+                workspaceId: "east",
+                workspaceName: "Eastern Denmark",
+                action: "reject",
+                compilationBefore: "noUpdate",
+                compilationAfter: "open",
+                qcBefore: "pending",
+                qcAfter: "notReady",
+                reason: reasonText,
+              },
+            }),
+          ],
+          nextBefore: null,
+        };
+      },
+    });
+    host.append(list.element);
+    const setMode = (mode) =>
+      list.setPackageScope({ pipelineIds: ["enc"], workspaceKeys: null, mode });
+    const details = () => findByClass(host, "job-details")[0];
+    const dialog = () => findByTag(host, "dialog")[0];
+    const action = (name) =>
+      descendants(list.element).find((element) => element.dataset.jobFocus === `qc:${name}`);
+    const confirm = () => findByTag(dialog(), "calcite-button")[0];
+    const select = findByTag(list.element, "select")[0];
+    const choose = (value) => {
+      select.value = value;
+      select.dispatchEvent(new Event("change"));
+    };
+    const click = (node) => node.dispatchEvent(new Event("click"));
+    const flush = () => new Promise((resolve) => setImmediate(resolve));
+    try {
+      setMode("compilation");
+      assert.equal(findByClass(host, "job-card").length, 0);
+      setMode("qc");
+      assert.equal(select.value, "pending");
+      assert.equal(findByClass(host, "job-card").length, 1);
+      choose("all");
+      assert.equal(findByClass(host, "job-card").length, 2);
+      assert.equal(findByClass(host, "job-list__count")[0].textContent, "1 Package");
+      assert.match(elementText(host), /No update by B123456/);
+      assert.match(elementText(host), /Compiled by B123456/);
+      assert.match(elementText(host), /No update · Pending QC/);
+      assert.match(elementText(host), /Done · Approved/);
+      assert.ok(action("approve") && action("undoApproval"));
+      assert.equal(loadCount, 1);
+      assert.equal(historyReads, 0);
+      await list.showJobDetails({ jobId: pending.id });
+      await flush();
+      const history = findByClass(details(), "package-history")[0];
+      assert.match(elementText(history), /QC rejected/);
+      assert.match(elementText(history), /Compilation: No update → Open/);
+      assert.equal(findByClass(history, "package-history__qc-reason")[0].textContent, reasonText);
+      click(action("reject"));
+      assert.equal(dialog().open, true);
+      assert.equal(confirm().kind, "danger");
+      assert.equal(confirm().appearance, "solid");
+      const cancel = new Event("cancel", { cancelable: true });
+      dialog().dispatchEvent(cancel);
+      await flush();
+      assert.equal(cancel.defaultPrevented, true);
+      assert.equal(dialog(), undefined);
+      assert.equal(globalThis.document.activeElement, action("reject"));
+      click(action("reject"));
+      const input = findByTag(dialog(), "textarea")[0];
+      assert.equal(globalThis.document.activeElement, input);
+      input.value = "\u0085";
+      click(confirm());
+      assert.equal(input.attributes.get("aria-invalid"), "true");
+      assert.equal(writes.length, 0);
+      input.value = "x".repeat(4001);
+      click(confirm());
+      assert.equal(writes.length, 0);
+      input.value = reasonText;
+      click(confirm());
+      await flush();
+      assert.equal(writes.length, 1);
+      assert.equal(input.value, reasonText);
+      items = [
+        { ...pending, jobStatus: { ...pending.jobStatus, revision: "C".repeat(64) } },
+        approved,
+      ];
+      await store.loadJobs();
+      assert.equal(input.value, reasonText);
+      assert.equal(confirm().textContent, "Review latest status");
+      assert.equal(confirm().kind, "neutral");
+      click(confirm());
+      assert.equal(writes.length, 1);
+      assert.equal(confirm().textContent, "Reject");
+      click(confirm());
+      await flush();
+      assert.equal(writes.length, 2);
+      assert.deepEqual(writes.at(-1), {
+        action: "reject",
+        id: pending.id,
+        revision: "C".repeat(64),
+        reason: reasonText,
+      });
+      assert.equal(dialog(), undefined);
+      assert.equal(details(), undefined);
+      assert.equal(findByClass(host, "job-card").length, 1);
+      assert.ok(action("undoApproval"));
+      setMode("compilation");
+      assert.ok(action("feedback"));
+      assert.doesNotMatch(elementText(list.element), /QC rejection: Check/);
+      assert.equal(loadCount, 2);
+      assert.equal(historyReads, 1);
+      t.diagnostic(
+        "Compilation/QC mode switches issued zero reads; one explicit refresh and two deliberate QC confirmations."
+      );
+    } finally {
+      list.destroy();
+      store.destroy();
+    }
+  });
+});
+
+test("Live list Status follows receipts, keeps one choice per mode, and leaves explicit Details available", async (t) => {
+  await withAsyncDocument(async () => {
+    const utc = "2026-12-10T09:00:00Z";
+    const compiler = "GST\\B123456";
+    const reviewer = "GST\\B654321";
+    const makeQc = (status) => ({ status, updatedAtUtc: null, updatedBy: null, rejection: null });
+    const first = {
+      ...fixture("live").job,
+      pipelineId: "enc",
+      workspaceId: "east",
+      jobStatus: { status: "todo", revision: "A".repeat(64), qc: makeQc("notReady") },
+    };
+    const sibling = {
+      ...first,
+      id: "approved-in-other-workspace",
+      workspaceId: "west",
+      workspaceName: "West",
+      status: "noUpdate",
+      jobStatus: {
+        status: "noUpdate",
+        revision: "B".repeat(64),
+        updatedAtUtc: utc,
+        updatedBy: compiler,
+        qc: { ...makeQc("approved"), updatedAtUtc: utc, updatedBy: reviewer },
+      },
+    };
+    let jobs = [first, sibling];
+    let loadCount = 0;
+    let historyReads = 0;
+    let statusReceipt;
+    let revision = 16;
+    const calls = [];
+    function apply(job, overrides) {
+      const jobStatus = {
+        ...job.jobStatus,
+        revision: (revision++).toString(16).padStart(64, "0").toUpperCase(),
+        ...overrides,
+      };
+      jobs = jobs.map((row) =>
+        row.id === job.id ? { ...row, status: jobStatus.status, jobStatus } : row
+      );
+      return { ok: true, data: { changed: true, jobStatus } };
+    }
+    const store = createJobStore({
+      coordinateLiveRefresh: true,
+      service: {
+        async loadJobs() {
+          loadCount++;
+          return { ok: true, data: { jobs } };
+        },
+        async updateJobStatus(job, status) {
+          calls.push([job.id, status]);
+          if (calls.length === 1) {
+            return new Promise((resolve) => {
+              statusReceipt = resolve;
+            });
+          }
+          return apply(job, {
+            status,
+            updatedAtUtc: utc,
+            updatedBy: compiler,
+            qc: makeQc(status === "todo" ? "notReady" : "pending"),
+          });
+        },
+        async updateJobQc(job, action) {
+          calls.push([job.id, action]);
+          return apply(job, {
+            qc: {
+              ...makeQc(action === "approve" ? "approved" : "pending"),
+              updatedAtUtc: utc,
+              updatedBy: reviewer,
+            },
+          });
+        },
+      },
+    });
+    await store.loadJobs();
+    const list = createJobList({
+      store,
+      sourceMode: "live",
+      async readPackageHistory() {
+        historyReads++;
+        return { items: [], nextBefore: null };
+      },
+    });
+    const select = findByTag(list.element, "select")[0];
+    const choose = (value) => {
+      select.value = value;
+      select.dispatchEvent(new Event("change"));
+    };
+    const rows = () => findByClass(list.element, "job-card").map((row) => row.dataset.jobId);
+    const focus = (key) =>
+      descendants(list.element).find((element) => element.dataset.jobFocus === key);
+    const click = (key) => focus(key).dispatchEvent(new Event("click"));
+    const flush = () => new Promise(setImmediate);
+    const scope = (mode) =>
+      list.setPackageScope({ pipelineIds: ["enc"], workspaceKeys: null, mode });
+    try {
+      scope("compilation");
+      assert.deepEqual(
+        select.children.map(({ textContent }) => textContent),
+        ["Open", "Completed", "All"]
+      );
+      assert.equal(select.value, "open");
+      assert.deepEqual(rows(), [first.id]);
+      click("status:done");
+      await flush();
+      assert.deepEqual(rows(), [first.id], "The in-flight write does not hide the card");
+      statusReceipt({ ok: false, error: { status: 403, kind: "http" } });
+      await flush();
+      assert.deepEqual(rows(), [first.id], "An unsuccessful write keeps the verified card");
+      click("status:noUpdate");
+      await flush();
+      assert.deepEqual(rows(), []);
+      assert.match(elementText(list.element), /No Packages match Open/);
+      assert.equal(findByClass(list.element, "job-list__count")[0].textContent, "0 Packages");
+
+      choose("completed");
+      assert.deepEqual(rows(), [first.id, sibling.id]);
+      assert.equal(findByClass(list.element, "job-list__count")[0].textContent, "1 Package");
+      await list.refreshJobs({ manual: true });
+      await list.refreshJobs({ automatic: true });
+      assert.equal(select.value, "completed");
+      assert.equal(findByTag(list.element, "select")[0], select);
+      assert.deepEqual(rows(), [first.id, sibling.id]);
+      assert.equal(loadCount, 3);
+
+      scope("qc");
+      assert.deepEqual(
+        select.children.map(({ textContent }) => textContent),
+        ["Pending QC", "Approved", "All"]
+      );
+      assert.equal(select.value, "pending");
+      assert.deepEqual(rows(), [first.id]);
+      const pendingActions = findByClass(list.element, "job-card__actions")[0];
+      assert.deepEqual(
+        pendingActions.children.map((button) => [button.textContent, button.kind, button.width]),
+        [
+          ["Approve", "brand", "full"],
+          ["Reject", "danger", "full"],
+        ]
+      );
+      assert.equal(pendingActions.getAttribute("aria-label"), "Quality control");
+      click("qc:approve");
+      await flush();
+      assert.deepEqual(rows(), []);
+      choose("approved");
+      assert.deepEqual(rows(), [first.id, sibling.id]);
+      assert.match(elementText(list.element), /No update by B123456/);
+      assert.doesNotMatch(elementText(list.element), /No update by B654321/);
+
+      // Explicit Details is allowed when the context fails the chosen list status.
+      choose("pending");
+      await list.showJobDetails({ jobId: first.id });
+      assert.match(elementText(list.element), /No update · Approved/);
+      click("qc:undoApproval");
+      await flush();
+      assert.match(elementText(list.element), /No update · Pending QC/);
+      assert.equal(findByClass(list.element, "job-details").length, 1);
+      list.showJobListFromDetails();
+      assert.deepEqual(rows(), [first.id]);
+      choose("all");
+      assert.deepEqual(rows(), [first.id, sibling.id]);
+
+      scope("compilation");
+      assert.equal(select.value, "completed");
+      click("status:noUpdate");
+      await flush();
+      assert.deepEqual(rows(), [sibling.id], "Reopen removes only the target from Completed");
+      choose("all");
+      assert.deepEqual(rows(), [first.id, sibling.id]);
+      assert.equal(historyReads, 1);
+      assert.equal(loadCount, 3, "Only the initial load and two explicit refreshes read the list");
+      assert.equal(calls.length, 5);
+      t.diagnostic(
+        "All status and mode changes were local, with five deliberate writes and only one explicit Details History read."
+      );
+    } finally {
+      list.destroy();
+      store.destroy();
+    }
+  });
+});
+
+test("QC feedback presents the whole contextual reason and retires when its event changes", async () => {
+  await withAsyncDocument(async () => {
+    const utc = "2026-12-09T11:00:00Z";
+    const text = "<script>reason</script>\n".padEnd(4000, "X");
+    const rejection = { eventId: "a", reason: text, actor: "GST\\B654321", occurredAtUtc: utc };
+    const job = {
+      ...fixture("live").job,
+      pipelineId: "enc",
+      workspaceId: "east",
+      jobStatus: { status: "todo", qc: { status: "notReady", rejection } },
+    };
+    const sibling = { ...job, id: "west", workspaceId: "west", jobStatus: null };
+    let rows = [job, sibling];
+    let loadCount = 0;
+    let historyReads = 0;
+    const store = createJobStore({
+      service: {
+        async loadJobs() {
+          loadCount++;
+          return { ok: true, data: { jobs: rows } };
+        },
+      },
+    });
+    await store.loadJobs();
+    const host = new TestElement("aside");
+    host.rect = { top: 0, bottom: 550, left: 0, right: 500 };
+    const list = createJobList({
+      store,
+      scrollContainer: host,
+      sourceMode: "live",
+      async readPackageHistory() {
+        historyReads++;
+        return { items: [], nextBefore: null };
+      },
+    });
+    host.append(list.element);
+    const viewer = findByClass(host, "job-qc-feedback")[0];
+    const buttons = () => findByClass(list.element, "job-qc-feedback-trigger");
+    const click = (item) => item.dispatchEvent(new Event("click"));
+    try {
+      list.setPackageScope({ pipelineIds: ["enc"], workspaceKeys: null, mode: "compilation" });
+      assert.equal(buttons().length, 1);
+      assert.doesNotMatch(elementText(list.element), /<script>/);
+      assert.match(buttons()[0].getAttribute("aria-label"), /Eastern Denmark/);
+      click(buttons()[0]);
+      assert.equal(viewer.topLayerOpen, true);
+      assert.equal(buttons()[0].getAttribute("aria-expanded"), "true");
+      assert.equal(findByClass(viewer, "package-comment-viewer__text")[0].textContent, text);
+      assert.equal(findByTag(viewer, "script").length, 0);
+      assert.match(elementText(viewer), /NM1000 · ENC \/ Eastern Denmark/);
+      assert.match(elementText(viewer), /B654321/);
+      assert.equal(findByTag(viewer, "time")[0].dateTime, utc);
+      assert.equal(loadCount, 1);
+      assert.equal(historyReads, 0);
+
+      await list.refreshJobs({ automatic: true });
+      assert.equal(viewer.topLayerOpen, true);
+      assert.equal(buttons()[0].getAttribute("aria-expanded"), "true");
+      viewer.dispatchEvent({
+        type: "keydown",
+        key: "Escape",
+        preventDefault() {},
+        stopPropagation() {},
+      });
+      assert.equal(viewer.topLayerOpen, false);
+      assert.equal(document.activeElement, buttons()[0]);
+      click(buttons()[0]);
+      document.dispatchEvent({ type: "pointerdown", target: host });
+      assert.equal(viewer.topLayerOpen, false);
+      click(buttons()[0]);
+      rows = [
+        { ...job, jobStatus: { ...job.jobStatus, qc: { status: "notReady", rejection: null } } },
+        sibling,
+      ];
+      await list.refreshJobs({ manual: true });
+      assert.equal(viewer.topLayerOpen, false);
+      assert.equal(buttons().length, 0);
+      assert.equal(historyReads, 0);
+
+      rows = [job, sibling];
+      await store.loadJobs();
+      await list.showJobDetails({ jobId: job.id });
+      assert.equal(historyReads, 1);
+      assert.equal(buttons().length, 1);
+      click(buttons()[0]);
+      assert.equal(viewer.topLayerOpen, true);
+      list.showJobListFromDetails();
+      assert.equal(viewer.topLayerOpen, false);
+      assert.equal(historyReads, 1);
+    } finally {
+      list.destroy();
+      store.destroy();
+    }
+    assert.equal(viewer.parent, null);
+  });
+});
+
+test("QC Details enrich the compiler from existing Package History while keeping the recorded account", async () => {
+  await withAsyncDocument(async () => {
+    const compiler = "GST\\B123456";
+    const approver = "GST\\B654321";
+    const utc = "2026-12-10T09:00:00Z";
+    const { job } = fixture("live");
+    const approved = {
+      ...job,
+      pipelineId: "enc",
+      workspaceId: "east",
+      status: "done",
+      jobStatus: {
+        status: "done",
+        updatedBy: compiler,
+        updatedAtUtc: utc,
+        qc: { status: "approved", updatedBy: approver, updatedAtUtc: utc, rejection: null },
+      },
+    };
+    const snapshot = { jobs: [approved], isLoading: false, lastSuccessfulLoadAt: 1 };
+    const store = {
+      getSnapshot: () => snapshot,
+      subscribe(listener) {
+        listener(snapshot);
+        return () => {};
+      },
+    };
+    const requests = [];
+    let releaseCompiler;
+    const list = createJobList({
+      store,
+      sourceMode: "live",
+      async readPackageHistory(id) {
+        requests.push(["history", id]);
+        return {
+          items: [
+            recordedHistoryEvent("approved", { actor: approver }),
+            recordedHistoryEvent("compiled", { actor: compiler }),
+          ],
+          nextBefore: null,
+        };
+      },
+      readPackageHistoryProfile(id, eventId, { actor }) {
+        requests.push(["profile", id, eventId, actor]);
+        if (actor === compiler)
+          return new Promise((resolve) => {
+            releaseCompiler = resolve;
+          });
+        return Promise.resolve({ displayName: "QC reviewer" });
+      },
+    });
+    try {
+      list.setPackageScope({ pipelineIds: ["enc"], workspaceKeys: null, mode: "qc" });
+      assert.equal(requests.length, 0);
+      await list.showJobDetails({ jobId: job.id });
+      const evidence = findByClass(list.element, "job-qc-compiler")[0];
+      assert.match(elementText(evidence), /Compiled by B123456/);
+      assert.doesNotMatch(elementText(evidence), /QC reviewer/);
+      releaseCompiler({
+        displayName: "Compiler display name",
+        photoSrc: "data:image/jpeg;base64,/9j/AA==",
+      });
+      await new Promise(setImmediate);
+      assert.equal(findByClass(list.element, "job-qc-compiler")[0], evidence);
+      assert.match(elementText(evidence), /Compiled by Compiler display name \(B123456\)/);
+      assert.equal(
+        findByTag(evidence, "img")[0].getAttribute("src"),
+        "data:image/jpeg;base64,/9j/AA=="
+      );
+      assert.deepEqual(requests, [
+        ["history", job.packageId],
+        ["profile", job.packageId, "approved", approver],
+        ["profile", job.packageId, "compiled", compiler],
+      ]);
+    } finally {
+      list.destroy();
+    }
+  });
+});
+
+test("Live pagination retains whole Package groups, publishes Status once, and leaves the full overview scope", async (t) => {
+  await withAsyncDocument(async () => {
+    const job = fixture("live").job;
+    const pipelineId = "enc";
+    const make = (number, workspaceId = "east", status = "todo") => ({
+      ...job,
+      id: `${number}:${workspaceId}`,
+      packageId: `package-${number}`,
+      severity: String(number),
+      pipelineId,
+      workspaceId,
+      status,
+      jobStatus: { status, revision: "A".repeat(64), qc: { status: "pending" } },
+    });
+    let rows = Array.from({ length: 51 }, (_, index) => make(index + 1));
+    rows.splice(25, 0, make(25, "west"));
+    rows.push(make(52, "west", "done"));
+    let reads = 0;
+    let historyReads = 0;
+    let writes = 0;
+    const scopeChanges = [];
+    const store = createJobStore({
+      coordinateLiveRefresh: true,
+      service: {
+        async loadJobs() {
+          reads++;
+          return { ok: true, data: { jobs: rows } };
+        },
+        async updateJobStatus(selected, status) {
+          writes++;
+          if (writes === 1)
+            return { ok: false, error: { status: 409, reason: "jobStatusRevisionConflict" } };
+          const jobStatus = { ...selected.jobStatus, revision: "B".repeat(64), status };
+          rows = rows.map((row) => (row.id === selected.id ? { ...row, status, jobStatus } : row));
+          return { ok: true, data: { changed: true, jobStatus } };
+        },
+        async readWorkspaceJobs(selected) {
+          return { ok: true, data: rows.filter((row) => row.workspaceId === selected.workspaceId) };
+        },
+      },
+    });
+    await store.loadJobs();
+    const overlay = createJobsOverlay({
+      jobStore: store,
+      sourceMode: "live",
+      onScopeChange(scope) {
+        scopeChanges.push(scope);
+      },
+      async readPackageHistory() {
+        historyReads++;
+        return { items: [], nextBefore: null };
+      },
+    });
+    overlay.setPipelineCatalogue([
+      {
+        id: pipelineId,
+        name: "ENC",
+        workspaces: [
+          { pipelineId, workspaceId: "east", name: "East" },
+          { pipelineId, workspaceId: "west", name: "West" },
+        ],
+      },
+    ]);
+    const { element } = overlay;
+    const click = (node) => node.dispatchEvent(new Event("click"));
+    const next = findByTag(element, "button").find((node) => node.title === "Next page");
+    const prev = findByTag(element, "button").find((node) => node.title === "Previous page");
+    const ids = () => findByClass(element, "job-card").map((row) => row.dataset.jobId);
+    const count = () => findByClass(element, "job-list__count")[0].textContent;
+    const select = findByTag(element, "select")[0];
+    const choose = (value) => {
+      select.value = value;
+      select.dispatchEvent(new Event("change"));
+    };
+    const project = () => projectPackageOverview(store.getSnapshot().jobs, scopeChanges.at(-1));
+    try {
+      assert.equal(count(), "1–25 of 51 · Page 1/3");
+      assert.deepEqual(ids().slice(-2), ["25:east", "25:west"]);
+      assert.equal(ids().length, 26);
+      assert.equal(project().packageIds.length, 51);
+      assert.ok(prev.disabled);
+      click(next);
+      assert.equal(count(), "26–50 of 51 · Page 2/3");
+      assert.equal(ids()[0], "26:east");
+      await overlay.showJobDetails({ jobId: "1:east" });
+      assert.equal(findByClass(element, "job-details")[0].dataset.jobId, "1:east");
+      click(findByClass(element, "data-catalogue-overlay-panel__back")[0]);
+      assert.equal(count(), "26–50 of 51 · Page 2/3");
+      assert.equal(historyReads, 1);
+      next.focus();
+      click(next);
+      assert.equal(count(), "51–51 of 51 · Page 3/3");
+      assert.equal(document.activeElement, prev);
+      assert.equal(next.disabled, true);
+      assert.deepEqual(ids(), ["51:east"]);
+      const save = () => ids().length && click(findByClass(element, "job-status-button")[0]);
+      save();
+      await new Promise(setImmediate);
+      assert.equal(count(), "51–51 of 51 · Page 3/3");
+      save();
+      await new Promise(setImmediate);
+      assert.equal(count(), "26–50 of 50 · Page 2/2");
+      assert.equal(project().packageIds.length, 50);
+      assert.equal(countOutstandingJobsByWorkspace(rows, "compilation").get('["enc","east"]'), 50);
+      await overlay.refreshJobs({ manual: true });
+      assert.equal(count(), "26–50 of 50 · Page 2/2");
+      assert.equal(scopeChanges.length, 1);
+      const [compilationRadio, qcRadio] = findByTag(element, "input").filter(
+        (node) => node.name === "dc-package-work-mode"
+      );
+      const switchTo = (radio) => {
+        compilationRadio.checked = radio === compilationRadio;
+        qcRadio.checked = radio === qcRadio;
+        radio.dispatchEvent(new Event("change"));
+      };
+      switchTo(qcRadio);
+      assert.equal(select.value, "pending");
+      assert.deepEqual(project().packageIds, ["package-51", "package-52"]);
+      choose("approved");
+      assert.equal(count(), "0 Packages");
+      switchTo(compilationRadio);
+      assert.equal(select.value, "open");
+      assert.equal(count(), "1–25 of 50 · Page 1/2");
+      switchTo(qcRadio);
+      assert.equal(select.value, "approved");
+      switchTo(compilationRadio);
+      assert.equal(reads, 2);
+      choose("completed");
+      assert.equal(count(), "2 Packages");
+      assert.deepEqual(project().packageIds, ["package-51", "package-52"]);
+      assert.equal(scopeChanges.length, 7);
+      assert.equal(next.disabled, true);
+      assert.equal(prev.disabled, true);
+      assert.equal(reads, 2);
+      assert.equal(historyReads, 1);
+      t.diagnostic(
+        "Page and Status navigation reused the snapshot. One explicit Details History read, one refresh and one conflict reconciliation."
+      );
+    } finally {
+      overlay.destroy();
+      store.destroy();
+    }
+  });
+});
+
+test("QC feedback profile requests use the recorded event and ignore late responses after replacement or close", async () => {
+  await withAsyncDocument(async () => {
+    const utc = "2026-12-10T09:00:00Z";
+    const firstEvent = "00000000-0000-4000-8000-000000000001";
+    const nextEvent = "00000000-0000-4000-8000-000000000002";
+    const firstActor = "GST\\B123456";
+    const nextActor = "GST\\B654321";
+    const job = { ...fixture("live").job, pipelineId: "enc", workspaceId: "east" };
+    const rejected = (eventId, actor) => ({
+      ...job,
+      jobStatus: {
+        qc: {
+          status: "notReady",
+          rejection: {
+            eventId,
+            actor,
+            occurredAtUtc: utc,
+            reason: "Recorded before directory lookup",
+          },
+        },
+      },
+    });
+    let current = rejected(firstEvent, firstActor);
+    const reads = [];
+    const store = createJobStore({
+      service: {
+        async loadJobs() {
+          return { ok: true, data: { jobs: [current] } };
+        },
+      },
+    });
+    await store.loadJobs();
+    const host = new TestElement("aside");
+    host.rect = { top: 0, bottom: 550, left: 0, right: 500 };
+    const list = createJobList({
+      store,
+      sourceMode: "live",
+      scrollContainer: host,
+      readPackageHistoryProfile(id, eventId, { actor, signal }) {
+        return new Promise((resolve, reject) =>
+          reads.push({ id, eventId, actor, signal, resolve, reject })
+        );
+      },
+    });
+    host.append(list.element);
+    const feedback = findByClass(host, "job-qc-feedback")[0];
+    const trigger = () => findByClass(list.element, "job-qc-feedback-trigger")[0];
+    const click = (node) => node.dispatchEvent(new Event("click"));
+    const dismiss = findByTag(feedback, "button")[0];
+    const photo = findByTag(feedback, "img")[0];
+    try {
+      click(trigger());
+      assert.match(elementText(feedback), /B123456/);
+      assert.match(elementText(feedback), /Rejection reason/);
+      assert.match(elementText(feedback), /Recorded before directory lookup/);
+      assert.deepEqual(
+        reads.map(({ id, eventId, actor }) => [id, eventId, actor]),
+        [[job.packageId, firstEvent, firstActor]]
+      );
+      await store.loadJobs();
+      assert.equal(reads.length, 1, "The same open rejection shares its pending lookup");
+      current = rejected(nextEvent, nextActor);
+      await store.loadJobs();
+      assert.equal(reads[0].signal.aborted, true);
+      assert.equal(feedback.hidden, true);
+      click(trigger());
+      reads[0].resolve({
+        displayName: "Previous rejector",
+        photoSrc: "data:image/jpeg;base64,/9j/AA==",
+      });
+      await new Promise(setImmediate);
+      assert.doesNotMatch(elementText(feedback), /Previous rejector/);
+      assert.equal(photo.getAttribute("src"), null);
+      assert.equal(reads[1].eventId, nextEvent);
+      assert.equal(reads[1].actor, nextActor);
+      reads[1].resolve({
+        displayName: "Recorded rejector",
+        photoSrc: "data:image/jpeg;base64,/9j/AA==",
+      });
+      await new Promise(setImmediate);
+      assert.match(elementText(feedback), /Recorded rejector \(B654321\)/);
+      assert.equal(photo.getAttribute("src"), "data:image/jpeg;base64,/9j/AA==");
+      click(dismiss);
+      click(trigger());
+      assert.equal(reads.length, 2, "Reopening an enriched event reuses its authorized profile");
+      click(dismiss);
+
+      current = rejected(firstEvent, firstActor);
+      await store.loadJobs();
+      click(trigger());
+      assert.equal(reads.length, 3);
+      reads[2].reject(new Error("Directory unavailable"));
+      await new Promise(setImmediate);
+      assert.match(elementText(feedback), /B123456/);
+      assert.equal(photo.getAttribute("src"), null);
+      click(dismiss);
+      click(trigger());
+      assert.equal(reads.length, 3, "A recent failed profile lookup does not immediately retry");
+      list.setPackageScope({ mode: "qc", pipelineIds: ["enc"] });
+      assert.equal(feedback.hidden, true);
+    } finally {
+      list.destroy();
       store.destroy();
     }
   });

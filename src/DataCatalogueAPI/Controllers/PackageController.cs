@@ -20,7 +20,7 @@ namespace DataCatalague.Api.Controllers
     [ApiVersion(ApiVersions.V1Text)]
     [Route("v{version:apiVersion}/packages")]
     [Produces("application/json")]
-    public sealed class PackageController(IEventStore eventstore, PackageRepository packageRepository, PackageGeometryService geometryService, PackageCreationService creationService, DispatcherResourceService resources, PipelineAssignmentIndex assignments, IOptions<PackagesOptions> options, ILogger<PackageController> logger) : ControllerBase
+    public sealed class PackageController(IEventStore eventstore, PackageRepository packageRepository, PackageGeometryService geometryService, PackageCreationService creationService, DispatcherResourceService resources, PipelineAssignmentIndex assignments, PackageEditorService editor, IOptions<PackagesOptions> options, ILogger<PackageController> logger) : ControllerBase
     {
         private const int DefaultPageSize = 20;
 
@@ -138,13 +138,34 @@ namespace DataCatalague.Api.Controllers
         /// <summary>Gets a package and all its active pipeline assignments, independently of AOI filters.</summary>
         /// <param name="id">The package identifier.</param>
         /// <param name="cancellationToken">Cancels the event-state read.</param>
+        /// <param name="includeEditContext">True adds editContext with the original metadata and severity, revision, and comparison. The response is non-cacheable.</param>
+        /// <param name="contractVersion">Exact query value 1 (default) or 2. Requires includeEditContext=true. Version 2 adds descriptionEdit and, in scope, the retained original descriptionSnapshot and descriptions comparison.</param>
         /// <returns>Current package metadata, assignment status and active pipeline binding identifiers.</returns>
+        [PackageEditContractAttribute(requiresEditContext: true)]
         [HttpGet("{id}", Name = "GetPackage.V1")]
         [ProducesResponseType<PackageResponse>(StatusCodes.Status200OK)]
         [ProducesResponseType<ValidationProblemDetails>(StatusCodes.Status400BadRequest)]
         [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
-        public async Task<ActionResult<PackageResponse>> GetPackage(string id, CancellationToken cancellationToken) {
+        [ProducesResponseType<ProblemDetails>(StatusCodes.Status500InternalServerError)]
+        public async Task<ActionResult<PackageResponse>> GetPackage(string id, CancellationToken cancellationToken, [FromQuery] bool includeEditContext = false, [FromQuery] string? contractVersion = null) {
             ArgumentNullException.ThrowIfNullOrEmpty(id);
+
+            if (this.Request.Query.TryGetValue(nameof(includeEditContext), out var editFlags) && editFlags.Count != 1) {
+                this.Response.Headers.CacheControl = "no-store";
+                return this.Problem(title: "Supply includeEditContext once.", statusCode: StatusCodes.Status400BadRequest);
+            }
+
+            if (includeEditContext) {
+                this.Response.Headers.CacheControl = "no-store";
+                try {
+                    var snapshot = editor.Read(id, cancellationToken, PackageEditContract.Read(this.Request.Query)!.Value);
+                    return snapshot is null ? this.Problem(title: "Package not found.", statusCode: StatusCodes.Status404NotFound)
+                        : this.Ok(this.Map(snapshot.State, snapshot.Context));
+                }
+                catch (Exception exception) when (exception is not OperationCanceledException) {
+                    return this.PackageEditFailure("read", id, exception);
+                }
+            }
 
             if (!await this._eventStore.StreamExists(this._streamNameMap.GetStreamName(new PackageId(id)), cancellationToken)) {
                 return this.Problem(title: "Package not found.", detail: $"No package exists with identifier {id}.", statusCode: StatusCodes.Status404NotFound);
@@ -161,6 +182,55 @@ namespace DataCatalague.Api.Controllers
                     detail: $"No package exists with identifier {id}.",
                     statusCode: StatusCodes.Status404NotFound);
             }
+        }
+
+        /// <summary>Conditionally edits current Package metadata, Severity and opt-in descriptions in one event-store append.</summary>
+        /// <param name="id">Canonical package identifier.</param>
+        /// <param name="request">A required expectedRevision plus at least one editable field: sparse metaData, exact JSON uint64 severity or an ordered descriptions array (version 2 only).</param>
+        /// <param name="contractVersion">Exact query value 1 (default) or 2. Version 2 acknowledges the version in the edit context.</param>
+        /// <param name="cancellationToken">Cancels request work before the append commits.</param>
+        /// <remarks>UTF-8 JSON, maximum 16384 bytes for version 1 or 65536 for version 2. Use the editRevision from GET with includeEditContext=true. GeneralSubmission permits title, type, source and refId, including null to clear. Other supported categories permit a nonblank title and Severity only. Both permit uint64 severity from 0 to 18446744073709551615. Version 2 permits GeneralSubmission descriptions (16 entries, 8192 serialized bytes per snapshot). Entries may reference a zero-based currentIndex with optional language and plain text, restore an originalIndex alone, or supply both language and plain text. Omit descriptions to preserve, send [] to clear, or omit language/text on a currentIndex to retain its exact value. Unknown or duplicate names are rejected. A valid same-value edit returns 200 without adding events.</remarks>
+        /// <returns>The committed Package and its editContext, including its new revision if values changed.</returns>
+        [HttpPatch("{id}")]
+        [PackageEditContractAttribute]
+        [Consumes("application/json")]
+        [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None, Order = -3000)]
+        [ProducesResponseType<PackageResponse>(StatusCodes.Status200OK)]
+        [ProducesResponseType<ProblemDetails>(StatusCodes.Status400BadRequest)]
+        [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+        [ProducesResponseType<ProblemDetails>(StatusCodes.Status403Forbidden)]
+        [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
+        [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict)]
+        [ProducesResponseType<ProblemDetails>(StatusCodes.Status415UnsupportedMediaType)]
+        [ProducesResponseType<ProblemDetails>(StatusCodes.Status500InternalServerError)]
+        public ActionResult<PackageResponse> EditPackage(string id, [FromBody] PackageEditRequest request, CancellationToken cancellationToken, [FromQuery] string? contractVersion = null) {
+            var actor = PackageHistoryActor.FromPrincipal(this.User);
+            if (actor is null) {
+                return this.Problem(title: "An authenticated named account is required.", statusCode: StatusCodes.Status403Forbidden);
+            }
+
+            try {
+                var snapshot = editor.Edit(id, request, actor, cancellationToken);
+                return snapshot is null ? this.Problem(title: "Package not found.", statusCode: StatusCodes.Status404NotFound)
+                    : this.Ok(this.Map(snapshot.State, snapshot.Context));
+            }
+            catch (PackageEditValidationException exception) {
+                return this.Problem(title: exception.Message, statusCode: StatusCodes.Status400BadRequest);
+            }
+            catch (PackageEditConflictException exception) {
+                var problem = new ProblemDetails { Title = exception.Message, Status = StatusCodes.Status409Conflict };
+                problem.Extensions["reason"] = exception.Reason;
+                return this.Conflict(problem);
+            }
+            catch (Exception exception) when (exception is not OperationCanceledException) {
+                return this.PackageEditFailure("write", id, exception);
+            }
+        }
+
+        private ObjectResult PackageEditFailure(string operation, string id, Exception exception) {
+            this._logger.LogError("Package edit {Operation} failed. PackageId: {PackageId}, ErrorType: {ErrorType}.",
+                operation, id, exception.GetType().Name);
+            return this.Problem(title: "Could not complete the Package edit request.", statusCode: StatusCodes.Status500InternalServerError);
         }
 
         /// <summary>Lists a bounded page of current package AOIs, optionally including every detail group.</summary>
@@ -198,15 +268,43 @@ namespace DataCatalague.Api.Controllers
         /// <param name="id">The existing package identifier.</param>
         /// <param name="cancellationToken">Cancels the package read and geometry queries.</param>
         /// <returns>The AOI and every detailed point, curve and surface, including stored spatial references.</returns>
-        /// <remarks>Absent groups are null, except points which is an empty array. A missing referenced row returns 500 rather than partial geometry.</remarks>
+        /// <param name="includeEditContext">Supply true for the revision, field modes and Original comparison, or false for the ordinary response.</param>
+        /// <param name="includeOriginal">Supply true with includeEditContext=true to include stored Original coordinates.</param>
+        /// <remarks>Absent groups are null, except points which is an empty array. A missing current referenced row returns 500. Opt-in context reads use Cache-Control: no-store.</remarks>
         [HttpGet("{id}/geometry")]
-        [ProducesResponseType<PackageGeometryResponse>(StatusCodes.Status200OK)]
+        [ProducesResponseType<PackageGeometryEditResponse>(StatusCodes.Status200OK)]
         [ProducesResponseType<ValidationProblemDetails>(StatusCodes.Status400BadRequest)]
         [ProducesResponseType(StatusCodes.Status401Unauthorized)]
         [ProducesResponseType(StatusCodes.Status403Forbidden)]
         [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
         [ProducesResponseType<ProblemDetails>(StatusCodes.Status500InternalServerError)]
-        public async Task<ActionResult<PackageGeometryResponse>> GetGeometry(string id, CancellationToken cancellationToken) {
+        public async Task<ActionResult<PackageGeometryResponse>> GetGeometry(string id, CancellationToken cancellationToken,
+            [FromQuery] string? includeEditContext = null, [FromQuery] string? includeOriginal = null) {
+            if (this.ControllerContext.HttpContext is { } http) {
+                var query = http.Request.Query;
+                var edit = ReadGeometryFlag(query, "includeEditContext");
+                var original = ReadGeometryFlag(query, "includeOriginal");
+                if (!edit.Valid || !original.Valid || original.Present && !edit.Enabled ||
+                    edit.Enabled && query.ContainsKey(PackageEditContract.QueryName)) {
+                    http.Response.Headers.CacheControl = "no-store";
+                    return PackageGeometryPatchAttribute.Problem(PackageGeometryEdit.InvalidRequest());
+                }
+                if (edit.Enabled) {
+                    http.Response.Headers.CacheControl = "no-store";
+                    try {
+                        var geometryEditor = http.RequestServices.GetRequiredService<PackageGeometryEditorService>();
+                        var response = await geometryEditor.ReadAsync(id, original.Enabled, cancellationToken);
+                        return response is null
+                            ? this.Problem(title: "Package not found.", statusCode: StatusCodes.Status404NotFound)
+                            : this.Ok(response);
+                    }
+                    catch (Exception exception) when (exception is not OperationCanceledException) {
+                        this._logger.LogError("Could not read the geometry edit context. PackageId: {PackageId}, ErrorType: {ErrorType}.",
+                            id, exception.GetType().Name);
+                        return PackageGeometryPatchAttribute.Problem(new("geometryPersistenceFailed", 500));
+                    }
+                }
+            }
             if (string.IsNullOrWhiteSpace(id)) {
                 this.ModelState.AddModelError(nameof(id), "A package identifier is required.");
                 return this.ValidationProblem(this.ModelState);
@@ -221,6 +319,43 @@ namespace DataCatalague.Api.Controllers
             catch (Exception exception) when (exception is not OperationCanceledException) {
                 this._logger.LogError(exception, "Could not read package geometry. PackageId: {PackageId}.", id);
                 return this.Problem(title: "Could not retrieve package geometry.", statusCode: StatusCodes.Status500InternalServerError);
+            }
+        }
+
+        private static (bool Present, bool Valid, bool Enabled) ReadGeometryFlag(IQueryCollection query, string name) {
+            if (!query.TryGetValue(name, out var values)) { return (false, true, false); }
+            if (values.Count != 1) { return (true, false, false); }
+            if (string.Equals(values[0], "true", StringComparison.OrdinalIgnoreCase)) { return (true, true, true); }
+            return (true, string.Equals(values[0], "false", StringComparison.OrdinalIgnoreCase), false);
+        }
+
+        /// <summary>Conditionally edits independent Package geometry fields using the shared edit revision.</summary>
+        [HttpPatch("{id}/geometry")]
+        [Consumes("application/json")]
+        [PackageGeometryPatch]
+        [PackageGeometryPatchResult]
+        [ProducesResponseType<PackageGeometryEditResponse>(StatusCodes.Status200OK)]
+        [ProducesResponseType<ProblemDetails>(StatusCodes.Status400BadRequest)]
+        [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+        [ProducesResponseType(StatusCodes.Status403Forbidden)]
+        [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
+        [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict)]
+        [ProducesResponseType<ProblemDetails>(StatusCodes.Status413PayloadTooLarge)]
+        [ProducesResponseType<ProblemDetails>(StatusCodes.Status415UnsupportedMediaType)]
+        [ProducesResponseType<ProblemDetails>(StatusCodes.Status500InternalServerError)]
+        public async Task<ActionResult<PackageGeometryEditResponse>> PatchGeometry(string id,
+            [FromBody] PackageGeometryEditRequest request, [FromServices] PackageGeometryEditorService geometryEditor,
+            CancellationToken cancellationToken) {
+            if (PackageHistoryActor.FromPrincipal(this.User) is not { } actor) { return this.Forbid(); }
+            if (string.IsNullOrWhiteSpace(id)) { return PackageGeometryPatchAttribute.Problem(PackageGeometryEdit.InvalidRequest()); }
+            try {
+                var response = await geometryEditor.EditAsync(id, request, actor, cancellationToken);
+                return response is null
+                    ? this.Problem(title: "Package not found.", statusCode: StatusCodes.Status404NotFound)
+                    : this.Ok(response);
+            }
+            catch (PackageGeometryEditException exception) {
+                return PackageGeometryPatchAttribute.Problem(exception);
             }
         }
 
@@ -284,16 +419,22 @@ namespace DataCatalague.Api.Controllers
             });
         }
 
-        private PackageResponse Map(Domain.PackageState state) {
+        private PackageResponse Map(Domain.PackageState state) => this.Map(state, null);
+
+        private PackageResponse Map(Domain.PackageState state, PackageEditContextResponse? editContext) {
             var assignment = state.AssignmentSnapshot ?? assignments.GetSnapshot(state.Id!.Value);
+            if (editContext is not null) {
+                assignment = assignment with { Discarded = state.IsDiscarded };
+            }
             return new() {
                 Id = state.Id,
                 Category = state.Category,
-                FileName = state.FileName,
-                AbsoluteUri = state.AbsoluteUri?.Scheme == "database" ? state.AbsoluteUri.GetLeftPart(UriPartial.Authority) : state.AbsoluteUri?.AbsolutePath,
+                FileName = PackageSourceReference.FileNameForResponse(state.FileName, state.AbsoluteUri),
+                AbsoluteUri = PackageSourceReference.ForResponse(state.AbsoluteUri),
                 Severity = state.Severity,
                 MetaData = state.MetaData,
-                Descriptions = state.Descriptions,
+                EditContext = editContext,
+                Descriptions = state.Descriptions?.ToArray(),
                 Charts = state.Charts,
                 DisplayScale = state.DisplayScale,
                 LastUpdatedUtc = state.LastUpdatedUtc,

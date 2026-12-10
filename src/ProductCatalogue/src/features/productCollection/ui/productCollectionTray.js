@@ -172,7 +172,6 @@ function createHeader(snapshot) {
   clearButton.type = "button";
   clearButton.className = "pc-product-collection-tray__clear-button";
   clearButton.textContent = "Clear";
-  clearButton.title = "Clear collection";
   clearButton.dataset.collectionClear = "";
   clearButton.setAttribute("aria-label", "Clear collection");
   clearButton.addEventListener("click", () => {
@@ -280,7 +279,7 @@ function createActionButton({ label, destination, title, disabled, onClick }) {
   button.className = "pc-product-collection-tray__action";
   button.textContent = label;
   button.dataset.collectionAction = destination;
-  button.title = title;
+  if (disabled) button.title = title;
   button.disabled = disabled;
   button.setAttribute("aria-label", title);
   button.addEventListener("click", onClick);

@@ -1,4 +1,5 @@
 import test from "node:test";
+import { projectPackageOverview } from "../../jobs/domain/packageScopeFilter.js";
 import assert from "node:assert/strict";
 import { createPackageAoiOverview } from "./createPackageAoiOverview.js";
 import { MAP_LABEL_STYLES } from "../labels/createMapLabelLayers.js";
@@ -25,7 +26,8 @@ function fixture({ pages, beforeAddMany = () => {} } = {}) {
     },
   };
   class GraphicsLayer {
-    constructor() {
+    constructor(options) {
+      Object.assign(this, options);
       this.graphics = [];
       this.visible = true;
       this.replacements = 0;
@@ -74,6 +76,7 @@ function fixture({ pages, beforeAddMany = () => {} } = {}) {
       GraphicsLayer,
       FeatureLayer,
       Graphic,
+      CustomContent: Graphic,
       Polygon: { fromJSON: (aoi) => aoi },
     }),
     onError: (error) => errors.push(error),
@@ -513,4 +516,223 @@ test("The same changed AOI snapshot recovers after transient graphics publicatio
   assert.equal(layer.replacements, 2);
   assert.equal(state.calls.filter((call) => call.startsWith("page:")).length, 4);
   state.overview.destroy();
+});
+
+test("AOI coverage retains a confirmed geometry through a lagging page and settles once equal", async () => {
+  const aoi = (end) => ({
+    rings: [
+      [
+        [0, 0],
+        [0, end],
+        [end, end],
+        [end, 0],
+        [0, 0],
+      ],
+    ],
+    spatialReference: { wkid: 4326 },
+  });
+  let current = aoi(1);
+  const state = fixture({
+    pages: () => ({ page: 0, total: 1, items: [{ packageId: "package", aoi: current }] }),
+  });
+  state.overview.setView(state.view);
+  state.overview.setPipelineId("enc");
+  await flush();
+  state.overview.retainGeometryReceipt("package", aoi(2));
+  await state.overview.refresh();
+  assert.deepEqual(state.map.layers[0].graphics[0].geometry, aoi(2));
+  current = aoi(2);
+  await state.overview.refresh();
+  current = aoi(3);
+  await state.overview.refresh();
+  assert.deepEqual(state.map.layers[0].graphics[0].geometry, aoi(3));
+  assert.equal(state.errors.length, 0);
+});
+
+test("a later event-backed AOI rebases coverage protection without restarting its in-flight page", async () => {
+  const aoi = (end) => ({
+    rings: [
+      [
+        [0, 0],
+        [0, end],
+        [end, end],
+        [end, 0],
+        [0, 0],
+      ],
+    ],
+    spatialReference: { wkid: 4326 },
+  });
+  let current = aoi(1);
+  let hold = false;
+  let finish;
+  const state = fixture({
+    pages: () =>
+      hold
+        ? new Promise((resolve) => {
+            finish = resolve;
+          })
+        : { page: 0, total: 1, items: [{ packageId: "package", aoi: current }] },
+  });
+  state.overview.setView(state.view);
+  state.overview.setPipelineId("enc");
+  await flush();
+  state.overview.retainGeometryReceipt("package", aoi(2));
+  hold = true;
+  const refresh = state.overview.refresh();
+  await flush();
+  state.overview.reconcileGeometryReceipt("package", aoi(3));
+  assert.equal(state.overview.refresh(), refresh);
+  finish({ page: 0, total: 1, items: [{ packageId: "package", aoi: aoi(2) }] });
+  await refresh;
+  assert.deepEqual(state.map.layers[0].graphics[0].geometry, aoi(3));
+  hold = false;
+  current = aoi(3);
+  await state.overview.refresh();
+  current = aoi(4);
+  await state.overview.refresh();
+  assert.deepEqual(state.map.layers[0].graphics[0].geometry, aoi(4));
+});
+
+test("revoking a geometry receipt removes only its derived coverage without restarting a page", async () => {
+  const aoi = (end) => ({
+    rings: [
+      [
+        [0, 0],
+        [0, end],
+        [end, end],
+        [end, 0],
+        [0, 0],
+      ],
+    ],
+    spatialReference: { wkid: 4326 },
+  });
+  const items = [
+    { packageId: "A", aoi: aoi(1) },
+    { packageId: "B", aoi: aoi(3) },
+  ];
+  let hold = false;
+  let finish;
+  let calls = 0;
+  const state = fixture({
+    pages: () => {
+      calls++;
+      if (hold)
+        return new Promise((resolve) => {
+          finish = resolve;
+        });
+      return { page: 0, total: items.length, items };
+    },
+  });
+  state.overview.setView(state.view);
+  state.overview.setPipelineId("enc");
+  await flush();
+  state.overview.retainGeometryReceipt("A", aoi(2));
+  await state.overview.refresh();
+  assert.deepEqual(
+    state.map.layers[0].graphics.map(({ geometry }) => geometry),
+    [aoi(2), aoi(3)]
+  );
+
+  hold = true;
+  const pending = state.overview.refresh();
+  await flush();
+  const before = calls;
+  state.overview.revokeGeometryReceipt("A");
+  assert.deepEqual(
+    state.map.layers[0].graphics.map(({ geometry }) => geometry),
+    [aoi(3)]
+  );
+  assert.equal(calls, before);
+  finish({ page: 0, total: items.length, items });
+  await pending;
+  assert.deepEqual(
+    state.map.layers[0].graphics.map(({ geometry }) => geometry),
+    [aoi(1), aoi(3)]
+  );
+  state.overview.revokeGeometryReceipt("A");
+  assert.deepEqual(
+    state.map.layers[0].graphics.map(({ geometry }) => geometry),
+    [aoi(1), aoi(3)]
+  );
+  assert.equal(calls, before);
+});
+
+test("QC AOI popup uses scoped contextual evidence during mode and status changes without a new page", async (t) => {
+  const priorDocument = globalThis.document;
+  class Element {
+    children = [];
+    setAttribute() {}
+    append(...children) {
+      this.children.push(...children);
+    }
+    replaceChildren(...children) {
+      this.children = children;
+    }
+  }
+  globalThis.document = { createElement: () => new Element() };
+  const state = fixture();
+  try {
+    state.overview.setView(state.view);
+    state.overview.setPipelineId("enc");
+    await flush();
+    const [layer] = state.map.layers;
+    const [graphic] = layer.graphics;
+    assert.equal(layer.popupEnabled, false);
+    const packageId = graphic.attributes.overviewPackageId;
+    const job = {
+      packageId,
+      source: "live",
+      pipelineId: "enc",
+      workspaceId: "east",
+      pipelineName: "ENC",
+      workspaceName: "East",
+      status: "done",
+      jobStatus: { qc: { status: "pending" } },
+    };
+    const approved = {
+      ...job,
+      workspaceId: "west",
+      workspaceName: "West",
+      jobStatus: { qc: { status: "approved" } },
+    };
+    const scope = { pipelineIds: ["enc"], workspaceKeys: null, mode: "qc" };
+    const apply = (status, jobs) => {
+      const { contexts, packageIds } = projectPackageOverview(jobs, { ...scope, status });
+      state.overview.setQcContexts(contexts);
+      state.overview.setVisiblePackageIds(packageIds);
+    };
+    apply("pending", [job, approved]);
+    assert.equal(layer.popupEnabled, true);
+    assert.equal(layer.graphics[0], graphic);
+    state.view.popup = { selectedFeature: { ...graphic, layer } };
+    let closes = 0;
+    state.view.closePopup = () => {
+      closes++;
+      state.view.popup = null;
+    };
+    const popup = graphic.popupTemplate.content[0].creator({ graphic });
+    const text = () => popup.children[1].children.map((node) => node.textContent);
+    assert.deepEqual(text(), ["ENC · East · Done · Pending QC"]);
+    apply("approved", [job, approved]);
+    assert.deepEqual(text(), ["ENC · West · Done · Approved"]);
+    apply("all", [job, approved]);
+    assert.deepEqual(text(), ["ENC · East · Done · Pending QC", "ENC · West · Done · Approved"]);
+    assert.equal(closes, 0);
+    apply("pending", [approved]);
+    assert.equal(closes, 1);
+    // An unrelated popup remains owned by its own layer.
+    state.view.popup = { selectedFeature: { layer: { id: "workspace" } } };
+    state.overview.setQcContexts(null);
+    state.overview.setVisiblePackageIds([packageId]);
+    assert.equal(layer.popupEnabled, false);
+    assert.equal(closes, 1);
+    assert.equal(layer.graphics[0], graphic);
+    assert.equal(state.calls.filter((item) => item.startsWith("page")).length, 1);
+    t.diagnostic(
+      "One initial geometry read; mode changes and QC decisions used the retained graphics."
+    );
+  } finally {
+    state.overview.destroy();
+    globalThis.document = priorDocument;
+  }
 });

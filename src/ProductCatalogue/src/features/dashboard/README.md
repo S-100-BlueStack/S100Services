@@ -508,7 +508,7 @@ The following work remains intentionally outside phase 1:
 - Improve important-change classification only if it becomes useful as a filterable activity concept.
 - Consider explicit daily zero buckets and a longer-term trend zoom if reporting ranges become substantially longer; the current chart uses backend-owned event-day buckets.
 
-## PC-UX-R05 tooltip follow-up (candidate)
+## Historical PC-UX-R05 tooltip follow-up (candidate record)
 
 The visible Product cell, Search/Type/Status/Importance/Reports/Product filter
 controls and Rows per page selector use their existing visible labels and native
@@ -794,3 +794,12 @@ The Product-scoped fallback can preview a verified `IcEncReport` via the
 [shared viewer](../icEncReportViewer/README.md). Direct Activity links without a verified typed
 artifact retain their original download. The fallback continues to describe Product files and
 carries no inferred Activity or revision association.
+
+## Activity and report help
+
+Activity titles, descriptions and details wrap in the table. The visible details
+and ordinary action labels provide their own context. Sort buttons show the next
+direction. Calendar navigation icons, exact chart values, breakdown filter effects,
+unavailable report reasons and explicit metric help retain their existing purpose.
+The report tile heading carries the file identity, and its Download link includes
+the identity in its accessible name.

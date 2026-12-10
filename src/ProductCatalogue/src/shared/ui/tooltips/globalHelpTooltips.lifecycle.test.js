@@ -4,6 +4,12 @@ import test from "node:test";
 import { applyGlobalHelpTooltips, initGlobalHelpTooltips } from "./globalHelpTooltips.js";
 import { bindPopupActionHelp } from "../../../features/map/popups/popupActionHelp.js";
 import { hideActiveHelpTooltip } from "./helpTooltip.js";
+import { VISIBLE_FOCUS_EVENT } from "../focus/visibleFocus.js";
+import {
+  applyLastUpdatedPresentation,
+  createRefreshingPresentation,
+  readLastUpdatedPresentation,
+} from "../../../features/layout/services/lastUpdatedPresentation.js";
 
 function createDom() {
   class Target {
@@ -66,6 +72,10 @@ function createDom() {
     removeAttribute(key) {
       this.attributes.delete(key);
     }
+    toggleAttribute(key, enabled) {
+      if (enabled) this.setAttribute(key, "");
+      else this.removeAttribute(key);
+    }
     appendChild(element) {
       element.remove();
       element.parentElement = this;
@@ -84,18 +94,14 @@ function createDom() {
     matches(selector) {
       return selector.split(",").some((part) => {
         const token = part.trim();
-        if (token === "[title]" || token === "[aria-label]") {
-          return this.hasAttribute(token.slice(1, -1));
-        }
-        const qualified = token.match(/^(button|a|input|select|calcite-action)\[aria-label\]$/);
-        if (qualified)
-          return this.tagName.toLowerCase() === qualified[1] && this.hasAttribute("aria-label");
+        if (token === ":focus-visible") return this.keyboardFocus === true;
+        if (token === "[role='button']") return this.getAttribute("role") === "button";
         if (token.startsWith("#")) return this.getAttribute("id") === token.slice(1);
         if (token.startsWith(".")) return this.className.split(/\s+/).includes(token.slice(1));
         if (token.startsWith("[") && token.endsWith("]")) {
           return this.hasAttribute(token.slice(1, -1));
         }
-        return false;
+        return token === this.tagName.toLowerCase();
       });
     }
     closest(selector) {
@@ -201,7 +207,9 @@ test("global and popup tooltips share one compact overlay with native title clea
     assert.equal(filter.getAttribute("aria-describedby"), "filter-help");
 
     doc.activeElement = filter;
+    filter.keyboardFocus = true;
     doc.emit("focusin", { target: filter });
+    assert.equal(doc.body.querySelectorAll(".pc-help-tooltip").length, 1);
     const escape = doc.emit("keydown", { key: "Escape" });
     assert.equal(escape.defaultPrevented, undefined, "global tooltip does not consume Escape");
     assert.equal(escape.stopped, undefined);
@@ -220,7 +228,15 @@ test("global and popup tooltips share one compact overlay with native title clea
     applyGlobalHelpTooltips(doc);
     assert.equal(lastUpdated.hasAttribute("title"), false);
     assert.equal(tooltip.textContent, "Last refreshed at 11:46");
+    const previousSuccess = readLastUpdatedPresentation(lastUpdated);
+    applyLastUpdatedPresentation(lastUpdated, createRefreshingPresentation());
+    applyGlobalHelpTooltips(doc);
+    assert.match(tooltip.textContent, /^Refreshing Product data/);
+    applyLastUpdatedPresentation(lastUpdated, previousSuccess);
+    applyGlobalHelpTooltips(doc);
+    assert.equal(tooltip.textContent, "Last refreshed at 11:46");
 
+    doc.emit("pointerout", { target: lastUpdated, relatedTarget: arcgisControl });
     doc.emit("pointerover", { target: arcgisControl });
     assert.equal(doc.body.children.length, 4, "framework-owned map chrome is not retargeted");
 
@@ -296,6 +312,7 @@ test("global and popup tooltips share one compact overlay with native title clea
     );
 
     doc.activeElement = metricHelp;
+    metricHelp.keyboardFocus = true;
     doc.emit("focusin", { target: metricHelp });
     assert.equal(doc.body.querySelectorAll(".pc-help-tooltip").length, 1);
     assert.equal(
@@ -341,10 +358,74 @@ test("global and popup tooltips share one compact overlay with native title clea
     assert.equal(doc.body.querySelectorAll(".pc-help-tooltip").length, 0);
     assert.equal(popup.getAttribute("aria-describedby"), null);
     popupHelp.show();
+    doc.emit("pointerover", { target: filter });
+    doc.emit("click", { target: metricHelp });
     assert.equal(doc.body.querySelectorAll(".pc-help-tooltip").length, 0);
     doc.body.removeAttribute("data-pc-onboarding-active");
     popupHelp.show();
     assert.equal(doc.body.querySelectorAll(".pc-help-tooltip").length, 1);
+    popupHelp.hide();
+
+    const tooltipCount = () => doc.body.querySelectorAll(".pc-help-tooltip").length;
+    const dynamic = doc.body.appendChild(new Element("button"));
+    dynamic.setAttribute("aria-label", "Open History");
+    dynamic.setAttribute("title", "History");
+    dynamic.textContent = "History";
+    doc.emit("pointerover", { target: dynamic });
+    assert.equal(tooltipCount(), 0, "a visible label removes native and custom repetition");
+    assert.equal(dynamic.getAttribute("title"), null);
+    assert.equal(dynamic.getAttribute("data-app-original-title"), null);
+    assert.equal(dynamic.getAttribute("aria-label"), "Open History");
+
+    dynamic.textContent = "";
+    doc.emit("pointerover", { target: dynamic });
+    assert.equal(tooltipCount(), 1, "an icon-only control can use the authored accessible name");
+    doc.emit("pointerdown", { target: dynamic });
+    doc.activeElement = dynamic;
+    dynamic.keyboardFocus = true;
+    doc.emit("focusin", { target: dynamic });
+    doc.emit("pointerout", { target: dynamic });
+    assert.equal(tooltipCount(), 0, "pointer-driven focus cannot pin a tooltip");
+
+    doc.emit("focusout", { target: dynamic });
+    doc.emit("focusin", { target: dynamic });
+    assert.equal(tooltipCount(), 1);
+    doc.emit("pointerover", { target: dynamic });
+    doc.emit("pointerout", { target: dynamic });
+    assert.equal(tooltipCount(), 1, "visible keyboard focus keeps help after hover");
+
+    doc.emit("pointerover", { target: dynamic });
+    doc.emit("pointerdown", { target: dynamic });
+    doc.emit("pointerout", { target: dynamic });
+    assert.equal(tooltipCount(), 0);
+    dynamic.keyboardFocus = false;
+    dynamic.classList = { contains: (name) => name === "is-visible-focused" };
+    doc.emit(VISIBLE_FOCUS_EVENT, { type: VISIBLE_FOCUS_EVENT, target: dynamic });
+    assert.equal(tooltipCount(), 1, "an explicit visible-focus update can follow native focus");
+
+    dynamic.textContent = "History";
+    applyGlobalHelpTooltips(doc);
+    assert.equal(tooltipCount(), 0, "open help retires when the control gains a visible label");
+    assert.equal(dynamic.getAttribute("aria-describedby"), null);
+    dynamic.textContent = "History";
+    dynamic.disabled = true;
+    dynamic.setAttribute("title", "No History is available for this activity");
+    dynamic.setAttribute("aria-label", "No History is available for this activity");
+    const child = dynamic.appendChild(new Element("span"));
+    doc.emit("pointerover", { target: child });
+    assert.equal(doc.body.children.at(-1).textContent, "No History is available for this activity");
+    assert.equal(doc.emit("keydown", { key: "Escape" }).defaultPrevented, undefined);
+    doc.emit("pointerout", { target: child, relatedTarget: dynamic });
+    doc.emit("pointerover", { target: dynamic, relatedTarget: child });
+    assert.equal(tooltipCount(), 0, "moving across children does not reopen dismissed help");
+    doc.emit("pointerout", { target: dynamic });
+    doc.emit("pointerover", { target: child });
+    assert.equal(tooltipCount(), 1);
+    dynamic.remove();
+    applyGlobalHelpTooltips(doc);
+    assert.equal(tooltipCount(), 0);
+    assert.equal(dynamic.getAttribute("aria-describedby"), null);
+    assert.equal(dynamic.listeners.get("pointermove")?.size, 0);
   } finally {
     popupHelp?.destroy();
     hideActiveHelpTooltip();

@@ -10,6 +10,15 @@ See [live scope](../../../../docs/FEATURE_WORKSPACE_SCOPE.md) and
 [architecture](../../../../docs/ARCHITECTURE.md). Earlier visibility, panel
 and geometry limits below describe the original DC-API-04 integration.
 
+## Main Map work-mode counts
+
+Compilation counts Open Packages and QC counts Pending QC. The existing
+Workspace graphics use these counts for color, coverage visibility and the
+native popup. Known zero counts allow Show empty or explicit Workspace
+selection. Unknown counts keep Workspace coverage visible. Count updates
+modify the popup text and header with the current mode while retaining the
+mounted ownership controls.
+
 ## Data and lifecycle
 
 [Workspace geometry normalization](../../../../src/shared/api/workspaceGeometry.js)
@@ -137,12 +146,12 @@ or change to Job status persistence occurs.
 The Package Assignment map renders **saved auto-matched** Workspace polygons
 with a solid orange outline from `workspaceCoverageSymbol.js`, separate from
 the main-map count palette and the Package AOI/detail geometry. Gray dashed
-outlines are reserved for **prospective unsaved** Workspace matches, which are
-not calculated or displayed by the current backend contract. Its native
-disclosure legend uses the same orange saved-match color and a visible
-`Map legend` summary, initially expanded and non-persistent. The user accepted these legend and
-saved-match updates. See the [tracker](../../../../docs/PROJECT_TRACKER.md)
-for acceptance and the remaining prospective-match task.
+outlines show **prospective unsaved** Workspace matches in the FE-01 candidate.
+The Assignment map owns a separate transient layer beneath saved coverage.
+A Workspace ID can appear independently in several Workstreams.
+The native, initially expanded `Map legend` disclosure uses the same colors
+as the two layer symbols. See the [tracker](../../../../docs/PROJECT_TRACKER.md)
+for acceptance status.
 
 ## DC-MAP-POPUP-05 - Workspace popup from the committed baseline
 
@@ -165,10 +174,18 @@ header. Recheck the native header in both themes after SDK upgrades.
 The live Main Map popup derives its action from the scoped lock GET. Explicit
 null means Unlocked. An unavailable or malformed response leaves actions
 inert and offers Retry. The backend caller flag controls Release workspace.
-Claim workspace opens a fixed Calcite popover when another user owns the
-Workspace. The prompt shows the observed owner, and Confirm uses that exact
-controller token. Cancel and Escape dismiss it and restore
-focus to the current opener. Recreating the content retires the token.
+The compact ownership row reserves one action slot for the filled **Claim
+workspace** and outlined **Release workspace** buttons, beside the owner
+identity and optional photo. Claim workspace opens a fixed Calcite popover
+when another user owns the Workspace. The popover is attached to the document
+body so native popup content sizing and scrolling exclude the prompt. The
+existing button is its element anchor. Confirm uses the exact controller token
+for the observed owner. Cancel receives initial focus when the opener still
+has focus. Cancel, Escape and Confirm restore focus to the current visible
+opener. Outside click respects the click target. Recreating content, hiding
+or clipping the anchor out of view, or losing the overlay retires the prompt.
+Equivalent ownership reads keep the same prompt and update the observed name
+in place.
 The public popup selection and visibility determine when lock reads are active,
 including when collapsed content or a feature menu hides the action. The
 controller retires work on closure, workflow departure or map reset. It polls

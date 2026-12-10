@@ -48,7 +48,7 @@ function area(name, type = "polygon") {
   return { name, type, clone: () => area(name, type), toJSON: () => ({ name, type }) };
 }
 
-function fixture() {
+function fixture(groupPolicy) {
   const component = new SketchComponent();
   const graphics = new Set();
   const states = [];
@@ -62,6 +62,7 @@ function fixture() {
   const view = {};
   const sketch = createAoiSketch({
     component,
+    groupPolicy,
     host: { append: (node) => assert.equal(node, component) },
     view,
     layer,
@@ -1177,4 +1178,153 @@ test("coordinate owner cannot commandeer Sketch or survive reset, submission loc
   await sketch.destroy();
   assert.equal(sketch.addCoordinateBatch(final, [coordinateGraphic("disposed")]).ok, false);
   assert.equal(graphics.size, 0);
+});
+
+test("A seeded Editor group preserves untouched structures through edits, mode switches and Undo", async () => {
+  const shape = (positions, type = "polygon") => ({
+    type,
+    positions,
+    clone: () => shape(structuredClone(positions), type),
+    toJSON: () => ({ positions, type }),
+  });
+  const aoi = [
+    [
+      [0, 0],
+      [0, 5],
+      [5, 5],
+      [0, 0],
+    ],
+  ];
+  const surface = [
+    ...aoi,
+    [
+      [1, 1],
+      [2, 1],
+      [2, 2],
+      [1, 1],
+    ],
+  ];
+  const multiPath = [
+    [
+      [0, 0],
+      [0, 5],
+    ],
+    [
+      [1, 1],
+      [2, 1],
+    ],
+  ];
+  const adapter = {
+    prepare: ({ positions }) => positions,
+    combine: (prepared) => prepared.flatMap((item) => item),
+  };
+  const { sketch, component, graphics, current } = fixture({
+    tools: { aoi: ["rectangle", "polygon", "circle"], curves: ["polyline"], surfaces: ["polygon"] },
+    adapters: { aoi: adapter, curves: adapter, surfaces: adapter },
+    labels: { aoi: "AOI", curves: "Curves", surfaces: "Surfaces" },
+    replaceOnCreate: ["aoi"],
+  });
+  function seed(key, positions, type) {
+    const original = shape(positions, type);
+    const graphic = {
+      geometry: original.clone(),
+      clone() {
+        return { ...this, geometry: this.geometry.clone() };
+      },
+    };
+    sketch.seedGroup(key, [[graphic, { original, prepared: positions }]], positions);
+  }
+  seed("aoi", aoi);
+  seed("curves", multiPath, "polyline");
+  seed("surfaces", surface);
+  sketch.setEditing(true);
+  sketch.setMode("surfaces");
+  const [graphic] = graphics;
+  const additional = [
+    [3, 3],
+    [3, 4],
+    [4, 4],
+    [3, 3],
+  ];
+  component.emit("arcgisUpdate", { state: "start", graphics: [graphic] });
+  graphic.geometry = shape([...surface, additional]);
+  component.emit("arcgisUpdate", { state: "complete", graphics: [graphic] });
+  assert.deepEqual(current().result, [...surface, additional]);
+  sketch.setMode("curves");
+  assert.deepEqual(current().result, multiPath);
+  sketch.setMode("surfaces");
+  assert.deepEqual(current().result, [...surface, additional]);
+  assert.equal(await sketch.undo(), true);
+  assert.deepEqual(current().result, surface);
+  sketch.setMode("aoi");
+  const [coverage] = graphics;
+  component.emit("arcgisDelete", { graphics: [coverage] });
+  assert.deepEqual(current().result, aoi);
+  assert.match(current().message, /required/);
+  await sketch.destroy();
+});
+
+test("the Editor's one Detailed Sketch accepts mixed drawing, reshape, deletion and coordinate shapes", async () => {
+  const mixed = {
+    prepare: ({ type, name }) => ({ type, name }),
+    combine: (entries) => entries,
+  };
+  const { sketch, component, draw, layer, current, graphics } = fixture({
+    tools: { aoi: [], detailed: [] },
+    adapters: { aoi: mixed, detailed: mixed },
+    labels: { aoi: "AOI", detailed: "Detailed" },
+    replaceOnCreate: ["aoi"],
+  });
+  assert.equal(sketch.getMode(), "aoi");
+  assert.equal(sketch.setMode("aoi"), false);
+  assert.equal(sketch.setMode("detailed"), true);
+  sketch.seedGroup("detailed", [], []);
+  sketch.setEditorTools(["point", "polyline", "polygon", "rectangle", "circle"]);
+  sketch.setEditing(true);
+  for (const [tool, label] of [
+    ["point", "point"],
+    ["polyline", "curve"],
+    ["rectangle", "surface"],
+  ])
+    draw(tool, label);
+  assert.deepEqual(
+    current().result.map(({ name }) => name),
+    ["point", "curve", "surface"]
+  );
+  const curve = [...graphics].find((graphic) => graphic.geometry.name === "curve");
+  component.emit("arcgisUpdate", { state: "start", graphics: [curve] });
+  curve.geometry = area("reshaped curve", "polyline");
+  component.emit("arcgisUpdate", { state: "complete", graphics: [curve] });
+  const point = [...graphics].find((graphic) => graphic.geometry.name === "point");
+  layer.remove(point);
+  component.emit("arcgisDelete", { graphics: [point] });
+  const owner = {};
+  assert.equal(sketch.beginCoordinateEntry(owner), true);
+  const added = coordinateGraphic("coordinate polygon", "polygon");
+  assert.equal(sketch.addCoordinateBatch(owner, [added]).ok, true);
+  sketch.endCoordinateEntry(owner);
+  assert.deepEqual(
+    current().result.map(({ name }) => name),
+    ["reshaped curve", "surface", "coordinate polygon"]
+  );
+  assert.equal(await sketch.undo(), true);
+  assert.equal(await sketch.undo(), true);
+  assert.deepEqual(
+    current().result.map(({ name }) => name),
+    ["point", "reshaped curve", "surface"]
+  );
+  assert.equal(await sketch.redo(), true);
+  assert.deepEqual(
+    current().result.map(({ name }) => name),
+    ["reshaped curve", "surface"]
+  );
+
+  sketch.setEditorTools(["point", "polyline"]);
+  assert.deepEqual(component.availableCreateTools, ["point", "polyline"]);
+  draw("polygon", "protected polygon");
+  assert.equal(
+    current().result.some(({ name }) => name === "protected polygon"),
+    false
+  );
+  await sketch.destroy();
 });

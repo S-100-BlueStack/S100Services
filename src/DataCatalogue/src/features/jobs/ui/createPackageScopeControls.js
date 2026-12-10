@@ -1,4 +1,7 @@
-import { countOpenJobsByWorkspace, packageWorkspaceKey } from "../domain/packageScopeFilter.js";
+import {
+  countOutstandingJobsByWorkspace,
+  packageWorkspaceKey,
+} from "../domain/packageScopeFilter.js";
 
 // One mounted scope control owns Pipeline and Workspace selections for both map and list.
 // Native details/checkboxes preserve keyboard navigation without Calcite shadow-DOM access.
@@ -76,7 +79,6 @@ export function createPackageScopeControls({ doc = document, onChange = () => {}
 
   const showEmptyToggleLabel = doc.createElement("label");
   showEmptyToggleLabel.className = "dc-package-scope__empty-toggle";
-  showEmptyToggleLabel.title = "Show Workspaces without open Jobs";
   const showEmptyCaption = doc.createElement("span");
   showEmptyCaption.textContent = "Show empty";
   const showEmptyToggle = doc.createElement("input");
@@ -87,19 +89,12 @@ export function createPackageScopeControls({ doc = document, onChange = () => {}
   showEmptyToggleLabel.append(showEmptyCaption, showEmptyToggle);
   element.append(showEmptyToggleLabel);
 
-  // The preview deliberately owns only native radio state, not Package or map filtering.
   const workMode = doc.createElement("div");
   workMode.className = "dc-package-scope__work-mode";
   const modeOptions = doc.createElement("div");
   modeOptions.className = "dc-package-scope__mode-options";
   modeOptions.setAttribute("role", "radiogroup");
-  modeOptions.setAttribute("aria-label", "Work mode preview");
-  modeOptions.title = "Preview work modes without changing the Package list or map";
-  const modeNotice = doc.createElement("div");
-  modeNotice.className = "dc-package-scope__mode-notice";
-  modeNotice.id = "dc-package-work-mode-notice";
-  modeNotice.setAttribute("role", "status");
-  modeOptions.setAttribute("aria-describedby", modeNotice.id);
+  modeOptions.setAttribute("aria-label", "Work mode");
   for (const [value, label] of [
     ["compilation", "Compilation"],
     ["qc", "QC"],
@@ -116,11 +111,15 @@ export function createPackageScopeControls({ doc = document, onChange = () => {}
     option.append(input, caption);
     input.addEventListener("change", () => {
       if (!alive || !input.checked) return;
-      modeNotice.textContent = value === "qc" ? "QC filtering is not yet available." : "";
+      const previous = getScope();
+      mode = value;
+      updateCounts();
+      render();
+      scopeChanged(previous);
     });
     modeOptions.append(option);
   }
-  workMode.append(modeOptions, modeNotice);
+  workMode.append(modeOptions);
   element.append(workMode);
 
   let groups = [];
@@ -129,6 +128,8 @@ export function createPackageScopeControls({ doc = document, onChange = () => {}
   let hasInitialPipelineScope = false;
   let selectedWorkspaceKeys = null;
   let showEmptyWorkspaces = false;
+  let mode = "compilation";
+  let jobs = null;
   let hasJobCounts = false;
   let openCounts = new Map();
   let alive = true;
@@ -144,6 +145,7 @@ export function createPackageScopeControls({ doc = document, onChange = () => {}
       pipelineIds: [...selectedPipelineIds],
       workspaceKeys: selectedWorkspaceKeys === null ? null : [...selectedWorkspaceKeys],
       showEmptyWorkspaces,
+      mode,
     };
   }
 
@@ -166,7 +168,7 @@ export function createPackageScopeControls({ doc = document, onChange = () => {}
     if (count !== null) {
       const countElement = doc.createElement("small");
       countElement.className = "dc-package-scope__count";
-      countElement.textContent = `${count} open`;
+      countElement.textContent = `${count} ${mode === "qc" ? "pending QC" : "open"}`;
       row.append(countElement);
     }
     input.addEventListener("change", () => {
@@ -339,6 +341,17 @@ export function createPackageScopeControls({ doc = document, onChange = () => {}
     workspace.details.classList?.toggle("dc-package-scope__dropdown--empty", options.length === 0);
   }
 
+  function updateCounts() {
+    hasJobCounts = jobs !== null;
+    openCounts = countOutstandingJobsByWorkspace(jobs ?? [], mode);
+    showEmptyToggleLabel.title =
+      mode === "qc"
+        ? "Show Workspace coverage with no Packages pending QC. Find approved Packages under Approved or All."
+        : "Show Workspaces without open Packages";
+  }
+
+  updateCounts();
+
   function render() {
     renderPipelines();
     renderWorkspaces();
@@ -407,10 +420,10 @@ export function createPackageScopeControls({ doc = document, onChange = () => {}
       render();
       scopeChanged(previous);
     },
-    setJobs(jobs) {
-      if (!alive || !Array.isArray(jobs)) return;
-      hasJobCounts = true;
-      openCounts = countOpenJobsByWorkspace(jobs);
+    setJobs(nextJobs) {
+      if (!alive || (nextJobs !== null && !Array.isArray(nextJobs))) return;
+      jobs = nextJobs;
+      updateCounts();
       render();
     },
     destroy() {

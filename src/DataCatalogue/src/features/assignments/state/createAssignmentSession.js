@@ -1,3 +1,4 @@
+import { mergePackageMetadata } from "../../../shared/domain/packageMetadataProjection.js";
 import {
   assignmentDraftError,
   directDecisionBlock,
@@ -16,6 +17,7 @@ export function createAssignmentSession({ services }) {
   let pendingSelection = null;
   let commentRequest = null;
   let savedPackageId = null;
+  let editingMetadata = false;
   const supportsComments = typeof services.assignments?.loadComments === "function";
   const supportsPackageOperations = typeof services.assignments?.packageComments === "function";
   let pendingDecision = null;
@@ -45,14 +47,14 @@ export function createAssignmentSession({ services }) {
     };
   }
 
-  function emit() {
+  function emit(change) {
     state.dirty = isDirty(state.record, state.draft);
     if (state.dirty) savedPackageId = null;
     state.validationError = assignmentDraftError(state.draft, {
       allowComments: services.source !== "live" || supportsComments,
       validateCommentText: supportsComments,
     });
-    for (const listener of listeners) listener(snapshot());
+    for (const listener of listeners) listener(snapshot(), change);
   }
 
   function cancelCommentRead() {
@@ -140,11 +142,18 @@ export function createAssignmentSession({ services }) {
   }
 
   function editable() {
-    return alive && state.draft && !state.loading && !state.saving;
+    return alive && !editingMetadata && state.draft && !state.loading && !state.saving;
   }
 
   function select(id) {
-    if (!alive || state.saving || state.dirty || state.reconciliationRequired || pendingDecision)
+    if (
+      !alive ||
+      editingMetadata ||
+      state.saving ||
+      state.dirty ||
+      state.reconciliationRequired ||
+      pendingDecision
+    )
       return Promise.resolve(false);
     if (pendingSelection?.id === id) return pendingSelection.promise;
 
@@ -159,10 +168,13 @@ export function createAssignmentSession({ services }) {
     emit();
 
     const promise = Promise.all([
-      Promise.resolve().then(() => services.features.get(id)),
+      Promise.resolve().then(async () => {
+        if (services.features.readSelection) return services.features.readSelection(id);
+        return { feature: await services.features.get(id) };
+      }),
       Promise.resolve().then(() => services.assignments.load(id)),
     ])
-      .then(([feature, record]) => {
+      .then(([{ feature, acceptMetadata }, record]) => {
         if (!alive || current !== generation) return false;
         if (supportsPackageOperations) {
           const bound = Object.keys(record.relations);
@@ -177,10 +189,14 @@ export function createAssignmentSession({ services }) {
           }
           record.assignmentStatus = feature.assignmentStatus ?? null;
         }
+        const draft = createDraft(record);
+        const newerMetadata = acceptMetadata?.();
         state = {
-          feature,
+          feature: newerMetadata
+            ? { ...mergePackageMetadata(feature, newerMetadata), type: feature.type }
+            : feature,
           record,
-          draft: createDraft(record),
+          draft,
           loading: false,
           saving: false,
           reconciliationRequired: false,
@@ -268,6 +284,7 @@ export function createAssignmentSession({ services }) {
     if (
       pendingSave ||
       !alive ||
+      editingMetadata ||
       !services.assignments.changeDecision ||
       directDecisionBlock(state) ||
       kind !== (state.record.assignmentStatus === "discarded" ? "reopen" : "discardReason") ||
@@ -381,8 +398,42 @@ export function createAssignmentSession({ services }) {
     reconcile,
     changePackageDecision,
     refreshComments,
+    setMetadataEditing(value) {
+      editingMetadata = value;
+    },
+    publishWorkspaceMatches(id, current) {
+      if (!alive || state.loading || state.saving || state.feature?.id !== id) return false;
+      const saved = state.record?.relations;
+      const scoped = current?.relations;
+      if (
+        !saved ||
+        !scoped ||
+        Object.keys(saved).length !== Object.keys(scoped).length ||
+        Object.entries(saved).some(
+          ([pipeline, relation]) => scoped[pipeline]?.bindingId !== relation.bindingId
+        )
+      ) {
+        return false;
+      }
+      for (const [pipeline, relation] of Object.entries(saved)) {
+        relation.workspaces = scoped[pipeline].workspaces;
+      }
+      emit({ workspaceMatchesOnly: true });
+      return true;
+    },
+    publishMetadata(item) {
+      if (!alive || state.loading || state.feature?.id !== item.id) return false;
+      state.feature = { ...mergePackageMetadata(state.feature, item), type: item.category };
+      emit({ metadataOnly: true });
+      return true;
+    },
     abandonUncertainDraft() {
-      if (!alive || state.saving || (!state.reconciliationRequired && !pendingDecision))
+      if (
+        !alive ||
+        editingMetadata ||
+        state.saving ||
+        (!state.reconciliationRequired && !pendingDecision)
+      )
         return false;
       // This discards only the browser draft. A timed-out server mutation may still complete.
       generation++;
@@ -458,7 +509,14 @@ export function createAssignmentSession({ services }) {
       }
     },
     clear() {
-      if (!alive || state.saving || state.dirty || state.reconciliationRequired || pendingDecision)
+      if (
+        !alive ||
+        editingMetadata ||
+        state.saving ||
+        state.dirty ||
+        state.reconciliationRequired ||
+        pendingDecision
+      )
         return false;
       generation++;
       pendingSelection = null;

@@ -89,3 +89,9 @@ open. External inputs and panels keep their focus when Collection state
 changes in the background. Restoration is
 synchronous and does not change Collection identity, authorization, actions,
 navigation or source-reconciliation behavior.
+
+## Collection action help
+
+Locate and Remove include the source-qualified Product identity in their help.
+Clear and enabled Analyze and Review actions rely on their visible labels.
+Unavailable workspace actions retain their existing explanatory text.

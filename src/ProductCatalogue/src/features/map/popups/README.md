@@ -684,8 +684,10 @@ intended for normal operation; demo disclosure remains in Send/Accept notices on
 A single viewport-clamped tooltip is shown at a time. It follows the mouse with a small offset,
 while keyboard-focus help remains anchored to its control. Tooltips cannot capture pointer events
 or block hover on neighboring Tools/Export menu items. Tooltip state updates in place with action
-changes and is disposed with its owner. Escape dismisses action help; inside an open Tools menu,
-Escape also follows the established menu-close path. Non-interactive headings and empty action-bar
+changes and is disposed with its owner. Enabled Analyze, Review and History Tools items
+use their visible labels. Explicit consequences and disabled or busy explanations still
+use the shared tooltip, with hover bound to the menu node for native disabled buttons.
+Escape follows the established menu-close path inside Tools. Non-interactive headings and empty action-bar
 areas do not show tooltips merely because they have accessible labels. Product error triggers show
 only the existing selectable error overlay on hover/focus, which can be pinned by clicking.
 

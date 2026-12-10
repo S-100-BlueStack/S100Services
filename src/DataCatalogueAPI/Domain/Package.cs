@@ -16,10 +16,9 @@ namespace DataCatalague.Api.Domain
         public IReadOnlyList<string> PointRefs { get; init; } = PointRef is null ? [] : [PointRef];
     }
 
-    /// <summary>A package description mapped from source text, with its original HTML unchanged.</summary>
-    /// <param name="PartIndex">The source notice part's indexNo, or null for sources without parts.</param>
-    /// <param name="Language">The source language code, or null when unspecified.</param>
-    /// <param name="Description">The source description, including its HTML markup.</param>
+    /// <summary>An ordered Package description entry with its stored HTML.</summary>
+    /// <param name="Language">The language value, or null when unspecified.</param>
+    /// <param name="Description">The stored description, including any HTML markup.</param>
     public record PackageDescription(string? Language, string Description);
 
     /// <summary>A related chart, preserving the association between national and international numbers.</summary>
@@ -114,7 +113,7 @@ namespace DataCatalague.Api.Domain
 
         public PackageMetaData? MetaData { get; set; } = null;
 
-        /// <summary>Source descriptions, preserving each part/language entry and its original HTML.</summary>
+        /// <summary>Current descriptions, preserving order and exact stored HTML.</summary>
         public PackageDescription[]? Descriptions { get; init; }
 
         /// <summary>Related charts, or null when the source has no chart references.</summary>
@@ -134,6 +133,8 @@ namespace DataCatalague.Api.Domain
             this.On<V1.PackageReopened>((state, _) => state with { IsDiscarded = false });
             this.On<V1.PackageCreated>(PackageCreated);
             this.On<V1.GeometryReplaced>((state, e) => state with { GeometryRef = e.Aoi, DetailedGeometry = e.Details, GeometryRequestHash = e.RequestHash, LastUpdatedUtc = e.UTC });
+            this.On<V1.DescriptionsUpdated>((state, e) => state with { Descriptions = e.Descriptions?.ToArray(), LastUpdatedUtc = e.UTC });
+            this.On<V1.MetadataUpdated>((state, e) => state with { MetaData = PackageMetadataEdit.Apply(state.MetaData, e), LastUpdatedUtc = e.UTC });
             this.On<V1.SeverityUpdated>((state, e) => state with { Severity = e.Severity, LastUpdatedUtc = e.UTC });
             this.On<V1.DetailedGeometryAdded>((state, e) => state with { GeometryRequestHash = null, DetailedGeometry = new(e.PointRef, e.CurveRef, e.SurfaceRef) { PointRefs = e.PointRefs?.ToArray() ?? (e.PointRef is null ? [] : [e.PointRef]) }, LastUpdatedUtc = e.UTC });
         }
@@ -146,7 +147,7 @@ namespace DataCatalague.Api.Domain
                 AbsoluteUri = new(e.AbsoluteUri),
                 GeometryRef = e.GeometryRef,
                 MetaData = e.MetaData,
-                Descriptions = e.Descriptions,
+                Descriptions = e.Descriptions?.ToArray(),
                 Charts = e.Charts,
                 DisplayScale = e.DisplayScale,
                 LastUpdatedUtc = e.UTC,
@@ -196,7 +197,11 @@ namespace DataCatalague.Api.Domain.Events
 
             /// <summary>The complete geometry reference set committed by a replacement request.</summary>
             [EventType("V1.GeometryReplaced")]
-            public record GeometryReplaced(string Aoi, DetailedGeometry Details, DateTimeOffset UTC, string? RequestHash = null, string? Actor = null);
+            public record GeometryReplaced(string Aoi, DetailedGeometry Details, DateTimeOffset UTC, string? RequestHash = null, string? Actor = null)
+            {
+                [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+                public PackageGeometryChange? GeometryChange { get; init; }
+            }
 
             public interface IPackageOperation
             {
@@ -211,12 +216,37 @@ namespace DataCatalague.Api.Domain.Events
             [EventType("V1.PackageReopened")]
             public record PackageReopened(Guid OperationId, string Actor, DateTimeOffset UTC) : IPackageOperation;
 
+            [EventType("V1.MetadataUpdated")]
+            public record MetadataUpdated(
+                IReadOnlyDictionary<string, string?> Changes, DateTimeOffset UTC, string Actor, Guid EditOperationId);
+
+            [EventType("V1.DescriptionsUpdated")]
+            public sealed record DescriptionsUpdated
+            {
+                public DescriptionsUpdated(IReadOnlyList<PackageDescription>? descriptions, DateTimeOffset utc, string actor, Guid editOperationId) {
+                    // The stream and every history read share this immutable snapshot.
+                    this.Descriptions = descriptions is null ? null : Array.AsReadOnly(descriptions.ToArray());
+                    this.UTC = utc;
+                    this.Actor = actor;
+                    this.EditOperationId = editOperationId;
+                }
+
+                public IReadOnlyList<PackageDescription>? Descriptions { get; }
+                public DateTimeOffset UTC { get; }
+                public string Actor { get; }
+                public Guid EditOperationId { get; }
+            }
+
             [EventType("V1.SeverityUpdated")]
             public record SeverityUpdated(
                     ulong Severity,
                     DateTimeOffset UTC,
                     string? Actor = null
-                );
+                )
+            {
+                [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+                public Guid? EditOperationId { get; init; }
+            }
         }
     }
 }

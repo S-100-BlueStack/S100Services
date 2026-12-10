@@ -42,9 +42,23 @@ export function createWorkspaceGraphics({
     title: "Workspace coverage",
     popupEnabled: colorByOpenJobs,
   });
-  const workspacePopup = colorByOpenJobs ? createWorkspacePopup({ CustomContent, lock }) : null;
+  let counts = null;
+  let mode = "compilation";
+  const appliedColors = new WeakMap();
+  const workspacePopup = colorByOpenJobs
+    ? createWorkspacePopup({
+        CustomContent,
+        lock,
+        getCount: (scope) => ({ count: openJobCount(scope), mode }),
+      })
+    : null;
   const headerStyle = colorByOpenJobs
-    ? createWorkspacePopupHeaderStyle({ view, layerId: id, watch: reactiveUtils.watch })
+    ? createWorkspacePopupHeaderStyle({
+        view,
+        layerId: id,
+        watch: reactiveUtils.watch,
+        getCount: (feature) => openJobCount(feature.attributes),
+      })
     : null;
   map.add(layer);
   const labels = colorByOpenJobs
@@ -55,7 +69,6 @@ export function createWorkspaceGraphics({
     () => false
   );
   let alive = true;
-  let counts = null;
   let currentEntries = [];
   let visibleKeys = null;
   const graphics = new Map();
@@ -86,23 +99,18 @@ export function createWorkspaceGraphics({
   }
 
   function applySymbol(graphic, workspace) {
-    if (colorByOpenJobs) {
-      const openJobs = openJobCount(workspace);
-      const color = workspaceColorForOpenJobs(openJobs);
-      graphic.symbol = {
-        type: "simple-fill",
-        color: [...color, 0.12],
-        outline: { color: [...color, 0.95], width: 2.3 },
-      };
-      graphic.attributes = {
-        ...graphic.attributes,
-        workspaceName: workspace.name,
-        pipelineName: workspace.pipelineName,
-        openJobs,
-      };
-    } else {
+    if (!colorByOpenJobs) {
       graphic.symbol = createAssignmentWorkspaceSymbol();
+      return;
     }
+    const color = workspaceColorForOpenJobs(openJobCount(workspace));
+    if (appliedColors.get(graphic) === color) return;
+    graphic.symbol = {
+      type: "simple-fill",
+      color: [...color, 0.12],
+      outline: { color: [...color, 0.95], width: 2.3 },
+    };
+    appliedColors.set(graphic, color);
   }
 
   function syncLabels() {
@@ -139,12 +147,17 @@ export function createWorkspaceGraphics({
       }
       graphic.visible = !visibleKeys || visibleKeys.has(key);
       if (
-        !colorByOpenJobs ||
-        graphic.attributes.workspaceName !== workspace.name ||
-        graphic.attributes.pipelineName !== workspace.pipelineName ||
-        graphic.attributes.openJobs !== openJobCount(workspace)
-      )
-        applySymbol(graphic, workspace);
+        colorByOpenJobs &&
+        (graphic.attributes.workspaceName !== workspace.name ||
+          graphic.attributes.pipelineName !== workspace.pipelineName)
+      ) {
+        graphic.attributes = {
+          ...graphic.attributes,
+          workspaceName: workspace.name,
+          pipelineName: workspace.pipelineName,
+        };
+      }
+      applySymbol(graphic, workspace);
     }
     closeStaleWorkspacePopup(nextKeys);
     workspacePopup?.retainWorkspaces(nextKeys);
@@ -230,15 +243,15 @@ export function createWorkspaceGraphics({
       syncLabels();
       headerStyle?.refresh();
     },
-    setOpenJobCounts(nextCounts) {
+    setOpenJobCounts(nextCounts, nextMode = "compilation") {
       if (!alive || !colorByOpenJobs) return;
       counts = nextCounts;
+      mode = nextMode;
       for (const { workspace } of currentEntries) {
         const graphic = graphics.get(workspaceSelectionKey(workspace));
-        // A refresh also republishes counts. Leave popup attributes alone
-        // when the effective count has not changed.
-        if (graphic && graphic.attributes.openJobs !== openJobCount(workspace))
-          applySymbol(graphic, workspace);
+        if (graphic) applySymbol(graphic, workspace);
+        // Keep native popup attributes and the ownership binding stable.
+        workspacePopup.updateCount(workspace);
       }
       headerStyle?.refresh();
     },

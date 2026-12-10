@@ -260,3 +260,54 @@ test("A dirty membership generation only acknowledges its own current successful
   assert.equal((await disposed).stale, true);
   assert.deepEqual(publications, [[]]);
 });
+
+test("Metadata invalidation retires an older load and joins return, automatic and manual intent without membership invalidation", async (t) => {
+  const calls = [];
+  const job = {
+    id: "context-A",
+    packageId: "A",
+    title: "Short · Old",
+    shortId: "Short",
+    severity: "0",
+    status: "done",
+  };
+  const store = createJobStore({
+    coordinateLiveRefresh: true,
+    service: {
+      loadJobs(options) {
+        return new Promise((resolve) => calls.push({ options, resolve }));
+      },
+    },
+  });
+  const settle = (index, jobs) => calls[index].resolve({ ok: true, data: { jobs } });
+  const startup = store.loadJobs();
+  await Promise.resolve();
+  settle(0, [job]);
+  await startup;
+  const prior = store.loadJobs({ source: "auto" });
+  await Promise.resolve();
+  store.invalidateMetadata({ id: "A", title: "Saved", severity: "9007199254740993" });
+  assert.equal(calls[1].options.signal.aborted, true);
+  assert.equal(store.hasPendingMembershipRefresh(), false);
+  assert.equal(store.hasPendingMetadataRefresh(), true);
+  assert.deepEqual(
+    store.getSnapshot().jobs.map(({ id, title, status }) => [id, title, status]),
+    [["context-A", "Short · Saved", "done"]]
+  );
+  const returned = store.loadJobs({ source: "metadata-return" });
+  assert.equal(store.loadJobs({ source: "manual" }), returned);
+  assert.equal(store.loadJobs({ source: "auto" }), returned);
+  await Promise.resolve();
+  settle(1, [job]);
+  assert.equal((await prior).stale, true);
+  assert.equal(calls[2].options.freshWorkspaceCatalogue, undefined);
+  settle(2, [{ ...job, title: "Short · External", severity: "18446744073709551614" }]);
+  assert.equal((await returned).ok, true);
+  assert.equal(store.hasPendingMetadataRefresh(), false);
+  assert.equal(store.getSnapshot().jobs[0].title, "Short · External");
+  assert.equal(calls.length, 3);
+  store.destroy();
+  t.diagnostic(
+    "Three total logical reads: startup, one aborted automatic preimage, and one coalesced metadata return/manual/automatic read."
+  );
+});

@@ -37,6 +37,30 @@ unchanged. To verify the IIS deployment and local configuration, see
 
 
 
+## Contextual Compilation and quality control
+
+The bounded Workspace overview, paginated Workspace Packages and read-only
+MCP `list_workspace_packages` share the current Job workflow projection.
+Status is scoped to the canonical Package, Pipeline, Workspace and assignment
+round. Use the existing status PUT to change Compilation and the sibling
+`POST /api/v1/pipelines/{id}/workspaces/{workspace}/packages/{packageId}/qc`
+to approve, undo approval or reject. Both require the current shared revision
+and return the full authoritative workflow snapshot plus `changed`.
+Use the recorded Workspace membership to reconcile an uncertain outcome.
+
+Approval and undo preserve the Compilation outcome. Rejection atomically
+returns the affected context to Open and records its reason. The same access
+policy supports self-review independently of advisory Workspace locks.
+Actual Compilation changes clear QC evidence. The current rejection remains
+available until the next real Compilation change or new assignment round.
+
+QC is a backend candidate pending Windows x64/CoreHost acceptance. Use
+isolated data until all History consumers support `contractVersion=5`.
+The event store is process-local for current development. See the
+[wire contract](../DataCatalogue/docs/BACKEND_CONTRACTS.md#dc-package-qc-01-be-01---contextual-quality-control)
+for actions, errors and History compatibility. Related rework-Package
+creation, functional QC frontend, role separation and STORE-01 are deferred.
+
 ## Read and append Workstream binding comments
 
 `GET /api/v1/packages/{id}/binding-comments` returns retained comments for a
@@ -82,6 +106,44 @@ A discarded Package must be reopened before bind/restore. List
 `assignmentStatus` composes with legacy `hasPipeline`.
 See the [wire contract](../DataCatalogue/docs/BACKEND_CONTRACTS.md#comment-03---package-discard-decisions-and-reasons).
 
+## Edit Package metadata and Severity
+
+Read `GET /api/v1/packages/{id}?includeEditContext=true` and require an
+`editContext` acknowledgment. Use its opaque `editRevision` as
+`expectedRevision` in `PATCH /api/v1/packages/{id}`. Exact current and original
+Severity use JSON uint64 numbers. The [edit wire contract](../DataCatalogue/docs/BACKEND_CONTRACTS.md#dc-package-editor-be-01---edit-package-metadata-and-severity)
+defines the category policy, bounded sparse request, nullable values,
+comparison scope, and conflict recovery. A changed write appends one atomic
+Package-stream batch. The response is derived from the committed snapshot.
+The Package catalogue projection catches up asynchronously. Edit operations
+preserve existing source references and leave attachment bytes untouched.
+
+FE-01 metadata/Severity support in both History consumers was accepted at
+`db1564183e0dd7d390e68c3be13856ccf3d04271`, per the user. Verify coordinated
+deployments before allowing shared metadata/Severity writes.
+
+## Edit GeneralSubmission descriptions (contract version 2)
+
+Select exactly one `contractVersion=2` in the query on the existing edit
+context, PATCH and History routes. Detail also requires
+`includeEditContext=true`. The existing version 1 is the default.
+Version 2 adds an ordered, revision-bound description array to PATCH.
+Retain with `currentIndex`, restore with `originalIndex`, or supply
+`language` and new plain `text`. Omit the array to preserve or send `[]`
+to clear. Only supplied text is escaped. Retained HTML remains exact.
+The conditional append can include a dedicated `DescriptionsUpdated` event
+alongside metadata and Severity changes, sharing actor, UTC and edit
+operation ID. History exposes raw before/after snapshots with prior-value
+availability. Affected version 1 History streams return 409 with
+`historyContractUpgradeRequired` on every valid page.
+
+See the [version 2 wire contract](../DataCatalogue/docs/BACKEND_CONTRACTS.md#dc-package-editor-descriptions-be-01---version-2)
+for bounds, legacy data policy and negotiation. Use isolated data until
+DESCRIPTIONS-FE-01 and both updated History consumers are accepted and
+compatible clients deployed. Retire incompatible clients before shared
+description writes. Durable event storage (STORE-01) and immutable original
+source retention and authorized access remain production prerequisites.
+
 ## Read individual Package history
 
 `GET /api/v1/packages/{id}/history` returns actual committed Package and binding
@@ -92,7 +154,11 @@ events, including removed/restored Pipeline assignments, through the existing
 contains `packageId`, `items` and `nextBefore`; entries expose `id`, `eventType`,
 `occurredAtUtc`, nullable `actor`, `pipelineId`, `pipelineName`, `severity`,
 and `commentText` for committed binding comment events.
-Severity is an exact decimal string for severity events. Pipeline names are
+Severity is an exact decimal string for severity events. A metadata edit
+adds `metadataUpdated`. Metadata and changed Severity entries expose
+`changes` with before/after values and prior-value availability. The
+initial Severity entry retains its original shape. New edit events carry
+`editOperationId`. Pipeline names are
 current names, not historical names. The nullable `actor` field projects the
 account captured from the authenticated principal at mutation time; explicit
 sample initialization records `System`, and older events without attribution
@@ -110,7 +176,7 @@ write. The store is process-local; retention follows the planned future event
 store, and this read must be adapted during that migration. No separate durable
 history persistence is needed. See
 [frontend backend contracts](../DataCatalogue/docs/BACKEND_CONTRACTS.md) for
-the complete history contract. Deploy this API before the matching frontend.
+the complete history contract and the metadata-edit rollout gate.
 
 Focused tests on the existing Windows/.NET/ArcGIS Pro environment:
 
@@ -205,7 +271,7 @@ event-after-geometry ordering are retained; they are not a cross-store transacti
 Archive import remains its own authoritative mode: external requests need not
 supply the flag, and its value does not affect archive derivation. The normalized
 internal archive request and Notice/GeneralSubmission sample readers explicitly
-opt in without supplying top-level AOI. Geometry replacement keeps its existing
+opt in without supplying top-level AOI. Legacy geometry PUT keeps its existing
 calculation policy and request/event contracts. The calculated policy unions the
 projected detail extents and uses the projected fallback only on collapsed axes.
 
@@ -245,7 +311,7 @@ so retained historical rows are excluded and concurrent replacements cannot
 mix reference sets. Unknown packages return 404. Missing or unusable referenced
 geometry returns a generic 500 problem response; details are logged server-side.
 Package metadata responses omit internal geometry references. Geometry reads retain
-their coordinate response shape; geometry replacement still returns updated metadata.
+their coordinate response shape. Legacy geometry PUT returns updated metadata.
 
 Focused integration coverage is in
 `tests/DataCatalogueAPI.Tests/Integration/PackageGeometryReadTests.cs`. Run on
@@ -253,6 +319,81 @@ Windows x64 with .NET 10, licensed ArcGIS Pro and the `s100ed17.zip` template:
 
 ```powershell
 dotnet test tests/DataCatalogueAPI.Tests/DataCatalogueAPI.Tests.csproj -p:Platform=x64 --filter FullyQualifiedName~PackageGeometryReadTests
+```
+
+## Sparse Package geometry edits
+
+`GET /api/v1/packages/{id}/geometry?includeEditContext=true&includeOriginal=true`
+adds the version 1 geometry context and exact stored Original geometry.
+Omit `includeOriginal` to keep only Current coordinates and Original summaries.
+The context uses the same Package stream revision as Details.
+`PATCH /api/v1/packages/{id}/geometry` accepts this independent Save:
+
+```json
+{
+  "expectedRevision": "0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF",
+  "aoi": { "mode": "calculate" },
+  "detailedGeometry": {
+    "points": {
+      "mode": "replace",
+      "geometries": [
+        { "x": 12, "y": 55, "spatialReference": { "wkid": 4326 } }
+      ]
+    },
+    "curves": { "mode": "clear" }
+  }
+}
+```
+
+The example keeps surfaces and calculates from all resulting details. Omit
+the AOI operation to retain existing coverage. `restoreOriginal` reuses proven
+creation refs. Active GeneralSubmission and a named Windows actor are required
+for mutation. Input geometry is WGS84 XY Esri JSON, with 8,000,000 UTF-8 bytes,
+depth 12, 150,000 positions, and 10,000 parts plus point features as the edit
+limits. The exact [geometry contract](../DataCatalogue/docs/BACKEND_CONTRACTS.md#dc-package-editor-be-02---sparse-geometry-editing)
+covers request validation, per-field capabilities and retained size exceptions.
+
+The receipt contains actual stored geometry and the acknowledged revision.
+Read `GET /api/v1/packages/{id}/history?contractVersion=3` for compact PATCH
+change evidence. History v1/v2 and existing PUT retain their previous
+contracts. A later legacy PUT may overwrite a successful PATCH.
+
+Use an isolated copy of the `s100ed17.zip` mobile geodatabase template with
+licensed ArcGIS Pro/CoreHost and .NET 10 on Windows x64. Inspect native shape
+types, coordinate reference, dimensions, expansion of pointsets, precision,
+transaction-local readback and rollback. Staged writes use local geodatabases
+and fail on unproven native precision or structure changes.
+
+The v1 Windows x64 run built the production project and then compiled the
+test project with the local History v3 variable-name correction. It recorded
+30 passing tests and four failures on Point replacements. The available log
+does not identify the differing native property. Correction 01 retains
+exact readback validation and records sanitized `GeometryPatchReadback`
+diagnostics (event 4201) for readback errors or rejected staged geometry.
+The diagnostics distinguish shape type, class dimension flags, native
+spatial reference identity, XY equality, scale, ordered vertex dimensions
+and topology without outputting coordinates or private references.
+The targeted v2 Windows test subsequently confirmed differing X, Y and Z
+ordinates with the same Point shape, class dimensions and spatial reference.
+Correction 02 verifies changed ordinates against the unique nearest node of
+the destination class grid before accepting readback. The grid uses the
+class false origins and reciprocal XY/Z scales. Unsupported or ambiguous
+representations fail closed. Only the exact canonical zero-grid node can
+represent nonzero neutral Z. Diagnostics report differences in grid steps
+and expected-node flags without coordinate values. Exact stored comparisons
+and the native coverage containment check remain authoritative.
+Local CoreHost verification remains required for Correction 02.
+
+The mobile geodatabase staging guard and connection both resolve relative
+paths against the application base directory. After a successful native
+commit, append completion remains independent of request cancellation even
+if all staged replacement rows were identical and removed in the transaction.
+
+```powershell
+dotnet test tests/DataCatalogueAPI.Tests/DataCatalogueAPI.Tests.csproj -p:Platform=x64 --filter 'FullyQualifiedName~Relative_mobile_geodatabase_and_point_readback_report_safe_diagnostics' --logger 'console;verbosity=detailed'
+dotnet test tests/DataCatalogueAPI.Tests/DataCatalogueAPI.Tests.csproj -p:Platform=x64 --filter 'FullyQualifiedName~PackageGeometryEdit' --logger 'console;verbosity=detailed'
+dotnet test tests/DataCatalogueAPI.Tests/DataCatalogueAPI.Tests.csproj -p:Platform=x64
+dotnet test tests/DataCatalogueAPI.Tests/DataCatalogueAPI.Tests.csproj -p:Platform=x64
 ```
 
 ## Filtered package geometry pages

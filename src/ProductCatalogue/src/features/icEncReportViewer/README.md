@@ -56,9 +56,10 @@ With the pinned dependencies installed, run `npm run dev` and open
 The page tests both fixtures with native XML parsing and zip.js, rejected packages and the native dialog.
 Verify the actual stored reports and all entry points in the application as part of local acceptance.
 
-## PC-UX-POLISH-01F presentation (candidate)
+## PC-UX-POLISH-01F presentation (accepted)
 
 The report header uses the same filename and action hierarchy as the SevenCs viewer.
 The document keeps a narrower reading width, with wrapping text, quieter metadata labels
 and row separators for tables. Download and Close remain in the header across preview states.
-Developer acceptance is pending.
+Developer-accepted at `7898a0b110e9e7ff7d67d9127bec82ed849979f1`. This presentation
+acceptance does not establish a new real-data or deployment verification result.

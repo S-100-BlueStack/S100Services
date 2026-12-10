@@ -87,27 +87,130 @@ integration details.
   DC-MAIN-MAP-AUTO-REFRESH-01. The accepted hover uses serialized pointer
   coalescing. A lock read that invalidates a focused confirmation returns
   focus to the current opener.
-- DC-MAIN-MAP-AUTO-REFRESH-01 is implemented as a candidate awaiting local
-  npm and authenticated browser acceptance. Live Main Map shares its existing
-  catalogue load with a two-minute, visibility-aware schedule. The navbar
-  reports successful catalogue read time. Both Workspace claim actions use
-  **Claim workspace**. The scoped lock cadence remains independent.
+- The user reported local acceptance and commit of DC-MAIN-MAP-AUTO-REFRESH-01
+  v2 and the **Claim workspace** wording at
+  `4b3fec616e9f92132e6d85cf04d85446cc70a36b` on 2026-12-03. The verified source
+  includes the two-minute, visibility-aware catalogue schedule and separate
+  scoped lock cadence. The exact local gate output and deployment are unverified.
+- The user reported acceptance and commit of DC-WORKSPACE-LOCK-UX-01 at
+  `2ad50b25ed34c285f05f8769dd3e45654bc29db1`. The verified baseline contains
+  the primary Claim and outlined Release actions and the external confirmation.
+- The user reported local acceptance and commit of DC-PACKAGE-EDITOR-BE-01 v5 at
+  `95aca675fc76dbe377d81806f71e63e4e3ab1d62`. Deployment remains unverified.
+- DC-PACKAGE-EDITOR-FE-01 v4, including the local lint-related history
+  assertion correction, was accepted and committed at
+  `db1564183e0dd7d390e68c3be13856ccf3d04271`, as reported by the user on
+  2026-12-07. The verified source contains the corrected assertion. The
+  modal, pencil action, conditional Original tab, compact Modified indicator,
+  both History consumers and Package-scoped metadata freshness are accepted.
+  Exact final local test output and deployment remain unverified.
+- The editing policy follows category across manual and ZIP provenance.
+  GeneralSubmission may progressively edit catalogue metadata, Severity,
+  descriptions and geometry. Imported professional categories retain local
+  Title and Severity edits. Source bytes and references, canonical identity
+  and retained History are protected for all categories. Charts and Display
+  scale are deferred pending a concrete need. Geometry is a separate save
+  in the existing Editor workflow.
+- DC-PACKAGE-EDITOR-DESCRIPTIONS-BE-01 was locally accepted and committed on
+  2026-12-07 at `7ba2e9a412b61c42a41a7f4cf556cf7dab06c96c`, including the two
+  explicit `PackageDescriptionEditEntryRequest` test-construction fixes. The
+  supplied Windows x64 API build succeeded with 12 warnings. The user reported
+  passing focused and complete C# test runs after correcting the two test
+  lines. Exact final counts and deployment remain unverified. Shared
+  description writes require accepted DESCRIPTIONS-FE-01, both upgraded
+  History consumers, coordinated deployments and retirement of incompatible
+  clients. STORE-01 and immutable source retention and authorized retrieval
+  remain production dependencies.
+- DC-PACKAGE-EDITOR-DESCRIPTIONS-FE-01 Correction 02 v3 was visually accepted
+  locally and committed at `32d85c612fab18d7f9a59181fc7172a06bbbea33`, as
+  reported by the user on 2026-12-07. The verified source contains the
+  Details-aligned wider Editor, directly editable prefilled descriptions,
+  exact revision-bound stored HTML retention, Original/Modified, both v2
+  History consumers and the accepted freshness and disclosure corrections.
+  Local format/check acceptance follows the convention for a user-reported
+  frontend commit. Exact final logs and deployment are unverified. Geometry
+  was outside the visual acceptance. Shared writes remain gated on compatible
+  deployment and retirement of incompatible clients.
+- DC-PACKAGE-EDITOR-BE-02 v3 was locally accepted and committed at
+  `f309b6f4ea8aa2ae3fb075c3cc47f0673c701f59` (user-reported). Windows
+  x64/CoreHost acceptance covered 52 focused geometry tests and 563 backend
+  tests. Sparse PATCH, opt-in Original/Modified, the shared Package revision
+  and History v3 are present in the pinned source. Deployment remains unverified.
+- DC-PACKAGE-EDITOR-FE-02 Correction 04 v5 was accepted and committed at
+  `5e290ba6f7f7df665631f5d879b5f7bcb099b2c1`, as reported by the user on
+  2026-12-08. The integrated Geometry and Details Editor shares one revision
+  and retains independent drafts and Saves. Both History consumers used v3 at acceptance.
+  The pinned source contains explicit Detailed geometry More actions and
+  active Sketch-scope click handling. Local npm gate acceptance follows the
+  user-reported commit convention; exact logs and deployment remain unverified.
+  Keep coordinated rollout, STORE-01, immutable source retention and authorized
+  retrieval open.
+- Editor closure is complete for the requested explanation. The user chose
+  a broad Danish explanation for their own understanding instead of a
+  colleague-facing document. The architect provided it and the user
+  acknowledged it. No separate Editor handover is outstanding; this does not
+  establish a newly verified scoped backend diff or deployment.
+- DC-ASSIGN-MATCH-PREVIEW-BE-01 is accepted in user-reported commit
+  `7fb5a3e2acb48338a6684607352804b997e6b04d`. The user reported a successful
+  Windows x64 build and 10/10 focused and 573/573 full backend tests, with no
+  skips or failures after correcting the test identity. Verified source intake
+  matched nine BE-01 candidate files byte for byte and the exact single-line
+  test identity correction in the tenth. Deployment remains unverified.
+- DC-ASSIGN-MATCH-PREVIEW-FE-01 was locally accepted and committed at
+  `425170a1410f06c99b427a409bfa9ee3f0c4455c`, as reported by the user. It retains
+  **Expected Workspace matches** and the gray 14 pt bold Workspace labels.
+  Compatible deployment remains unverified.
+- JOB-01-BE-01 is accepted and committed at
+  `9505e0145dce1dc41d5dcd2ae1bff350c9fc44d6`. The user reported the Windows
+  x64/CoreHost projects built and all backend tests passed after changing the
+  unsupported History-version expectation from 4 to 5. Final rerun counts
+  were not supplied. Deployment remains unverified.
+- JOB-01-FE-01 was locally accepted and committed at
+  `0e7c7c7e9f19c60c0265f0b64489ee27a628ece4`, as reported by the user and
+  verified against the source export. Live status uses conditional writes,
+  affected-Workspace readback and History v4 across shared readers.
+  Deployment remains unverified.
+- DC-PACKAGE-QC-01-BE-01 was accepted at
+  `3adb2ba92e764571e46b0eb29efde2b714fb23e0`. The user reported local backend
+  and frontend tests passed. Deployment is unverified.
+- DC-PACKAGE-QC-01-FE-01 is a candidate awaiting local acceptance. Main Map uses
+  Compilation and QC as Work Scope projections of the same catalogue. QC uses
+  contextual conditional writes, Pending QC counts, and reason-required rejection
+  to Open. Both History views and Discard/Reopen verification request v5.
+  Use isolated data until compatible deployment. QC role separation and STORE-01
+  remain separate.
+- DC-PACKAGE-QC-01-FE-01-CORRECTION-01 v2 followed
+  user testing of v1 and adds explicit list-only Status choices, aligned QC
+  actions, recorded Compilation attribution and contextual QC feedback.
+  The correction carries the local whitespace-regex lint fix forward.
+- DC-PACKAGE-QC-01-FE-01-CORRECTION-02 v3 follows the user's visual acceptance
+  of the v2 button alignment and colors. The candidate shares Status between
+  the list and Main Map Package AOI overview, pages the list at 25 Package
+  groups, enriches active QC feedback through its recorded event, and displays
+  browser-local times. Local acceptance and compatible deployment remain open.
+  PAGE-02 and the compiler profile reference are separate follow-ups.
+- DC-QC-REWORK-PACKAGE-01 is deferred. A future design must settle copied
+  content, references, assignment, original Package lifecycle, atomicity
+  and retry safety before rejection can create a related rework Package.
 - Dated candidate and demo entries retain the state at delivery. Read newer
   acceptance records above those entries for current status.
 
-### Current functional priorities (2026-12-02)
+### Current functional priorities (2026-12-09)
 
-| Priority | Task                                     | Current planning status                                                                                     |
-| -------- | ---------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| 1        | DC-MAIN-MAP-AUTO-REFRESH-01              | Local acceptance for coordinated live catalogue refresh, freshness and Workspace claim wording.             |
-| 2        | Package Editor                           | Next pending approval. Discover supported metadata and Severity mutations and the safe geometry contract.   |
-| 3        | DC-ASSIGN-MATCH-PREVIEW-01               | Prospective, read-only Workspace matching before Assignment Save requires a backend contract.               |
-| 4        | JOB-01                                   | Define authoritative, durable contextual Job status, terminal outcomes and history.                         |
-| 5        | DC-PACKAGE-QC-01                         | Functional Compilation/QC follows authoritative scope and status semantics. The design preview is accepted. |
-| 6        | Archive import and external integrations | Verify contracts for WorkZone, Notices to Mariners and other integrations.                                  |
+| Priority | Task                                     | Current planning status                                                                                                           |
+| -------- | ---------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| 1a       | DC-PACKAGE-EDITOR-DESCRIPTIONS-BE-01     | Accepted and committed at `7ba2e9a4`. Deployment remains unverified.                                                              |
+| 1b       | DC-PACKAGE-EDITOR-DESCRIPTIONS-FE-01     | Accepted and committed at `32d85c61` (user-reported). Geometry UI was outside acceptance. Coordinated rollout remains unverified. |
+| 2a       | DC-PACKAGE-EDITOR-BE-02                  | Accepted and committed at `f309b6f4` (user-reported Windows x64/CoreHost acceptance). Deployment remains unverified.              |
+| 2b       | DC-PACKAGE-EDITOR-FE-02                  | Accepted and committed at `5e290ba6` (user-reported). Deployment remains unverified.                                              |
+| 3a       | DC-ASSIGN-MATCH-PREVIEW-BE-01            | Accepted at `7fb5a3e2` (user-reported Windows x64/CoreHost acceptance). Deployment unverified.                                    |
+| 3b       | DC-ASSIGN-MATCH-PREVIEW-FE-01            | Accepted at `425170a1` (user-reported). Compatible deployment remains unverified.                                                 |
+| 4a       | JOB-01-BE-01                             | Accepted at `9505e014` (user-reported Windows x64/CoreHost acceptance). Deployment unverified.                                    |
+| 4b       | JOB-01-FE-01                             | Accepted at `0e7c7c7e`. History reader superseded by FE-01 v5.                                                                    |
+| 5        | DC-PACKAGE-QC-01                         | BE-01 accepted at `3adb2ba9`. FE-01 candidate awaits local acceptance and coordinated v5 rollout.                                 |
+| 6        | Archive import and external integrations | Verify deferred contracts for WorkZone, Notices to Mariners and other integrations.                                               |
 
-Parallel backend work covers STORE-01, Source URI, BIND-02 and the authoritative
-Job/QC model. PAGE-02 remains measurement-driven after acceptance of Main Map
+Parallel backend work covers STORE-01, Source URI and BIND-02. PAGE-02 remains measurement-driven after acceptance of Main Map
 PERF-01 and SYNC-01. Creator UI/UX review remains deferred.
 
 The 2026-11-23 first-look proposal for a separate historical entry is superseded.
@@ -556,9 +659,8 @@ standing commit convention; no new local run is claimed here.
   sections below; technical Pipeline references and historical evidence remain
   valid. No dependency, backend or authorization change.
 - DC-PACKAGE-QC-01 design preview is accepted in user-reported commit
-  `d038defa009814f60e6c25c660f232a2dce6a722`, merged into this baseline. Functional
-  QC filtering remains open. Preserve the preview without scope changes, status
-  writes, new reads or persisted workflow state.
+  `d038defa009814f60e6c25c660f232a2dce6a722`. Functional filtering and decisions
+  were outside that delivery and are covered by the current FE-01 candidate.
 - Acceptance: verify both themes, long labels, keyboard/ARIA, unchanged Work
   Scope and contextual statuses, saved Workspace matches, and identical wire
   contracts/request behavior. See the candidate delivery report for actual checks.
@@ -661,6 +763,8 @@ This shortlist records the meeting sequence. The current status above supersedes
 - Keep `DC-PACKAGE-HISTORY-01` (finding older or archived Packages in the catalogue), `JOB-01` (durable contextual Job status/history), and this individual Package timeline distinct. They may share backend capabilities after agreement but none implies the others are complete.
 
 ### DC-PACKAGE-QC-01 - Compilation / QC work mode
+
+Historical design and acceptance record. See current status above for FE-01.
 
 **Observed:** The planned workflow introduces quality control (QC) in addition to the working/compilation phase. Users want a compact toggle by the Main Map Packages list, in the spirit of the existing `Show empty Workspaces` control, switching between `Compilation` and `QC` and filtering Packages by workflow state.
 

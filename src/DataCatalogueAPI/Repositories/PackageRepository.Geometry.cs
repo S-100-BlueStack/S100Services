@@ -1,4 +1,5 @@
 using ArcGIS.Core.Data;
+using ArcGIS.Core.Geometry;
 using DataCatalague.Api.Domain;
 using S100FC.S840.FeatureTypes;
 
@@ -55,6 +56,10 @@ public partial class PackageRepository
     }
 
     private string? ReadStoredGeometry(Geodatabase connector, string? reference, string code, CancellationToken cancellationToken, params string[] allowedClasses) {
+        return this.ReadStoredShape(connector, reference, code, cancellationToken, allowedClasses)?.ToJson();
+    }
+
+    private Geometry? ReadStoredShape(Geodatabase connector, string? reference, string code, CancellationToken cancellationToken, params string[] allowedClasses) {
         cancellationToken.ThrowIfCancellationRequested();
         if (reference is null) { return null; }
         var parts = reference.Split("::", StringSplitOptions.None);
@@ -79,6 +84,6 @@ public partial class PackageRepository
             throw new InvalidOperationException($"Referenced package geometry '{reference}' is empty or has no known spatial reference.");
         }
         cancellationToken.ThrowIfCancellationRequested();
-        return shape.ToJson();
+        return shape;
     }
 }

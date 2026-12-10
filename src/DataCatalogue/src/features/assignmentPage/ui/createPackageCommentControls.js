@@ -4,10 +4,7 @@ import {
   MAX_BINDING_COMMENT_LENGTH,
 } from "../../../shared/api/bindingComments.js";
 import { isDirectoryActor } from "../../../shared/api/actorProfile.js";
-import {
-  historyActorLabel,
-  localHistoryTimeLabel,
-} from "../../../shared/domain/historyPresentation.js";
+import { historyActorLabel, historyTimeLabel } from "../../../shared/domain/historyPresentation.js";
 
 function button(label) {
   const control = document.createElement("button");
@@ -174,7 +171,7 @@ function createPackageCommentControls({
     name.title = item.actor;
     const time = document.createElement("time");
     time.dateTime = item.occurredAtUtc;
-    time.textContent = localHistoryTimeLabel(item.occurredAtUtc);
+    time.textContent = historyTimeLabel(item.occurredAtUtc);
     caption.append(photo, name);
     const text = document.createElement("p");
     text.className = "dc-pipeline-comment__text";

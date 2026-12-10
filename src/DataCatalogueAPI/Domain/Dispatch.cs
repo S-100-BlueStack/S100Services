@@ -136,6 +136,8 @@ namespace DataCatalague.Api.Domain
             this.On<V1.Unbound>((state, e) => state with { IsActive = false, LastUpdatedUtc = e.UTC });
             // Comments advance the stream version without changing assignment state.
             this.On<V1.BindingCommentAdded>((state, _) => state);
+            this.On<V1.JobStatusChanged>((state, _) => state);
+            this.On<V1.JobQcChanged>((state, _) => state);
         }
 
         static BindingState Binded(BindingState state, V1.Binded e)
@@ -201,6 +203,17 @@ namespace DataCatalague.Api.Domain.Events
             public record BindingCommentAdded(
                 string BindingId, string PackageId, string PipelineId, Guid OperationId,
                 string Text, DateTimeOffset UTC, string Actor);
+
+            [EventType("V1.JobStatusChanged")]
+            public record JobStatusChanged(
+                string BindingId, string PackageId, string PipelineId, string WorkspaceId, Guid AssignmentRoundId,
+                string Before, string After, DateTimeOffset UTC, string Actor);
+
+            [EventType("V1.JobQcChanged")]
+            public record JobQcChanged(
+                string BindingId, string PackageId, string PipelineId, string WorkspaceId, Guid AssignmentRoundId,
+                string Action, string CompilationBefore, string CompilationAfter, string QcBefore, string QcAfter,
+                DateTimeOffset UTC, string Actor, string? Reason = null);
 
             [EventType("V1.Unbound")]
             public record Unbound(string BindingId, string PackageId, string PipelineId, DateTimeOffset UTC, string? Actor = null);

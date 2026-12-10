@@ -17,7 +17,7 @@ namespace DataCatalague.Api.Models.V1
 
         public PackageMetaData? MetaData { get; init; }
 
-        /// <summary>Source description entries with optional part index/language and unchanged HTML.</summary>
+        /// <summary>Current ordered description entries, with optional language and stored HTML.</summary>
         public PackageDescription[]? Descriptions { get; init; }
 
         /// <summary>Related chart numbers; null when no chart information is supplied.</summary>
@@ -34,6 +34,10 @@ namespace DataCatalague.Api.Models.V1
 
         /// <summary>True when the package has at least one active pipeline assignment.</summary>
         public bool HasPipeline => this.PipelineBindings.Count > 0;
+
+        /// <summary>Present only when includeEditContext=true or an edit succeeds.</summary>
+        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        public PackageEditContextResponse? EditContext { get; init; }
 
         public string AssignmentStatus { get; init; } = "notAssigned";
     }

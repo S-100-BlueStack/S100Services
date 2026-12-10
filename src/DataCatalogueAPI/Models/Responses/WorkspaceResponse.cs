@@ -13,7 +13,8 @@ public sealed record WorkspaceResponse(string Id, string DisplayName, DisplaySca
 /// <param name="PackageId">The catalogue package identifier.</param>
 /// <param name="ShortId">The source-facing package identifier.</param>
 /// <param name="Aoi">The current simplified package AOI as an Esri JSON object with its stored spatial reference.</param>
-public sealed record WorkspacePackageResponse(string PackageId, string? ShortId, JsonElement Aoi);
+/// <param name="JobStatus">Current Compilation status in this assignment round and Workspace.</param>
+public sealed record WorkspacePackageResponse(string PackageId, string? ShortId, JsonElement Aoi, JobStatusResponse JobStatus);
 
 /// <summary>A workspace and its complete coverage polygon.</summary>
 public sealed record WorkspaceDetailResponse(WorkspaceResponse Workspace, string EsriJSON);

@@ -2,6 +2,42 @@
 
 Current status: **FI-043 accepted at `9280c650`**, with DSA-04 Back/Forward lifecycle correction accepted at `69b0d329` (developer-reported). The original candidate findings and test results below are historical; full-system demo regression remains pending.
 
+## PC-ONBOARDING-REVIEW-01 current guidance
+
+PC-ONBOARDING-REVIEW-01 v2 was developer-accepted and committed at
+`00d8550aca2bf456c27207c28374da7c10069f77`. The remaining FI-043 material is historical. The
+current Preferences control is **Restore defaults**. The current Main Map popup
+and Analyze/Review Product selection and content prerequisites apply, including
+the earlier interaction steps which require adding or loading a Product.
+
+- **Main Map** keeps ten steps. The Collection step explains using the popup to add
+  a Product, selecting its name in the tray to locate and open it, and launching a
+  supported collection. The popup owner still resolves the Collection button.
+- **Dashboard** has ten steps. The new overview step follows Refresh, targets the
+  summary and introduces the Failed events filter and post-tour metric help.
+  Actions guidance uses a visible row or the Actions heading and distinguishes the
+  Links menu from History, IC-ENC and Validation. The card aligns to the end of
+  the action surface and uses available space below or above, with a left-side
+  fallback when neither vertical placement fits.
+- **Analyze** keeps seven steps. The cards step explains available History,
+  IC-ENC and Internal validation, and view versus original download. It anchors
+  to the action row when available, highlights the collapse controls and a visible
+  heading, and falls back to the Product section. Adjacent placement can yield to
+  vertical placement to keep explained controls visible in a narrow or short window.
+- **Review** keeps eight steps. The board explains movement across and within
+  columns. Theme and the optional Sync scrolling control share the existing
+  Preferences step. Synchronization follows matching content across Product columns.
+- **Preferences** explains Auto-save, Restore defaults and Start introduction on
+  all routes. Main Map remains v6 and Dashboard, Analyze and Review remain v3.
+  Existing welcome dismissal and completion records apply to the updated steps.
+  Manual replay stays available. Help is suppressed while the tour is active.
+
+For future targeted regression checks, exercise the paused and completed Dashboard v3 replay cases,
+the overview with zero activity, empty and populated Actions targets while scrolling,
+Analyze on both sides of 700 px, and Review with Sync scrolling off and on. Check
+both themes, short windows, Close/Escape, Back/Next/Finish, focus return and metric
+help after the tour.
+
 ## Authoritative input
 
 Baseline: `d77ef7f656eece09c9d70a0f1903e9e406e7911d`.

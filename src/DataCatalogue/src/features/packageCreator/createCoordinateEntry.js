@@ -37,7 +37,16 @@ export const COORDINATE_ENTRY_MARKUP = `
   </section>
 `;
 
-export function createCoordinateEntry({ element, get, getMap, listen, onChange, onAdded }) {
+export function createCoordinateEntry({
+  element,
+  get,
+  getMap,
+  listen,
+  onChange,
+  onAdded,
+  geometryType,
+  allowedTypes,
+}) {
   const opener = get("coordinateOpen");
   const panel = get("coordinatePanel");
   const type = get("coordinateType");
@@ -133,7 +142,12 @@ export function createCoordinateEntry({ element, get, getMap, listen, onChange, 
       onChange();
       return;
     }
-    type.value = "point";
+    const permittedTypes = allowedTypes?.();
+    if (permittedTypes) {
+      for (const option of type.options) option.disabled = !permittedTypes.includes(option.value);
+    }
+    type.value = geometryType?.() ?? permittedTypes?.[0] ?? "point";
+    type.disabled = Boolean(geometryType);
     format.value = "dd";
     order.value = "lat-lon";
     text.value = "";

@@ -52,7 +52,7 @@ test("Review has one icon-only Refresh before the Product counter", async () => 
   );
 });
 
-test("Review opts into an anchored Product picker results overlay", async () => {
+test("Analyze and Review opt into an anchored Product picker results overlay", async () => {
   const [reviewSource, analyzeSource, pickerSource, pickerCss, reviewCss] = await Promise.all([
     readFile(new URL("reviewSidebar.js", reviewUiDirectory), "utf8"),
     readFile(
@@ -68,7 +68,7 @@ test("Review opts into an anchored Product picker results overlay", async () => 
   ]);
 
   assert.match(reviewSource, /overlayResults: true,/);
-  assert.doesNotMatch(analyzeSource, /overlayResults: true,/);
+  assert.match(analyzeSource, /overlayResults: true,/);
   assert.match(pickerSource, /overlayResults = false,/);
   assert.match(pickerSource, /pc-product-picker__control--overlay/);
   assert.match(pickerSource, /control\.append\(row, help, results\);/);

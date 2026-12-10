@@ -1,181 +1,45 @@
+import { VISIBLE_FOCUS_EVENT } from "../focus/visibleFocus.js";
 import { bindHelpTooltip, normalizeHelpText } from "./helpTooltip.js";
 
-const GLOBAL_HELP_RULES = [
-  {
-    selector: "#filter-button",
-    title: "Filters",
-    mode: "replace-generic",
-  },
-  {
-    selector: "#data-sources-button",
-    title: "Data sources",
-    mode: "replace-generic",
-  },
-  {
-    selector: "#refresh-button",
-    title: "Refresh products",
-    mode: "replace-generic",
-  },
-  {
-    selector: "#notification-button",
-    title: "Notifications",
-    mode: "replace-generic",
-  },
-  {
-    selector: "#documentation-button",
-    title: "Help",
-    mode: "replace-generic",
-  },
-  {
-    selector: "#preferences-button, #settings-button, [data-preferences-button]",
-    title: "Preferences",
-    mode: "replace-generic",
-  },
-  {
-    selector: "#main-map-product-search-button",
-    title: "Search products",
-    mode: "replace-generic",
-  },
-  {
-    selector: "#main-map-locator-button",
-    title: "Search locations",
-    mode: "replace-generic",
-  },
-  {
-    selector: ".pc-product-picker__input",
-    title: "Search products",
-    mode: "replace-generic",
-  },
-  {
-    selector: ".pc-product-picker__button",
-    title: "Add product",
-    mode: "replace-generic",
-  },
-  {
-    selector: "[data-clear-all-filters], .pc-filter-clear-all",
-    title: "Clear filters",
-    mode: "replace-generic",
-  },
-  {
-    selector: ".pc-filter-select-all, [data-filter-select-all]",
-    title: "Select all",
-    mode: "replace-generic",
-  },
-  {
-    selector: ".pc-filter-clear, [data-filter-clear]",
-    title: "Clear selection",
-    mode: "replace-generic",
-  },
-  {
-    selector: ".pc-filter-reset, [data-filter-reset]",
-    title: "Reset range",
-    mode: "replace-generic",
-  },
-  {
-    selector: "calcite-slider[data-filter-range]",
-    title: "Display scale",
-    mode: "fill-empty",
-  },
-  {
-    selector: ".pc-dashboard-refresh-button",
-    title: "Refresh activity",
-    mode: "replace-generic",
-  },
-  {
-    selector: ".pc-dashboard-range-date-button",
-    title: (element) => {
-      return `Choose ${getAriaLabel(element) || "date"}`;
-    },
-    mode: "replace-generic",
-  },
-  {
-    selector: ".pc-dashboard-date-picker__nav",
-    title: (element) => getAriaLabel(element),
-    mode: "fill-empty",
-  },
-  {
-    selector: ".pc-dashboard-date-picker__day",
-    title: (element) => `Select ${element.dataset.dateValue || getElementText(element)}`,
-    mode: "replace-generic",
-  },
-  {
-    selector: ".pc-dashboard-date-picker__clear",
-    title: "Clear end date",
-    mode: "replace-generic",
-  },
-  {
-    selector: ".pc-dashboard-summary-row, .pc-dashboard-summary-panel__row",
-    title: "Filter by this value",
-    mode: "fill-empty",
-  },
-  {
-    selector: ".pc-dashboard-link-button",
-    title: (element) => createDashboardLinkHelp(element),
-    mode: "replace-generic",
-  },
-  {
-    selector: ".analyze-products__action-button",
-    title: (element) => createAnalyzeCollapseActionHelp(element),
-    mode: "replace-generic",
-  },
-  {
-    selector: ".pc-dashboard-history-panel__close",
-    title: "Close History (Esc)",
-    mode: "replace-generic",
-  },
-  {
-    selector: ".popup-action-bar__action, [data-action-id]",
-    title: (element) => createPopupActionHelp(element),
-    mode: "replace-generic",
-  },
-  {
-    selector: ".product-collection-tray button, .product-collection-tray [role='button']",
-    title: (element) =>
-      getAuthoredTitle(element) || createActionTextHelp(element, "Product Collection action"),
-    mode: "fill-empty",
-  },
-  {
-    selector: ".pc-history-event__toggle, .product-history-event__toggle",
-    title: "Expand or collapse history",
-    mode: "fill-empty",
-  },
-  {
-    selector:
-      "button[aria-label], a[aria-label], input[aria-label], select[aria-label], calcite-action[aria-label]",
-    title: (element) => getAriaLabel(element),
-    mode: "fill-empty",
-  },
-];
-
-const INTERACTIVE_HELP_TAGS = new Set([
+// Preserve established wording for compact controls with limited visible context.
+const COMPACT_CONTROL_HELP = {
+  "#filter-button": "Filters",
+  "#data-sources-button": "Data sources",
+  "#refresh-button": "Refresh products",
+  "#notification-button": "Notifications",
+  "#documentation-button": "Help",
+  "#preferences-button, #settings-button, [data-preferences-button]": "Preferences",
+  "#main-map-product-search-button": "Search products",
+  "#main-map-locator-button": "Search locations",
+  ".pc-product-picker__button": "Add product",
+  ".pc-dashboard-refresh-button": "Refresh activity",
+};
+const SCALE_SLIDER = "calcite-slider[data-filter-range]";
+const SEMANTIC_CONTROLS = [
   "a",
   "button",
-  "input",
-  "select",
-  "textarea",
-  "summary",
   "calcite-action",
   "calcite-button",
-  "calcite-input",
-  "calcite-combobox",
-]);
-const INTERACTIVE_HELP_ROLES = new Set([
-  "button",
-  "link",
-  "menuitem",
-  "tab",
-  "checkbox",
-  "radio",
-  "combobox",
-  "slider",
-  "switch",
-]);
+  "calcite-link",
+  "[role='button']",
+  "[role='link']",
+  "[role='menuitem']",
+].join(", ");
+const NAMED_FIELDS = "input, select, textarea, calcite-input, calcite-combobox";
+const HELP_CANDIDATES = [
+  ...Object.keys(COMPACT_CONTROL_HELP),
+  SCALE_SLIDER,
+  "[title]",
+  "[aria-label]",
+  "[data-app-original-title]",
+].join(", ");
 
 let helpTooltipsInitialized = false;
 let helpTooltipObserver = null;
 let pendingApply = false;
 let activeAnchor = null;
 let activeBinding = null;
+let pointerDownTarget = null;
 
 /** Register one delegated, application-owned tooltip system across the whole app. */
 export function initGlobalHelpTooltips() {
@@ -186,7 +50,10 @@ export function initGlobalHelpTooltips() {
     applyGlobalHelpTooltips();
     document.addEventListener("pointerover", onPointerOver, true);
     document.addEventListener("pointerout", onPointerOut, true);
-    document.addEventListener("focusin", onFocusIn, true);
+    document.addEventListener("pointerdown", onPointerDown, true);
+    // Let target focus handlers publish the visible-focus class before evaluating it.
+    document.addEventListener("focusin", onFocusIn);
+    document.addEventListener(VISIBLE_FOCUS_EVENT, onFocusIn);
     document.addEventListener("focusout", onFocusOut, true);
     document.addEventListener("click", onExplicitHelpClick, true);
     observeTooltipTargets();
@@ -199,95 +66,159 @@ export function initGlobalHelpTooltips() {
   start();
 }
 
-/** Convert existing authored titles to custom help without changing action behavior. */
+/** Convert authored help to one custom surface and remove ordinary label repetitions. */
 export function applyGlobalHelpTooltips(root = document) {
   if (!root?.querySelectorAll) return;
-  for (const rule of GLOBAL_HELP_RULES) {
-    root.querySelectorAll(rule.selector).forEach((element) => prepareHelpElement(element, rule));
+  if (pointerDownTarget?.isConnected === false) pointerDownTarget = null;
+  for (const element of root.querySelectorAll(HELP_CANDIDATES)) {
+    if (element !== activeAnchor) prepareHelpElement(element);
   }
-  root.querySelectorAll("[title], [aria-label]").forEach((element) => {
-    if (!element.hasAttribute("data-popup-help")) prepareHelpElement(element);
-  });
-  if (activeAnchor) {
-    if (!activeAnchor.isConnected) clearActiveBinding();
-    else activeBinding?.update(resolveHelpText(activeAnchor));
-  }
+  if (!activeAnchor) return;
+  const text = activeAnchor.isConnected && prepareHelpElement(activeAnchor);
+  if (text) activeBinding.update(text);
+  else clearActiveBinding();
 }
 
-function prepareHelpElement(element, matchingRule = null) {
-  if (isSelfDescriptiveHelpTarget(element)) {
-    // Visible labels and form controls already identify these choices. Removing
-    // any native title also avoids a second hover surface on their dropdowns.
-    element.removeAttribute("title");
+function prepareHelpElement(element) {
+  if (element.hasAttribute("data-popup-help") || !isApplicationTarget(element)) return "";
+
+  const authored = normalizeHelpText(
+    element.getAttribute("title") ?? element.getAttribute("data-app-original-title")
+  );
+  const accessibleName = normalizeHelpText(element.getAttribute("aria-label"));
+  const visibleText = getVisibleText(element);
+  const field = element.matches(NAMED_FIELDS);
+  const iconOnly = !visibleText && element.matches(SEMANTIC_CONTROLS);
+  const compactHelp = Object.entries(COMPACT_CONTROL_HELP).find(([selector]) =>
+    element.matches(selector)
+  )?.[1];
+  const text = resolveHelpText(element, {
+    authored,
+    accessibleName,
+    visibleText,
+    field,
+    iconOnly,
+    compactHelp,
+  });
+
+  // Preserve a title-derived name when removing the browser's native tooltip.
+  if (!accessibleName && !element.hasAttribute("aria-labelledby") && (iconOnly || field)) {
+    const name = authored || (iconOnly && (element.text || element.label || text));
+    if (name) element.setAttribute("aria-label", name);
+  }
+  if (text && authored && element.hasAttribute("title")) {
+    // Store exact producer text for consumers such as Last updated.
+    element.setAttribute("data-app-original-title", element.getAttribute("title"));
+  } else if (!text || (element.hasAttribute("title") && !authored)) {
     element.removeAttribute("data-app-original-title");
-    element.removeAttribute("data-app-help");
-    if (activeAnchor === element) clearActiveBinding();
-    return;
   }
-  if (element.matches?.(".navbar-title-link")) {
-    // A visible route label is its own help. Do not allow a native title or
-    // application tooltip to obscure the full-height clickable navigation.
-    element.removeAttribute("title");
-    return;
+  element.removeAttribute("title");
+  element.toggleAttribute("data-app-help", Boolean(text));
+  return text;
+}
+
+function resolveHelpText(
+  element,
+  { authored, accessibleName, visibleText, field, iconOnly, compactHelp }
+) {
+  // Visible titles, ordinary choices and the separate selectable error overlay own their own UX.
+  if (
+    element.matches(
+      ".navbar-title-link, .pc-dashboard-summary-card, .pc-dashboard-activity-table__product, " +
+        ".pc-review-product-list__item-name, .main-map-product-search__option, " +
+        ".popup-product-error"
+    ) ||
+    element.closest(".pc-review-workspace-content__toggle, .pc-review-product-list__content-type")
+  ) {
+    return "";
   }
-  if (element.hasAttribute("data-popup-help")) return;
-  const rule = matchingRule ?? findRule(element);
-  if (!isApplicationControl(element, rule)) return;
-  if (element.hasAttribute("title")) {
-    // A producer may set a new title as its state changes. Capture every change.
-    element.setAttribute("data-app-original-title", element.getAttribute("title") ?? "");
-    element.removeAttribute("title");
+  const disabled =
+    element.disabled ||
+    element.hasAttribute("disabled") ||
+    element.getAttribute("aria-disabled") === "true";
+  const repeatsVisibleText = authored && authored.toLowerCase() === visibleText.toLowerCase();
+  const repeatsFieldName =
+    field && [accessibleName, normalizeHelpText(element.placeholder)].includes(authored);
+  if (authored && !repeatsVisibleText && (!repeatsFieldName || disabled)) {
+    // A compact control can replace generic icon wording, but never a disabled reason.
+    return iconOnly && compactHelp && !disabled && authored === accessibleName
+      ? compactHelp
+      : authored;
   }
-  const help = resolveHelpText(element, rule);
-  if (!help) return;
-  element.setAttribute("data-app-help", "");
-  // Preserve authored accessible names; name previously derived from title when needed.
-  if (!element.hasAttribute("aria-label") && isIconOnlyControl(element)) {
-    element.setAttribute("aria-label", help);
+  if (element.matches(SCALE_SLIDER)) return "Display scale";
+  if (iconOnly) {
+    return normalizeHelpText(compactHelp || accessibleName || element.text || element.label);
   }
+  return "";
+}
+
+function getVisibleText(element) {
+  if (element.tagName.toLowerCase() === "calcite-action") {
+    return element.textEnabled || element.hasAttribute("text-enabled")
+      ? normalizeHelpText(element.text ?? element.getAttribute("text"))
+      : "";
+  }
+  return normalizeHelpText(element.textContent);
+}
+
+function isApplicationTarget(element) {
+  if (element.closest(".popup-error-details")) return false;
+  // ArcGIS map chrome owns its own help. These hosts contain application controls.
+  return (
+    !element.closest("#viewDiv") ||
+    Boolean(
+      element.closest(
+        ".popup-container, .popup-action-dropdown, .main-map-product-search, .main-map-locator, .product-collection-tray, .overlap-picker"
+      )
+    )
+  );
 }
 
 function onPointerOver(event) {
   if (isTooltipTarget(event.target)) return;
+  if (activateHelp(event.target) && !activeAnchor.contains(event.relatedTarget)) {
+    activeBinding.onPointerEnter(event);
+  }
+}
+
+function onPointerDown(event) {
+  pointerDownTarget = event.target;
+  activeBinding?.onPointerDown();
+  // Prepare the target before its default focus action, including first interaction.
   activateHelp(event.target);
 }
 
 function onFocusIn(event) {
-  activateHelp(event.target);
+  if (event.type === VISIBLE_FOCUS_EVENT) {
+    if (!event.target?.contains(document.activeElement)) return;
+    pointerDownTarget = null;
+  }
+  if (activateHelp(event.target)) activeBinding.onFocus(event);
 }
 
 function onExplicitHelpClick(event) {
   const anchor = event.target?.closest?.("[data-app-help-on-click]");
-  if (anchor) activateHelp(anchor, { reopen: true });
+  if (anchor && activateHelp(anchor)) activeBinding.show({ reopen: true });
 }
 
-function activateHelp(start, { reopen = false } = {}) {
-  const anchor = findHelpAnchor(start);
-  if (!anchor) {
-    clearActiveBinding();
-    return;
-  }
-  const text = resolveHelpText(anchor);
-  if (!text) {
-    clearActiveBinding();
-    return;
-  }
+function activateHelp(start) {
+  const target = findHelpTarget(start);
+  if (!target) return false;
+  const { anchor, text } = target;
   if (anchor !== activeAnchor) {
     clearActiveBinding();
     activeAnchor = anchor;
-    activeBinding = bindHelpTooltip(anchor, text);
+    activeBinding = bindHelpTooltip(anchor, text, { delegated: true });
+    if (pointerDownTarget && anchor.contains(pointerDownTarget)) activeBinding.onPointerDown();
   } else {
-    activeBinding?.update(text);
+    activeBinding.update(text);
   }
-  // Delegated events run even if a newly inserted control was not scanned yet.
-  activeBinding?.show({ reopen });
+  return true;
 }
 
 function onPointerOut(event) {
-  if (!activeAnchor?.contains?.(event.target)) return;
-  if (activeAnchor.contains(event.relatedTarget) || isTooltipTarget(event.relatedTarget)) return;
-  if (activeAnchor.contains(document.activeElement)) return;
-  activeBinding?.hide();
+  if (!activeAnchor?.contains(event.target) || isTooltipTarget(event.relatedTarget)) return;
+  if (!activeAnchor.contains(event.relatedTarget)) activeBinding.onPointerLeave();
 }
 
 function isTooltipTarget(target) {
@@ -295,9 +226,9 @@ function isTooltipTarget(target) {
 }
 
 function onFocusOut(event) {
-  if (!activeAnchor?.contains?.(event.target)) return;
-  if (activeAnchor.contains(event.relatedTarget) || activeAnchor.matches?.(":hover")) return;
-  activeBinding?.hide();
+  if (pointerDownTarget && event.target?.contains?.(pointerDownTarget)) pointerDownTarget = null;
+  if (!activeAnchor?.contains(event.target)) return;
+  if (!activeAnchor.contains(event.relatedTarget)) activeBinding.onBlur();
 }
 
 function clearActiveBinding() {
@@ -306,197 +237,19 @@ function clearActiveBinding() {
   activeAnchor = null;
 }
 
-function findHelpAnchor(start) {
-  let element = start?.nodeType === 3 ? start.parentElement : start;
-  while (element?.getAttribute && element !== document.documentElement) {
+function findHelpTarget(start) {
+  let anchor = start?.nodeType === 3 ? start.parentElement : start;
+  while (anchor?.getAttribute && anchor !== document.documentElement) {
     // The popup binds its own help, but shares the same visual tooltip surface.
-    if (element.hasAttribute("data-popup-help")) return null;
-    const rule = findRule(element);
-    if (isApplicationControl(element, rule) && hasHelpSource(element, rule)) {
-      prepareHelpElement(element, rule);
-      return element;
+    if (anchor.matches(".popup-product-error, [data-popup-help]")) return null;
+    if (anchor.matches(HELP_CANDIDATES)) {
+      const text = prepareHelpElement(anchor);
+      if (text) return { anchor, text };
+      if (anchor === activeAnchor) clearActiveBinding();
     }
-    element = element.parentElement;
+    anchor = anchor.parentElement;
   }
   return null;
-}
-
-function hasHelpSource(element, rule) {
-  return Boolean(
-    rule ||
-    element.hasAttribute("data-app-help") ||
-    element.hasAttribute("title") ||
-    element.hasAttribute("data-app-original-title") ||
-    element.hasAttribute("aria-label")
-  );
-}
-
-function isApplicationControl(element, rule) {
-  if (isSelfDescriptiveHelpTarget(element)) return false;
-  // The Product search placeholder and suggestions already describe their actions.
-  // Hover help would cover suggestions in the compact search surface.
-  if (element.matches?.(".main-map-product-search__input, .main-map-product-search__option")) {
-    return false;
-  }
-
-  // Primary navigation already has a visible, descriptive label. A second
-  // hover surface distracts from its full-height click and focus indicator.
-  if (element.matches?.(".navbar-title-link")) return false;
-
-  // Error text already has a separate copyable overlay on hover and focus.
-  // Never add a second tooltip or treat its dialog as an action.
-  if (element.matches?.(".popup-product-error") || element.closest?.(".popup-error-details")) {
-    return false;
-  }
-
-  // aria-label on a table heading or action-row container is an accessible name,
-  // not a request to show hover help. Preserve such labels without a tooltip.
-  if (!rule && !getAuthoredTitle(element) && !isInteractiveHelpTarget(element)) {
-    return false;
-  }
-
-  // Never attach delegated help to ArcGIS-owned map chrome, even if a generic
-  // aria-label selector matches its internal button. Application popup help is
-  // bound explicitly and custom map overlays use their own stable host classes.
-  if (element.closest?.("#viewDiv")) {
-    const ownedSurface = element.closest?.(
-      ".popup-container, .popup-action-dropdown, .main-map-product-search, .main-map-locator, .product-collection-tray, .overlap-picker"
-    );
-    if (ownedSurface) return true;
-    return Boolean(rule && rule !== GLOBAL_HELP_RULES.at(-1));
-  }
-  return true;
-}
-
-function isSelfDescriptiveHelpTarget(element) {
-  return Boolean(
-    element.matches?.(
-      ".pc-dashboard-filter__control, .pc-dashboard-page-size__select, " +
-        ".pc-dashboard-activity-table__product, .pc-dashboard-summary-card, " +
-        ".pc-review-product-list__item-name"
-    ) ||
-    element.closest?.(".pc-review-workspace-content__toggle, .pc-review-product-list__content-type")
-  );
-}
-
-function isInteractiveHelpTarget(element) {
-  const tag = element.tagName?.toLowerCase();
-  const role = element.getAttribute?.("role");
-  return (
-    INTERACTIVE_HELP_TAGS.has(tag) ||
-    INTERACTIVE_HELP_ROLES.has(role) ||
-    (element.hasAttribute?.("tabindex") && Number(element.getAttribute("tabindex")) >= 0)
-  );
-}
-
-function findRule(element) {
-  return GLOBAL_HELP_RULES.find((rule) => element.matches?.(rule.selector)) ?? null;
-}
-
-function resolveHelpText(element, rule = findRule(element)) {
-  const authoredTitle = getAuthoredTitle(element);
-  if (rule) {
-    const ruleText = typeof rule.title === "function" ? rule.title(element) : rule.title;
-    if (
-      authoredTitle &&
-      (rule.mode === "fill-empty" ||
-        (rule.mode === "replace-generic" && !isGenericTooltip(element, authoredTitle)))
-    ) {
-      return normalizeHelpText(authoredTitle);
-    }
-    return normalizeHelpText(ruleText || authoredTitle);
-  }
-  return normalizeHelpText(authoredTitle || getAriaLabel(element));
-}
-
-function getAuthoredTitle(element) {
-  return normalizeText(
-    element.getAttribute("title") ?? element.getAttribute("data-app-original-title")
-  );
-}
-
-function isGenericTooltip(element, title) {
-  const text = getElementText(element);
-  const ariaLabel = getAriaLabel(element);
-  const label = normalizeText(element.getAttribute("label"));
-  const calciteText = normalizeText(element.getAttribute("text"));
-  return [text, ariaLabel, label, calciteText].some((value) => value && value === title);
-}
-
-function isIconOnlyControl(element) {
-  return (
-    element.tagName.toLowerCase() === "calcite-action" ||
-    (typeof HTMLButtonElement !== "undefined" &&
-      element instanceof HTMLButtonElement &&
-      !getElementText(element))
-  );
-}
-
-function createDashboardLinkHelp(element) {
-  const dashboardLinkHelp = {
-    Review: "Open Review",
-    Analyze: "Open Analyze",
-    History: "Open product history",
-    "IC-ENC": "Open IC-ENC report",
-    Validation: "Open Validation report",
-  };
-  return (
-    dashboardLinkHelp[getElementText(element)] || createActionTextHelp(element, "Dashboard action")
-  );
-}
-
-function createAnalyzeCollapseActionHelp(element) {
-  const text = getElementText(element);
-  if (text === "Open all") return "Open all";
-  if (text === "Collapse all") return "Collapse all";
-  return createActionTextHelp(element, "Analyze action");
-}
-
-function createPopupActionHelp(element) {
-  const actionId = element.dataset?.actionId ?? element.getAttribute("data-action-id") ?? "";
-  const actionHelp = {
-    "freeze-feature": "Freeze product",
-    "unfreeze-feature": "Unfreeze product",
-    "send-immediately": "Send product to IC-ENC",
-    export: "Export product",
-    "export-all": "Export all formats",
-    "export-all-edition": "Export all editions",
-    "export-all-update": "Export all updates",
-    "export-s57": "Export S-57",
-    "s57-export-edition": "Export S-57 Edition",
-    "s57-export-update": "Export S-57 Update",
-    "export-s100": "Export S-101",
-    "s100-export-edition": "Export S-101 Edition",
-    "s100-export-update": "Export S-101 Update",
-    rollback: "Cancel export",
-    analyze: "Open Analyze",
-    history: "Open product history",
-    tools: "More actions",
-  };
-  return actionHelp[actionId] || createActionTextHelp(element, "Product action");
-}
-
-function createActionTextHelp(element, fallback) {
-  return (
-    getElementText(element) ||
-    getAriaLabel(element) ||
-    normalizeText(element.getAttribute("text")) ||
-    fallback
-  );
-}
-
-function getElementText(element) {
-  return normalizeText(element.textContent);
-}
-
-function getAriaLabel(element) {
-  return normalizeText(element.getAttribute("aria-label"));
-}
-
-function normalizeText(value) {
-  return String(value ?? "")
-    .replace(/\s+/g, " ")
-    .trim();
 }
 
 function observeTooltipTargets() {
@@ -504,8 +257,18 @@ function observeTooltipTargets() {
   helpTooltipObserver = new MutationObserver(scheduleTooltipApply);
   helpTooltipObserver.observe(document.documentElement, {
     childList: true,
+    characterData: true,
     attributes: true,
-    attributeFilter: ["title", "aria-label", "label", "text", "disabled", "aria-disabled"],
+    attributeFilter: [
+      "title",
+      "data-app-original-title",
+      "aria-label",
+      "text",
+      "text-enabled",
+      "placeholder",
+      "disabled",
+      "aria-disabled",
+    ],
     subtree: true,
   });
 }

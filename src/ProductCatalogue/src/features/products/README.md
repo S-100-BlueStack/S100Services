@@ -30,7 +30,9 @@ Review carry that dismissal only through their existing current, focused picker 
 snapshots. Clicking the input, typing, or pressing ArrowDown opens suggestions again; leaving
 the picker clears the dismissal. Escape is consumed only while results are open, so a later
 Escape can reach the surrounding workspace. Selection validation and catalog/request ownership
-remain unchanged.
+remain unchanged. After a valid selection, both workspace pickers keep their results closed when
+focus returns to the input, including through focused sidebar replacement. This committed state
+is distinct from Escape dismissal and does not prevent a new click, typing or ArrowDown.
 
 ## Workspace work-unit resolution (F6A)
 

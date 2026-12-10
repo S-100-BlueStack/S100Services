@@ -12,6 +12,7 @@ import { createPackagePopupPresentation } from "./packagePopupPresentation.js";
 import { resolveProductContext } from "../../products/domain/productContext.js";
 import { createActionButton, updateActionButton, disposeActionButton } from "./popupActionDom.js";
 import { createPopupProductMetadataColumns } from "./popupProductMetadata.js";
+import { closePopupActionDropdown, togglePopupActionDropdown } from "./popupActionDropdown.js";
 
 // A public DOM test double: no Calcite/ArcGIS internals or browser behavior is emulated.
 function mountConfirmDialog(document) {
@@ -160,6 +161,10 @@ function createHarness({ diagnosticLookup = [] } = {}) {
     }
     getBoundingClientRect() {
       return { left: 20, top: 250, bottom: 282, width: 80 };
+    }
+    matches(selector) {
+      // The fixture's focus() calls model keyboard focus unless a test opts out.
+      return selector === ":focus-visible" && doc.activeElement === this;
     }
     focus() {
       doc.activeElement = this;
@@ -570,6 +575,9 @@ test("actual popup keeps table, error overlay, selection owner, focus and Tools 
     const dropdown = h.doc.body.querySelector(".popup-action-dropdown");
     const focused = h.doc.activeElement;
     assert.ok(dropdown);
+    assert.ok(["analyze", "review", "history"].includes(focused.dataset.dropdownActionId));
+    focused.emit("pointerenter");
+    assert.equal(h.doc.body.querySelector(".popup-action-help"), null);
     await refreshOpenProductPopup("PRIMARY");
     assert.equal(h.doc.body.querySelector(".popup-action-dropdown"), dropdown);
     assert.equal(h.doc.activeElement, focused);
@@ -579,6 +587,65 @@ test("actual popup keeps table, error overlay, selection owner, focus and Tools 
     await h.settle();
     assert.equal(h.doc.activeElement, tools);
   } finally {
+    h.destroy();
+  }
+});
+
+test("Tools keeps disabled reasons and consequential help while visible labels stay quiet", async () => {
+  const h = createHarness();
+  try {
+    const trigger = h.doc.createElement("button");
+    h.doc.body.appendChild(trigger);
+    let dispatches = 0;
+    togglePopupActionDropdown({
+      anchorElement: trigger,
+      focusFirstItem: true,
+      items: [
+        { id: "analyze", label: "Analyze" },
+        {
+          id: "rollback",
+          label: "Cancel Export",
+          disabled: true,
+          disabledReason: "Wait until the current job finishes.",
+          onClick: () => assert.fail("Disabled action dispatched"),
+        },
+        {
+          id: "edition",
+          label: "Edition",
+          helpText: "Create an S-101 Edition candidate.",
+          onClick: () => dispatches++,
+        },
+      ],
+    });
+    h.frames();
+    const [analyze, blocked, edition] = h.doc.body.querySelectorAll(".popup-action-dropdown__item");
+    assert.equal(h.doc.activeElement, analyze);
+    analyze.emit("pointerenter");
+    assert.equal(h.doc.body.querySelector(".popup-action-help"), null);
+    assert.equal(blocked.disabled, true);
+    assert.equal(blocked.getAttribute("aria-description"), "Wait for current action.");
+    blocked.parentElement.emit("pointerenter");
+    assert.equal(
+      h.doc.body.querySelector(".popup-action-help").textContent,
+      "Wait for current action"
+    );
+    blocked.parentElement.emit("pointerleave");
+    assert.equal(h.doc.body.querySelector(".popup-action-help"), null);
+    blocked.click();
+
+    h.doc.emit("keydown", { key: "ArrowDown", target: analyze });
+    assert.equal(h.doc.activeElement, edition);
+    assert.equal(
+      h.doc.body.querySelector(".popup-action-help").textContent,
+      "Create an S-101 Edition candidate"
+    );
+    h.doc.emit("keydown", { key: "Enter", target: edition });
+    assert.equal(dispatches, 1);
+    assert.equal(h.doc.body.querySelector(".popup-action-dropdown"), null);
+    assert.equal(h.doc.body.querySelector(".popup-action-help"), null);
+    await h.settle();
+  } finally {
+    closePopupActionDropdown();
     h.destroy();
   }
 });

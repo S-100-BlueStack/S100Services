@@ -1,3 +1,4 @@
+import { PROSPECTIVE_WORKSPACE_SYMBOL } from "../../map/assignment/prospectiveWorkspaceSymbol.js";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
@@ -11,6 +12,10 @@ test("Live map legend is expanded, collapsible and names authoritative map geome
   assert.match(markup, />Package AOI</);
   assert.match(markup, />Detailed features</);
   assert.match(markup, />Current auto-matched Workspaces</);
+  assert.match(markup, />Expected Workspace matches</);
+  const { color, width } = PROSPECTIVE_WORKSPACE_SYMBOL.outline;
+  assert.ok(markup.includes(`border-top: ${width}px dashed rgb(${color.join(", ")})`));
+  assert.doesNotMatch(assignmentMapLegendMarkup(true, false), /Expected Workspace matches/);
   assert.match(
     markup,
     /is-context is-saved-match[^>]*style="[^"]*--dc-assignment-workspace-color:/
@@ -26,7 +31,7 @@ test("Mock map retains Feature and Work stream semantics with the same disclosur
   assert.match(markup, /Assigned Work stream/);
   assert.match(markup, /Unassigned context/);
   assert.doesNotMatch(markup, /is-saved-match/);
-  assert.doesNotMatch(markup, /Package AOI|auto-matched Workspaces/);
+  assert.doesNotMatch(markup, /Package AOI|auto-matched Workspaces|Expected Workspace matches/);
 });
 
 test("Mock dashed context and saved solid-orange matches have distinct legend styles", () => {
