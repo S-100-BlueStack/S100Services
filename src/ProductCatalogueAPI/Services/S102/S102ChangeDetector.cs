@@ -1,6 +1,7 @@
 using ArcGIS.Core.Geometry;
 using ProductCatalogueAPI.Contracts;
 using ProductCatalogueAPI.Data.Models;
+using S100FC;
 using S100FC.ProductCatalogue;
 
 namespace ProductCatalogueAPI.Services.BathymetricSurfaces;
@@ -30,7 +31,9 @@ internal sealed class BathymetricSurfaceChangeDetector(IBathyDataManager dataMan
     public async Task DetectAsync(DateTime? lastSuccessfulRunUtc, DateTime scanThroughUtc, CancellationToken cancellationToken) {
 
         // Get AOI
-        var aois = await _dataManager.ReadBathymetricAoisAsync(cancellationToken);
+        var aois = await _dataManager.BathymetricAois(cancellationToken);
+
+        var f = AttributeFlattenExtensions.UnflattenFeatureBindings(aois.First().AttributeBindings);
 
 
         // Get FeatureServices as Geodatabase 
