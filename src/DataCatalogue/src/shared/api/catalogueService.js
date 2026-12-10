@@ -1,5 +1,7 @@
 import {
+  jobQcRequest,
   jobStatusRequest,
+  normalizeJobQcReceipt,
   normalizeJobStatusEvidence,
   normalizeJobStatusReceipt,
 } from "./jobStatusEvidence.js";
@@ -380,7 +382,7 @@ export function createCatalogueService(client) {
       validateHistoryRequest(pageSize, before);
       return normalizePackageHistoryPage(
         await client.request(`/v1/packages/${segment(id)}/history`, {
-          query: { pageSize, before, contractVersion: 4 },
+          query: { pageSize, before, contractVersion: 5 },
           strictJsonTypes: true,
           cache: "no-store",
           signal,
@@ -524,6 +526,15 @@ export function createCatalogueService(client) {
         { method: "PUT", body, signal, strictJsonTypes: true }
       );
       return normalizeJobStatusReceipt(response, body);
+    },
+    async updateJobQc(context, action, reason, { signal } = {}) {
+      const { packageId, pipelineId, workspaceId, jobStatus } = context;
+      const body = jobQcRequest(action, jobStatus?.revision, reason);
+      const response = await client.request(
+        `${workspacePath(pipelineId, workspaceId)}/packages/${segment(packageId)}/qc`,
+        { method: "POST", body, signal, strictJsonTypes: true }
+      );
+      return normalizeJobQcReceipt(response, body, jobStatus);
     },
     async bindings(packageId, { signal } = {}) {
       const values = await client.request("/v1/dispatcher/bindings", {

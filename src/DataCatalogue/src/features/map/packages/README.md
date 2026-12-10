@@ -65,3 +65,9 @@ of catalogue freshness. Leaving Main Map retires pending AOI overview reads.
 
 Selected detailed geometry continues to use the existing selection and Retry
 lifecycle. Scheduled catalogue refresh updates membership and its AOI overview.
+
+In QC, the overview displays the Package union of Pending QC and Approved
+contexts for the current Work Scope. The existing AOI graphics and labels
+reuse their prepared geometry. The QC popup lists only the eligible contexts
+for that Package and updates its text on status changes. Switching mode
+does not start a geometry read.

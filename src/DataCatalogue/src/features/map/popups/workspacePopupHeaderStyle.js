@@ -4,7 +4,12 @@ import { workspaceColorForOpenJobs } from "../workspaces/workspaceJobColors.js";
 // the native Popup title is colored, and app-owned actions follow below it.
 // ArcGIS does not expose a public native header background property in the
 // current MapView widget. Keep this compatibility adapter isolated here.
-export function createWorkspacePopupHeaderStyle({ view, layerId, watch }) {
+export function createWorkspacePopupHeaderStyle({
+  view,
+  layerId,
+  watch,
+  getCount = (feature) => feature.attributes?.openJobs,
+}) {
   let alive = true;
   const styledElements = new Map();
   let observedHost = null;
@@ -58,7 +63,7 @@ export function createWorkspacePopupHeaderStyle({ view, layerId, watch }) {
       }
     }
 
-    const color = workspaceColorForOpenJobs(feature.attributes?.openJobs);
+    const color = workspaceColorForOpenJobs(getCount(feature));
     const foreground = readableTextColor(color);
     const textColors = {
       color: foreground,

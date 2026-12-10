@@ -2,8 +2,8 @@
 
 Use the [tracker](PROJECT_TRACKER.md) for current priorities and acceptance,
 and [backend contracts](BACKEND_CONTRACTS.md) for source-verified resources.
-Current follow-ups include QC backend acceptance, coordinated History v5
-rollout and functional QC frontend, archived Package
+Current follow-ups include local acceptance of the QC frontend candidate,
+coordinated History v5 rollout, archived Package
 discovery, deployed search verification, broader binding concurrency and
 Workspace lock deployment verification. The tracker records local acceptance of COMMENT-01.
 Earlier candidate notes preserve the gaps known at delivery. Later entries
@@ -21,12 +21,14 @@ JOB-01-BE-01 is accepted at `9505e0145dce1dc41d5dcd2ae1bff350c9fc44d6`.
 JOB-01-FE-01 was accepted locally and committed at
 `0e7c7c7e9f19c60c0265f0b64489ee27a628ece4`. It reconciles status conflict
 and uncertain outcomes against the affected Workspace. Deployment remains
-unverified. History v4 readers are required for ordinary Compilation writes.
+unverified. History v5 supersedes the earlier v4 deployment target.
 
-The contextual QC backend candidate adds a shared workflow revision,
-rejection to Open and History v5. Local Windows acceptance is pending. Use
-isolated data until FE-01 and other consumers support v5, including shared
-Discard/Reopen verification. Whole-Package completion and archival remain
+The contextual QC backend was accepted at
+`3adb2ba92e764571e46b0eb29efde2b714fb23e0` with local backend and frontend
+tests passing as reported by the user. FE-01 supplies contextual QC and shared
+History v5 readers. Local acceptance and compatible deployment are pending.
+Use isolated data until the backend and all v5 readers, including Discard/Reopen
+verification, are deployed together. Whole-Package completion and archival remain
 separate. QC role separation is deferred. `DC-QC-REWORK-PACKAGE-01` tracks
 future related-Package creation on rejection, including decisions on copied
 content, references, assignment, source lifecycle and atomic retry safety.
@@ -36,6 +38,26 @@ STORE-01 remains separate. It must preserve committed event identities and
 versions, assignment-round boundaries, actors and contextual Compilation/QC evidence during
 a future provider migration. The existing legacy geometry PUT revision gap
 remains independent.
+
+## Main Map presentation follow-ups
+
+- **PAGE-02.** The 25-Package UI page bounds rendered DOM. The live adapter
+  still reads the complete membership snapshot using the Workspace overview
+  and `collectPages` for fallback and continuation. `loadLivePackageMetadata`
+  can issue targeted reads for large catalogues. Measure requests, payload,
+  latency and refresh at representative volumes before proposing server-side
+  Main Map filtering, pagination or summary counts. Coordinate that design
+  with map eligibility and outstanding counts.
+- **Compiler profile evidence.** `JobStatusResponse` carries the recorded
+  Compilation account and time but no Compilation event ID. The shared
+  revision is opaque. Reliable name/photo coverage for every QC row would
+  require separate approval of an additive reference such as
+  `compilationEventId`. Preserve the reference across QC-only writes, update
+  it on actual Compilation changes, and reset it with the assignment round.
+  The frontend could then reuse the existing event-scoped profile read with
+  bounded visible-page enrichment. Current UI falls back to the recorded
+  account and can use matching authorized profile evidence already loaded
+  for that Package. QC rejection already supplies its actual event reference.
 
 ## PAGE-01 - Retained search and historical lifecycle (2026-12-01)
 

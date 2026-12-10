@@ -806,3 +806,42 @@ test("hidden or clipped anchors and removed overlay hosts retire only their own 
     assert.equal(writes, 0);
     popup.destroy();
   }));
+
+test("Switching count meaning updates the mounted Workspace popup without restarting ownership", async () => {
+  await withDocument(async () => {
+    let calls = 0;
+    let mode = "compilation";
+    const lock = createWorkspaceLockController({
+      service: {
+        async read() {
+          calls++;
+          return { owner: null, isOwnedByCurrentUser: false };
+        },
+      },
+      schedule: () => 1,
+      unschedule() {},
+    });
+    const popup = createWorkspacePopup({
+      CustomContent,
+      lock,
+      getCount: () => ({ count: 2, mode }),
+    });
+    try {
+      const content = popup.template.content[0].creator({ graphic });
+      const { take } = actions(content);
+      lock.setSelection(scope);
+      await Promise.resolve();
+      const before = calls;
+      assert.equal(before, 1);
+      assert.deepEqual(details(content).at(-1), ["Open packages", "2"]);
+      mode = "qc";
+      popup.updateCount(scope);
+      assert.deepEqual(details(content).at(-1), ["Packages pending QC", "2"]);
+      assert.equal(actions(content).take, take);
+      assert.equal(calls, before);
+    } finally {
+      lock.setSelection(null);
+      popup.destroy();
+    }
+  });
+});

@@ -79,7 +79,7 @@ Scoped results leave the full catalogue refresh time intact. Confirmed membershi
 changes use the existing selection, visibility, color and AOI owners.
 The current Package History view is invalidated on committed changes and
 refreshed lazily when the timeline is closed. Assignment and Main Map share
-the v4 reader and contextual event rendering.
+the v5 reader and contextual event rendering with Discard/Reopen readback.
 
 ## DC-PACKAGE-EDITOR-BE-01 - Authoritative metadata edits
 
@@ -567,12 +567,10 @@ the preview cannot initiate a new map scope or change contextual Job status.
 Existing count, geometry, label and selection owners are unchanged. The preview
 is live Main Map list-only; no mock data or Assignment changes are introduced.
 The user accepted and committed the design preview (`d038defa009814f60e6c25c660f232a2dce6a722`),
-subsequently merged at `d91b54b2a0cbe1ff00a60f483a5f0f39f5d3a3fc`. Functional QC
-filtering remains open.
-The later FE-01 integration owns mode filtering through the existing
-scope/filter pipeline.
+subsequently merged at `d91b54b2a0cbe1ff00a60f483a5f0f39f5d3a3fc`.
+The FE-01 candidate below supersedes the preview behavior.
 
-### Contextual QC backend candidate
+### Accepted contextual QC backend
 
 `WorkspaceService` runs both writes through the same geometry edit and assignment
 mutation gates, in that order. It reads the stored AOI and Workspace on the
@@ -587,7 +585,43 @@ projection as `JobStatusChanged`. An event captures both outcomes so
 rejection and approval invalidation have a single commit boundary. QC-only
 decisions retain the Compilation actor and timestamp. Package History v5
 reads both events through the existing retained binding stream index.
-Deployment of v5 readers and functional QC mode are tracked separately.
+The user reported local backend and frontend tests passed at
+`3adb2ba92e764571e46b0eb29efde2b714fb23e0`. Deployment is unverified.
+
+### Functional QC frontend candidate
+
+Work Scope owns the mode alongside Workstream, Workspace and Show empty.
+The existing Jobs snapshot drives list eligibility, counts, AOI union and
+the contextual QC summary in the existing overview layer. Pending QC drives
+coverage colors, the legend, scope counts and the Workspace popup. Count text
+updates on the mounted popup without replacing its ownership controls or
+starting a lock read. Mode switches keep the selected Workstream geometry
+generation and issue no new data requests.
+
+The Jobs list owns independent, in-memory Status selections for Compilation
+and QC and publishes the active choice with Work Scope. The domain predicate
+drives both list and map context eligibility. The list groups and pages the
+projected rows at 25 unique Packages and keeps the Status and paging controls
+mounted. The full projection drives Package AOIs and their QC popup contexts.
+Workspace counts still come from the authoritative membership snapshot.
+Explicit Details uses the existing selected context and geometry owner.
+See PAGE-02 in the [gap register](DC_API_BACKEND_GAPS.md) for retrieval and
+representative-volume measurement.
+
+QC feedback uses the current contextual rejection and reads the optional
+profile by that Package and its recorded event. The disclosure cancels
+superseded lookups and retains a bounded, expiring in-memory cache for
+authorized results and short-lived failures. Compilation attribution uses
+the recorded Compilation actor and can use existing matching profile evidence.
+Shared timestamp presentation formats local labels while retaining the
+original wire values for ordering, correlation and machine-readable times.
+
+The catalogue adapter validates the shared status evidence and receipts.
+Compilation and QC use the same Job store reservation, revision check,
+in-flight Workspace barrier and targeted readback. The rejection dialog retains
+its reason only while open. A different observed revision requires review
+before another explicit confirmation. Both Package History views and
+Assignment operation verification use the same exact v5 reader.
 
 ---
 

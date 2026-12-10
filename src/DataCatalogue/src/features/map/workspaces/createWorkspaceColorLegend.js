@@ -16,6 +16,7 @@ export function createWorkspaceColorLegend() {
   const list = document.createElement("ul");
   list.className = "dc-workspace-color-legend__levels";
 
+  const countLabels = [];
   for (const item of [
     ...WORKSPACE_JOB_COLOR_LEVELS.map(({ label, rgb }) => ({ label, rgb })),
     { label: "Loading / unknown", rgb: UNKNOWN_WORKSPACE_COLOR },
@@ -27,10 +28,22 @@ export function createWorkspaceColorLegend() {
     swatch.setAttribute("aria-hidden", "true");
     const label = document.createElement("span");
     label.textContent = item.label;
+    countLabels.push(label);
     entry.append(swatch, label);
     list.append(entry);
   }
 
   legend.append(title, description, list);
-  return legend;
+  return {
+    element: legend,
+    setMode(mode) {
+      const qc = mode === "qc";
+      description.textContent = qc
+        ? "Packages pending QC per Workspace"
+        : "Open Packages per Workspace";
+      WORKSPACE_JOB_COLOR_LEVELS.forEach(({ label }, index) => {
+        countLabels[index].textContent = qc ? label.replace("open", "pending QC") : label;
+      });
+    },
+  };
 }

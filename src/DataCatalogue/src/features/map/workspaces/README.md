@@ -10,6 +10,15 @@ See [live scope](../../../../docs/FEATURE_WORKSPACE_SCOPE.md) and
 [architecture](../../../../docs/ARCHITECTURE.md). Earlier visibility, panel
 and geometry limits below describe the original DC-API-04 integration.
 
+## Main Map work-mode counts
+
+Compilation counts Open Packages and QC counts Pending QC. The existing
+Workspace graphics use these counts for color, coverage visibility and the
+native popup. Known zero counts allow Show empty or explicit Workspace
+selection. Unknown counts keep Workspace coverage visible. Count updates
+modify the popup text and header with the current mode while retaining the
+mounted ownership controls.
+
 ## Data and lifecycle
 
 [Workspace geometry normalization](../../../../src/shared/api/workspaceGeometry.js)

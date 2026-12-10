@@ -1,3 +1,4 @@
+import { getJobStatusLabel } from "../../jobs/domain/jobStatus.js";
 import { normalizePackageGeometry } from "../../../shared/api/packageGeometry.js";
 import { sameGeometryValue } from "../../../shared/api/packageGeometryEditor.js";
 import { loadPackageAois } from "./loadPackageAois.js";
@@ -11,13 +12,15 @@ async function loadArcGisModules() {
     { default: Graphic },
     { default: Polygon },
     { default: FeatureLayer },
+    { default: CustomContent },
   ] = await Promise.all([
     import("@arcgis/core/layers/GraphicsLayer.js"),
     import("@arcgis/core/Graphic.js"),
     import("@arcgis/core/geometry/Polygon.js"),
     import("@arcgis/core/layers/FeatureLayer.js"),
+    import("@arcgis/core/popup/content/CustomContent.js"),
   ]);
-  return { GraphicsLayer, Graphic, Polygon, FeatureLayer };
+  return { GraphicsLayer, Graphic, Polygon, FeatureLayer, CustomContent };
 }
 
 // The Pipeline union comes from Work Scope. A Workspace filter only narrows
@@ -41,6 +44,8 @@ export function createPackageAoiOverview({
   let pipelineKey = "";
   let loadedPipelineKey = null;
   let visiblePackageIds = null;
+  let qcContexts = null;
+  let qcPopupContent = null;
   let generation = 0;
   let request = null;
   let pending = null;
@@ -55,6 +60,8 @@ export function createPackageAoiOverview({
   }
 
   function removeLayer() {
+    closeUnavailableQcPopup({ removing: true });
+    qcPopupContent = null;
     labels?.destroy();
     labels = null;
     if (view && layer) view.map?.remove?.(layer);
@@ -65,6 +72,72 @@ export function createPackageAoiOverview({
     receiptDerivedIds.clear();
     geometryKey = null;
     loadedPipelineKey = null;
+  }
+
+  function closeUnavailableQcPopup({ removing = false } = {}) {
+    const popup = view?.popup;
+    const selected = popup?.selectedFeature ?? popup?.viewModel?.selectedFeature;
+    if (!layer || selected?.layer !== layer) return;
+    if (!removing && qcContexts?.has(selected.attributes?.overviewPackageId)) return;
+    qcPopupContent = null;
+    if (typeof view.closePopup === "function") view.closePopup();
+    else popup.close?.();
+  }
+
+  function updateQcPopup() {
+    if (!qcPopupContent) return;
+    const { element, packageId } = qcPopupContent;
+    const contexts = qcContexts?.get(packageId) ?? [];
+    const key = JSON.stringify(
+      contexts.map((job) => [
+        job.pipelineName,
+        job.workspaceName,
+        job.status,
+        job.jobStatus.qc.status,
+      ])
+    );
+    if (key === qcPopupContent.key) return;
+    qcPopupContent.key = key;
+    element.replaceChildren(
+      ...contexts.map((job) => {
+        const row = document.createElement("li");
+        const status = job.jobStatus.qc.status === "approved" ? "Approved" : "Pending QC";
+        row.textContent = [
+          job.pipelineName,
+          job.workspaceName,
+          getJobStatusLabel(job.status),
+          status,
+        ]
+          .filter(Boolean)
+          .join(" · ");
+        return row;
+      })
+    );
+  }
+
+  function createQcPopupTemplate(CustomContent) {
+    return {
+      title: "Package QC",
+      actions: [],
+      overwriteActions: true,
+      content: [
+        new CustomContent({
+          outFields: ["overviewPackageId", "shortId"],
+          creator({ graphic }) {
+            if (!alive) return null;
+            const content = document.createElement("div");
+            const name = document.createElement("strong");
+            name.textContent = graphic.attributes.shortId;
+            const list = document.createElement("ul");
+            list.setAttribute("aria-label", "Quality control by Workstream and Workspace");
+            qcPopupContent = { element: list, packageId: graphic.attributes.overviewPackageId };
+            updateQcPopup();
+            content.append(name, list);
+            return content;
+          },
+        }),
+      ],
+    };
   }
 
   function publishGraphics(graphics) {
@@ -130,7 +203,7 @@ export function createPackageAoiOverview({
       !controller.signal.aborted;
 
     try {
-      const { GraphicsLayer, Graphic, Polygon, FeatureLayer } =
+      const { GraphicsLayer, Graphic, Polygon, FeatureLayer, CustomContent } =
         await Promise.resolve().then(loadSdk);
       if (!isCurrent()) return;
       const incoming = await loadPackageAois(catalogue, {
@@ -165,11 +238,13 @@ export function createPackageAoiOverview({
         lastError = null;
         return;
       }
+      const popupTemplate = CustomContent ? createQcPopupTemplate(CustomContent) : null;
       const graphics = items.map(
         (item) =>
           new Graphic({
             geometry: Polygon.fromJSON(item.aoi),
             attributes: { overviewPackageId: item.packageId, shortId: item.shortId },
+            ...(popupTemplate && { popupTemplate }),
             symbol: {
               type: "simple-fill",
               color: [28, 155, 218, 0.075],
@@ -179,7 +254,11 @@ export function createPackageAoiOverview({
       );
       if (!isCurrent()) return;
       if (!layer) {
-        layer = new GraphicsLayer({ title: LAYER_TITLE, listMode: "hide" });
+        layer = new GraphicsLayer({
+          title: LAYER_TITLE,
+          listMode: "hide",
+          popupEnabled: qcContexts !== null,
+        });
         // Keep background AOIs below selected Package and Workspace overlays.
         targetView.map.add(layer, 0);
         labels = createMapLabelLayers({
@@ -280,6 +359,24 @@ export function createPackageAoiOverview({
     // Preserve the previous single-Pipeline API for unchanged consumers/tests.
     setPipelineId(id) {
       setPipelineIds(id ? [id] : []);
+    },
+    setQcContexts(jobs) {
+      if (!alive) return;
+      if (jobs === null) {
+        if (qcContexts === null) return;
+        qcContexts = null;
+      } else {
+        const next = new Map();
+        for (const job of jobs) {
+          if (!next.has(job.packageId)) next.set(job.packageId, []);
+          next.get(job.packageId).push(job);
+        }
+        qcContexts = next;
+      }
+      closeUnavailableQcPopup();
+      if (layer && layer.popupEnabled !== (qcContexts !== null))
+        layer.popupEnabled = qcContexts !== null;
+      updateQcPopup();
     },
     setVisiblePackageIds(nextIds) {
       if (!alive) return;

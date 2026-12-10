@@ -276,6 +276,12 @@ function createHistoryEntries(entries, { disclosures, openEvidence, packageId } 
         item.append(evidence);
       }
     }
+    if (entry.qcOutcome) {
+      item.append(createTextElement("p", "package-history__context", entry.qcOutcome));
+    }
+    if (entry.qcReason) {
+      item.append(createTextElement("p", "package-history__qc-reason", entry.qcReason));
+    }
     if (entry.commentText) {
       item.append(createTextElement("p", "package-history__comment", entry.commentText));
     }

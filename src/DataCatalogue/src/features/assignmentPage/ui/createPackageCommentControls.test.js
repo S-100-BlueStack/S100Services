@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import test from "node:test";
-import { localHistoryTimeLabel } from "../../../shared/domain/historyPresentation.js";
+import { historyTimeLabel } from "../../../shared/domain/historyPresentation.js";
 import { mountPackageCommentControls } from "./createPackageCommentControls.js";
 
 class Element extends EventTarget {
@@ -205,7 +205,7 @@ test("Live toolbar mounts reasons and direct Discard before existing controls an
       ["time", "div", "p"]
     );
     assert.equal(time.dateTime, item.occurredAtUtc);
-    assert.equal(time.textContent, localHistoryTimeLabel(item.occurredAtUtc));
+    assert.equal(time.textContent, historyTimeLabel(item.occurredAtUtc));
     assert.equal(text.textContent, item.text);
     assert.equal(
       attribution.children.find((child) => child.tagName === "span").textContent,
@@ -281,20 +281,37 @@ test("Live toolbar mounts reasons and direct Discard before existing controls an
 test("Discard reason timestamps default to the browser zone with fixed English formatting", () => {
   const moduleUrl = new URL("../../../shared/domain/historyPresentation.js", import.meta.url);
   const source = `
-    import { localHistoryTimeLabel, historyTimeLabel } from ${JSON.stringify(moduleUrl.href)};
+    import { historyTimeLabel, localClockLabel, historyUtcKey } from ${JSON.stringify(moduleUrl.href)};
     const winter = "2026-11-26T12:35:00Z";
     console.log(JSON.stringify([
-      localHistoryTimeLabel(winter),
-      localHistoryTimeLabel("2026-07-15T12:35:00Z"),
-      localHistoryTimeLabel("2026-11-26T01:05:00Z"),
-      localHistoryTimeLabel("invalid"),
-      historyTimeLabel(winter)
+      historyTimeLabel(winter),
+      historyTimeLabel("2026-07-15T12:35:00Z"),
+      historyTimeLabel("2026-11-26T01:05:00Z"),
+      historyTimeLabel("invalid"),
+      historyTimeLabel("2026-07-15T22:35:00Z"),
+      localClockLabel(new Date("2026-07-15T22:35:00Z")),
+      historyUtcKey("2026-07-15T22:35:00.1234567+00:00")
     ]));
   `;
-  for (const [zone, expected] of [
-    ["Europe/Copenhagen", ["26 Nov 2026, 13:35", "15 Jul 2026, 14:35", "26 Nov 2026, 02:05"]],
-    ["UTC", ["26 Nov 2026, 12:35", "15 Jul 2026, 12:35", "26 Nov 2026, 01:05"]],
-    ["America/Los_Angeles", ["26 Nov 2026, 04:35", "15 Jul 2026, 05:35", "25 Nov 2026, 17:05"]],
+  for (const [zone, expected, late, clock] of [
+    [
+      "Europe/Copenhagen",
+      ["26 Nov 2026, 13:35", "15 Jul 2026, 14:35", "26 Nov 2026, 02:05"],
+      "16 Jul 2026, 00:35",
+      "00:35",
+    ],
+    [
+      "UTC",
+      ["26 Nov 2026, 12:35", "15 Jul 2026, 12:35", "26 Nov 2026, 01:05"],
+      "15 Jul 2026, 22:35",
+      "22:35",
+    ],
+    [
+      "America/Los_Angeles",
+      ["26 Nov 2026, 04:35", "15 Jul 2026, 05:35", "25 Nov 2026, 17:05"],
+      "15 Jul 2026, 15:35",
+      "15:35",
+    ],
   ]) {
     const output = execFileSync(process.execPath, ["--input-type=module", "--eval", source], {
       env: { ...process.env, TZ: zone },
@@ -303,7 +320,9 @@ test("Discard reason timestamps default to the browser zone with fixed English f
     assert.deepEqual(JSON.parse(output), [
       ...expected,
       "Date unavailable",
-      "26 Nov 2026, 12:35 UTC",
+      late,
+      clock,
+      "2026-07-15T22:35:00.1234567",
     ]);
   }
 });

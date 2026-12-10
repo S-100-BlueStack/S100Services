@@ -384,16 +384,18 @@ function createJobFilterPopoverContent({
   if (sourceMode === "live") {
     for (const section of [
       aoiOverviewSection,
+      quickFilterSection,
+      statusSection,
       prioritySection,
       clusteringSection,
       clusterStyleSection,
-    ])
+    ]) {
       section.element.remove();
-    highPriorityOnlyButton.buttonElement.remove();
-    withRelatedAoisOnlyButton.buttonElement.remove();
+    }
+    clearButton.hidden = true;
+    summaryElement.hidden = true;
     const hint = document.createElement("p");
-    hint.textContent =
-      "Filters apply to Packages from all loaded Workspaces, regardless of map visibility. Severity bands and map filters are unavailable. Status is mock-only.";
+    hint.textContent = "Use Work Scope and Status in the Packages panel to filter live Packages.";
     scrollElement.prepend(hint);
   }
   contentElement.append(headerElement, summaryElement, scrollElement);

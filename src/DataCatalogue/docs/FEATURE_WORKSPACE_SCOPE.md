@@ -40,8 +40,8 @@ prototype uses historical Workspace-like terminology; its `Work stream` and
 `WorkStream` references do not denote the new live Workstream label.
 
 The current Main Map uses one Work Scope for Workstream and optional Workspace
-selection, with `Show empty Workspaces`. The Compilation/QC design preview is
-accepted as presentation only. See the [tracker](PROJECT_TRACKER.md) and
+selection, with `Show empty Workspaces` and the ephemeral Compilation/QC mode.
+See the [tracker](PROJECT_TRACKER.md) and
 [architecture](ARCHITECTURE.md) for current behavior. Older DC-001, DC-STAB-02E and
 integration candidate descriptions are historical where superseded, including
 former map-only visibility controls and earlier geometry limitations.
@@ -63,16 +63,40 @@ contexts. Live Compilation status belongs to the current assignment round
 of the full tuple. `Done` and `No update` are eligible for QC. Pressing
 the active outcome sends an explicit Open request. AOI loss and re-match
 preserve progress within the round. Actual unbind and rebind starts Open.
-Work Scope, Workspace colors, open counts and list filtering use the same
+Work Scope, Workspace colors, outstanding counts and list filtering use the same
 verified contextual snapshot. Ownership and binding state stay independent.
 
-The contextual QC backend candidate uses the same assignment round and revision
+Contextual QC uses the same assignment round and revision
 as Compilation. Approve preserves the outcome. Undo approval returns QC to
 pending. Reject returns the affected Job to Open and records the reason.
 Actual Compilation changes reset QC eligibility. Content edits and overlap
-loss/regain preserve QC evidence within the same round. The existing Main
-Map still presents the accepted design preview until FE-01. See the
+loss/regain preserve QC evidence within the same round. See the
 [QC contract](BACKEND_CONTRACTS.md#dc-package-qc-01-be-01---contextual-quality-control).
+
+The live Package list and Main Map Package AOI overview apply the same
+Workstream, Workspace and Status choices to contextual Jobs. Compilation
+offers Open (default), Completed and All. QC offers Pending QC (default),
+Approved and All. QC eligibility requires a terminal Compilation outcome.
+Each mode keeps its choice in memory through refresh. The list groups
+matching contexts by canonical Package ID and pages those groups 25 at a
+time. The overview and its QC popup use all matching contexts.
+Details may display a mode-eligible context outside the page or Status choice.
+
+Counts measure Open in Compilation and Pending QC in QC. Unknown counts retain
+Workspace coverage. Show empty controls Workspace polygons and labels. It
+keeps an explicitly selected Workspace visible. Completed and approved work
+remain available under their respective Status choices when a Workspace
+polygon is hidden.
+
+QC displays the recorded Compilation account for Done and No update. Approved
+contexts retain that attribution. A matching authorized profile already loaded
+for the Package can supply the display name and photo. The current status
+contract supplies no Compilation event reference for a standalone profile
+request. Compilation exposes active rejection feedback for the exact context,
+independent of Package–Workstream binding comments. Its recorded event is
+eligible for the existing optional actor profile read. The reason remains
+available through History after the active rejection clears. Displayed times
+use the browser's local time.
 
 OWNER-01-BE-01 defines an advisory Workspace lock. Catalogue users with a
 mapped B-number may take responsibility, including takeover from an existing
@@ -101,7 +125,7 @@ Severity uses exact unsigned 64-bit ordering: `0` is highest priority,
 `Unspecified`. Keep the exact value through normalization and sorting.
 
 The left live Package Details panel shows authorized committed Package and
-binding events. Windows actors come from the authenticated mutation principal.
+binding events using History v5, including contextual QC decisions. Windows actors come from the authenticated mutation principal.
 Current AD name/photo enrichment is optional. History retention follows the
 event store. See [backend contracts](BACKEND_CONTRACTS.md) for actor fallback,
 paging and profile behavior.
@@ -115,8 +139,8 @@ same pair share availability. Other Workstreams and other Packages have
 independent availability. Blue signals saved comments and gray confirms
 absence. Loading, unknown and failure have separate cues.
 
-The popup names the Workstream and shows one page at a time with recorded UTC
-time and actor. Optional directory names and photos use the existing
+The popup names the Workstream and shows one page at a time with the recorded
+actor and browser-local time. Optional directory names and photos use the existing
 event-scoped profile route. Comment-only Save refreshes the affected
 binding's availability when the list is visible. Existing binding
 synchronization applies when bindings also change. Package-level comments
@@ -184,7 +208,7 @@ action for saved comments. Reassign the Workstream or discard its local draft
 if it is unchecked before Save. A partial Save clears only confirmed comments.
 An uncertain comment retry retains the same operation UUID and text. Comments
 belong to the canonical Package and Workstream pair and appear in Package
-History with their recorded actor and UTC time. See the
+History with their recorded actor and browser-local time. See the
 [binding comments contract](BACKEND_CONTRACTS.md#comment-01---workstream-binding-comments).
 
 ## Historical Main Map behavior (DC-STAB-02E, 2026-11-04)

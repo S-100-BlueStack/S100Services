@@ -1,3 +1,4 @@
+import { historyTimeLabel } from "../../../shared/domain/historyPresentation.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createPipelineRow } from "./createPipelineRow.js";
@@ -285,7 +286,9 @@ test("An inactive Workstream exposes immutable plain-text comments in the existi
     assert.equal(commentInput.readOnly, true);
     const [list] = commentEditor.children.at(-1).children;
     const [header, savedText] = list.children[0].children;
-    assert.match(header.children[1].textContent, /UTC$/);
+    const time = header.children[1];
+    assert.equal(time.dateTime, "2026-11-25T13:00:00Z");
+    assert.equal(time.textContent, historyTimeLabel(time.dateTime));
     assert.equal(savedText.textContent, text);
     assert.equal(savedText.children.length, 0);
     commentEditor.dispatch("keydown", { key: "Escape" });

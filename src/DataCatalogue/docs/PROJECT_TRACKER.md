@@ -170,12 +170,25 @@ integration details.
   verified against the source export. Live status uses conditional writes,
   affected-Workspace readback and History v4 across shared readers.
   Deployment remains unverified.
-- DC-PACKAGE-QC-01-BE-01 is a backend candidate pending Windows acceptance.
-  The shared revision covers both Compilation and QC in each contextual
-  assignment round. Reject requires a reason and returns that context to Open.
-  Use isolated data until readers compatible with History v5 are accepted and
-  deployed. FE-01 follows backend acceptance and retains the accepted preview
-  design. QC role separation and STORE-01 are separate.
+- DC-PACKAGE-QC-01-BE-01 was accepted at
+  `3adb2ba92e764571e46b0eb29efde2b714fb23e0`. The user reported local backend
+  and frontend tests passed. Deployment is unverified.
+- DC-PACKAGE-QC-01-FE-01 is a candidate awaiting local acceptance. Main Map uses
+  Compilation and QC as Work Scope projections of the same catalogue. QC uses
+  contextual conditional writes, Pending QC counts, and reason-required rejection
+  to Open. Both History views and Discard/Reopen verification request v5.
+  Use isolated data until compatible deployment. QC role separation and STORE-01
+  remain separate.
+- DC-PACKAGE-QC-01-FE-01-CORRECTION-01 v2 followed
+  user testing of v1 and adds explicit list-only Status choices, aligned QC
+  actions, recorded Compilation attribution and contextual QC feedback.
+  The correction carries the local whitespace-regex lint fix forward.
+- DC-PACKAGE-QC-01-FE-01-CORRECTION-02 v3 follows the user's visual acceptance
+  of the v2 button alignment and colors. The candidate shares Status between
+  the list and Main Map Package AOI overview, pages the list at 25 Package
+  groups, enriches active QC feedback through its recorded event, and displays
+  browser-local times. Local acceptance and compatible deployment remain open.
+  PAGE-02 and the compiler profile reference are separate follow-ups.
 - DC-QC-REWORK-PACKAGE-01 is deferred. A future design must settle copied
   content, references, assignment, original Package lifecycle, atomicity
   and retry safety before rejection can create a related rework Package.
@@ -193,8 +206,8 @@ integration details.
 | 3a       | DC-ASSIGN-MATCH-PREVIEW-BE-01            | Accepted at `7fb5a3e2` (user-reported Windows x64/CoreHost acceptance). Deployment unverified.                                    |
 | 3b       | DC-ASSIGN-MATCH-PREVIEW-FE-01            | Accepted at `425170a1` (user-reported). Compatible deployment remains unverified.                                                 |
 | 4a       | JOB-01-BE-01                             | Accepted at `9505e014` (user-reported Windows x64/CoreHost acceptance). Deployment unverified.                                    |
-| 4b       | JOB-01-FE-01                             | Accepted at `0e7c7c7e`. Coordinate History v4 rollout before ordinary Compilation writes.                                         |
-| 5        | DC-PACKAGE-QC-01                         | BE-01 candidate pending Windows acceptance. FE-01 and History v5 reader rollout follow.                                           |
+| 4b       | JOB-01-FE-01                             | Accepted at `0e7c7c7e`. History reader superseded by FE-01 v5.                                                                    |
+| 5        | DC-PACKAGE-QC-01                         | BE-01 accepted at `3adb2ba9`. FE-01 candidate awaits local acceptance and coordinated v5 rollout.                                 |
 | 6        | Archive import and external integrations | Verify deferred contracts for WorkZone, Notices to Mariners and other integrations.                                               |
 
 Parallel backend work covers STORE-01, Source URI and BIND-02. PAGE-02 remains measurement-driven after acceptance of Main Map
@@ -646,9 +659,8 @@ standing commit convention; no new local run is claimed here.
   sections below; technical Pipeline references and historical evidence remain
   valid. No dependency, backend or authorization change.
 - DC-PACKAGE-QC-01 design preview is accepted in user-reported commit
-  `d038defa009814f60e6c25c660f232a2dce6a722`, merged into this baseline. Functional
-  QC filtering remains open. Preserve the preview without scope changes, status
-  writes, new reads or persisted workflow state.
+  `d038defa009814f60e6c25c660f232a2dce6a722`. Functional filtering and decisions
+  were outside that delivery and are covered by the current FE-01 candidate.
 - Acceptance: verify both themes, long labels, keyboard/ARIA, unchanged Work
   Scope and contextual statuses, saved Workspace matches, and identical wire
   contracts/request behavior. See the candidate delivery report for actual checks.
@@ -751,6 +763,8 @@ This shortlist records the meeting sequence. The current status above supersedes
 - Keep `DC-PACKAGE-HISTORY-01` (finding older or archived Packages in the catalogue), `JOB-01` (durable contextual Job status/history), and this individual Package timeline distinct. They may share backend capabilities after agreement but none implies the others are complete.
 
 ### DC-PACKAGE-QC-01 - Compilation / QC work mode
+
+Historical design and acceptance record. See current status above for FE-01.
 
 **Observed:** The planned workflow introduces quality control (QC) in addition to the working/compilation phase. Users want a compact toggle by the Main Map Packages list, in the spirit of the existing `Show empty Workspaces` control, switching between `Compilation` and `QC` and filtering Packages by workflow state.
 

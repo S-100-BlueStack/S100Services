@@ -1,3 +1,4 @@
+import { sameJobStatusEvidence } from "../../../shared/api/jobStatusEvidence.js";
 import { createPackageMetadataGuard } from "../../../shared/domain/packageMetadataProjection.js";
 import { collectPages } from "../../../shared/api/catalogueService.js";
 import { workspaceGeometryContextKey } from "../../../shared/api/workspaceGeometry.js";
@@ -152,12 +153,16 @@ export function createLiveJobServiceAdapter({
       );
       if (
         changed !== (job.status !== status) ||
-        (!changed &&
-          (jobStatus.updatedAtUtc !== job.jobStatus.updatedAtUtc ||
-            jobStatus.updatedBy !== job.jobStatus.updatedBy))
+        (!changed && !sameJobStatusEvidence(job.jobStatus, jobStatus))
       ) {
         throw new Error("API returned inconsistent Compilation status evidence.");
       }
+      return { jobStatus, changed };
+    },
+    async updateJobQc(job, action, reason) {
+      const { changed, ...jobStatus } = await catalogue.updateJobQc(job, action, reason, {
+        signal: AbortSignal.timeout(30_000),
+      });
       return { jobStatus, changed };
     },
     async readWorkspaceJobs(context, currentJobs, { signal } = {}) {

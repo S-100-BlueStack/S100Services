@@ -14,6 +14,7 @@ const OPEN_STATUS = {
   revision: "A".repeat(64),
   updatedAtUtc: null,
   updatedBy: null,
+  qc: { status: "notReady", updatedAtUtc: null, updatedBy: null, rejection: null },
 };
 
 const page = (items, totalCount = items.length) => ({ items, page: 1, pageSize: 25, totalCount });
@@ -433,8 +434,22 @@ test("Both membership routes require the same exact Compilation evidence", async
   for (const [wire, status] of [
     [OPEN_STATUS, "todo"],
     [recorded, "todo"],
-    [{ ...recorded, status: "done" }, "done"],
-    [{ ...recorded, status: "noUpdate" }, "noUpdate"],
+    [
+      {
+        ...recorded,
+        status: "done",
+        qc: { status: "pending", updatedAtUtc: null, updatedBy: null, rejection: null },
+      },
+      "done",
+    ],
+    [
+      {
+        ...recorded,
+        status: "noUpdate",
+        qc: { status: "pending", updatedAtUtc: null, updatedBy: null, rejection: null },
+      },
+      "noUpdate",
+    ],
   ]) {
     jobStatus = wire;
     assert.deepEqual((await overview()).jobStatus, { ...wire, status });
@@ -444,6 +459,8 @@ test("Both membership routes require the same exact Compilation evidence", async
     undefined,
     null,
     "open",
+    { ...OPEN_STATUS, qc: undefined },
+    { ...OPEN_STATUS, qc: { ...OPEN_STATUS.qc, status: "pending" } },
     { ...OPEN_STATUS, status: "todo" },
     { ...OPEN_STATUS, status: "inProgress" },
     { ...OPEN_STATUS, revision: "a".repeat(64) },
@@ -458,7 +475,91 @@ test("Both membership routes require the same exact Compilation evidence", async
     { ...recorded, updatedAtUtc: null },
   ]) {
     jobStatus = invalid;
-    await assert.rejects(overview(), /invalid Compilation status evidence/);
-    await assert.rejects(continuation(), /invalid Compilation status evidence/);
+    await assert.rejects(overview(), /invalid Compilation or QC status evidence/);
+    await assert.rejects(continuation(), /invalid Compilation or QC status evidence/);
   }
+});
+
+test("QC validates the captured receipt and trims rejection reasons using .NET whitespace rules", async () => {
+  const calls = [];
+  const context = {
+    packageId: "opaque/id",
+    pipelineId: "ENC",
+    workspaceId: "workspace",
+    jobStatus: {
+      ...OPEN_STATUS,
+      status: "done",
+      updatedBy: "B123456",
+      updatedAtUtc: "2026-12-09T10:00:00Z",
+      qc: { ...OPEN_STATUS.qc, status: "pending" },
+    },
+  };
+  const decided = { updatedAtUtc: "2026-12-09T11:00:00Z", updatedBy: "B654321" };
+  const rejected = {
+    ...decided,
+    status: "open",
+    revision: "B".repeat(64),
+    changed: true,
+    qc: {
+      ...decided,
+      status: "notReady",
+      rejection: {
+        eventId: "70d275eb-bd00-4b88-81d1-e39803631223",
+        reason: "\ufeffReview\nchart",
+        occurredAtUtc: decided.updatedAtUtc,
+        actor: decided.updatedBy,
+      },
+    },
+  };
+  let reply = rejected;
+  const service = createCatalogueService({
+    async request(path, { method, body }) {
+      calls.push({ path, method, body });
+      return reply;
+    },
+  });
+  for (const reason of [null, "\u0085", "x".repeat(4001), "\u0085" + "😀".repeat(2000)]) {
+    await assert.rejects(service.updateJobQc(context, "reject", reason));
+  }
+  assert.equal(calls.length, 0);
+  const reason = "\u0085\ufeffReview\nchart\u2002";
+  const result = await service.updateJobQc(context, "reject", reason);
+  assert.equal(result.qc.rejection.reason, "\ufeffReview\nchart");
+  assert.deepEqual(calls, [
+    {
+      path: "/v1/pipelines/ENC/workspaces/workspace/packages/opaque%2Fid/qc",
+      method: "POST",
+      body: { expectedRevision: context.jobStatus.revision, action: "reject", reason },
+    },
+  ]);
+  for (const invalid of [
+    { ...rejected, revision: context.jobStatus.revision },
+    { ...rejected, updatedBy: "Different actor" },
+    { ...rejected, qc: { ...rejected.qc, rejection: null } },
+    {
+      ...rejected,
+      qc: { ...rejected.qc, rejection: { ...rejected.qc.rejection, reason: "Other" } },
+    },
+  ]) {
+    reply = invalid;
+    await assert.rejects(service.updateJobQc(context, "reject", reason));
+  }
+  const atLimit = "😀".repeat(2000);
+  reply = {
+    ...rejected,
+    qc: { ...rejected.qc, rejection: { ...rejected.qc.rejection, reason: atLimit } },
+  };
+  assert.equal(
+    (await service.updateJobQc(context, "reject", atLimit)).qc.rejection.reason,
+    atLimit
+  );
+  reply = {
+    ...context.jobStatus,
+    revision: "B".repeat(64),
+    changed: true,
+    qc: { ...decided, status: "approved", rejection: null },
+  };
+  assert.equal((await service.updateJobQc(context, "approve")).qc.updatedBy, decided.updatedBy);
+  reply.updatedBy = decided.updatedBy;
+  await assert.rejects(service.updateJobQc(context, "approve"), /invalid QC receipt/);
 });

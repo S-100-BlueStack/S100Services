@@ -12,10 +12,7 @@ import { createJobService } from "./jobService.js";
 import { createLiveJobServiceAdapter } from "./liveJobServiceAdapter.js";
 import { createLiveAssignmentServices } from "../../assignments/services/liveAssignmentServices.js";
 import { createAssignmentSession } from "../../assignments/state/createAssignmentSession.js";
-import {
-  countOpenJobsByWorkspace,
-  getVisiblePackageIdsForScope,
-} from "../domain/packageScopeFilter.js";
+import { countOpenJobsByWorkspace, projectPackageOverview } from "../domain/packageScopeFilter.js";
 import { loadPackageAois } from "../../map/packages/loadPackageAois.js";
 
 const aoi = {
@@ -43,7 +40,13 @@ function member(packageId) {
     packageId,
     shortId: packageId,
     aoi,
-    jobStatus: { status: "open", revision: "A".repeat(64), updatedAtUtc: null, updatedBy: null },
+    jobStatus: {
+      status: "open",
+      revision: "A".repeat(64),
+      updatedAtUtc: null,
+      updatedBy: null,
+      qc: { status: "notReady", updatedAtUtc: null, updatedBy: null, rejection: null },
+    },
   };
 }
 
@@ -79,9 +82,9 @@ function fixture(pipelines, packages = ["shared"], { coordinateLiveRefresh = fal
           calls.push({ kind: `package-${subresource}`, method });
           if (method === "GET") {
             if (subresource === "history") {
-              assert.deepEqual(searchParams.getAll("contractVersion"), ["4"]);
+              assert.deepEqual(searchParams.getAll("contractVersion"), ["5"]);
               return Response.json({
-                contractVersion: 4,
+                contractVersion: 5,
                 packageId: id,
                 items: items.map(
                   ({
@@ -623,7 +626,7 @@ test("Binding and unbinding reconcile real wire clients through one bounded Over
   assert.deepEqual(f.published[0].jobs, data.jobs);
   assert.equal(new Set(data.jobs.map(({ id }) => id)).size, 3);
   assert.equal(countOpenJobsByWorkspace(data.jobs).size, 3);
-  const visiblePackageIds = getVisiblePackageIdsForScope(data.jobs, scope);
+  const visiblePackageIds = projectPackageOverview(data.jobs, scope).packageIds;
   assert.deepEqual(visiblePackageIds, ["shared"]);
   const geometry = await loadPackageAois(f.catalogue, scope);
   assert.equal(geometry[0].shortId, "shared");
@@ -647,9 +650,9 @@ test("Binding and unbinding reconcile real wire clients through one bounded Over
   f.calls.length = 0;
   assert.equal((await f.store.loadJobs()).ok, true);
   assert.deepEqual(f.published.at(-1).jobs, []);
-  assert.deepEqual(getVisiblePackageIdsForScope(f.store.getSnapshot().jobs, scope), []);
+  assert.deepEqual(projectPackageOverview(f.store.getSnapshot().jobs, scope).packageIds, []);
   const afterUnbind = await loadPackageAois(f.catalogue, scope);
-  const idsAfterUnbind = getVisiblePackageIdsForScope(f.store.getSnapshot().jobs, scope);
+  const idsAfterUnbind = projectPackageOverview(f.store.getSnapshot().jobs, scope).packageIds;
   assert.deepEqual(
     afterUnbind.filter(({ packageId }) => idsAfterUnbind.includes(packageId)),
     []

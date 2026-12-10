@@ -119,3 +119,37 @@ test("Scoped reconciliation publishes recovered counts while the full catalogue 
   );
   assert.equal(published.at(-1).size, 0);
 });
+
+test("A mode switch during an outstanding read projects known counts and later publishes the same mode", () => {
+  const published = [];
+  const sync = createWorkspaceJobColorSync({
+    publishCounts: (counts, mode) => published.push({ counts, mode }),
+  });
+  const verified = [
+    { ...job("a", "enc", "east"), source: "live" },
+    {
+      ...job("b", "enc", "east", "done"),
+      source: "live",
+      jobStatus: { qc: { status: "pending" } },
+    },
+  ];
+  sync.onJobsChanged(snapshot(verified, JOB_STORE_CHANGE_TYPE.JOBS_LOADED));
+  sync.setMode(
+    "qc",
+    snapshot(verified, JOB_STORE_CHANGE_TYPE.JOBS_LOADED, {
+      isLoading: true,
+      lastSuccessfulLoadAt: 123,
+    })
+  );
+  assert.deepEqual(
+    published.map(({ counts, mode }) => [mode, ...counts.values()]),
+    [
+      ["compilation", 1],
+      ["qc", 1],
+    ]
+  );
+  sync.onJobsChanged(snapshot(verified, JOB_STORE_CHANGE_TYPE.JOBS_LOAD_FAILED));
+  assert.equal(published.length, 2);
+  sync.onJobsChanged(snapshot([verified[0]], JOB_STORE_CHANGE_TYPE.JOBS_LOADED));
+  assert.deepEqual(published.at(-1), { counts: new Map(), mode: "qc" });
+});

@@ -1,3 +1,4 @@
+import { historyTimeLabel } from "../../../shared/domain/historyPresentation.js";
 function textElement(tag, text) {
   const element = document.createElement(tag);
   element.textContent = text;
@@ -73,7 +74,10 @@ export function createWorkStreamRow(workStream, session) {
     for (const comment of savedComments.slice(Math.max(0, end - 20), end).reverse()) {
       const item = document.createElement("div");
       item.className = "dc-work-stream-history__item";
-      const meta = textElement("small", `${comment.author} · ${comment.createdAt}`);
+      const timestamp = /^\d{4}-\d{2}-\d{2}$/.test(comment.createdAt)
+        ? comment.createdAt
+        : historyTimeLabel(comment.createdAt);
+      const meta = textElement("small", `${comment.author} · ${timestamp}`);
       const text = textElement("p", comment.text);
       text.className = "dc-assignment-text";
       item.append(meta, text);

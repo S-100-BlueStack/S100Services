@@ -134,7 +134,34 @@ colors; forced-colors mode uses system highlight colors. A native status region
 announces unavailable QC filtering. Stable native controls avoid replacing focus
 during scope option updates and require no Calcite shadow-DOM access. This is
 presentation state only, not a second scope or a persisted workflow filter.
-The user accepted this design preview; functional QC filtering remains open.
+The user accepted this design preview. FE-01 below activates filtering.
+
+---
+
+## DC-PACKAGE-QC-01-FE-01 - Native work mode and rejection confirmation
+
+The functional integration retains the mounted native work-mode radios and
+removes the preview notice. The rejection dialog uses native `dialog`, a
+labelled `textarea` and explicit buttons to keep multiline input, modal focus
+and Escape scoped to one confirmation. Existing Calcite buttons remain the
+contextual list and Details actions. The decision status and multiline reason
+use text nodes, and the new UI styles use public theme tokens.
+
+Correction 01 adds a native labelled Status select to the Packages list. Its
+mounted control preserves native keyboard navigation while the list content
+changes. QC feedback follows the existing manual native popover pattern to
+anchor outside the scrolling panel. It uses a contextual rejection in memory.
+Approve uses the public Calcite Button brand style and Reject uses danger.
+Calcite Button 5.2 documents brand, danger, inverse and neutral kinds. Undo
+approval is neutral. The destructive confirmation is a Calcite Button inside
+the existing native dialog. See the [Button API](https://developers.arcgis.com/calcite-design-system/components/button/).
+
+Correction 02 retains the public Calcite decision buttons and native Status
+select. Compact native page buttons with Calcite icons keep keyboard focus
+in the mounted toolbar while whole Package groups change. The anchored QC
+feedback disclosure uses a labelled native scroll region and the existing
+History avatar pattern. The recorded rejection appears before optional
+profile enrichment and remains available during directory failures.
 
 ---
 

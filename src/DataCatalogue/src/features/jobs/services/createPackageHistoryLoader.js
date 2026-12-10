@@ -23,18 +23,38 @@ const TITLES = Object.freeze({
   packageReopened: "Package reopened",
 });
 
+const QC_TITLES = {
+  approve: "QC approved",
+  undoApproval: "QC approval undone",
+  reject: "QC rejected",
+  compilationChanged: "QC approval cleared",
+};
+const QC_LABELS = { approved: "Approved", pending: "Pending QC", notReady: "Not ready" };
+
+function describeQcChange(change) {
+  const before = getJobStatusLabel(change.compilationBefore);
+  const after = getJobStatusLabel(change.compilationAfter);
+  const compilation = before === after ? after : `${before} → ${after}`;
+  return `Compilation: ${compilation} · QC: ${QC_LABELS[change.qcBefore]} → ${QC_LABELS[change.qcAfter]}`;
+}
+
 function presentEvent(event) {
   const statusChange = event.jobStatusChange;
+  const qcChange = event.jobQcChange;
+  const contextChange = qcChange ?? statusChange;
   const workstream = event.pipelineName ?? event.pipelineId;
   return {
     id: event.id,
     dateTime: event.occurredAtUtc,
     timeLabel: historyTimeLabel(event.occurredAtUtc),
-    title: statusChange
-      ? `Compilation: ${getJobStatusLabel(statusChange.before)} → ${getJobStatusLabel(statusChange.after)}`
-      : event.eventType === "severityUpdated" && event.changes
-        ? "Severity updated"
-        : TITLES[event.eventType],
+    title: qcChange
+      ? QC_TITLES[qcChange.action]
+      : statusChange
+        ? `Compilation: ${getJobStatusLabel(statusChange.before)} → ${getJobStatusLabel(statusChange.after)}`
+        : event.eventType === "severityUpdated" && event.changes
+          ? "Severity updated"
+          : TITLES[event.eventType],
+    ...(qcChange && { qcOutcome: describeQcChange(qcChange), qcReason: qcChange.reason }),
     editOperationId: event.editOperationId,
     eventType: event.eventType,
     changes: event.changes,
@@ -43,8 +63,8 @@ function presentEvent(event) {
     actor: historyActorLabel(event.actor),
     actorIdentity: event.actor,
     ...(event.commentText ? { commentText: event.commentText } : {}),
-    context: statusChange
-      ? `Workstream: ${workstream} · Workspace: ${statusChange.workspaceName ?? statusChange.workspaceId}`
+    context: contextChange
+      ? `Workstream: ${workstream} · Workspace: ${contextChange.workspaceName ?? contextChange.workspaceId}`
       : event.pipelineId
         ? `Workstream: ${workstream}`
         : event.severity !== null

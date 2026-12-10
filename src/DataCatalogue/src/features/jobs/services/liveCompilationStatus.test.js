@@ -43,6 +43,12 @@ function fixture(ids = [PKG, "sibling"]) {
     revision: (++revision).toString(16).padStart(64, "0").toUpperCase(),
     updatedAtUtc: recorded ? UTC : null,
     updatedBy: recorded ? ACTOR : null,
+    qc: {
+      status: status === "open" ? "notReady" : "pending",
+      updatedAtUtc: null,
+      updatedBy: null,
+      rejection: null,
+    },
   });
   const member = (packageId) => ({ packageId, shortId: packageId, jobStatus: evidence() });
   const scopes = new Map([
@@ -69,7 +75,9 @@ function fixture(ids = [PKG, "sibling"]) {
                 ? "overview"
                 : action === "status"
                   ? "write"
-                  : "membership";
+                  : action === "qc"
+                    ? "qc"
+                    : "membership";
         const call = { kind, id, workspace, packageId, number, size, url, ...options };
         calls.push(call);
         const intercepted = await intercept(call);
@@ -103,6 +111,33 @@ function fixture(ids = [PKG, "sibling"]) {
         const row = members.find((item) => item.packageId === packageId);
         if (!row) return conflict("jobMembershipChanged");
         const request = JSON.parse(options.body);
+        if (kind === "qc") {
+          assert.equal(options.method, "POST");
+          if (row.jobStatus.revision !== request.expectedRevision)
+            return conflict("jobStatusRevisionConflict");
+          const before = row.jobStatus;
+          const target = { approve: "approved", undoApproval: "pending", reject: "notReady" }[
+            request.action
+          ];
+          const canReview =
+            request.action === "reject"
+              ? before.qc.status === "pending"
+              : before.status !== "open" && Boolean(target);
+          if (!canReview) return conflict("jobQcTransitionConflict");
+          if (before.qc.status === target) return Response.json({ ...before, changed: false });
+          const rejected = request.action === "reject";
+          const next = evidence(rejected ? "open" : before.status, true);
+          next.qc = {
+            status: target,
+            updatedAtUtc: UTC,
+            updatedBy: ACTOR,
+            rejection: rejected
+              ? { eventId: EAST, reason: request.reason.trim(), occurredAtUtc: UTC, actor: ACTOR }
+              : null,
+          };
+          row.jobStatus = next;
+          return Response.json({ ...next, changed: true });
+        }
         assert.equal(options.method, "PUT");
         assert.deepEqual(Object.keys(request).sort(), ["expectedRevision", "status"]);
         if (row.jobStatus.revision !== request.expectedRevision)
@@ -471,4 +506,95 @@ test("Leaving during verification retires the Workspace read even if transport i
   assert.equal((await result).stale, true);
   assert.equal(f.find().status, "noUpdate");
   assert.equal(f.store.hasPendingStatusUpdate(), false);
+});
+
+test("QC and Compilation share revision, isolate contextual rows and require no extra reads on receipts", async (t) => {
+  const f = fixture();
+  f.scopes.get(key(ENC))[0].jobStatus = f.evidence("noUpdate");
+  f.scopes.get(key(PAPER))[0].jobStatus = f.evidence("done");
+  assert.equal((await f.store.loadJobs()).ok, true);
+  const review = (job, action, reason) =>
+    f.store.updateJobQc(job.id, action, job.jobStatus.revision, reason);
+  f.calls.length = 0;
+  const start = f.find();
+  const other = f.find(PAPER);
+  const approving = review(start, "approve");
+  assert.equal((await f.write(start, "todo")).stale, true);
+  assert.equal((await approving).ok, true);
+  assert.equal(f.find().status, "noUpdate");
+  assert.equal(f.find().jobStatus.qc.status, "approved");
+  const noOp = await review(f.find(), "approve");
+  assert.equal(noOp.data.changed, false);
+  assert.deepEqual(f.invalidated, [PKG]);
+  noOp.data.jobStatus.qc.status = "pending";
+  assert.equal(f.find().jobStatus.qc.status, "approved");
+  assert.equal((await review(start, "reject", "Stale draft")).stale, true);
+  assert.equal((await review(f.find(), "undoApproval")).ok, true);
+  assert.equal(f.find().jobStatus.qc.status, "pending");
+  const reason = " Review <source>\nCheck chart. ";
+  const rejectionRevision = f.find().jobStatus.revision;
+  assert.equal((await review(f.find(), "reject", reason)).ok, true);
+  assert.equal(f.find().status, "todo");
+  assert.equal(f.find().jobStatus.qc.rejection.reason, reason.trim());
+  assert.deepEqual(f.find(PAPER).jobStatus, other.jobStatus);
+  assert.deepEqual(
+    f.calls.map(({ kind }) => kind),
+    ["qc", "qc", "qc", "qc"]
+  );
+  assert.deepEqual(JSON.parse(f.calls.at(-1).body), {
+    action: "reject",
+    expectedRevision: rejectionRevision,
+    reason,
+  });
+  assert.equal(f.invalidated.length, 3);
+  assert.equal((await f.write(f.find(), "done")).ok, true);
+  assert.equal(f.find().jobStatus.qc.rejection, null);
+  assert.equal(f.find().jobStatus.qc.status, "pending");
+  assert.equal((await review(f.find(), "approve")).ok, true);
+  assert.equal((await f.write(f.find(), "noUpdate")).ok, true);
+  assert.equal(f.find().jobStatus.qc.status, "pending");
+  assert.equal(f.find().jobStatus.qc.updatedBy, null);
+  t.diagnostic(
+    "Five QC POSTs and two Compilation PUTs across both terminal outcomes; zero catalogue, membership or metadata reads after startup."
+  );
+});
+
+test("QC conflict and uncertain receipt reconcile together with one complete affected Workspace read", async (t) => {
+  const f = fixture();
+  f.scopes.get(key(ENC))[0].jobStatus = f.evidence("done");
+  f.scopes.get(key(ENC))[1].jobStatus = f.evidence("noUpdate");
+  await f.store.loadJobs();
+  f.calls.length = 0;
+  const delayed = deferred();
+  f.intercept(({ kind, packageId }) => {
+    if (kind !== "qc") return null;
+    if (packageId === PKG) return conflict("jobQcTransitionConflict");
+    return delayed.promise;
+  });
+  const a = f.find();
+  const b = f.find(ENC, "sibling");
+  const first = f.store.updateJobQc(a.id, "approve", a.jobStatus.revision);
+  const second = f.store.updateJobQc(b.id, "reject", b.jobStatus.revision, "Reason");
+  await nextTurn();
+  assert.deepEqual(
+    f.calls.map(({ kind }) => kind),
+    ["qc", "qc"]
+  );
+  f.scopes.get(key(ENC))[0].jobStatus = {
+    ...f.evidence("done"),
+    qc: { status: "approved", updatedAtUtc: UTC, updatedBy: ACTOR, rejection: null },
+  };
+  delayed.resolve(Response.json({ changed: true }));
+  assert.equal((await first).ok, false);
+  assert.equal((await second).ok, false);
+  assert.equal(f.find().jobStatus.qc.status, "approved");
+  assert.equal(f.find(ENC, "sibling").status, "noUpdate");
+  assert.deepEqual(
+    f.calls.map(({ kind }) => kind),
+    ["qc", "qc", "membership"]
+  );
+  assert.ok(f.invalidated.includes(PKG));
+  t.diagnostic(
+    "Two distinct writes shared one Workspace membership read after both wire results settled."
+  );
 });

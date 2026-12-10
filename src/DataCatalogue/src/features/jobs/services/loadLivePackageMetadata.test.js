@@ -12,6 +12,7 @@ const OPEN_STATUS = {
   revision: "A".repeat(64),
   updatedAtUtc: null,
   updatedBy: null,
+  qc: { status: "notReady", updatedAtUtc: null, updatedBy: null, rejection: null },
 };
 const membership = (values, jobStatus = OPEN_STATUS) => ({
   page: 0,
@@ -259,6 +260,7 @@ test("bulk metadata hydration observes authoritative Job status on reload", asyn
       revision: "C".repeat(64),
       updatedAtUtc: "2026-12-09T10:00:00Z",
       updatedBy: "B123456",
+      qc: { status: "pending", updatedAtUtc: null, updatedBy: null, rejection: null },
     });
   const second = await adapter.loadJobs();
   assert.equal(second.jobs[0].status, "done");

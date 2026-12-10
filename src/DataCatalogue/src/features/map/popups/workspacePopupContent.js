@@ -1,7 +1,7 @@
 import { workspaceSelectionKey } from "../workspaces/pipelineVisibility.js";
 
 // The ArcGIS Popup owns visibility, selection, the title and the close button.
-export function createWorkspacePopup({ CustomContent, lock }) {
+export function createWorkspacePopup({ CustomContent, lock, getCount }) {
   let alive = true;
   const bindings = new Map();
   const unsubscribe = lock?.subscribe((key, state) => bindings.get(key)?.render(state));
@@ -21,7 +21,7 @@ export function createWorkspacePopup({ CustomContent, lock }) {
       if (!alive) return null;
       const attributes = graphic?.attributes ?? {};
       const key = workspaceSelectionKey(attributes);
-      const binding = createContent(attributes);
+      const binding = createContent(attributes, getCount?.(attributes));
       retireBinding(key);
       bindings.set(key, binding);
       if (lock) {
@@ -48,6 +48,9 @@ export function createWorkspacePopup({ CustomContent, lock }) {
       content: [customContent],
       actions: [],
       overwriteActions: true,
+    },
+    updateCount(attributes) {
+      bindings.get(workspaceSelectionKey(attributes))?.updateCount(getCount?.(attributes));
     },
     retainWorkspaces(keys) {
       for (const key of bindings.keys()) {
@@ -90,9 +93,9 @@ export function watchWorkspacePopupSelection({ view, layer, watch, select }) {
   );
 }
 
-function createContent(attributes) {
+function createContent(attributes, countEvidence) {
   const pipeline = displayName(attributes.pipelineName, attributes.pipelineId, "Unavailable");
-  const openJobs = validOpenCount(attributes.openJobs);
+
   const content = element("div", "dc-workspace-popup");
   content.setAttribute("aria-label", "Workspace details");
 
@@ -124,7 +127,18 @@ function createContent(attributes) {
   heading.textContent = "Information";
   const details = element("dl", "dc-workspace-popup__details");
   appendDetail(details, "Workstream", pipeline);
-  if (openJobs !== null) appendDetail(details, "Open packages", String(openJobs));
+  const count = appendDetail(details, "Open packages", "");
+
+  function updateCount({ count: value, mode } = { count: attributes.openJobs }) {
+    const known = validOpenCount(value);
+    const label = mode === "qc" ? "Packages pending QC" : "Open packages";
+    const text = known === null ? "Unknown" : String(known);
+    if (count.label.textContent !== label) count.label.textContent = label;
+    if (count.description.textContent !== text) count.description.textContent = text;
+  }
+
+  if (countEvidence || validOpenCount(attributes.openJobs) !== null) updateCount(countEvidence);
+  else count.row.remove();
   information.append(heading, details);
   content.append(information);
 
@@ -158,6 +172,7 @@ function createContent(attributes) {
 
   return {
     content,
+    updateCount,
     connect(actions) {
       binding = actions;
       take.onclick = () => {
@@ -403,9 +418,11 @@ function icon(name) {
 
 function appendDetail(details, label, value) {
   const row = element("div", "dc-workspace-popup__detail");
+  const term = text("dt", label);
   const description = text("dd", value);
-  row.append(text("dt", label), description);
+  row.append(term, description);
   details.append(row);
+  return { row, label: term, description };
 }
 
 function validOpenCount(count) {

@@ -7,8 +7,11 @@ import { createCatalogueService } from "../shared/api/catalogueService.js";
 import { loadWorkspaceOverview } from "../shared/api/loadWorkspaceOverview.js";
 import { createLiveJobServiceAdapter } from "../features/jobs/services/liveJobServiceAdapter.js";
 import {
-  countOpenJobsByWorkspace,
-  getVisiblePackageIdsForScope,
+  countOutstandingJobsByWorkspace,
+  filterJobsByPackageScope,
+  isQcMode,
+  filterJobsBySelectedStatus,
+  projectPackageOverview,
   filterWorkspacesByPackageScope,
 } from "../features/jobs/domain/packageScopeFilter.js";
 import { createJobService } from "../features/jobs/services/jobService.js";
@@ -43,11 +46,7 @@ import { createMapWorkspace } from "./ui/createMapWorkspace.js";
 import { createNavbarController } from "./ui/createNavbarController.js";
 import { applyAppBranding } from "./ui/appBranding.js";
 
-const CATALOGUE_TIME_FORMATTER = new Intl.DateTimeFormat("en-GB", {
-  hour: "2-digit",
-  minute: "2-digit",
-  hourCycle: "h23",
-});
+import { localClockLabel } from "../shared/domain/historyPresentation.js";
 
 export async function createApp(rootElement) {
   const runtimeConfig = getRuntimeConfig();
@@ -62,7 +61,12 @@ export async function createApp(rootElement) {
     packageAoiOverview?.revokeGeometryReceipt(id);
   });
   let mainMapActive = true;
-  let currentWorkScope = { pipelineIds: [], workspaceKeys: null, showEmptyWorkspaces: false };
+  let currentWorkScope = {
+    pipelineIds: [],
+    workspaceKeys: null,
+    showEmptyWorkspaces: false,
+    mode: "compilation",
+  };
   let scopeWorkspaces = [];
   let applyingWorkspaceCatalogue = false;
   const basemapSettings = createBasemapSettings({
@@ -148,10 +152,21 @@ export async function createApp(rootElement) {
     readPackageHistoryProfile: live ? catalogue.packageHistoryProfile : undefined,
     readCommentAvailability: live ? catalogue.bindingCommentAvailability : undefined,
     readBindingComments: live ? catalogue.bindingComments : undefined,
-    onScopeChange(scope) {
+    onScopeChange(scope, { statusOnly = false } = {}) {
+      const modeChanged = currentWorkScope.mode !== scope.mode;
       currentWorkScope = scope;
-      mapController.clearWorkspaceHover();
+      if (statusOnly) {
+        updateScopedPackageAois();
+        mapController.refreshAoiPopupContent();
+        return;
+      }
+      if (!modeChanged) mapController.clearWorkspaceHover();
       if (!applyingWorkspaceCatalogue) applyWorkScopeToMap();
+      if (modeChanged) {
+        workspace.setWorkMode(scope.mode);
+        workspaceJobColorSync.setMode(scope.mode, jobStore.getSnapshot());
+        mapController.refreshAoiPopupContent();
+      }
     },
   });
   const lastUpdated = navbar.element.querySelector("#last-updated");
@@ -222,7 +237,8 @@ export async function createApp(rootElement) {
       });
     },
     getJobs() {
-      return jobStore.getSnapshot().jobs;
+      const { jobs } = jobStore.getSnapshot();
+      return live ? filterJobsBySelectedStatus(jobs, currentWorkScope) : jobs;
     },
     onShowRelatedJobs(selectedAoi) {
       const normalizedSelectedAoi = selectedAoiStore.selectAoi(selectedAoi);
@@ -272,6 +288,13 @@ export async function createApp(rootElement) {
       setJobsPanelOpen(true);
     },
     onShowJobDetails(selectedJob) {
+      if (
+        isQcMode(currentWorkScope) &&
+        !filterJobsByPackageScope(jobStore.getSnapshot().jobs, currentWorkScope).some(
+          (job) => job.id === selectedJob?.jobId
+        )
+      )
+        return;
       const normalizedSelectedJob = selectedJobStore.selectJob(selectedJob);
 
       if (!normalizedSelectedJob.jobId) {
@@ -295,7 +318,7 @@ export async function createApp(rootElement) {
 
   const workspaceJobColorSync = live
     ? createWorkspaceJobColorSync({
-        publishCounts: (counts) => mapController.setWorkspaceJobCounts(counts),
+        publishCounts: (counts, mode) => mapController.setWorkspaceJobCounts(counts, mode),
       })
     : null;
 
@@ -321,10 +344,9 @@ export async function createApp(rootElement) {
     // A Pipeline binding alone does not establish Workspace membership. Keep
     // the AOI overview consistent with the authoritative Workspace package lists.
     // Until a successful membership read, do not render Pipeline-only AOIs.
-    const packageIds =
-      snapshot.lastSuccessfulLoadAt !== null
-        ? getVisiblePackageIdsForScope(snapshot.jobs, currentWorkScope)
-        : [];
+    const jobs = snapshot.lastSuccessfulLoadAt !== null ? snapshot.jobs : [];
+    const { contexts, packageIds } = projectPackageOverview(jobs, currentWorkScope);
+    packageAoiOverview.setQcContexts(isQcMode(currentWorkScope) ? contexts : null);
     packageAoiOverview.setVisiblePackageIds(packageIds);
   }
 
@@ -334,15 +356,32 @@ export async function createApp(rootElement) {
     // Until the first successful catalogue read, unknown counts must not
     // incorrectly classify all Workspaces as empty.
     const counts =
-      snapshot.lastSuccessfulLoadAt !== null ? countOpenJobsByWorkspace(snapshot.jobs) : null;
+      snapshot.lastSuccessfulLoadAt !== null
+        ? countOutstandingJobsByWorkspace(snapshot.jobs, currentWorkScope.mode)
+        : null;
     mapController.setVisibleWorkspaces(
       filterWorkspacesByPackageScope(scopeWorkspaces, currentWorkScope, counts)
     );
+    if (isQcMode(currentWorkScope)) {
+      retireMissingMapSelection(filterJobsByPackageScope(snapshot.jobs, currentWorkScope));
+    }
     updateScopedPackageAois();
     packageAoiOverview?.setPipelineIds(currentWorkScope.pipelineIds, {
       reload: reloadPackageAois,
       supersede: membershipChanged,
     });
+  }
+
+  function retireMissingMapSelection(jobs) {
+    const selected = selectedJobStore.getSnapshot().selectedJob;
+    if (!selected?.jobId || jobs.some((job) => job.id === selected.jobId)) return;
+    cancelPendingMapRestores();
+    isSelectedJobMapScopeActive = false;
+    selectedJobStore.clearSelection();
+    mapController.closeJobPopup(selected);
+    mapController.clearJobHighlight();
+    mapController.clearAoiHighlight();
+    mapController.clearAoiJobScope();
   }
 
   const jobsPanelActions = createJobsPanelActions({
@@ -540,7 +579,7 @@ export async function createApp(rootElement) {
         catalogueSequence = sequence;
         const catalogueFailed = type === JOB_STORE_CHANGE_TYPE.JOBS_LOAD_FAILED;
         const loadedAt = snapshot.lastSuccessfulLoadAt;
-        const time = loadedAt === null ? "-" : CATALOGUE_TIME_FORMATTER.format(loadedAt);
+        const time = loadedAt === null ? "-" : localClockLabel(loadedAt);
         const failureLabel = loadedAt === null ? " (unavailable)" : " (stale)";
         lastUpdated.textContent = `Updated: ${time}${catalogueFailed ? failureLabel : ""}`;
         lastUpdated.title = catalogueFailed
@@ -572,18 +611,7 @@ export async function createApp(rootElement) {
           automatic: source === "auto" || source === "metadata-return",
         });
       }
-      if (workspaceCatalogue || scopedMembershipChanged) {
-        const selected = selectedJobStore.getSnapshot().selectedJob;
-        if (selected?.jobId && !snapshot.jobs.some((job) => job.id === selected.jobId)) {
-          cancelPendingMapRestores();
-          isSelectedJobMapScopeActive = false;
-          selectedJobStore.clearSelection();
-          mapController.closeJobPopup(selected);
-          mapController.clearJobHighlight();
-          mapController.clearAoiHighlight();
-          mapController.clearAoiJobScope();
-        }
-      }
+      if (workspaceCatalogue || scopedMembershipChanged) retireMissingMapSelection(snapshot.jobs);
       workspaceJobColorSync.onJobsChanged(snapshot);
       applyWorkScopeToMap({
         reloadPackageAois: Boolean(

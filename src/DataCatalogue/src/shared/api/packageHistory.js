@@ -1,4 +1,11 @@
-import { isWireJobStatus } from "./jobStatusEvidence.js";
+import {
+  derivedQcStatus,
+  isNonemptyGuid,
+  isQcReason,
+  isWireJobStatus,
+  isWorkflowActor,
+  trimQcReason,
+} from "./jobStatusEvidence.js";
 import { isGeometryHistoryChange } from "./packageGeometryEvidence.js";
 import {
   exceedsDescriptionSnapshotBound,
@@ -21,6 +28,7 @@ const EVENT_TYPES = new Set([
   "pipelineUnassigned",
   "bindingCommentAdded",
   "jobStatusChanged",
+  "jobQcChanged",
   "packageDiscarded",
   "packageReopened",
 ]);
@@ -143,9 +151,69 @@ function normalizeJobStatusChange(item, actor) {
   };
 }
 
+function normalizeJobQcChange(item, actor) {
+  if (item.eventType !== "jobQcChanged") {
+    if (Object.hasOwn(item, "jobQcChange")) throw invalidHistory();
+    return {};
+  }
+  const {
+    workspaceId,
+    workspaceName,
+    assignmentRoundId,
+    action,
+    compilationBefore,
+    compilationAfter,
+    qcBefore,
+    qcAfter,
+    reason,
+  } = item.jobQcChange ?? {};
+  if (
+    !isNonemptyGuid(item.id) ||
+    !isWorkflowActor(actor) ||
+    !isNonemptyGuid(workspaceId) ||
+    !isNonemptyGuid(assignmentRoundId) ||
+    !isWireJobStatus(compilationBefore) ||
+    !isWireJobStatus(compilationAfter) ||
+    compilationBefore === "open" ||
+    Object.hasOwn(item, "operationId") ||
+    Object.hasOwn(item, "editOperationId")
+  ) {
+    throw invalidHistory();
+  }
+  const sameCompilation = compilationBefore === compilationAfter;
+  const valid = {
+    approve: sameCompilation && qcBefore === "pending" && qcAfter === "approved",
+    undoApproval: sameCompilation && qcBefore === "approved" && qcAfter === "pending",
+    reject: compilationAfter === "open" && qcBefore === "pending" && qcAfter === "notReady",
+    compilationChanged:
+      !sameCompilation && qcBefore === "approved" && qcAfter === derivedQcStatus(compilationAfter),
+  };
+  if (
+    typeof action !== "string" ||
+    !Object.hasOwn(valid, action) ||
+    !valid[action] ||
+    (action === "reject" ? !isQcReason(reason) || reason !== trimQcReason(reason) : reason !== null)
+  ) {
+    throw invalidHistory();
+  }
+  return {
+    jobQcChange: {
+      workspaceId,
+      workspaceName: optionalText(workspaceName),
+      assignmentRoundId,
+      action,
+      compilationBefore,
+      compilationAfter,
+      qcBefore,
+      qcAfter,
+      reason,
+    },
+  };
+}
+
 export function normalizePackageHistoryPage(value, packageId, pageSize, before) {
   if (
-    value?.contractVersion !== 4 ||
+    value?.contractVersion !== 5 ||
     value.packageId !== packageId ||
     !Array.isArray(value.items) ||
     value.items.length > pageSize ||
@@ -179,6 +247,7 @@ export function normalizePackageHistoryPage(value, packageId, pageSize, before) 
       "pipelineAssigned",
       "pipelineUnassigned",
       "jobStatusChanged",
+      "jobQcChanged",
     ].includes(item.eventType);
     const commentText = item.commentText ?? null;
     const actor = optionalText(item.actor);
@@ -209,6 +278,7 @@ export function normalizePackageHistoryPage(value, packageId, pageSize, before) 
         : normalizeEditFields(item, severity, actor)),
       ...normalizeDescriptionChange(item, actor),
       ...normalizeJobStatusChange(item, actor),
+      ...normalizeJobQcChange(item, actor),
       ...(item.geometryChange && { geometryChange: item.geometryChange }),
       ...(isComment ? { commentText } : {}),
       ...(isOperation ? { operationId: item.operationId.toLowerCase() } : {}),

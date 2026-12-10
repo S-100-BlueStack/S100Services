@@ -18,7 +18,7 @@ const event = (overrides = {}) => ({
   ...overrides,
 });
 const page = (items, nextBefore = null) => ({
-  contractVersion: 4,
+  contractVersion: 5,
   packageId: PKG,
   items,
   nextBefore,
@@ -41,7 +41,7 @@ test("Package history uses the canonical encoded v1 route, credentials and conti
   const result = await service.packageHistory(PKG, { pageSize: 1, before: B, signal });
   assert.equal(
     calls[0].url,
-    `/api/v1/packages/opaque%20package%2Fid/history?pageSize=1&before=${B}&contractVersion=4`
+    `/api/v1/packages/opaque%20package%2Fid/history?pageSize=1&before=${B}&contractVersion=5`
   );
   assert.equal(calls[0].options.credentials, "include");
   assert.equal(calls[0].options.signal, signal);
@@ -193,8 +193,8 @@ test("History retains cursor casing, server row identity and sub-millisecond wir
   );
 });
 
-test("Version 4 History refuses legacy and malformed empty envelopes", async () => {
-  for (const contractVersion of [undefined, 1, 2, 3, "4", 5]) {
+test("Version 5 History refuses legacy and malformed empty envelopes", async () => {
+  for (const contractVersion of [undefined, 1, 2, 3, 4, "5", 6]) {
     const replies = [];
     const catalogue = createCatalogueService({
       async request(path, { query }) {
@@ -203,7 +203,7 @@ test("Version 4 History refuses legacy and malformed empty envelopes", async () 
       },
     });
     await assert.rejects(catalogue.packageHistory(PKG), /invalid Package history/);
-    assert.deepEqual(replies, [[`/v1/packages/${encodeURIComponent(PKG)}/history`, 4]]);
+    assert.deepEqual(replies, [[`/v1/packages/${encodeURIComponent(PKG)}/history`, 5]]);
   }
 });
 
@@ -293,7 +293,7 @@ test("Description History rejects impossible UTF-8 bytes in either snapshot", ()
   );
 });
 
-test("History v4 accepts mixed geometry evidence and retains legacy rows with equal-count changes", async () => {
+test("History v5 accepts mixed geometry evidence and retains legacy rows with equal-count changes", async () => {
   const pointSummary = {
     present: true,
     featureCount: 1,
@@ -351,7 +351,7 @@ test("History v4 accepts mixed geometry evidence and retains legacy rows with eq
   }
 });
 
-test("History v4 requires contextual status transition and assignment-round evidence", () => {
+test("History v5 requires contextual status transition and assignment-round evidence", () => {
   const change = {
     workspaceId: "d06434d5-2159-42d2-b9d2-70fe47537c45",
     assignmentRoundId: B,
@@ -392,5 +392,75 @@ test("History v4 requires contextual status transition and assignment-round evid
       () => normalizePackageHistoryPage(page([invalid]), PKG, 50),
       /invalid Package history/
     );
+  }
+});
+
+test("History v5 validates contextual QC transitions and rejects unrelated evidence", () => {
+  const change = {
+    workspaceId: "d06434d5-2159-42d2-b9d2-70fe47537c45",
+    assignmentRoundId: B,
+    workspaceName: "Eastern Denmark",
+    action: "approve",
+    compilationBefore: "noUpdate",
+    compilationAfter: "noUpdate",
+    qcBefore: "pending",
+    qcAfter: "approved",
+    reason: null,
+  };
+  const entry = event({
+    eventType: "jobQcChanged",
+    actor: "PROD\\B123456",
+    severity: null,
+    pipelineId: "enc",
+    jobQcChange: change,
+  });
+  const approve = { ...change };
+  const undo = { ...change, action: "undoApproval", qcBefore: "approved", qcAfter: "pending" };
+  const reject = {
+    ...change,
+    action: "reject",
+    compilationAfter: "open",
+    qcAfter: "notReady",
+    reason: "Check <source>\r\nReview the chart.",
+  };
+  const invalidation = {
+    ...change,
+    action: "compilationChanged",
+    compilationAfter: "done",
+    qcBefore: "approved",
+    qcAfter: "pending",
+  };
+  for (const valid of [approve, undo, reject, invalidation]) {
+    const row = { ...entry, jobQcChange: valid };
+    assert.deepEqual(normalizePackageHistoryPage(page([row]), PKG, 50).items[0], row);
+  }
+  for (const invalid of [
+    { ...approve, qcBefore: "approved" },
+    { ...approve, reason: "reason" },
+    { ...undo, compilationAfter: "done" },
+    { ...reject, qcBefore: "approved" },
+    { ...reject, reason: "\u0085" },
+    { ...reject, reason: " Extra whitespace " },
+    { ...reject, reason: "x".repeat(4001) },
+    { ...invalidation, compilationAfter: "noUpdate" },
+    { ...invalidation, compilationAfter: "open" },
+    { ...change, workspaceId: "label" },
+    { ...change, assignmentRoundId: "00000000-0000-0000-0000-000000000000" },
+    { ...change, action: ["approve"] },
+  ]) {
+    assert.throws(() =>
+      normalizePackageHistoryPage(page([{ ...entry, jobQcChange: invalid }]), PKG, 50)
+    );
+  }
+  for (const invalid of [
+    { ...entry, jobStatusChange: null },
+    { ...entry, editOperationId: B },
+    { ...entry, operationId: B },
+    { ...entry, actor: null },
+    { ...entry, pipelineId: null },
+    { ...entry, commentText: "Not a binding comment" },
+    event({ jobQcChange: change }),
+  ]) {
+    assert.throws(() => normalizePackageHistoryPage(page([invalid]), PKG, 50));
   }
 });

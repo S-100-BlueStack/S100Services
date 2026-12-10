@@ -10,9 +10,9 @@ overview and Package geometry reads.
 
 The authorized binding comments, Package history and optional actor profile
 contracts are below.
-The accepted contextual Compilation contract and the contextual QC backend
-candidate are documented below. Functional QC in the frontend and the archived
-Package lifecycle remain [backend integration follow-ups](DC_API_BACKEND_GAPS.md).
+The accepted contextual Compilation and QC contracts are documented below.
+The [backend gap register](DC_API_BACKEND_GAPS.md) tracks coordinated History v5
+rollout and the archived Package lifecycle.
 The prospective Workspace intersection route was locally accepted on Windows.
 Live Assignment uses it in the user-reported accepted frontend commit
 `425170a1`. Compatible deployment remains unverified. Dated integration notes
@@ -81,8 +81,8 @@ recover an unavailable or removed Workspace. The client never replays a write
 automatically. The service provides no cross-page snapshot token, so same-total
 membership changes can still occur between reads.
 
-**History contract v4.** Send exactly one `contractVersion=4` to the existing
-Package History route and verify response `contractVersion: 4`. Existing
+**History contract v4 (JOB-01 historical reader).** Version 4 introduced
+contextual Compilation events. The current reader requests v5. Existing
 description and geometry evidence is retained. A `jobStatusChanged` event
 contains the stored event ID, Pipeline ID, actor and timestamp plus
 `jobStatusChange` with `workspaceId`, `assignmentRoundId`, `before` and `after`.
@@ -91,12 +91,14 @@ existing event-scoped profile read continues to use the recorded actor.
 A Package with retained Job events returns HTTP 409 with
 `reason: historyContractUpgradeRequired` for versions 1 through 3 on every
 page. Existing v1 description upgrade rules still apply to Packages without
-Job events. Roll out compatible v4 readers before normal status writes.
+Job events. See the current v5 rollout requirements below.
 Event retention is process-local pending STORE-01.
 
 ## DC-PACKAGE-QC-01-BE-01 - Contextual quality control
 
-Backend candidate pending Windows acceptance. QC belongs to the existing
+Accepted at `3adb2ba92e764571e46b0eb29efde2b714fb23e0` with local backend
+and frontend tests passing as reported by the user. Deployment is unverified.
+QC belongs to the existing
 Package–Pipeline–Workspace Job in its current committed assignment round. It is
 `notReady` for `open`; `done` and `noUpdate` can be `pending` or `approved`.
 Legacy completed work derives `pending` with null QC actor, timestamp and
@@ -149,6 +151,13 @@ round preserve QC and the token. Actual unbind/rebind starts fresh. The
 existing overview, Workspace Packages pages and MCP read expose the same
 evidence. The QC operation is REST-only.
 
+The active rejection carries its committed event ID. The frontend can use it
+with the canonical Package ID and recorded actor for optional enrichment via
+the existing History profile route. Compilation status carries a recorded
+actor and time and no Compilation event ID. The shared revision is an opaque
+concurrency token. A standalone compiler lookup for every visible QC context
+requires a separately approved contract extension. See the [gap register](DC_API_BACKEND_GAPS.md).
+
 ### Package History v5
 
 Send exactly one `contractVersion=5` and verify response `contractVersion: 5`.
@@ -170,7 +179,8 @@ including older and empty pages. Valid v1–v4 requests then return HTTP 409
 without QC still follow their earlier upgrade rules and can also be read
 with v5. Use isolated data until History v5-compatible readers have been
 accepted and deployed, including both History views and Discard/Reopen
-verification. Functional QC controls are deferred to FE-01.
+verification. The FE-01 candidate requests v5 for all three consumers and
+uses the authoritative QC evidence for its mode and decision controls.
 
 ## DC-ASSIGN-MATCH-PREVIEW-BE-01 - Prospective Workspace matches
 
@@ -662,7 +672,8 @@ See the [backend gap register](DC_API_BACKEND_GAPS.md#dc-package-editor-be-02---
 for write asymmetry, cross-store failure and coordinated deployment.
 The accepted FE-02 delivery requested History `contractVersion=3`.
 JOB-01-FE-01 upgrades the shared reader used by Assignment, Main Map and
-Discard/Reopen recovery to v4. Details inputs continue to use version 2. A verified no-op keeps the revision and triggers
+Discard/Reopen recovery to v4. FE-01 subsequently upgrades the same readers
+to v5. Details inputs continue to use version 2. A verified no-op keeps the revision and triggers
 no mutation-related invalidation. An actual geometry receipt invalidates
 History even when the changed group's before and after counts match.
 
@@ -960,7 +971,7 @@ The active store is in-memory; no durability across restarts is promised.
 This read is not an archive search. History will follow the planned durable event
 store and its retention policy; its read implementation must be adapted when
 that store is adopted. No separate history persistence is required. The original
-timeline predates committed Compilation events. See the [v4 contract](#job-01-be-01---contextual-compilation-status)
+timeline predates committed Compilation events. See the [v5 contract](#package-history-v5)
 for the current projection. TIMELINE-03 changed the stored event payloads
 additively and retained the original public write DTOs and timeline shape.
 

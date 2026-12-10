@@ -218,6 +218,21 @@ export function createJobStore({
 
   function updateJobStatus(jobId, status, observedRevision) {
     if (!coordinateLiveRefresh) return completeStatusUpdate(jobId, status);
+    return updateLiveWorkflow(jobId, observedRevision, (job) =>
+      service.updateJobStatus(job, status)
+    );
+  }
+
+  function updateJobQc(jobId, action, observedRevision, reason) {
+    if (!coordinateLiveRefresh || !service.updateJobQc) {
+      return Promise.resolve({ ok: false, stale: true });
+    }
+    return updateLiveWorkflow(jobId, observedRevision, (job) =>
+      service.updateJobQc(job, action, reason)
+    );
+  }
+
+  function updateLiveWorkflow(jobId, observedRevision, write) {
     const job = state.jobs.find(({ id }) => id === jobId);
     if (
       !alive ||
@@ -239,7 +254,7 @@ export function createJobStore({
     record.write = Promise.resolve().then(() => {
       if (!isCurrentStatusContext(record)) return null;
       record.dispatched = true;
-      return service.updateJobStatus(job, status);
+      return write(job);
     });
     record.operation = completeLiveStatus(record).finally(() => {
       pendingStatuses.delete(jobId);
@@ -297,7 +312,10 @@ export function createJobStore({
         });
         invalidateHistory([job.packageId]);
       }
-      return { ...result, data: { ...result.data, job: next } };
+      return {
+        ...result,
+        data: { ...result.data, job: cloneJob(next), jobStatus: structuredClone(jobStatus) },
+      };
     }
 
     if (outcome === "rejected") {
@@ -506,6 +524,7 @@ export function createJobStore({
     },
     cancelNavigationLoad,
     updateJobStatus,
+    updateJobQc,
     getSnapshot,
   };
 }
@@ -520,7 +539,7 @@ function createInitialJobStoreChange() {
 function cloneJob(job) {
   return {
     ...job,
-    ...(job.jobStatus && { jobStatus: { ...job.jobStatus } }),
+    ...(job.jobStatus && { jobStatus: structuredClone(job.jobStatus) }),
     relatedAoiIds: Array.isArray(job.relatedAoiIds) ? [...job.relatedAoiIds] : [],
   };
 }
@@ -538,11 +557,13 @@ function membershipDiffers(current, next) {
 function classifyStatusFailure({ status, kind, reason } = {}) {
   if (
     status === 409 &&
-    (reason === "jobStatusRevisionConflict" || reason === "jobMembershipChanged")
+    ["jobStatusRevisionConflict", "jobMembershipChanged", "jobQcTransitionConflict"].includes(
+      reason
+    )
   ) {
     return "conflict";
   }
-  return kind === "http" && [400, 401, 403, 404].includes(status) ? "rejected" : "uncertain";
+  return kind === "http" && [400, 401, 403, 404, 413].includes(status) ? "rejected" : "uncertain";
 }
 
 function statusFailure(result, message) {

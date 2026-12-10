@@ -60,6 +60,12 @@ test("two overview requests hydrate 33 Workspace polygons and initial scoped Job
                         revision: "A".repeat(64),
                         updatedAtUtc: null,
                         updatedBy: null,
+                        qc: {
+                          status: "notReady",
+                          updatedAtUtc: null,
+                          updatedBy: null,
+                          rejection: null,
+                        },
                       },
                     },
                   ]

@@ -10,6 +10,7 @@ const OPEN_STATUS = {
   revision: "A".repeat(64),
   updatedAtUtc: null,
   updatedBy: null,
+  qc: { status: "notReady", updatedAtUtc: null, updatedBy: null, rejection: null },
 };
 
 class TestElement extends EventTarget {

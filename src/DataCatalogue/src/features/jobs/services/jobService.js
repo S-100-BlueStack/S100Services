@@ -26,6 +26,15 @@ export function createJobService({ adapter = createJobServiceAdapter() } = {}) {
       });
     },
 
+    ...(adapter.updateJobQc && {
+      updateJobQc(job, action, reason) {
+        return toApiResult(() => adapter.updateJobQc(job, action, reason), {
+          source: adapter.source,
+          jobId: job.id,
+        });
+      },
+    }),
+
     ...(adapter.readWorkspaceJobs && {
       readWorkspaceJobs(context, currentJobs, options) {
         return toApiResult(() => adapter.readWorkspaceJobs(context, currentJobs, options));

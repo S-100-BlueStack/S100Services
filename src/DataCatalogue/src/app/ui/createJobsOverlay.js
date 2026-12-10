@@ -26,6 +26,9 @@ export function createJobsOverlay({
     scrollContainer: panelElement,
     readPackageHistory,
     readPackageHistoryProfile,
+    onStatusChange(status) {
+      onScopeChange({ ...scopeControls.getScope(), status }, { statusOnly: true });
+    },
   });
   panelElement.id = "data-catalogue-jobs-panel";
   panelElement.className = "data-catalogue-overlay-panel data-catalogue-jobs-overlay";
@@ -116,8 +119,8 @@ export function createJobsOverlay({
     sourceMode === "live"
       ? createPackageScopeControls({
           onChange(scope) {
+            onScopeChange({ ...scope, status: jobList.getStatusForMode(scope.mode) });
             jobList.setPackageScope(scope);
-            onScopeChange(scope);
           },
         })
       : null;
@@ -243,6 +246,7 @@ export function createJobsOverlay({
     setPanelOpen(open) {
       panelOpen = open;
       waitingForPanelOpen = false;
+      if (!open) jobList.closeQcConfirmation();
       syncComments();
     },
     setMainMapActive(active, { openJobs = false } = {}) {

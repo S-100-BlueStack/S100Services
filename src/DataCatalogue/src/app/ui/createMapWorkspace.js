@@ -55,7 +55,8 @@ export function createMapWorkspace({ live = false, packageInformationElement = n
   const basemapHost = document.createElement("div");
   basemapHost.className = "dc-basemap-control dc-basemap-control--main";
   mapElement.append(titleElement, mapViewElement, mapStatusElement, basemapHost);
-  if (live) mapElement.append(createWorkspaceColorLegend());
+  const colorLegend = live ? createWorkspaceColorLegend() : null;
+  if (colorLegend) mapElement.append(colorLegend.element);
 
   shell.append(actionBar, mapElement, panelHost);
   if (live && packageInformationElement) shell.append(packageInformationElement);
@@ -87,6 +88,9 @@ export function createMapWorkspace({ live = false, packageInformationElement = n
     actionBar,
     pipelineAction,
     pipelineContent,
+    setWorkMode(mode) {
+      colorLegend?.setMode(mode);
+    },
     setJobsVisible(visible) {
       jobsVisible = Boolean(visible);
       if (jobsVisible) pipelinesOpen = false;

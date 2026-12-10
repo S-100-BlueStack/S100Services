@@ -18,12 +18,14 @@ const OPEN_STATUS = {
   revision: "A".repeat(64),
   updatedAtUtc: null,
   updatedBy: null,
+  qc: { status: "notReady", updatedAtUtc: null, updatedBy: null, rejection: null },
 };
 const DONE_STATUS = {
   status: "done",
   revision: "B".repeat(64),
   updatedAtUtc: "2026-12-09T10:00:00Z",
   updatedBy: "PROD\\B123456",
+  qc: { status: "pending", updatedAtUtc: null, updatedBy: null, rejection: null },
 };
 const member = (packageId, shortId, jobStatus = OPEN_STATUS) => ({ packageId, shortId, jobStatus });
 const memberPage = (items) => ({ items, page: 0, pageSize: 200, total: items.length });

@@ -79,6 +79,7 @@ export function createMapController({
   let workspaceCatalog = [];
   let workspaceOverview = null;
   let openJobCounts = null;
+  let workMode = "compilation";
   let catalogOptions = { autoFocus: false };
   let workspaceCoverageStatus = null;
   let isDestroyed = false;
@@ -199,7 +200,7 @@ export function createMapController({
         if (selectedPackageId) {
           void packageOverlay.setPackage(selectedPackageId, { autoFocus: true });
         }
-        workspaceOverlay.setOpenJobCounts(openJobCounts);
+        workspaceOverlay.setOpenJobCounts(openJobCounts, workMode);
         workspaceOverlay.setVisibleWorkspaces(visibleWorkspaces);
         if (mainMapActive || !automaticCoverage) {
           void workspaceOverlay.setContext(
@@ -376,9 +377,10 @@ export function createMapController({
     setVisibleWorkspaces(workspace ? [workspace] : []);
   }
 
-  function setWorkspaceJobCounts(counts) {
+  function setWorkspaceJobCounts(counts, mode = "compilation") {
     openJobCounts = counts;
-    workspaceOverlay?.setOpenJobCounts(counts);
+    workMode = mode;
+    workspaceOverlay?.setOpenJobCounts(counts, mode);
   }
 
   function focusWorkspace() {
