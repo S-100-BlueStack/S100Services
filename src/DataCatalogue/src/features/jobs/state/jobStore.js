@@ -311,6 +311,9 @@ export function createJobStore({
           }),
         });
         invalidateHistory([job.packageId]);
+      } else if (jobStatus.compilationEventId && !current.jobStatus.compilationEventId) {
+        // The existing write-completion emission carries newly available optional evidence.
+        state = { ...state, jobs: state.jobs.map((row) => (row === current ? next : row)) };
       }
       return {
         ...result,

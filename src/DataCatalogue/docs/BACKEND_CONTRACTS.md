@@ -57,15 +57,15 @@ named authenticated principal. Workspace locks are advisory. Unexpected body
 properties, including an actor, are invalid. The operation returns
 `Cache-Control: no-store`.
 
-| HTTP      | Result                                                                                                                                                                |
-| --------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| HTTP      | Result                                                                                                                                                                                      |
+| --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 200       | Authoritative `status`, `revision`, `updatedAtUtc`, `updatedBy`, `compilationEventId`, `qc` and `changed`. A valid same-status request returns `changed: false` with the original evidence. |
-| 400       | Invalid identifiers, status, revision or body.                                                                                                                        |
-| 401 / 403 | Existing authorization policy or missing named principal.                                                                                                             |
-| 404       | Unknown Package, Pipeline or Workspace within that Pipeline.                                                                                                          |
-| 409       | `reason: jobStatusRevisionConflict` for a stale token on a valid member, including a same-status request.                                                             |
-| 409       | `reason: jobMembershipChanged` when the Package is discarded, unassigned or no longer intersects.                                                                     |
-| 500       | Native geometry or event-store evidence could not be verified, or persistence failed.                                                                                 |
+| 400       | Invalid identifiers, status, revision or body.                                                                                                                                              |
+| 401 / 403 | Existing authorization policy or missing named principal.                                                                                                                                   |
+| 404       | Unknown Package, Pipeline or Workspace within that Pipeline.                                                                                                                                |
+| 409       | `reason: jobStatusRevisionConflict` for a stale token on a valid member, including a same-status request.                                                                                   |
+| 409       | `reason: jobMembershipChanged` when the Package is discarded, unassigned or no longer intersects.                                                                                           |
+| 500       | Native geometry or event-store evidence could not be verified, or persistence failed.                                                                                                       |
 
 **JOB-01-FE-01 reconciliation.** The client captures the full row identity and
 revision and reserves both actions until its write and any required verification
@@ -154,7 +154,7 @@ evidence. The QC operation is REST-only.
 
 ### DC-QC-ACTOR-01-BE-01 - Compilation event reference
 
-The backend candidate adds nullable `compilationEventId` to the shared status
+The backend provides nullable `compilationEventId` in the shared status
 and both mutation receipts. A nonempty GUID identifies the committed event for
 the current Compilation actor and UTC timestamp. Initial Open in an untouched
 context or new assignment round has null, as does unavailable Compilation event
@@ -172,8 +172,16 @@ directly without a History page or contract version. A missing event in the
 selected Package returns 404. A valid event with no available profile can
 return 204. The ID is independent of directory availability. Ordinary status
 reads and writes perform no History scans or directory work. History v5 and
-event records retain their existing contract. FE-01 follows local backend
-acceptance and a fresh committed baseline.
+event records retain their existing contract.
+
+FE-01 normalizes a recorded nonempty GUID with case-insensitive identity.
+An absent, null, malformed or all-zero reference skips direct enrichment.
+Initial Open never uses a Compilation event reference. Valid references
+must agree across QC-only or no-op receipts, change on a real Compilation
+transition and match the rejection event on a reject receipt. Contradictions
+follow the existing targeted Workspace reconciliation. Optional absence
+preserves the ordinary status contract, and changed attribution never inherits
+the previous reference.
 
 ### Package History v5
 

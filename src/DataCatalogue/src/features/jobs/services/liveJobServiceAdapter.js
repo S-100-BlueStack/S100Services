@@ -1,4 +1,7 @@
-import { sameJobStatusEvidence } from "../../../shared/api/jobStatusEvidence.js";
+import {
+  hasConsistentCompilationEvent,
+  sameJobStatusEvidence,
+} from "../../../shared/api/jobStatusEvidence.js";
 import { createPackageMetadataGuard } from "../../../shared/domain/packageMetadataProjection.js";
 import { collectPages } from "../../../shared/api/catalogueService.js";
 import { workspaceGeometryContextKey } from "../../../shared/api/workspaceGeometry.js";
@@ -153,7 +156,9 @@ export function createLiveJobServiceAdapter({
       );
       if (
         changed !== (job.status !== status) ||
-        (!changed && !sameJobStatusEvidence(job.jobStatus, jobStatus))
+        (changed
+          ? !hasConsistentCompilationEvent(job.jobStatus, jobStatus, true)
+          : !sameJobStatusEvidence(job.jobStatus, jobStatus))
       ) {
         throw new Error("API returned inconsistent Compilation status evidence.");
       }

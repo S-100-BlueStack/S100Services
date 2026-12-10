@@ -88,12 +88,25 @@ export function normalizeJobStatusEvidence(value) {
   if (!isWireJobStatus(status) || !isRevision(revision) || (!initial && !recorded)) {
     throw invalidEvidence();
   }
+  const compilationEventId =
+    recorded && isNonemptyGuid(value.compilationEventId)
+      ? value.compilationEventId.toLowerCase()
+      : null;
+  const normalizedQc = normalizeQc(qc, value);
+  if (
+    compilationEventId &&
+    normalizedQc.rejection &&
+    compilationEventId !== normalizedQc.rejection.eventId.toLowerCase()
+  ) {
+    throw invalidEvidence();
+  }
   return {
     status: STATUS_FROM_WIRE.get(status),
     revision,
     updatedAtUtc,
     updatedBy,
-    qc: normalizeQc(qc, value),
+    qc: normalizedQc,
+    ...(compilationEventId && { compilationEventId }),
   };
 }
 
@@ -141,6 +154,17 @@ function normalizeWorkflowReceipt(value, request) {
   return { ...evidence, changed };
 }
 
+// Only two valid references can contradict an otherwise compatible receipt.
+export function hasConsistentCompilationEvent(before, after, compilationChanged) {
+  const prior = before.compilationEventId;
+  const next = after.compilationEventId;
+  return (
+    !isNonemptyGuid(prior) ||
+    !isNonemptyGuid(next) ||
+    (prior.toLowerCase() !== next.toLowerCase()) === compilationChanged
+  );
+}
+
 export function sameJobStatusEvidence(before, after) {
   const oldQc = before.qc;
   const nextQc = after.qc;
@@ -149,10 +173,11 @@ export function sameJobStatusEvidence(before, after) {
     before.revision === after.revision &&
     before.updatedAtUtc === after.updatedAtUtc &&
     before.updatedBy === after.updatedBy &&
+    hasConsistentCompilationEvent(before, after, false) &&
     oldQc?.status === nextQc?.status &&
     oldQc?.updatedAtUtc === nextQc?.updatedAtUtc &&
     oldQc?.updatedBy === nextQc?.updatedBy &&
-    oldQc?.rejection?.eventId === nextQc?.rejection?.eventId &&
+    oldQc?.rejection?.eventId?.toLowerCase() === nextQc?.rejection?.eventId?.toLowerCase() &&
     oldQc?.rejection?.reason === nextQc?.rejection?.reason &&
     oldQc?.rejection?.occurredAtUtc === nextQc?.rejection?.occurredAtUtc &&
     oldQc?.rejection?.actor === nextQc?.rejection?.actor
@@ -181,6 +206,7 @@ export function normalizeJobQcReceipt(value, request, prior) {
     if (
       priorQc !== "pending" ||
       next.status !== "todo" ||
+      !hasConsistentCompilationEvent(prior, next, true) ||
       next.qc.rejection?.reason !== trimQcReason(reason)
     ) {
       throw invalid();
@@ -190,7 +216,8 @@ export function normalizeJobQcReceipt(value, request, prior) {
     next.qc.updatedAtUtc === null ||
     next.status !== prior.status ||
     next.updatedAtUtc !== prior.updatedAtUtc ||
-    next.updatedBy !== prior.updatedBy
+    next.updatedBy !== prior.updatedBy ||
+    !hasConsistentCompilationEvent(prior, next, false)
   ) {
     throw invalid();
   }

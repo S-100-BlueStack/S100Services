@@ -44,10 +44,12 @@ remains independent.
 - **DC-QC-ACTOR-01.** The user reported that the deployed QC list shows the
   Compilation actor's B-number while Details and History show name and photo.
   BE-01 supplies an additive committed event reference for the existing profile
-  route and awaits local Windows acceptance. FE-01 follows a fresh accepted
-  backend commit and adds bounded, visible-page enrichment. Accept it with
-  distinct compiler and reviewer accounts and verify the compiler's name and
-  photo directly in the QC list before opening Details or History.
+  route. The accepted BE-01 candidate bytes were verified at their canonical
+  paths in `a9da629d`. Windows checks after corrected installation are
+  unconfirmed. The FE-01 candidate adds bounded, visible-page enrichment.
+  Integrated acceptance requires distinct compiler and reviewer accounts and
+  the compiler's name and photo directly in the QC list before opening Details
+  or History.
 - **PAGE-02.** Discovery is complete and the A/B/C direction is approved.
   The 25-Package UI page bounds rendered DOM. The live adapter reads the full
   Workspace membership snapshot and can issue one authoritative metadata read

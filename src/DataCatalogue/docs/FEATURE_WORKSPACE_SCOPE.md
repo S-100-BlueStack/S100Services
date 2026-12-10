@@ -89,10 +89,11 @@ remain available under their respective Status choices when a Workspace
 polygon is hidden.
 
 QC displays the recorded Compilation account for Done and No update. Approved
-contexts retain that attribution. A matching authorized profile already loaded
-for the Package can supply the display name and photo. The actor BE-01
-candidate supplies a committed Compilation reference for the existing profile
-route. Direct list enrichment follows in FE-01 after backend acceptance.
+contexts retain that attribution. Expanded Package groups on the current page
+of the open live QC list can use the committed Compilation event to resolve
+the compiler's optional name and photo through the existing authorized
+profile route. Validated profile evidence may be reused across Main Map
+consumers. The recorded account remains visible when enrichment is unavailable.
 Compilation exposes active rejection feedback for the exact context,
 independent of Package–Workstream binding comments. Its recorded event is
 eligible for the existing optional actor profile read. The reason remains

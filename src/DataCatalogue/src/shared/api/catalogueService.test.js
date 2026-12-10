@@ -455,6 +455,21 @@ test("Both membership routes require the same exact Compilation evidence", async
     assert.deepEqual((await overview()).jobStatus, { ...wire, status });
     assert.deepEqual(await overview(), await continuation());
   }
+  const compilationEventId = "70d275eb-bd00-4b88-81d1-e39803631223";
+  jobStatus = { ...recorded, compilationEventId: compilationEventId.toUpperCase() };
+  assert.deepEqual((await overview()).jobStatus, {
+    ...recorded,
+    compilationEventId,
+    status: "todo",
+  });
+  assert.deepEqual(await overview(), await continuation());
+  for (const optional of [null, 42, "not-a-guid", "00000000-0000-0000-0000-000000000000"]) {
+    jobStatus = { ...recorded, compilationEventId: optional };
+    assert.deepEqual((await overview()).jobStatus, { ...recorded, status: "todo" });
+    assert.deepEqual(await overview(), await continuation());
+  }
+  jobStatus = { ...OPEN_STATUS, compilationEventId };
+  assert.deepEqual((await continuation()).jobStatus, { ...OPEN_STATUS, status: "todo" });
   for (const invalid of [
     undefined,
     null,

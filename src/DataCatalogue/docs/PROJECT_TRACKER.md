@@ -191,11 +191,16 @@ integration details.
   browser-local times.
 - DC-QC-ACTOR-01 follows the user's deployed observation that QC list rows
   show the compiler B-number while Details and History show name and photo.
-  BE-01 is a candidate on `748b019f` for local Windows x64/CoreHost acceptance.
-  It adds `compilationEventId` through the shared projection and response
-  mappings. FE-01 follows the accepted backend commit and fresh context.
-  Final acceptance uses distinct compiler and reviewer accounts, with compiler
-  name and photo visible in the QC list before Details or History is opened.
+  BE-01 was committed as `c27639ee` and merged into `a9da629d`. The 13 accepted
+  replacement files were verified at their canonical paths in the source intake.
+  Windows x64/CoreHost checks after corrected installation are unconfirmed.
+  The FE-01 candidate uses the optional `compilationEventId` and shared Main Map
+  profile coordinator for visible QC rows. Automated request evidence used 51
+  pending Package groups and measured two initial profile calls, two after
+  expanding a group with two uncached accounts, one on each subsequent page
+  and zero new calls on a cached page or refresh. No History page was requested
+  before Details. Final acceptance uses distinct compiler and reviewer accounts,
+  with compiler name and photo visible before Details or History is opened.
   Exact deployed versions and coordinated rollout remain unverified.
 - DC-QC-REWORK-PACKAGE-01 is deferred. A future design must settle copied
   content, references, assignment, original Package lifecycle, atomicity
@@ -216,7 +221,7 @@ integration details.
 | 4a       | JOB-01-BE-01                             | Accepted at `9505e014` (user-reported Windows x64/CoreHost acceptance). Deployment unverified.                                    |
 | 4b       | JOB-01-FE-01                             | Accepted at `0e7c7c7e`. History reader superseded by FE-01 v5.                                                                    |
 | 5        | DC-PACKAGE-QC-01                         | BE-01 accepted at `3adb2ba9`. FE-01 accepted at `748b019f` per the user.                                                          |
-| 6a       | DC-QC-ACTOR-01                           | Backend candidate for local Windows acceptance. FE-01 follows a fresh accepted backend baseline.                                  |
+| 6a       | DC-QC-ACTOR-01                           | Backend committed and source-verified. FE-01 candidate awaits integrated Windows and browser acceptance.                          |
 | 6b       | PAGE-02A                                 | Discovery complete. Resume bounded Package metadata reads after actor BE/FE acceptance.                                           |
 | 7        | Archive import and external integrations | Verify deferred contracts for WorkZone, Notices to Mariners and other integrations.                                               |
 

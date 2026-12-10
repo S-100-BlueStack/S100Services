@@ -612,14 +612,33 @@ Explicit Details uses the existing selected context and geometry owner.
 See PAGE-02 in the [gap register](DC_API_BACKEND_GAPS.md) for retrieval and
 representative-volume measurement.
 
-QC feedback uses the current contextual rejection and reads the optional
-profile by that Package and its recorded event. The disclosure cancels
-superseded lookups and retains a bounded, expiring in-memory cache for
-authorized results and short-lived failures. Compilation attribution uses
-the recorded Compilation actor and can use existing matching profile evidence.
-The user accepted the QC frontend at `748b019f412cf36c6a28130d93ad75b76ba5b7f1`.
-Direct QC-list lookup via the Compilation reference is pending FE-01 on a
-fresh accepted backend baseline. Shared timestamp presentation formats local labels while retaining the
+The live Main Map overlay owns one actor profile coordinator. The QC list
+supplies only its rendered Compilation attributions while the panel is open
+and Main Map is active. The current page, status, Work Scope, Details/List
+mode and native Package group visibility govern automatic reads. The
+coordinator uses canonical Package and Compilation event IDs with the
+recorded Compilation account. It updates only the mounted attribution text
+and avatar, with zero History pages, store or map publications for enrichment.
+
+Main Map History, binding comments and QC feedback share the same validated
+reader, in-flight work and positive cache. History and comments still own
+selection-scoped display evidence for stable reading and explicit refresh.
+The QC feedback disclosure uses the current rejection event and the shared
+cache in place of its 24-entry cache. The existing Assignment History
+lifecycle stays separate. Shared profile reuse keys on the full qualified
+account, ignoring case for cache identity and retaining the recorded account
+for route response validation. Cache entries live only in the current app
+access context. This reuse follows the current catalogue access policy.
+
+The coordinator allows four concurrent transports across Main Map profile
+consumers. It queues up to 16 on-demand subscriptions and selects automatic
+work from the current rendered rows. It retains up to 256 positive profiles
+for 30 minutes and 256 failed Package/event/account references for two
+minutes. A failed event leaves other references for that account eligible.
+History and comment refresh can retry a failed reference. Cancellation has
+subscriber scope, keeps the transport slot reserved until settlement and
+never caches abort as an unavailable profile. There is no timer polling.
+Shared timestamp presentation formats local labels while retaining the
 original wire values for ordering, correlation and machine-readable times.
 
 The catalogue adapter validates the shared status evidence and receipts.
