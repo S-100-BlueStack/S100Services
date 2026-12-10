@@ -32,7 +32,10 @@ for (const [status, label, header] of cases) {
 
 test("matching Package and Product states have identical header tones", () => {
   assert.equal(readBathymetricSurfaceStatusHeaderColor("Idle"), packageStatusColorConfig[0].header);
-  assert.equal(readBathymetricSurfaceStatusHeaderColor("Error"), packageStatusColorConfig[4].header);
+  assert.equal(
+    readBathymetricSurfaceStatusHeaderColor("Error"),
+    packageStatusColorConfig[4].header
+  );
   assert.equal(
     readBathymetricSurfaceStatusHeaderColor("Submitted"),
     packageStatusColorConfig[3].header
