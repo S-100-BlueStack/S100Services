@@ -20,7 +20,7 @@ export function validationArtifact(index, overrides = {}) {
     FileName: index ? "Legacy report.xml" : "Primary report.xml",
     MediaType: "application/xml",
     CreatedAtUtc: "2026-10-08T06:00:00Z",
-    Url: `/electronicproducts/${encodeURIComponent(memberNames[index])}/artifacts/${id}`,
+    Url: `/artifact/${overrides.Id ?? id}/download`,
     ...overrides,
   };
 }

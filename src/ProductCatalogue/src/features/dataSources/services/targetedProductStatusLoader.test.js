@@ -31,7 +31,7 @@ test("targeted loader unwraps the actual API response before status normalizatio
   assert.equal(result, attributes);
   assert.deepEqual(
     calls.map(({ path }) => path),
-    ["electronicproducts/101DK001OSTSO/status"]
+    ["products/101DK001OSTSO/status"]
   );
   assert.equal(calls[0].options.method, "GET");
   assert.equal(calls[0].options.cache, "no-store");

@@ -4,7 +4,7 @@ namespace DataCatalague.Api.Models;
 /// A page of results together with the paging metadata needed to fetch the rest.
 /// </summary>
 /// <typeparam name="T">The type of the items in the page.</typeparam>
-public sealed class PagedResponse<T>
+public class PagedResponse<T>
 {
     /// <summary>Gets the items in the current page.</summary>
     public required IReadOnlyList<T> Items { get; init; }

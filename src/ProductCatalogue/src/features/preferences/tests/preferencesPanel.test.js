@@ -200,7 +200,9 @@ for (const route of ["analyze", "review", "dashboard", "other-shared-page"]) {
     assert.ok(actionRow, "the shared Preferences action row is rendered");
     assert.match(actionRow, /data-preference-action="start-introduction"/);
     assert.match(actionRow, /data-preference-action="reset-all"/);
-    assert.match(panel.html, /title="Start introduction"/);
+    assert.doesNotMatch(actionRow, /title="Start introduction"/);
+    assert.match(actionRow, /<span>Start introduction<\/span>/);
+    assert.match(actionRow, /title="Restore defaults \(Auto-save unchanged\)"/);
     assert.doesNotMatch(panel.html, /Show a short guide[^"]*<\/small>/);
     assert.match(panel.html, /<h3 id="preferences-display-heading">Display<\/h3>/);
     assert.match(panel.html, /<h3 id="preferences-saved-heading">Saved preferences<\/h3>/);
@@ -422,19 +424,44 @@ test("workspace bootstrap has no eager Main-map scale or filter service imports"
   await visit(new URL("../../../app/bootstrap.js", import.meta.url));
 });
 
-for (const routeName of ["analyze", "review", "dashboard"]) {
-  test(`${routeName}: bootstrap and opening Preferences never request Main-map startup`, async () => {
+for (const scenario of [
+  "analyze",
+  "review",
+  "dashboard",
+  "review-navigation",
+  "review-before-start",
+]) {
+  const leavesBeforeStart = scenario === "review-before-start";
+  const leavingReview = scenario === "review-navigation" || leavesBeforeStart;
+  const routeName = leavingReview ? "review" : scenario;
+  test(`${scenario}: workspace bootstrap registers Preferences independently of Product data`, async () => {
     let mainRequests = 0;
     let ready = false;
+    let reviewStarts = 0;
     let mounted;
     const errors = [];
     const noop = () => {};
     const title = () => "Workspace";
     globalThis.requestAnimationFrame = (callback) => callback();
     const reviewScrollSettings = routeName === "review" ? createReviewScrollSettings() : null;
+    let finishProducts;
+    const productGate = new Promise((resolve) => {
+      finishProducts = resolve;
+    });
+    let notifyRegistration;
+    const registration = new Promise((resolve) => {
+      notifyRegistration = resolve;
+    });
     globalThis.preferencesBootstrapDependencies = {
       initAnalyzePage: async () => ({ view: null }),
-      initReviewPage: async () => ({ reviewScrollSettings }),
+      initReviewPage: async ({ registerScrollSettings, signal }) => {
+        reviewStarts += 1;
+        const unregister = registerScrollSettings(reviewScrollSettings);
+        signal.addEventListener("abort", unregister, { once: true });
+        notifyRegistration();
+        await productGate;
+        return signal.aborted ? null : { reviewScrollSettings };
+      },
       initDashboardPage: async () => ({}),
       createAnalyzeDocumentTitle: title,
       createReviewDocumentTitle: title,
@@ -458,7 +485,9 @@ for (const routeName of ["analyze", "review", "dashboard"]) {
         };
       },
       initializeTheme: theme.module.initializeTheme,
-      waitForCalciteComponents: async () => {},
+      waitForCalciteComponents: async () => {
+        if (leavesBeforeStart) window.dispatchEvent(new Event("pagehide"));
+      },
       getCurrentRoute: () => ({ name: routeName, datasetNames: [] }),
     };
     globalThis.requestMainMapForPreferencesTest = () => {
@@ -475,11 +504,30 @@ for (const routeName of ["analyze", "review", "dashboard"]) {
       "globalThis.requestMainMapForPreferencesTest()"
     );
     const { bootstrap } = await import(
-      `data:text/javascript;base64,${Buffer.from(source + `\n// ${routeName}`).toString("base64")}`
+      `data:text/javascript;base64,${Buffer.from(source + `\n// ${scenario}`).toString("base64")}`
     );
     try {
-      await bootstrap();
-      assert.equal(ready, true);
+      const startup = bootstrap();
+      if (reviewScrollSettings && !leavesBeforeStart) {
+        await Promise.race([registration, startup]);
+        assert.equal(ready, false);
+        const control = mounted.panel.querySelector("#preferences-review-sync-scrolling");
+        assert.ok(control);
+        control.checked = true;
+        mounted.panel.dispatchEvent(event("calciteSwitchChange", control));
+        assert.equal(reviewScrollSettings.getValue(), true);
+        if (leavingReview) {
+          window.dispatchEvent(new Event("pagehide"));
+          assert.equal(mounted.panel.querySelector("#preferences-review-sync-scrolling"), null);
+        } else {
+          window.dispatchEvent(event("pagehide", window, { persisted: true }));
+          assert.equal(mounted.panel.querySelector("#preferences-review-sync-scrolling"), control);
+        }
+        finishProducts();
+      }
+      await startup;
+      assert.equal(ready, !leavingReview);
+      assert.equal(reviewStarts, routeName === "review" && !leavesBeforeStart ? 1 : 0);
       assert.deepEqual(errors, []);
       assert.equal(mainRequests, 0);
       assert.equal(mounted.panel.hidden, false);
@@ -487,9 +535,11 @@ for (const routeName of ["analyze", "review", "dashboard"]) {
       assert.equal(mounted.panel.querySelectorAll("#preferences-dark-mode").length, 1);
       assert.equal(
         Boolean(mounted.panel.querySelector("#preferences-review-sync-scrolling")),
-        routeName === "review"
+        routeName === "review" && !leavingReview
       );
     } finally {
+      finishProducts();
+      window.dispatchEvent(new Event("pagehide"));
       mounted?.api.destroy();
       reviewScrollSettings?.destroy();
       delete globalThis.preferencesBootstrapDependencies;

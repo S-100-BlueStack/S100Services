@@ -32,7 +32,11 @@ public enum ExternalProductExportStatus
 /// <param name="DeliveryId">Identifier of the active IC-ENC handoff, if any.</param>
 /// <param name="DeliveryMode">Delivery mode recorded when a submission attempt began.</param>
 public sealed record ExternalProductExportResponse(string DatasetName, Guid? ExportId, int? Edition, ExternalProductExportStatus Status,
-    DateTime? UpdatedAtUtc, Guid? ValidationArtifactId, Guid? DeliveryId, SendToIcEncMode? DeliveryMode);
+    DateTime? UpdatedAtUtc, Guid? ValidationArtifactId, Guid? DeliveryId, SendToIcEncMode? DeliveryMode)
+{
+    /// <summary>Whether the exact validation-passed candidate is eligible for a browser-initiated simulated send.</summary>
+    public bool CanPublish { get; init; }
+}
 
 /// <summary>Identifies whether IC-ENC delivery is disabled, simulated or live.</summary>
 public enum SendToIcEncMode

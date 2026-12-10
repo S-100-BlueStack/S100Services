@@ -288,13 +288,13 @@ public sealed class ScheduledEncWorkflow(ScheduledJobRepository jobs, IS128Catal
             SELECT scan_from_utc FROM dbo.JobRunState WHERE source_dataset_name = @Source;
             """, new { Source = source }, tx, cancellationToken: token)) is { } instant ? Utc(instant) : null;
 
-    private static async Task<DateTime?> CheckpointAsync(SqlConnection db, SqlTransaction tx, string key, CancellationToken token) =>
+    internal static async Task<DateTime?> CheckpointAsync(SqlConnection db, SqlTransaction tx, string key, CancellationToken token) =>
         await db.ExecuteScalarAsync<DateTime?>(new CommandDefinition("""
             SELECT last_successful_run_utc FROM dbo.JobRunState WITH (UPDLOCK, HOLDLOCK)
             WHERE job_name = @Key;
             """, new { Key = key }, tx, cancellationToken: token)) is { } instant ? Utc(instant) : null;
 
-    private static Task SetCheckpointAsync(SqlConnection db, SqlTransaction tx, string key, DateTime instant, CancellationToken token) =>
+    internal static Task SetCheckpointAsync(SqlConnection db, SqlTransaction tx, string key, DateTime instant, CancellationToken token) =>
         db.ExecuteAsync(new CommandDefinition("""
             UPDATE dbo.JobRunState WITH (UPDLOCK, HOLDLOCK)
             SET last_successful_run_utc = CONVERT(datetime2(7), @Instant, 127) WHERE job_name = @Key;

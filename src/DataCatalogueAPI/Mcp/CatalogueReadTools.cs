@@ -66,7 +66,7 @@ public sealed class CatalogueReadTools(IDataCatalogueReadService reads, IHttpCon
 
     /// <summary>Lists bound packages intersecting a workspace.</summary>
     [McpServerTool(Name = "list_workspace_packages", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false, UseStructuredContent = true)]
-    [Description("List packages bound to the pipeline whose current AOIs intersect the workspace. Returns package IDs, short IDs and simple Esri JSON AOIs; use get_package for metadata.")]
+    [Description("List packages bound to the pipeline whose current AOIs intersect the workspace. Returns package IDs, short IDs, simple Esri JSON AOIs and contextual Compilation status; use get_package for metadata.")]
     public Task<PagedResponse<WorkspacePackageResponse>> ListWorkspacePackages([Description("Pipeline ID containing the workspace.")] string pipelineId, [Description("Workspace GUID from list_workspaces.")] string workspaceId, CancellationToken cancellationToken, [Description("One-based page number.")] int page = 1, [Description("Results per page, from 1 to 200.")] int pageSize = 20) => ReadAsync("list_workspace_packages", () => {
         ValidateWorkspace(pipelineId, workspaceId);
         ValidatePage(page, pageSize);

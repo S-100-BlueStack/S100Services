@@ -204,6 +204,9 @@ function positionTourElements({ popover, highlightLayer, targets, positionTarget
     popoverRect: popover.getBoundingClientRect(),
     targetRect: anchorRect,
     placement: step?.placement,
+    protectedRect: step?.keepTargetVisible
+      ? getCombinedRect([...positionTargetRects, ...targetRects])
+      : null,
     viewportWidth: window.innerWidth,
     viewportHeight: window.innerHeight,
     minimumTop,
@@ -250,6 +253,7 @@ export function calculatePopoverPosition({
   popoverRect,
   targetRect,
   placement = "auto",
+  protectedRect = null,
   viewportWidth,
   viewportHeight,
   margin = 12,
@@ -283,15 +287,11 @@ export function calculatePopoverPosition({
     });
   }
 
+  const bounds = { popoverRect, margin, minimumTop, viewportWidth, viewportHeight };
+
   if (placement === "adjacent-horizontal") {
-    return calculateAdjacentHorizontalPosition({
-      popoverRect,
-      targetRect,
-      viewportWidth,
-      viewportHeight,
-      margin,
-      minimumTop,
-    });
+    const position = calculateAdjacentHorizontalPosition({ targetRect, ...bounds });
+    return avoidProtectedRect(position, protectedRect, bounds);
   }
 
   if (placement === "adjacent-left") {
@@ -323,14 +323,45 @@ export function calculatePopoverPosition({
     margin,
     placement,
   });
-  return pickAndClampPosition({
-    candidates,
-    popoverRect,
-    margin,
-    minimumTop,
-    viewportWidth,
-    viewportHeight,
+  const position = pickAndClampPosition({ candidates, ...bounds });
+  return avoidProtectedRect(position, protectedRect, bounds, {
+    allowLeftFallback: placement === "below-end",
   });
+}
+
+function avoidProtectedRect(preferred, protectedRect, bounds, { allowLeftFallback = false } = {}) {
+  if (!protectedRect) return preferred;
+  const { popoverRect, margin } = bounds;
+  const positions = [
+    preferred,
+    clampPosition({ ...bounds, left: preferred.left, top: protectedRect.bottom + margin }),
+    clampPosition({
+      ...bounds,
+      left: preferred.left,
+      top: protectedRect.top - popoverRect.height - margin,
+    }),
+  ];
+
+  // A clamped side/below position can cover the controls on short screens.
+  // Keep the preferred position on ties, otherwise leave as much visible as possible.
+  const best = positions.reduce((best, position) =>
+    verticalOverlap(position) < verticalOverlap(best) ? position : best
+  );
+
+  // Dashboard Actions can use space to the left without covering its detail panel.
+  const left = protectedRect.left - popoverRect.width - margin;
+  if (allowLeftFallback && verticalOverlap(best) > 0 && left >= margin) {
+    return { ...best, left };
+  }
+  return best;
+
+  function verticalOverlap({ left, top }) {
+    if (left >= protectedRect.right || left + popoverRect.width <= protectedRect.left) return 0;
+    return Math.max(
+      0,
+      Math.min(top + popoverRect.height, protectedRect.bottom) - Math.max(top, protectedRect.top)
+    );
+  }
 }
 
 function calculateAdjacentLeftPosition({
@@ -411,6 +442,7 @@ function calculateAdjacentHorizontalPosition({
 }
 
 function createPlacementCandidates({ targetRect, popoverRect, margin, placement }) {
+  const endAlignedLeft = targetRect.right - popoverRect.width;
   const placements = {
     left: [
       {
@@ -429,6 +461,11 @@ function createPlacementCandidates({ targetRect, popoverRect, margin, placement 
       },
       { top: targetRect.bottom + margin, left: targetRect.left },
       { top: targetRect.top - popoverRect.height - margin, left: targetRect.left },
+    ],
+    // Keep a rightmost Activity column card on the table side of the detail panel.
+    "below-end": [
+      { top: targetRect.bottom + margin, left: endAlignedLeft },
+      { top: targetRect.top - popoverRect.height - margin, left: endAlignedLeft },
     ],
     auto: [
       { top: targetRect.bottom + margin, left: targetRect.left },

@@ -11,7 +11,7 @@ import { webMercatorToGeographic } from "@arcgis/core/geometry/support/webMercat
 import { createAoiGeometry } from "./aoiGeometry.js";
 import { createDetailedGeometry } from "./detailedGeometry.js";
 
-function linearize(geometry) {
+export function linearizeCreatorGeometry(geometry) {
   const json = geometry.toJSON();
   if (!json.curveRings?.length && !json.curvePaths?.length) return geometry;
   return densifyExecute(geometry, 0, {
@@ -28,12 +28,17 @@ function project(geometry) {
 
 export async function loadCreatorGeometry({ isWebMercator }) {
   if (isWebMercator && !shapePreservingProjectIsLoaded()) await shapePreservingProjectLoad();
-  const aoi = createAoiGeometry({ linearize, project, union, isSimple: simplifyIsSimple });
+  const aoi = createAoiGeometry({
+    linearize: linearizeCreatorGeometry,
+    project,
+    union,
+    isSimple: simplifyIsSimple,
+  });
   return {
     aoi,
     detailed: createDetailedGeometry({
       polygon: aoi,
-      linearize,
+      linearize: linearizeCreatorGeometry,
       projectPoint: (point) => webMercatorToGeographic(point, true),
       projectLine: project,
     }),

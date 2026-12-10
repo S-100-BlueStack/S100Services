@@ -44,7 +44,7 @@ namespace ProductCatalogueAPI.Controllers
         public IActionResult GetProductSpecifications() => Ok(new[] {
             new { Name = "S-57", Export = true, ExternalExport = false, Validation = false, Publication = true },
             new { Name = "S-101", Export = true, ExternalExport = false, Validation = true, Publication = true },
-            new { Name = "S-102", Export = false, ExternalExport = false, Validation = false, Publication = false },
+            new { Name = "S-102", Export = true, ExternalExport = true, Validation = true, Publication = _sendToIcEncOptions.Get(ProductCatalogueAPI.Options.SendToIcEncOptions.BathymetricSectionName).Mode != SendToIcEncMode.Disabled },
             new { Name = "S-122", Export = false, ExternalExport = false, Validation = false, Publication = false },
             new { Name = "S-128", Export = false, ExternalExport = false, Validation = false, Publication = false }
         });

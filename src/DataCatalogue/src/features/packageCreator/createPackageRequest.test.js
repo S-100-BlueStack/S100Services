@@ -142,3 +142,116 @@ test("blank description is valid without a language and rejected when a language
     });
   }
 });
+
+test("ordered details use the supplied multipart coverage even if a different fallback exists", () => {
+  const coverage = {
+    ...aoi,
+    rings: [
+      ...aoi.rings,
+      [
+        [15, 55],
+        [15, 56],
+        [16, 56],
+        [16, 55],
+        [15, 55],
+      ],
+    ],
+  };
+  const details = {
+    aoi,
+    points: {
+      points: [
+        [12.2, 55.2],
+        [12.3, 55.3],
+        [12.2, 55.2],
+      ],
+      spatialReference: aoi.spatialReference,
+    },
+    curves: {
+      paths: [
+        [
+          [12.2, 55.2],
+          [12.3, 55.3],
+        ],
+      ],
+      spatialReference: aoi.spatialReference,
+    },
+    surfaces: aoi,
+  };
+  const request = createPackageRequest(
+    { absoluteUri: "urn:example:item" },
+    categories,
+    coverage,
+    details
+  );
+  assert.notEqual(request.esriJSON, JSON.stringify(details.aoi));
+  assert.equal(request.esriJSON, JSON.stringify(coverage));
+  assert.deepEqual(request.detailedGeometry, {
+    aoi: request.esriJSON,
+    points: JSON.stringify(details.points),
+    curves: JSON.stringify(details.curves),
+    surfaces: JSON.stringify(details.surfaces),
+  });
+  assert.equal(Object.hasOwn(request, "calculateSimplifiedAoiIfMissing"), false);
+});
+
+test("detailed-only, invalid supplied groups and rejected edits cannot submit", () => {
+  const fields = { absoluteUri: "urn:example:item" };
+  const valid = { points: { points: [[12, 55]], spatialReference: aoi.spatialReference } };
+  assert.throws(() => createPackageRequest(fields, categories, null, valid), /valid AOI area/);
+  for (const invalid of [
+    {},
+    { ...valid, curves: { paths: [] } },
+    { points: { points: "invalid" } },
+  ]) {
+    assert.throws(
+      () => createPackageRequest(fields, categories, aoi, invalid),
+      /invalid detailed geometry/
+    );
+  }
+  assert.throws(
+    () => createPackageRequest(fields, categories, aoi, valid, "Invalid line."),
+    /Invalid line. Edit or clear/
+  );
+  assert.equal(
+    Object.hasOwn(createPackageRequest(fields, categories, aoi, null), "detailedGeometry"),
+    false
+  );
+});
+
+test("explicit calculation submits only grouped details and the fallback if coverage is absent", () => {
+  const fields = { absoluteUri: "urn:example:item", calculateSimplifiedAoiIfMissing: true };
+  const points = { points: [[12.2, 55.2]], spatialReference: aoi.spatialReference };
+  const details = { aoi, points };
+  assert.deepEqual(createPackageRequest(fields, categories, null, details), {
+    category: "GeneralSubmission",
+    absoluteUri: fields.absoluteUri,
+    calculateSimplifiedAoiIfMissing: true,
+    detailedGeometry: { aoi: JSON.stringify(aoi), points: JSON.stringify(points) },
+  });
+  for (const invalid of [null, { aoi }, { points }]) {
+    assert.throws(() => createPackageRequest(fields, categories, null, invalid), {
+      field: "geometry",
+    });
+  }
+  for (const flag of [false, undefined, "true"]) {
+    assert.throws(
+      () =>
+        createPackageRequest(
+          { ...fields, calculateSimplifiedAoiIfMissing: flag },
+          categories,
+          null,
+          details
+        ),
+      { field: "geometry" }
+    );
+  }
+  assert.throws(
+    () => createPackageRequest(fields, categories, { rings: [] }, details),
+    /invalid Simplified AOI/
+  );
+  const manual = createPackageRequest(fields, categories, aoi, details);
+  assert.equal(manual.esriJSON, JSON.stringify(aoi));
+  assert.equal(Object.hasOwn(manual, "calculateSimplifiedAoiIfMissing"), false);
+  assert.equal(manual.detailedGeometry.aoi, manual.esriJSON);
+});

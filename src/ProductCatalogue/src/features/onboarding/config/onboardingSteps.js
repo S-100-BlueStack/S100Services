@@ -27,6 +27,9 @@ export const ONBOARDING_WELCOME_CONTENT = Object.freeze({
     description: "Take a short tour of adding Products and comparing them side by side.",
   },
 });
+const SAVED_PREFERENCES_DESCRIPTION =
+  "Auto-save remembers settings in this browser. Turning it off removes the saved value without changing the current setting. Restore defaults restores settings without changing Auto-save. Start introduction replays this guide.";
+
 export const ONBOARDING_STEPS = Object.freeze({
   main: [
     {
@@ -106,7 +109,7 @@ export const ONBOARDING_STEPS = Object.freeze({
       id: "main-product-collection",
       title: "Build a Product Collection",
       description:
-        "Use Product Collection in a Product popup to add it to the tray. The tray opens the collection in Analyze or Review.",
+        "Use Product Collection in a Product popup to add it. Select its name in the tray to locate it on the map and open its popup. Use Analyze or Review to open a supported collection.",
       selectors: ["#viewDiv"],
       placement: "adjacent-horizontal",
       popupAnchor: "collection",
@@ -131,8 +134,7 @@ export const ONBOARDING_STEPS = Object.freeze({
     {
       id: "main-saved-preferences",
       title: "Remember your preferences",
-      description:
-        "In Saved preferences, Auto-save remembers changes; turning it off removes the saved value without changing the current setting. Reset restores defaults independently of Auto-save; Start introduction reopens this guide.",
+      description: SAVED_PREFERENCES_DESCRIPTION,
       selectors: [".pc-preferences-panel__group"],
       highlightSelectors: [
         ".pc-preferences-panel__group",
@@ -171,6 +173,15 @@ export const ONBOARDING_STEPS = Object.freeze({
       placement: "below",
     },
     {
+      id: "dashboard-overview",
+      title: "Read the overview",
+      description:
+        "The overview summarizes activity, reports, recorded distribution and current errors. Select Failed events to filter Activity, or select it again to clear the filter. After the introduction, use the information icons to learn how counts are calculated.",
+      selectors: [".pc-dashboard-summary"],
+      placement: "below",
+      keepTargetVisible: true,
+    },
+    {
       id: "dashboard-filters",
       title: "Narrow the activity list",
       description: "Search activity or filter by type, status, importance, reports and Product.",
@@ -188,17 +199,19 @@ export const ONBOARDING_STEPS = Object.freeze({
     {
       id: "dashboard-paging",
       title: "Choose how much to show",
-      description: "Use the page controls and page size to browse matching activity.",
+      description:
+        "Use Previous and Next to browse activity. Rows per page changes how many activities are displayed.",
       selectors: [".pc-dashboard-pagination"],
       placement: "below",
     },
     {
       id: "dashboard-activity-links",
-      title: "Open Product workflows",
+      title: "Use Activity actions",
       description:
-        "When activity rows are available, use the Links column to open History, Analyze, Review and available reports. History appears in the side panel; close it to return to the summaries.",
+        "When rows are available, use History, IC-ENC or Validation in Actions to inspect details and reports. Links opens Analyze or Review in a new tab. Close the detail panel to return to the summaries.",
       selectors: [".pc-dashboard-activity-links", ".pc-dashboard-activity-table__links-heading"],
-      placement: "adjacent-horizontal",
+      placement: "below-end",
+      keepTargetVisible: true,
     },
     {
       id: "dashboard-preferences",
@@ -214,8 +227,7 @@ export const ONBOARDING_STEPS = Object.freeze({
     {
       id: "dashboard-saved-preferences",
       title: "Remember your preferences",
-      description:
-        "In Saved preferences, Auto-save remembers changes; turning it off removes the saved value without changing the current setting. Reset restores defaults independently of Auto-save; Start introduction reopens this guide.",
+      description: SAVED_PREFERENCES_DESCRIPTION,
       selectors: [".pc-preferences-panel__group"],
       highlightSelectors: [
         ".pc-preferences-panel__group",
@@ -259,9 +271,16 @@ export const ONBOARDING_STEPS = Object.freeze({
       id: "analyze-product-cards",
       title: "Explore Product content",
       description:
-        "When Products are loaded, open individual Product cards, or use Open all and Collapse all. Cards contain Product metadata, History and available validation content; unavailable content is identified.",
+        "Open loaded Product cards individually or use Open all and Collapse all. Explore metadata, History, IC-ENC and Internal validation. Where available, View report opens the viewer and download retrieves the original file.",
       selectors: [".analyze-products"],
+      highlightSelectors: [
+        "[data-analyze-reading-key='open-all']",
+        "[data-analyze-reading-key='collapse-all']",
+        ".analyze-product-card__summary",
+      ],
+      positionSelectors: [".analyze-products__actions"],
       placement: "adjacent-horizontal",
+      keepTargetVisible: true,
     },
     {
       id: "analyze-refresh",
@@ -285,8 +304,7 @@ export const ONBOARDING_STEPS = Object.freeze({
     {
       id: "analyze-saved-preferences",
       title: "Remember your preferences",
-      description:
-        "In Saved preferences, Auto-save remembers changes; turning it off removes the saved value without changing the current setting. Reset restores defaults independently of Auto-save; Start introduction reopens this guide.",
+      description: SAVED_PREFERENCES_DESCRIPTION,
       selectors: [".pc-preferences-panel__group"],
       highlightSelectors: [
         ".pc-preferences-panel__group",
@@ -346,15 +364,21 @@ export const ONBOARDING_STEPS = Object.freeze({
       id: "review-comparison-board",
       title: "Read Product content",
       description:
-        "Explore each Product's selected content. Scroll within a Product column for more details, or move across the board to see other Products.",
+        "Explore each Product's selected content. Scroll down for details and across the board to see other Products.",
       selectors: [".pc-review-board"],
       placement: "target-top-right",
     },
     {
       id: "review-preferences",
       title: "Choose your display settings",
-      description: "Use Theme to switch between Light (sun) and Dark (moon).",
+      description:
+        "Switch between Light (sun) and Dark (moon). Product columns scroll independently by default. Enable Sync scrolling to scroll matching content together.",
       selectors: [".pc-preferences-panel__setting--theme"],
+      highlightSelectors: [
+        ".pc-preferences-panel__setting--theme",
+        "#preferences-review-sync-scrolling-label",
+        "#preferences-review-sync-scrolling",
+      ],
       placement: "left",
       reveal: {
         triggerSelector: "#preferences-button",
@@ -364,8 +388,7 @@ export const ONBOARDING_STEPS = Object.freeze({
     {
       id: "review-saved-preferences",
       title: "Remember your preferences",
-      description:
-        "In Saved preferences, Auto-save remembers changes; turning it off removes the saved value without changing the current setting. Reset restores defaults independently of Auto-save; Start introduction reopens this guide.",
+      description: SAVED_PREFERENCES_DESCRIPTION,
       selectors: [".pc-preferences-panel__group"],
       highlightSelectors: [
         ".pc-preferences-panel__group",

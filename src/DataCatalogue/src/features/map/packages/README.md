@@ -53,3 +53,21 @@ including non-spatial order and repeated coordinates; switch Packages rapidly,
 return to overview, repeat the same Package in another context, use Focus and
 Retry, check both themes and zoom/pan, and confirm no extra geometry API reads.
 See the [tracker](../../../../docs/PROJECT_TRACKER.md) for candidate status.
+
+## Main Map Package AOI overview refresh
+
+The overview loads the current Workstream union with one bounded page traversal
+per Workstream. Equivalent in-flight reads share a generation. Changed scope
+or a new membership revision can supersede an earlier read. A healthy,
+identical snapshot keeps the current graphics and label layers. A same-scope
+failure retains prior geometry and reports the geometry failure independently
+of catalogue freshness. Leaving Main Map retires pending AOI overview reads.
+
+Selected detailed geometry continues to use the existing selection and Retry
+lifecycle. Scheduled catalogue refresh updates membership and its AOI overview.
+
+In QC, the overview displays the Package union of Pending QC and Approved
+contexts for the current Work Scope. The existing AOI graphics and labels
+reuse their prepared geometry. The QC popup lists only the eligible contexts
+for that Package and updates its text on status changes. Switching mode
+does not start a geometry read.

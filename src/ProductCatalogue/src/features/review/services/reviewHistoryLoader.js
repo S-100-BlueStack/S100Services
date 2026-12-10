@@ -63,7 +63,7 @@ export async function loadReviewHistories(
             const detail = await fetchProduct(member.datasetName);
             const current = detail?.data?.workUnitMetadata
               ? detail.data
-              : normalizeElectronicProductResponse(detail?.data);
+              : normalizeElectronicProductResponse(detail?.data, member.datasetName);
             if (
               !detail?.success ||
               reviewDatasetKey(current.datasetName) !== reviewDatasetKey(member.datasetName)

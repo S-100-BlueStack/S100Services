@@ -26,6 +26,7 @@ public partial class DispatchRepository
             buffer["code"] = nameof(WorkspaceCoverage);
             buffer["attributebindings"] = new WorkspaceCoverage { pipelineId = pipelineId, displayName = displayName }.Flatten();
             buffer[definition.GetShapeField()] = compatible;
+            buffer[WorkspaceOwnerField] = DBNull.Value;
             using var row = fc.CreateRow(buffer);
             reference = $"{fc.GetName().Split('.')[^1]}::{row.GetGlobalID():B}";
         });
@@ -50,7 +51,7 @@ public partial class DispatchRepository
         var geometries = new Polygon[references.Count];
         for (var index = 0; index < references.Count; index++) {
             cancellationToken.ThrowIfCancellationRequested();
-            geometries[index] = ReadCoverage(fc, globalIdField, references[index], cancellationToken);
+            geometries[index] = ReadCoverage(fc, globalIdField, references[index], cancellationToken, null, out _, out _);
         }
         return geometries;
     }
@@ -73,8 +74,9 @@ public partial class DispatchRepository
             var timer = Stopwatch.StartNew();
             try {
                 read.CancellationToken.ThrowIfCancellationRequested();
-                var polygon = ReadCoverage(fc, globalIdField, read.Reference, read.CancellationToken);
-                results[index] = new(polygon, timer.Elapsed.TotalMilliseconds, null);
+                var polygon = ReadCoverage(fc, globalIdField, read.Reference, read.CancellationToken,
+                    read.OwnerPipelineId, out var owner, out var ownerError, read.IncludeOwner);
+                results[index] = new(polygon, timer.Elapsed.TotalMilliseconds, null, owner, ownerError);
             }
             catch (Exception exception) {
                 // A missing or canceled Workspace must not fail a different HTTP request.
@@ -96,13 +98,28 @@ public partial class DispatchRepository
         });
     }
 
-    private static Polygon ReadCoverage(FeatureClass fc, string globalIdField, string reference, CancellationToken cancellationToken) {
+    private static Polygon ReadCoverage(FeatureClass fc, string globalIdField, string reference, CancellationToken cancellationToken,
+        string? ownerPipelineId, out string? owner, out Exception? ownerError, bool includeOwner = true) {
+        owner = null;
+        ownerError = null;
         var id = ParseWorkspaceReference(reference);
         using var cursor = fc.Search(new QueryFilter { WhereClause = $"{globalIdField} = '{id.ToString("B").ToUpperInvariant()}' AND code = '{nameof(WorkspaceCoverage)}'" }, false);
         cancellationToken.ThrowIfCancellationRequested();
         if (!cursor.MoveNext()) { throw new InvalidOperationException($"Workspace coverage '{reference}' is missing."); }
         using var feature = (Feature)cursor.Current;
-        return feature.GetShape() as Polygon ?? throw new InvalidOperationException("Workspace coverage must be a polygon.");
+        var polygon = feature.GetShape() as Polygon ?? throw new InvalidOperationException("Workspace coverage must be a polygon.");
+        if (ownerPipelineId is not null) {
+            try {
+                if (cursor.MoveNext()) {
+                    using var duplicate = cursor.Current;
+                    throw new InvalidOperationException("Duplicate Workspace lock coverage.");
+                }
+                ValidateWorkspaceOwnerRow(feature, id, ownerPipelineId);
+                if (includeOwner) { owner = GetStoredOwner(feature); }
+            }
+            catch (Exception exception) { ownerError = exception; }
+        }
+        return polygon;
     }
 
     private static Guid ParseWorkspaceReference(string reference) {

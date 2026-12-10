@@ -320,5 +320,9 @@ function syncCollectionButtonState(btn) {
   );
   btn.text = title;
   btn.toggleAttribute("data-added", isSelected);
+  btn.style.setProperty(
+    "--calcite-action-background-color",
+    isSelected ? "color-mix(in srgb, currentColor 12%, transparent)" : ""
+  );
   btn.setAttribute("aria-label", title);
 }

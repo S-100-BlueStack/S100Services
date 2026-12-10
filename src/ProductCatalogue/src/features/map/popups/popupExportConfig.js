@@ -1,4 +1,4 @@
-import { exportNewEdition, exportNewUpdate } from "../../data/api/exportApi.js";
+import { exportProduct } from "../../data/api/exportApi.js";
 import { EXPORT_TARGET } from "../../data/domain/exportTarget.js";
 import { productContextSupportsCapability } from "../../products/domain/productContext.js";
 import { EXPORT_TYPE, SUPPORTED_EXPORT_ACTION_ID } from "./popupExportContract.js";
@@ -7,16 +7,20 @@ export const EXPORT_SCOPE = EXPORT_TARGET;
 export { EXPORT_TARGET, EXPORT_TYPE };
 
 const EXPORT_ACTION_ICON = Object.freeze({
+  [EXPORT_TYPE.CANDIDATE]: "notepad-add",
   [EXPORT_TYPE.EDITION]: "notepad-add",
   [EXPORT_TYPE.UPDATE]: "notepad-edit",
 });
 
 const EXPORT_HANDLERS = Object.freeze({
-  "export-new-edition": exportNewEdition,
-  "export-new-update": exportNewUpdate,
+  "export-candidate": exportProduct,
 });
 
-const ALLOWED_VISIBLE_OPERATION_KINDS = new Set([EXPORT_TYPE.EDITION, EXPORT_TYPE.UPDATE]);
+const ALLOWED_VISIBLE_OPERATION_KINDS = new Set([
+  EXPORT_TYPE.CANDIDATE,
+  EXPORT_TYPE.EDITION,
+  EXPORT_TYPE.UPDATE,
+]);
 
 export function createPopupExportActions(productContext) {
   const configuration = productContext?.exportConfiguration;

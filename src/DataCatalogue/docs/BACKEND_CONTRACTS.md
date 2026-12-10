@@ -10,34 +10,586 @@ overview and Package geometry reads.
 
 The authorized binding comments, Package history and optional actor profile
 contracts are below.
-Persistent contextual Job status, functional Compilation/QC, archived Package
-discovery and prospective Workspace intersection remain separate
-[backend gaps](DC_API_BACKEND_GAPS.md). Dated integration and demo notes retain
-the semantics and limitations known at delivery.
+The accepted contextual Compilation and QC contracts are documented below.
+The [backend gap register](DC_API_BACKEND_GAPS.md) tracks coordinated History v5
+rollout and the archived Package lifecycle.
+The prospective Workspace intersection route was locally accepted on Windows.
+Live Assignment uses it in the user-reported accepted frontend commit
+`425170a1`. Compatible deployment remains unverified. Dated integration notes
+reflect the state at delivery.
+
+## JOB-01-BE-01 - Contextual Compilation status
+
+The bounded Workspace overview, paginated Workspace Packages route and read-only
+MCP `list_workspace_packages` expose the same `jobStatus` object on current
+membership rows. `packageId`, `shortId`, `aoi`, ordering and paging are unchanged.
+
+```json
+{
+  "status": "open",
+  "revision": "opaque-context-revision",
+  "updatedAtUtc": null,
+  "updatedBy": null,
+  "qc": {
+    "status": "notReady",
+    "updatedAtUtc": null,
+    "updatedBy": null,
+    "rejection": null
+  }
+}
+```
+
+The example shows the initial state of a valid current assignment round. A
+committed transition, including a return to Open, supplies the observed actor
+and UTC timestamp. `done` and `noUpdate` are both eligible for QC. Membership
+is derived from the active binding and current stored AOI. An AOI change may
+remove a row; membership regained in the same round recovers its prior status.
+Actual unbind and rebind starts a new round for that Package–Pipeline pair.
+
+`PUT /v1/pipelines/{id}/workspaces/{workspace}/packages/{packageId}/status`
+accepts `{"status":"done","expectedRevision":"<revision from this row>"}`. Use a
+canonical Package ID, Pipeline ID and Workspace GUID scoped to the Pipeline.
+Valid status values are `open`, `done` and `noUpdate`. The current token is a
+64-character uppercase hexadecimal digest. Clients should retain it as an
+opaque string. The operation uses Windows SSO, `datacatalogue:access`, and the
+named authenticated principal. Workspace locks are advisory. Unexpected body
+properties, including an actor, are invalid. The operation returns
+`Cache-Control: no-store`.
+
+| HTTP      | Result                                                                                                                                                                |
+| --------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 200       | Authoritative `status`, `revision`, `updatedAtUtc`, `updatedBy`, `qc` and `changed`. A valid same-status request returns `changed: false` with the original evidence. |
+| 400       | Invalid identifiers, status, revision or body.                                                                                                                        |
+| 401 / 403 | Existing authorization policy or missing named principal.                                                                                                             |
+| 404       | Unknown Package, Pipeline or Workspace within that Pipeline.                                                                                                          |
+| 409       | `reason: jobStatusRevisionConflict` for a stale token on a valid member, including a same-status request.                                                             |
+| 409       | `reason: jobMembershipChanged` when the Package is discarded, unassigned or no longer intersects.                                                                     |
+| 500       | Native geometry or event-store evidence could not be verified, or persistence failed.                                                                                 |
+
+**JOB-01-FE-01 reconciliation.** The client captures the full row identity and
+revision and reserves both actions until its write and any required verification
+settle. A verified changed receipt updates that row and invalidates its Package
+History. A verified no-op preserves the existing revision and History.
+For conflict or uncertain outcome, the client coalesces a complete paginated
+read of the affected Workspace after its outstanding writes settle.
+Duplicate identities, inconsistent page boundaries and changing totals fail
+verification. Absence from the verified complete result retires the row.
+Known rows reuse metadata and newly encountered members use bounded hydration.
+Failure keeps the last verified snapshot and blocks further writes for the
+affected item until a successful refresh. The existing catalogue refresh can
+recover an unavailable or removed Workspace. The client never replays a write
+automatically. The service provides no cross-page snapshot token, so same-total
+membership changes can still occur between reads.
+
+**History contract v4 (JOB-01 historical reader).** Version 4 introduced
+contextual Compilation events. The current reader requests v5. Existing
+description and geometry evidence is retained. A `jobStatusChanged` event
+contains the stored event ID, Pipeline ID, actor and timestamp plus
+`jobStatusChange` with `workspaceId`, `assignmentRoundId`, `before` and `after`.
+Current Pipeline and Workspace labels may be returned when available. The
+existing event-scoped profile read continues to use the recorded actor.
+A Package with retained Job events returns HTTP 409 with
+`reason: historyContractUpgradeRequired` for versions 1 through 3 on every
+page. Existing v1 description upgrade rules still apply to Packages without
+Job events. See the current v5 rollout requirements below.
+Event retention is process-local pending STORE-01.
+
+## DC-PACKAGE-QC-01-BE-01 - Contextual quality control
+
+Accepted at `3adb2ba92e764571e46b0eb29efde2b714fb23e0` with local backend
+and frontend tests passing as reported by the user. Deployment is unverified.
+QC belongs to the existing
+Package–Pipeline–Workspace Job in its current committed assignment round. It is
+`notReady` for `open`; `done` and `noUpdate` can be `pending` or `approved`.
+Legacy completed work derives `pending` with null QC actor, timestamp and
+rejection. An actual Compilation status change clears current QC evidence.
+
+`POST /v1/pipelines/{id}/workspaces/{workspace}/packages/{packageId}/qc`
+uses the same canonical IDs, Windows SSO, `datacatalogue:access`, named
+principal and stored-AOI membership as the status PUT. Self-review is allowed
+and Workspace locks are advisory. Prefix paths with `/api` when IIS supplies
+that PathBase. The JSON body limit is 32 KiB. Unexpected fields are invalid.
+
+```json
+{
+  "action": "reject",
+  "expectedRevision": "<64 uppercase hex characters from this row>",
+  "reason": "Correct the affected data."
+}
+```
+
+| Action         | Current QC | Committed result                      |
+| -------------- | ---------- | ------------------------------------- |
+| `approve`      | `pending`  | Keep Compilation, set QC `approved`.  |
+| `approve`      | `approved` | No-op.                                |
+| `undoApproval` | `approved` | Keep Compilation, set QC `pending`.   |
+| `undoApproval` | `pending`  | No-op.                                |
+| `reject`       | `pending`  | Atomically set `open` and `notReady`. |
+
+Actions are case-sensitive. Rejection requires nonblank plain text at most
+4,000 UTF-16 code units before trimming. Interior line breaks and wording are
+retained. For approve and undo, omit `reason` or send null. Invalid bodies,
+identifiers, revisions or reasons return 400, an oversized request can
+return 413, and missing resources and access failures follow the status route.
+A valid revision with any disallowed QC transition returns 409
+`jobQcTransitionConflict`. Both routes return 409 `jobStatusRevisionConflict`
+for a stale token on a valid member, and 409 `jobMembershipChanged` for loss
+of membership. An unverifiable native or event-store result returns 500.
+Read current Workspace membership before another write after conflict or
+uncertain outcome.
+
+Both mutation receipts return the full row's `jobStatus` fields at the top
+level plus `changed` and use `Cache-Control: no-store`. The shared `revision`
+changes for each committed Compilation or QC operation in that context.
+No-ops require the current token and preserve all evidence. The Compilation
+timestamp and actor describe the last actual Compilation change. Nested
+`qc.updatedAtUtc` and `qc.updatedBy` describe the applicable explicit decision,
+or are null for derived state. Only an active return to Open by QC carries
+`qc.rejection` with `eventId`, `reason`, `occurredAtUtc` and `actor`.
+Content edits, binding comments and AOI overlap loss/regain within the same
+round preserve QC and the token. Actual unbind/rebind starts fresh. The
+existing overview, Workspace Packages pages and MCP read expose the same
+evidence. The QC operation is REST-only.
+
+The active rejection carries its committed event ID. The frontend can use it
+with the canonical Package ID and recorded actor for optional enrichment via
+the existing History profile route. Compilation status carries a recorded
+actor and time and no Compilation event ID. The shared revision is an opaque
+concurrency token. A standalone compiler lookup for every visible QC context
+requires a separately approved contract extension. See the [gap register](DC_API_BACKEND_GAPS.md).
+
+### Package History v5
+
+Send exactly one `contractVersion=5` and verify response `contractVersion: 5`.
+The existing `jobStatusChanged` entries and metadata, description, Severity
+and geometry evidence retain their shapes. A `jobQcChanged` entry carries
+the committed envelope `id`, Pipeline, recorded actor and UTC timestamp.
+Its `jobQcChange` has `workspaceId`, `assignmentRoundId`, `action`,
+`compilationBefore`, `compilationAfter`, `qcBefore`, `qcAfter`, and `reason`
+(null except for rejection). The current `workspaceName` is optional, as is
+the common current Pipeline label. Approval invalidation uses action
+`compilationChanged` in the same event that records the new Compilation
+outcome. Event-scoped profile lookup continues to use the recorded actor.
+Rejection evidence remains in retained History after subsequent transitions
+or rebinding.
+
+Any retained QC event in any assignment round requires v5 for every page,
+including older and empty pages. Valid v1–v4 requests then return HTTP 409
+`historyContractUpgradeRequired` with a title pointing to v5. Histories
+without QC still follow their earlier upgrade rules and can also be read
+with v5. Use isolated data until History v5-compatible readers have been
+accepted and deployed, including both History views and Discard/Reopen
+verification. The FE-01 candidate requests v5 for all three consumers and
+uses the authoritative QC evidence for its mode and decision controls.
+
+## DC-ASSIGN-MATCH-PREVIEW-BE-01 - Prospective Workspace matches
+
+The accepted v1 implementation exposes
+`GET /v1/dispatcher/bindings/preview?packageId={packageId}&pipelineId={pipelineId}`.
+The route uses the existing `datacatalogue:access` policy and Windows
+authentication; both query IDs are required exactly once. They are canonical,
+opaque and case-sensitive, without normalization. Blank values, surrounding
+whitespace, control characters, `::`, duplicate values (including case variants
+of the keys) and IDs longer than 200 characters are rejected before state reads.
+No request geometry or additional filters are used. Successful responses and
+application errors use `Cache-Control: no-store`.
+
+Illustrative successful response (IDs and coordinates are examples):
+
+```json
+{
+  "packageId": "example-package",
+  "pipelineId": "example-pipeline",
+  "aoi": {
+    "rings": [
+      [
+        [12, 55],
+        [12, 56],
+        [13, 56],
+        [13, 55],
+        [12, 55]
+      ]
+    ],
+    "spatialReference": { "wkid": 4326 }
+  },
+  "workspaces": [
+    {
+      "id": "example-workspace",
+      "displayName": "Area A",
+      "geometry": {
+        "rings": [
+          [
+            [12, 55],
+            [12, 56],
+            [13, 56],
+            [13, 55],
+            [12, 55]
+          ]
+        ],
+        "spatialReference": { "wkid": 4326 }
+      }
+    }
+  ]
+}
+```
+
+The `aoi` is the actual evaluated stored Simplified AOI. The complete matching
+Workspace list is unique by Workspace ID in the requested Pipeline and keeps
+Pipeline order; zero matches is `[]` with the verified AOI. Both geometry
+properties are native Esri JSON objects (not strings), retaining their stored
+spatial reference, multipart geometry, holes, Z/M and supported true curves.
+No binding ID, ownership, profile, Detailed geometry, revision or private
+storage reference is returned. New, active and previously removed bindings
+are all previewable for non-discarded Packages; no binding is required.
+
+| Status    | Meaning                                                                             |
+| --------- | ----------------------------------------------------------------------------------- |
+| 200       | Complete evaluated snapshot, including a verified empty result.                     |
+| 400       | Missing, repeated or invalid canonical identity.                                    |
+| 401 / 403 | Existing authentication or authorization rejection.                                 |
+| 404       | Package or Pipeline does not exist in current event state.                          |
+| 409       | Package is discarded; reopen before prospective assignment.                         |
+| 500       | Evaluation unavailable; sanitized `Could not retrieve assignment preview.` problem. |
+
+A missing or unusable AOI is an error even for a Pipeline with no Workspaces.
+Every participating Workspace coverage row must be usable and scoped to the
+Pipeline; failed reads, scope/owner evidence, projection or serialization
+fail the whole result rather than returning a partial success. Request
+cancellation propagates through the existing cancellation middleware.
+
+One request captures one Package and one Pipeline event state, then executes
+one native STA calculation: one Workspace batch, one stored AOI lookup and
+the existing `SpatialQueryFilter` with `Intersects`, constrained by the exact
+captured AOI reference and `PackageCoverage` code, per Workspace. Only the
+already-read matched polygons and the evaluated AOI are serialized. There is
+no paging cap, Detailed geometry query, AD lookup, event/index update, geometry
+or ownership write. The ordinary binding path keeps its existing behavior
+and does not serialize preview geometry. Response size scales with the actual
+AOI and all matching stored polygons, not the overview page limit.
+
+This is a captured-state/native snapshot, not a cross-store transaction,
+reservation, eligibility guarantee or mutation receipt. Concurrent changes
+can make it stale. POST assignment independently validates and recalculates.
+FE-01 must keep preview separate from saved orange matches, invalidate it on
+Package/draft/lifecycle and actual AOI changes, and compare the evaluated AOI
+with its current authoritative evidence. Preview failure must not block Save.
+No executable frontend integration is included in BE-01.
+
+Candidate baseline: `5e290ba6f7f7df665631f5d879b5f7bcb099b2c1`. The source and
+contract were reviewed against the verified export; Windows x64/CoreHost
+build and tests remain unrun in this environment. The frontend executable
+files are unchanged. Broad Node tests reproduce the baseline result (967
+passed, 3 missing-ArcGIS import failures, 3 skipped); the npm format/check
+gates are blocked by missing Prettier. See the [gap register](DC_API_BACKEND_GAPS.md)
+and tracker for acceptance and rollout.
+
+## PAGE-01 - Retained Package search
+
+`GET /v1/packages` at the configured API base accepts optional `q`. One raw
+decoded value is allowed (including a bare or empty value). The API rejects
+duplicate keys, including case variants, control characters, invalid UTF-16
+and terms longer than 200 UTF-16 code units before trimming. These errors use
+400 validation problems with an error at `q`. Outer whitespace is trimmed
+using .NET `Trim`; internal whitespace and punctuation remain literal.
+
+A nonempty term matches exact ordinal canonical ID or a literal ordinal
+case-insensitive substring in stored `metaData.shortId`, `title`, `refId` or
+`source`. Missing fields do not match. Comparison has no accent folding,
+transliteration or Unicode normalization. Filename, URI, description and other
+fields are outside the search. Empty terms browse retained Packages, including
+discarded, unbound and reopened records, under existing catalogue authorization.
+The API combines search and all supplied category, current AOI and assignment
+filters before counting and paging in ordinal canonical ID order. Existing
+full items, assignment status and all active bindings are returned. The
+current projection has eventual visibility and no cross-page snapshot.
+
+Successful responses with explicit `q` contain `appliedQuery` as the exact
+trimmed string, including `""` and empty result pages, and set
+`Cache-Control: no-store`. The no-`q` response omits the property. Geometry,
+Workspace and MCP reads retain their existing contract.
+
+BE-01 was accepted locally on 2026-12-01 at
+`968c7a95a9631659e095f522aec9b7c2bb954efb` per the user. Deployment and
+production scale are unverified. The revised PAGE-01-FE-01 was accepted locally
+at `1487857f0c4d3b0993db302eb3442b7cc17043b3` as reported by the user. It uses
+this contract in the existing Package Assignment selector. Each browse,
+query, page, filter and refresh requests 25 items and explicit `q`, including
+`q=`. The shared service validates the acknowledged query, requested page,
+total and row count, canonical identities, filters and assignment summaries
+before publishing. An older API that omits acknowledgment is unavailable for
+search. Legacy no-`q` calls retain their contract. Individual Package History
+in Assignment uses the same canonical paths as Main Map History.
+Dated page-local search notes below describe their original deliveries.
+
+## DC-PACKAGE-EDITOR-BE-01 - Edit Package metadata and Severity
+
+This section defines version 1 (the default) of the edit representation.
+[Version 2](#dc-package-editor-descriptions-be-01---version-2) extends it
+through explicit negotiation on the same API routes.
+
+The API paths below are application relative. IIS supplies `/api` when mounted
+there. Both routes require `datacatalogue:access`. Writes additionally require a
+named authenticated principal. The server captures the account using
+`PackageHistoryActor.FromPrincipal`. AD enrichment remains optional, scoped to
+an actual History event, and outside the write.
+
+### Read and compare
+
+`GET /v1/packages/{id}?includeEditContext=true` returns the existing Package
+detail with an `editContext` object and `Cache-Control: no-store`. Use the
+canonical `id`. Clients must require the object as acknowledgment of the opt-in.
+An omitted object means the edit contract is unavailable. The context compares
+the original Package established during creation or import with the current
+Package. Read raw current text in the normal response's `metaData` and
+Severity in its `severity`. An absent metadata object has null field values
+for comparison. Use the existing precision-safe JSON path for both numeric
+Severity fields. Browser `Number` is insufficient.
+
+| Member              | Exact meaning                                                                                                                                                                                                                                                                                                       |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `comparisonScope`   | Always `"metadataAndSeverity"`.                                                                                                                                                                                                                                                                                     |
+| `editRevision`      | Opaque server-issued string for this Package and committed stream head, or `null` if unverifiable.                                                                                                                                                                                                                  |
+| `editableFields`    | Ordered array of exact patch field paths under current policy. An empty array indicates read-only.                                                                                                                                                                                                                  |
+| `readOnlyReason`    | `null`, `"discarded"`, `"unsupportedCategory"`, or `"originalUnavailable"`.                                                                                                                                                                                                                                         |
+| `original`          | Creation evidence, with `metaData` containing nullable `title`, `type`, `source`, `refId`, plus `severity`, `severityAvailable`, `fileName`, nullable `absoluteUri`, and `createdAtUtc` from the creation event. `null` indicates no independently established creation snapshot for an otherwise readable Package. |
+| `original.severity` | Exact JSON uint64 number when established by a retained creation batch, or `null` with `severityAvailable: false` when evidence is unavailable. The current creation contract always writes a numeric initial Severity.                                                                                             |
+| `modifiedFields`    | All differing fields in order `metaData.title`, `metaData.type`, `metaData.source`, `metaData.refId`, `severity`, including a difference on a now-protected field. `[]` confirms no differences in this scope. `null` means comparison is unavailable.                                                              |
+
+Comparisons preserve null, case, whitespace, Unicode representation and exact
+unsigned value. A revert clears the corresponding marker and both edits remain
+in History. Geometry and Workstream bindings are outside the comparison. A
+retained stream that cannot establish current Package identity returns an
+unavailable-response error. The original source fields use the same mapping as current source fields in
+REST and MCP. Reference-based creation derives the filename from
+the URI path, using the host for a bare database reference. Legacy filenames
+derived from the complete URI are projected without query, fragment or
+credentials. Stored archive names and bytes are preserved. Database references
+expose the scheme, host and port. Other URIs use the existing absolute path
+mapping. Source availability and retention cannot be inferred from these
+references.
+
+### Write
+
+`PATCH /v1/packages/{id}` accepts UTF-8 `application/json` up to 16,384 bytes.
+Send the exact `editContext.editRevision` as `expectedRevision`. At least one
+field is required. Root keys are `expectedRevision`, `metaData`, and `severity`.
+`metaData`, when present, is an object containing any allowed subset of
+`title`, `type`, `source`, and `refId`. Omit a field to preserve its value.
+Keys are case-sensitive and duplicates, including casing variants, are
+rejected. Unknown fields such as actor, Package or source identifiers,
+geometry and assignments are rejected.
+
+| Category                                                                                       | Editable fields                                                                                                                          |
+| ---------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `GeneralSubmission`                                                                            | `metaData.title`, `metaData.type`, `metaData.source`, `metaData.refId`, `severity`. A text field may be cleared with explicit JSON null. |
+| `NoticeToMariners`, `MarineAggregateExtraction`, `WorkZone`, `ENC`, `Landdata`, `CoastAndRock` | `metaData.title` (nonblank local catalogue label) and `severity`.                                                                        |
+| Unknown category, discarded Package or unverifiable original                                   | Read-only.                                                                                                                               |
+
+Assignment is independent of edit eligibility. Any supplied non-null text
+must contain valid Unicode with no control characters, and cannot be blank.
+Title and Source are bounded at 512, Type at 128 and RefId at 256 UTF-16 code
+units. The API preserves exact supplied text. Treat it as untrusted plain
+text when rendering. Omitted legacy values remain unchanged.
+
+`severity` is an exact JSON integer from `0` to `18446744073709551615`, inclusive.
+Null, strings, negative numbers, fractions, and exponent forms are invalid.
+Omission preserves the current value, including any legacy null.
+
+| Result       | Meaning                                                                                                                                                            |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `200`        | The committed Package and its `editContext`, with `Cache-Control: no-store`. A valid unchanged patch retains the revision and timestamp and appends zero events.   |
+| `400`        | Malformed request or precondition, missing fields, limits exceeded, or a prohibited field/value.                                                                   |
+| `401`, `403` | Existing access policy or missing named authenticated account.                                                                                                     |
+| `404`        | Package does not exist.                                                                                                                                            |
+| `409`        | `reason` in ProblemDetails is `staleRevision`, `discarded`, `unsupportedCategory`, or `originalUnavailable`. Reload current state before deciding how to continue. |
+| `415`, `500` | Unsupported content type or unexpected persistence/read failure. An interrupted or failed response can leave the outcome uncertain.                                |
+
+Both changes append together to one Package stream. A write intervening on
+that stream, including discard/reopen, geometry replacement or an internal
+Severity update, invalidates the revision. Workstream bindings use separate
+streams. On a lost response, read authoritative detail and History, retain
+the draft on uncertainty, and avoid automatic retries. Reusing the old
+revision cannot duplicate a committed edit. Matching values alone cannot
+prove which operation wrote them. Catalogue search and list reads use the
+existing eventual projection of current metadata; ordinary detail, list,
+create, geometry and MCP responses omit the metadata edit context.
+
+### History and rollout
+
+History adds `metadataUpdated` and retains `severityUpdated`. For changed
+fields, `changes` contains objects with `field`, `previousValueAvailable`,
+`before`, and `after`. Text values are raw strings or null. Severity changes
+carry exact decimal strings and retain the existing `severity` decimal
+string. Unknown prior values are `before: null` with
+`previousValueAvailable: false`. A true flag distinguishes a known null.
+The initial Severity entry has no `changes`. New edits carry `editOperationId`.
+A combined save shares this operation ID, UTC timestamp and account across
+its events. History IDs and continuations remain the committed event IDs.
+Prior values are derived in stream revision order, before merging binding
+history, sorting and pagination.
+
+### Frontend integration
+
+The accepted Assignment Editor uses opt-in detail for selection and a fresh opt-in
+detail for the editor. Older responses without the edit acknowledgment can
+still supply Details. The Editor submits the permitted changed fields and
+opaque revision and validates the acknowledged snapshot before publication.
+A conflict retains the original draft and requires explicit reapplication
+against freshly read values, followed by a separate Save action.
+
+The version 1 History consumers accepted with FE-01 displayed metadata/Severity changes
+within the existing cursor order. They relate compatible events only when both events
+have been loaded. The cursor and event-scoped profile paths continue to use
+the original server identifiers.
+
+**Deployment gate.** The user reported acceptance and commit of FE-01 at
+`db1564183e0dd7d390e68c3be13856ccf3d04271`. Shared metadata/Severity
+writes require coordinated compatible deployments including both History
+consumers. Deployment remains unverified. STORE-01 and immutable source
+retention and authorized access remain production requirements.
+
+## DC-PACKAGE-EDITOR-DESCRIPTIONS-BE-01 - Version 2
+
+Select the representation with exactly one `contractVersion=2` on
+`GET /v1/packages/{id}?includeEditContext=true`, `PATCH /v1/packages/{id}`
+or `GET /v1/packages/{id}/history`. Omit the query parameter or use
+`contractVersion=1` for the established representation. An explicit version
+on detail requires `includeEditContext=true`. Empty, repeated and
+noncanonical versions fail with 400. Version 2 acknowledges `contractVersion: 2`
+inside `editContext` and in the History page envelope. Preserve no-store
+on edit context, PATCH and History. Ordinary REST and MCP reads retain
+their response shape and project current descriptions.
+
+**Permission and comparison.** Active GeneralSubmission supports ordered
+descriptions regardless of manual or ZIP provenance or current assignment.
+The six supported imported categories retain local Title and Severity edits.
+Version 2 reports `descriptionEdit: { "readOnlyReason": null }` when editable.
+A global `discarded`, `unsupportedCategory` or `originalUnavailable` reason
+takes precedence. Otherwise the description-specific reasons are
+`importedCategory`, `descriptionDataUnavailable` and
+`descriptionLimitExceeded`. Metadata/Severity remain independently editable
+when only descriptions are unavailable. Structurally valid GeneralSubmission
+uses `comparisonScope: "metadataSeverityAndDescriptions"` and includes
+`original.descriptionSnapshot.entries` when original evidence exists, even
+when entries are known null or exceed the edit limit. Malformed strings or
+entries and other categories retain metadata/Severity scope.
+`editableFields` appends `descriptions` after `severity` only when permitted.
+`modifiedFields` adds it when exact ordered entries differ. Null and empty
+lists compare equal. Null and empty languages differ. Unavailable original
+or revision evidence retains the existing null comparison semantics.
+
+**Write.** Supply the exact expected revision and at least one editable
+field. Version 2 accepts up to 65,536 raw UTF-8 bytes and preserves sparse
+metadata and exact JSON uint64 Severity rules. An omitted `descriptions`
+list preserves every value. Explicit null fails with 400. An array is the
+complete desired order and `[]` removes all existing entries.
+
+| Entry                              | Meaning                                                                                                       |
+| ---------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| `{"currentIndex":0}`               | Retain that entry from the current revision. Optional `language` and `text` replace only the supplied values. |
+| `{"originalIndex":0}`              | Restore the exact creation entry. The index must appear alone.                                                |
+| `{"language":null,"text":"A & B"}` | Add a new entry. Both properties are required.                                                                |
+
+Use zero-based decimal JSON integer indices. Each index can appear once in
+its own reference set. The server validates the revision before resolving
+indices. Duplicate values at distinct indices are allowed. The request
+rejects unknown and duplicate object keys. A supplied language is null or
+a valid nonblank string of up to 64 UTF-16 code units without Unicode
+whitespace or control characters. New or replacement text is nonblank valid
+Unicode up to 4,096 UTF-16 code units, with TAB, LF and CR allowed. The
+server escapes only `&`, `<` and `>` once. It preserves all other characters,
+whitespace and line endings. Language-only edits and references preserve
+retained HTML exactly. Consumers must handle stored markup as untrusted data.
+
+Original, current and resulting snapshots for description writes are limited
+to 16 entries and 8,192 bytes each using Web JSON camelCase, default escaping
+and explicit null language. Valid larger legacy lists remain readable and
+comparable. Malformed retained lists remain readable under the existing
+ordinary read contract. The command rejects supplied descriptions for these
+snapshots, including an empty list. Clear writes persist an empty array
+when entries were present. Equivalent lists retain the current representation
+and append no event. Exact restoration clears only its Modified marker.
+
+**Atomicity and audit.** One conditional append records changed kinds in
+order `MetadataUpdated`, `SeverityUpdated`, `DescriptionsUpdated`. All
+changed events use the same authenticated actor, UTC instant and
+`editOperationId`, with distinct committed GUIDs. The response folds the
+committed events on the captured preimage. Other Package writes invalidate
+the revision. Bindings retain their separate streams and the metadata-only
+version 1 PATCH remains available with a fresh revision.
+
+Version 2 History preserves sorting, GUID cursors, page sizes and profile
+scope. A `descriptionsUpdated` item contains a `descriptionChange` object with
+`previousValueAvailable`, nullable `before` and non-null `after`. The latter
+two preserve raw entries in stream revision order, including a known null
+before and an empty array after clearing. Scalar `changes` remain exclusive
+to metadata and Severity. An unrepresentable event or known previous
+snapshot on the requested page fails with 500. The 8,192-byte per-snapshot
+limit adds at most 819,200 bytes for 50 events and 1,638,400 bytes for 100,
+plus fixed change and envelope overhead.
+
+For any valid version 1 History request on a Package with a retained
+description update, including after a revert or on a different page, the
+API returns 409 ProblemDetails with `reason: "historyContractUpgradeRequired"`.
+The same event GUID remains available to version 2 cursors and the existing
+scoped profile route. Both History consumers must adopt the version 2
+contract and correlate up to three distinct compatible events.
+
+**Rollout.** Keep description writes on isolated data until DESCRIPTIONS-FE-01
+and both History consumers are accepted, compatible versions are deployed and
+incompatible clients retired. This is an operational gate. Coordinate the
+backend-first rollout. The edit preserves original normalized creation
+evidence and existing source references. It performs no attachment or
+geometry writes. STORE-01 and immutable source retention and authorized
+retrieval are separate production dependencies.
+
+### Version 2 frontend integration
+
+The Assignment Details Editor continues to opt into version 2 on the existing
+`/v1` routes and requires a numeric version 2 acknowledgement. At the
+DESCRIPTIONS-FE-01 delivery both History views used version 2; accepted FE-02
+uses version 3 while retaining the description evidence defined here.
+Ordinary Package details may still be displayed with unavailable comparison
+when edit context is unavailable. History errors remain visible, including
+an incompatible backend. Pagination and scoped profile routes keep their
+existing event identities.
+
+The Editor stores exact raw entries and sends sparse, revision-bound
+commands. It validates the 65,536-byte UTF-8 request limit locally.
+The Editor and History use the UTF-8 byte length of compact JavaScript JSON
+as a conservative lower bound for ordered snapshots. The backend provides
+the exact 8,192-byte default Web JSON snapshot check, including additional
+escapes, and can report an over-limit edit snapshot as read-only and
+comparable. A 400 keeps the local draft available for correction. The client
+validates exact acknowledged results, including the content and order
+of omitted and retained entries. An invalid or interrupted response
+triggers one read-only review attempt. Reapply can reuse description
+indices only when both raw preimages still match.
 
 ## DC-CREATOR-EDITOR-02 - Manual Package creation
 
 - `GET /v1/dispatcher/categories` returns the complete catalogue page. The
-  Creator requires presence of exact ID `GeneralSubmission`, seeded as
-  General Submissions. This is a Creator policy. The API retains its category
-  rules and owns activity, identifier prefix eligibility and automatic binding.
-  The catalogue response has no eligibility flag.
-- `POST /v1/packages` uses `category`, absolute `absoluteUri`, and a polygon
-  JSON string in `esriJSON`. With `importFromArchive` omitted the API uses
-  explicit mode. Optional `metaData` includes `title`, `type`, `source`,
-  and `refId` when supplied. One optional `descriptions` entry carries
-  `description` and optional `language`. Creator requires text when a language
-  is selected and a code for Other. The backend description array is nullable.
-  Source URI handling remains governed by the existing absolute URI contract.
-  Blank Severity omits it for the
-  backend default `18446744073709551615`. Explicit Severity is a JSON integer.
-- For AOI-only manual creation, the repository stores the parsed polygon as one
-  `PackageCoverage` shape. Creator can send a nonrectangular or multipart
-  polygon with several rings in the same `esriJSON` string. No detailed geometry
-  is sent. The backend's existing `Intersects` query uses the saved coverage
-  shape and the active Workstream binding. Grouped geometry and import paths
-  keep their established rectangular envelope convention. Native deployment
-  acceptance must check multipart round-trip and an excluded gap Workspace.
+  Creator requires exact ID `GeneralSubmission`, seeded as General
+  Submissions. The API owns category activity, identifier prefix eligibility
+  and automatic binding. The catalogue response has no eligibility flag.
+- `POST /v1/packages` uses `category` and absolute `absoluteUri`. When the
+  draft has a manually drawn polygon, `esriJSON` carries its JSON string.
+  The Creator leaves `importFromArchive` absent. For a manually drawn polygon the Creator also
+  omits `calculateSimplifiedAoiIfMissing`. Without a valid drawn polygon,
+  Creator selects calculation, omits top-level `esriJSON`, sends the flag as true
+  and supplies valid detail groups with the CE-03 WGS 84 envelope as the nested
+  fallback. The backend calculates the final envelope after projection.
+  Optional `metaData` includes `title`, `type`, `source` and `refId`.
+  An optional `descriptions` entry carries `description` and optional
+  `language`. Creator requires text when a language is selected and a
+  language code for Other. The backend description array is nullable.
+  Source URI uses the existing absolute reference rules. Blank Severity
+  uses the server default `18446744073709551615`. Explicit Severity is a
+  JSON integer.
+- The repository stores projected explicit coverage as one
+  `PackageCoverage` polygon, with optional details. A polygon can have
+  multiple rings, disjoint parts and holes. The backend uses the active
+  binding and intersection with saved coverage for Workspace membership.
 - HTTP 201 returns a server-assigned canonical ID and `metaData.shortId`,
   exact Severity, category, assignment status and active `pipelineBindings`.
   The response exposes a database URI as an authority and other URIs as the
@@ -47,23 +599,109 @@ the semantics and limitations known at delivery.
   response exposes a canonical ID. Creation records the authenticated actor.
   There is no create operation receipt or replay key.
 
+## DC-PACKAGE-EDITOR-BE-02 - Sparse geometry editing
+
+The accepted backend at `f309b6f4` provides
+`PATCH /v1/packages/{id}/geometry` and an
+opt-in geometry context on individual GET. `includeEditContext=true` adds
+`geometryEditContext` (version 1, scope `geometry`). Use
+`includeOriginal=true` to include exact stored creation geometry, or null if
+unavailable. The flags accept one literal Boolean each. Any `includeOriginal`
+value requires a true edit context flag. Opt-in requests reject
+`contractVersion`. The ordinary response contains `aoi` and
+`detailedGeometry` with its existing null and point ordering semantics.
+
+PATCH accepts JSON with an uppercase 64-hex `expectedRevision` from the
+shared Package stream. Specify at least one operation. An omitted field
+retains its complete references.
+
+| Field                       | Operations                                                                       |
+| --------------------------- | -------------------------------------------------------------------------------- |
+| `aoi`                       | `replace` with polygon `geometry`, `calculate`, `restoreOriginal`                |
+| `detailedGeometry.points`   | `replace` with ordered point/multipoint `geometries`, `clear`, `restoreOriginal` |
+| `detailedGeometry.curves`   | `replace` with polyline `geometry`, `clear`, `restoreOriginal`                   |
+| `detailedGeometry.surfaces` | `replace` with polygon `geometry`, `clear`, `restoreOriginal`                    |
+
+Supply explicit `mode` in each operation. Only `replace` carries a
+coordinate payload. New input is linear WGS84 Esri JSON with finite XY values
+and exactly `spatialReference: {"wkid":4326}`. The route accepts UTF-8 JSON
+up to 8,000,000 bytes and depth 12, rejects unknown and duplicate keys,
+and permits at most 150,000 positions and 10,000 parts plus point features.
+Counts include ring closures and native pointset expansion. Known oversized
+geometry remains readable. Sparse native writes must prove the edited subset
+fits and any excess is retained by omission at a nonincreasing total.
+Reference-only clear and restore can select larger proven reference sets.
+
+The active GeneralSubmission policy applies equally to manual and ZIP
+Packages. The read-only reasons in order are `discarded`,
+`unsupportedCategory` and `originalUnavailable`. Original comes from a
+proven creation append and its readable referenced rows. Comparison uses
+stored structural values and preserves unknown comparisons. The context
+reports `editRevision`, UTC `lastUpdatedUtc`, `originalAvailable`,
+`readOnlyReason`, ordered `editableFields`, `modifiedFields` (null if
+any comparison is unknown), four `fields` in route order, and
+`currentComplexity`. Each field exposes its modes, replacement restriction,
+comparison and compact current/original summaries. Exact stored coordinates
+are returned in their native spatial references.
+
+Explicit calculation uses the resulting details projected to the AOI class
+reference. Only a collapsed axis may extend using the captured current AOI.
+The final AOI must be a valid polygon. Native writes require local
+geodatabase transactional staging and exact structure and readback
+agreement. Geometry requiring unproven projection or provider precision
+normalization can be ineligible or rejected.
+
+| Status    | Geometry Editor response                                                              |
+| --------- | ------------------------------------------------------------------------------------- |
+| 200       | Captured read, acknowledged committed event, or verified no-op receipt.               |
+| 400       | `invalidGeometryRequest`, `invalidGeometry`, or `geometryLimitExceeded`.              |
+| 401 / 403 | Existing access policy and named actor for PATCH.                                     |
+| 404       | Unknown canonical Package.                                                            |
+| 409       | `staleRevision`, a Package read-only reason, or `geometryFieldReadOnly` with `field`. |
+| 413 / 415 | Oversized request or unsupported media type.                                          |
+| 500       | Generic `geometryPersistenceFailed` or `geometryOutcomeUnknown`.                      |
+
+Use separate Details and geometry Saves. A stale or uncertain response
+requires a fresh authoritative read and review before any further Save.
+History `contractVersion=3` retains v2 semantics and adds compact before
+and after geometry summaries to new PATCH-produced `geometryReplaced`
+events. Existing History v1/v2 retain their response shape, including the
+v1 upgrade error for description streams. Legacy PUT retains its prior
+calculated replacement policy and can still overwrite later geometry.
+See the [backend gap register](DC_API_BACKEND_GAPS.md#dc-package-editor-be-02---legacy-geometry-writes-and-nativeevent-store-boundary)
+for write asymmetry, cross-store failure and coordinated deployment.
+The accepted FE-02 delivery requested History `contractVersion=3`.
+JOB-01-FE-01 upgrades the shared reader used by Assignment, Main Map and
+Discard/Reopen recovery to v4. FE-01 subsequently upgrades the same readers
+to v5. Details inputs continue to use version 2. A verified no-op keeps the revision and triggers
+no mutation-related invalidation. An actual geometry receipt invalidates
+History even when the changed group's before and after counts match.
+
 ## DC-CREATOR-EDITOR-03 - Detailed geometry input
 
-The existing explicit `POST /v1/packages` also accepts `detailedGeometry`.
-For the Creator, top-level `esriJSON` and `detailedGeometry.aoi` carry the
-same WGS 84 envelope polygon JSON string. Optional `points`, `curves`, and
-`surfaces` members carry Esri JSON strings containing a multipoint, a
-polyline and a polygon respectively. Supply at least one nonempty group.
-The Creator omits absent groups and `importFromArchive`. Detailed geometry is
-the Creator default. Sketch Rectangle and Circle contribute polygon surfaces
-along with Polygon. The API parses `detailedGeometry.aoi` in this branch.
-The request still supplies the required top-level `esriJSON`.
+The existing explicit `POST /v1/packages` accepts optional
+`detailedGeometry`. When either draft layer is active, the Creator sends
+any drawn Simplified AOI in top-level `esriJSON` and the required
+`detailedGeometry.aoi` compatibility field. Optional `points`, `curves`
+and `surfaces` carry Esri JSON strings containing a multipoint, a
+polyline and a polygon respectively. The Creator omits empty groups and
+omits the entire detailed member when the detailed draft is empty.
+Rectangle, Polygon and Circle contribute to the surface group.
 
-The backend projects the detail groups to the AOI feature class reference
-and derives a rectangle around the projected groups. It uses the projected
-input rectangle to expand only collapsed axes. The Creator pads zero-width or
-zero-height input axes by 0.000005° in each direction and clamps at WGS 84
-bounds, following the existing archive geometry convention.
+### Simplified AOI creation policy
+
+For non-archive requests, `calculateSimplifiedAoiIfMissing` defaults to `false`.
+A valid supplied top-level `esriJSON` polygon is persisted after projection and
+dimension matching, even with details and even when the flag is true. If it is
+omitted/null, calculation requires explicit `true`, valid nonempty detail groups
+and valid nested `aoi` fallback. Blank or invalid supplied AOI is rejected. An explicit null flag is invalid. Supplied detail groups must always be valid and nonempty;
+the existing nested `aoi` shape is retained, but is used as geometry only for
+calculation. A persisted simplified polygon is mandatory; details are optional.
+The calculated path keeps the previous projected extent union and collapsed-axis
+fallback. Archive import, sample initialization and legacy geometry PUT retain
+that calculated policy explicitly. No change to source URI, identity, authorization,
+Workspace matching or geometry GET. See the API README for the validation matrix.
+Windows and native acceptance of the combined candidate remain pending.
 
 Source point members are submitted in creation order, including coincident
 positions. The backend stores ordered point references or one multipoint,
@@ -302,6 +940,7 @@ Illustrative wire shape (not actual Package data):
 | ----------------------- | ----------------------- | ---------------------------------------------------------------------- |
 | `packageCreated`        | `PackageCreated`        | None                                                                   |
 | `severityUpdated`       | `SeverityUpdated`       | Exact decimal uint64 string, including the initial severity            |
+| `metadataUpdated`       | `MetadataUpdated`       | Changed metadata fields and edit operation ID                          |
 | `detailedGeometryAdded` | `DetailedGeometryAdded` | None                                                                   |
 | `geometryReplaced`      | `GeometryReplaced`      | None                                                                   |
 | `pipelineAssigned`      | `Binded`                | `pipelineId`, optional current `pipelineName`; also covers restoration |
@@ -309,8 +948,11 @@ Illustrative wire shape (not actual Package data):
 
 Every entry has the stored event GUID and domain UTC timestamp. `actor` is the
 recorded account (e.g. `PROD\B123456`), `System` for explicitly identified sample
-initialization, or null for events without recorded attribution. No Workspace identity, previous severity, source
-file URI, raw geometry, metadata payload or inferred progress is returned.
+initialization, or null for events without recorded attribution. See
+[edit History](#history-and-rollout) for scoped before/after fields added by
+DC-PACKAGE-EDITOR-BE-01. History omits source file URLs, raw event payloads,
+Workspace identity, raw geometry and inferred progress in the original
+projection. The v4 Job event adds explicit contextual Workspace evidence.
 Pipeline names are current projection values; they can be absent. Workstream is
 the frontend label for Pipeline, not a different wire entity.
 
@@ -328,9 +970,10 @@ created Packages normally include at least the creation and initial severity.
 The active store is in-memory; no durability across restarts is promised.
 This read is not an archive search. History will follow the planned durable event
 store and its retention policy; its read implementation must be adapted when
-that store is adopted. No separate history persistence is required. Current
-temporary Job statuses and QC do not produce events. TIMELINE-03 changes the
-stored event payloads additively, not the public write DTOs or history wire shape.
+that store is adopted. No separate history persistence is required. The original
+timeline predates committed Compilation events. See the [v5 contract](#package-history-v5)
+for the current projection. TIMELINE-03 changed the stored event payloads
+additively and retained the original public write DTOs and timeline shape.
 
 ---
 
@@ -346,22 +989,62 @@ prototype is not the live Pipeline contract. Backend diagnostics remain verbatim
 
 ---
 
-## OWNER-01-DISPLAY - Workspace summary ownership
+## OWNER-01 - Workspace responsibility
 
-The existing access-protected `GET /v1/pipelines/{pipelineId}/workspaces/overview`
-returns `workspace.owner` and `workspace.lockedAtUtc` through `WorkspaceResponse`.
-These are current Pipeline event-state fields for the corresponding
-`(pipelineId, workspaceId)`. Explicit `owner: null` means unassigned. A null
-geometry or membership component can coexist with valid ownership. The client
-uses the accepted Overview and treats missing or malformed owner data as
-unavailable. Claim time is a nullable UTC timestamp. The popup preserves the
-exact wire value and formats a valid claim time in browser-local time.
+The lock route is `/v1/pipelines/{pipelineId}/workspaces/{workspaceId}/lock`
+relative to the API base. Workspace IDs are the coverage GlobalIDs, and the
+Workspace must belong to the requested Pipeline. The existing Windows SSO
+and `datacatalogue:access` policy apply. Lock actions and the lock reads require
+a `PROD\B<number>` principal under the catalogue's current domain convention.
+The account is normalized to lowercase and persisted as a bare B-number.
 
-The controller's claim and clear actions are governed by the existing catalogue
-access policy and the authenticated principal. Claim can replace another owner,
-and clear can remove another owner's assignment. The popup is read-only while
-the [write-policy decisions](DC_API_BACKEND_GAPS.md#owner-01---workspace-responsibility-actions)
-remain open.
+| Method and suffix   | Behavior                                                                                            |
+| ------------------- | --------------------------------------------------------------------------------------------------- |
+| GET `/lock`         | Returns `{ pipelineId, workspaceId, owner, isOwnedByCurrentUser }`. No geometry, memberships or AD. |
+| POST `/lock`        | Claims or takes over for the caller. An optional `expectedOwner` checks the current row.            |
+| DELETE `/lock`      | Releases only the caller's lock. A confirmed unlocked row is an idempotent success.                 |
+| GET `/lock/profile` | Returns optional directory enrichment for the stored owner or 204 when unavailable or unlocked.     |
+
+An omitted body, or an object without `expectedOwner`, makes a claim
+unconditional. Explicit `{"expectedOwner":null}` requires unlocked state.
+A B-number value represents the observed owner. Invalid or duplicate input
+returns 400. A matching current caller makes a claim an idempotent success even
+if the old expectation differs. Otherwise, a stale expectation or a release
+attempt by a different owner returns 409 and preserves the row. POST and DELETE
+return the existing `PipelineResponse`; use GET to reconcile a lost response.
+The previous POST URL without `/lock` is retired.
+
+A successful current-lock read always includes `owner`. Explicit null confirms
+unlocked. The profile uses the existing actor DTO, with `actor` equal to the
+stored B-number. Callers must discard profiles that no longer match their
+Workspace and owner snapshot. The directory lookup is optional, uses the
+trusted domain and accepts no caller-supplied actor. Owner reads/writes work
+independently of AD. The lock and profile use `Cache-Control: no-store`.
+Malformed Workspace IDs return 400, invalid authentication/account identity
+returns 401, denied access returns 403, and unknown or out-of-Pipeline
+Workspaces return 404.
+
+Existing Workspace-bearing REST and MCP reads use current coverage ownership.
+They retain `owner` and nullable `lockedAtUtc`; claim time is always null.
+The Workspace list filters current database values before paging. Overview
+preserves geometry and Package membership when owner is unavailable, omitting
+`workspace.owner` for the affected row. Other owner-bearing reads fail when
+ownership cannot be verified. No expiry or lock enforcement is added.
+OWNER-01-BE-01 is committed at `e30788b9b985611c65d365b12d9cc364b958dccc`
+per the [tracker](PROJECT_TRACKER.md#owner-01-be-01---advisory-workspace-locks).
+
+The OWNER-01-FE-01 implementation compares Pipeline IDs exactly and Workspace GUIDs
+in the case-normalized hyphenated representation used by the catalogue.
+The client requires explicit `owner` and boolean `isOwnedByCurrentUser`,
+validates the bare lowercase B-number, and rejects null owner with a true
+caller flag. Every frontend POST includes `expectedOwner`. DELETE sends no
+actor or body. Mutation acknowledgements are validated for scoped identity,
+and a separate GET supplies displayed ownership. Conflicts and uncertain
+responses use readback without automatic write replay.
+
+The profile request is limited to the scoped resource. The response actor must
+match the observed B-number. History profile account validation is shared only
+at the response decoding boundary and retains its separate request validation.
 
 ---
 

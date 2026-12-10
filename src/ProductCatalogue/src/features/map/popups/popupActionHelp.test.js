@@ -71,6 +71,9 @@ function withDom(run) {
     removeAttribute(name) {
       this.attributes.delete(name);
     }
+    matches(selector) {
+      return selector === ":focus-visible";
+    }
     closest(selector) {
       return selector === ".popup-action-dropdown" ? (this.menuParent ?? null) : null;
     }
@@ -229,6 +232,7 @@ test("pointer-restored focus does not pin popup help after leaving the action", 
     anchor.emit("pointerleave");
     assert.equal(doc.body.children.length, 2, "keyboard-focused help remains available");
     anchor.emit("pointerdown");
+    anchor.emit("focusin");
     anchor.emit("pointerleave");
     assert.equal(doc.body.children.length, 1, "pointer input releases keyboard-held help");
     help.destroy();

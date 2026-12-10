@@ -1,6 +1,8 @@
 using System.Diagnostics;
 using System.Net.Sockets;
 using ProductCatalogue.Contracts;
+using Microsoft.Extensions.Options;
+using ProductCatalogueAPI.Options;
 using ProductCatalogue.Scheduler.Jobs;
 
 namespace ProductCatalogue.Scheduler;
@@ -31,12 +33,19 @@ internal sealed class SchedulerWorker(ProductCatalogueClient client, IServicePro
 
             if (settings.EncSourceEnabled && settings.EncDetectionEnabled)
                 slots.Add(PollAsync(ScheduledJobType.DetectENCChanges, slotsLifetime.Token, settings.EncDetectionIntervalSeconds));
+            if (settings.BathymetricDetectionEnabled)
+                slots.Add(PollAsync(ScheduledJobType.DetectBathymetricSurfaceChanges, slotsLifetime.Token, settings.BathymetricDetectionIntervalSeconds));
             if (settings.EncSourceEnabled && settings.EncExecutionEnabled)
                 slots.Add(PollAsync(ScheduledJobType.ExportDataset, slotsLifetime.Token));
             if (settings.CataloguePublicationEnabled)
                 slots.Add(PollAsync(ScheduledJobType.ApplyAcceptedDataset, slotsLifetime.Token));
-            if (settings.PublicationEnabled)
-                slots.Add(PollAsync(ScheduledJobType.PublishDataset, slotsLifetime.Token));
+            if (settings.PublicationEnabled) {
+                var profiles = services.GetRequiredService<IOptionsMonitor<SendToIcEncOptions>>();
+                if (profiles.CurrentValue.Mode != SendToIcEncMode.Disabled)
+                    slots.Add(PollAsync(ScheduledJobType.PublishDataset, slotsLifetime.Token));
+                if (profiles.Get(SendToIcEncOptions.BathymetricSectionName).Mode != SendToIcEncMode.Disabled)
+                    slots.Add(PollAsync(ScheduledJobType.PublishBathymetricSurface, slotsLifetime.Token));
+            }
             if (settings.EncExecutionEnabled)
                 slots.Add(PollAsync(ScheduledJobType.ValidateDataset, slotsLifetime.Token));
             if (slots.Count == 0) {
@@ -69,7 +78,7 @@ internal sealed class SchedulerWorker(ProductCatalogueClient client, IServicePro
         while (!stoppingToken.IsCancellationRequested) {
             try {
                 if (detectionInterval.HasValue)
-                    await client.EnqueueDetectionAsync(stoppingToken);
+                    await client.EnqueueDetectionAsync(capability, stoppingToken);
                 var job = await client.ClaimAsync(new ClaimJobRequest(_instanceId, Guid.NewGuid(), capability), stoppingToken);
                 if (failures > 0)
                     logger.LogInformation("Scheduler API communication restored. Capability: {Capability}. PreviousFailures: {PreviousFailures}.", capability, failures);
@@ -238,9 +247,11 @@ internal sealed class SchedulerWorker(ProductCatalogueClient client, IServicePro
     private async Task<JobExecutionResult?> ExecuteAsync(ClaimedJob job, JobLeaseStatus plan, CancellationToken token) => job.JobType switch {
         ScheduledJobType.ApplyAcceptedDataset => await services.GetRequiredService<EncPublicationWriter>().RunAsync(job, token),
         ScheduledJobType.DetectENCChanges => await services.GetRequiredService<EncSourceExecutor>().RunAsync(job, plan, token),
+        ScheduledJobType.DetectBathymetricSurfaceChanges when plan.BathymetricScan is { } scan =>
+            new JobExecutionResult(Request: new(job.Lease, BathymetricChanges: await services.GetRequiredService<DetectBathymetricSurfaceChangesJob>().RunAsync(scan, token))),
         ScheduledJobType.ExportDataset when plan.Snapshot is not null => await services.GetRequiredService<EncSourceExecutor>().RunAsync(job, plan, token),
         ScheduledJobType.ExportDataset or ScheduledJobType.ValidateDataset => await services.GetRequiredService<EncMemberExecutor>().RunAsync(job, token),
-        ScheduledJobType.PublishDataset => await services.GetRequiredService<PublicationExecutor>().RunAsync(job, plan, token),
+        ScheduledJobType.PublishDataset or ScheduledJobType.PublishBathymetricSurface => await services.GetRequiredService<PublicationExecutor>().RunAsync(job, plan, token),
         _ => throw new NotImplementedException("The Scheduler does not advertise this job type.")
     };
 

@@ -1,3 +1,4 @@
+import { createPackageEditorServices } from "./packageEditorServices.js";
 import { hasBindingCommentText } from "../../../shared/api/bindingComments.js";
 import { PACKAGE_STATUS_LABELS } from "../../../shared/api/packageComments.js";
 import { readConfirmedPackageOperations } from "./packageOperationConfirmation.js";
@@ -80,6 +81,12 @@ export function createLiveAssignmentServices(
       timeoutMs: bindingRequestTimeoutMs,
       signal,
     });
+
+  const editor =
+    typeof catalogue.packageEditContext === "function" &&
+    typeof catalogue.savePackageEdit === "function"
+      ? createPackageEditorServices(catalogue, request)
+      : null;
 
   async function readBindings(id, signal, baselineActiveIds) {
     const bindings = await request(
@@ -354,10 +361,28 @@ export function createLiveAssignmentServices(
   }
 
   const assignments = {
+    ...(typeof catalogue.bindingPreview === "function"
+      ? {
+          readPreview(packageId, pipelineId, { signal } = {}) {
+            return request(
+              "Workspace preview",
+              ({ signal: requestSignal }) => {
+                requestSignal.throwIfAborted();
+                return catalogue.bindingPreview(packageId, pipelineId, { signal: requestSignal });
+              },
+              signal
+            );
+          },
+        }
+      : {}),
     ...(supportsComments
       ? { loadComments: (id, { signal } = {}) => readComments(id, signal) }
       : {}),
     async load(id, { signal } = {}) {
+      return bindingRecord(await readBindings(id, signal));
+    },
+    async readGeometryMatches(id, { signal } = {}) {
+      // The bindings endpoint calculates intersections from event-store AOI references.
       return bindingRecord(await readBindings(id, signal));
     },
     ...(supportsPackageOperations
@@ -595,30 +620,23 @@ export function createLiveAssignmentServices(
 
   return {
     source: "live",
+    ...(editor ? { editor } : {}),
     categories: catalogue.categories,
+    readPackageHistory: catalogue.packageHistory,
+    readPackageHistoryProfile: catalogue.packageHistoryProfile,
     features: {
       async search({ page = 0, pageSize = 25, type = "", status = "", search = "", signal } = {}) {
-        if (search) throw new Error("Package name search is not supported by the v1 API.");
+        const assignmentStatus = Object.keys(PACKAGE_STATUS_LABELS).find(
+          (key) => PACKAGE_STATUS_LABELS[key] === status
+        );
         const result = await catalogue.packages({
           page,
           pageSize,
           category: type,
-          ...(supportsPackageOperations
-            ? {
-                assignmentStatus: Object.keys(PACKAGE_STATUS_LABELS).find(
-                  (key) => PACKAGE_STATUS_LABELS[key] === status
-                ),
-              }
-            : { hasPipeline: status ? status === "Assigned" : undefined }),
+          assignmentStatus,
+          q: search,
           signal,
         });
-        if (
-          supportsPackageOperations &&
-          status &&
-          result.items.some((item) => !item.assignmentStatus || item.status !== status)
-        ) {
-          throw new Error("The API did not return the requested Package assignment status.");
-        }
         return {
           ...result,
           items: result.items.map((item) => ({
@@ -631,8 +649,18 @@ export function createLiveAssignmentServices(
           })),
         };
       },
+      ...(editor
+        ? {
+            async readSelection(id) {
+              const { item, acceptMetadata } = await editor.readSelection(id);
+              return { feature: { ...item, type: item.category }, acceptMetadata };
+            },
+          }
+        : {}),
       async get(id, options) {
-        const item = await catalogue.package(id, options);
+        const item = editor
+          ? await editor.read(id, { ...options, forDisplay: true })
+          : await catalogue.package(id, options);
         return { ...item, type: item.category };
       },
     },

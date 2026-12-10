@@ -4,23 +4,35 @@ import {
   workspaceGeometryContextKey,
 } from "../../../shared/api/workspaceGeometry.js";
 
-export function hasSameWorkspaceOverviewGeometry(previous, next) {
-  if (!previous || !next || previous.size !== next.size) return false;
+export function matchingWorkspaceOverviewGeometryKeys(previous, next) {
+  const matching = new Set();
+  if (!previous || !next) return matching;
   for (const [key, entry] of next) {
     const old = previous.get(key);
     // Null polygons use independent detail reads whose freshness cannot be inferred.
     if (
-      !old ||
-      entry.esriJSON === null ||
-      old.esriJSON !== entry.esriJSON ||
-      workspaceGeometryContextKey(old.workspace) !== workspaceGeometryContextKey(entry.workspace) ||
-      old.workspace.name !== entry.workspace.name ||
-      old.workspace.pipelineName !== entry.workspace.pipelineName
+      old &&
+      entry.esriJSON !== null &&
+      old.esriJSON === entry.esriJSON &&
+      workspaceGeometryContextKey(old.workspace) === workspaceGeometryContextKey(entry.workspace)
     ) {
-      return false;
+      matching.add(key);
     }
   }
-  return true;
+  return matching;
+}
+
+export function hasSameWorkspaceOverviewGeometry(previous, next) {
+  return Boolean(
+    previous &&
+    next &&
+    previous.size === next.size &&
+    matchingWorkspaceOverviewGeometryKeys(previous, next).size === next.size &&
+    [...next].every(([key, { workspace }]) => {
+      const old = previous.get(key).workspace;
+      return old.name === workspace.name && old.pipelineName === workspace.pipelineName;
+    })
+  );
 }
 
 export function createWorkspaceGeometrySource({

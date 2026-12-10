@@ -22,7 +22,7 @@ test("Main Map legend uses exactly the rendered Workspace count colors and unkno
   const original = globalThis.document;
   globalThis.document = { createElement: (tag) => new Element(tag) };
   try {
-    const legend = createWorkspaceColorLegend();
+    const { element: legend, setMode } = createWorkspaceColorLegend();
     assert.equal(legend.tagName, "section");
     assert.equal(legend.attributes.get("aria-label"), "Workspace color legend");
     assert.equal(legend.children[0].textContent, "Workspace colors");
@@ -41,6 +41,12 @@ test("Main Map legend uses exactly the rendered Workspace count colors and unkno
     assert.equal(
       legend.children[2].children.some((entry) => entry.tagName === "button"),
       false
+    );
+    setMode("qc");
+    assert.equal(legend.children[1].textContent, "Packages pending QC per Workspace");
+    assert.deepEqual(
+      rows.map((entry) => entry.children[1].textContent),
+      ["0 pending QC", "1–2 pending QC", "3–4 pending QC", "5+ pending QC", "Loading / unknown"]
     );
   } finally {
     globalThis.document = original;

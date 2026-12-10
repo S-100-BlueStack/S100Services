@@ -1,5 +1,5 @@
 // Confirmed Workspace matches must remain distinct from both Package geometry and
-// future unsaved match previews, which are planned as neutral dashed outlines.
+// unsaved match previews, which use neutral dashed outlines.
 export const ASSIGNMENT_SAVED_WORKSPACE_OUTLINE = Object.freeze({
   rgb: Object.freeze([245, 141, 35]),
   style: "solid",

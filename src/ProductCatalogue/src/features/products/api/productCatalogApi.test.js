@@ -12,7 +12,7 @@ test("Product picker uses the lightweight product-name endpoint without loading 
     },
   });
 
-  assert.deepEqual(calls, [["electronicproducts", "Product catalog request failed"]]);
+  assert.deepEqual(calls, [["products", "Product catalog request failed"]]);
   assert.deepEqual(
     products.map((product) => product.name),
     ["100DK0000001", "DK0000001"]

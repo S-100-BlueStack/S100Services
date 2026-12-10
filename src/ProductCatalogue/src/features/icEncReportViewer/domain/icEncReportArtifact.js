@@ -1,7 +1,5 @@
-import { buildUrl } from "../../../shared/api/apiClient.js";
+import { getArtifactDownloadUrl } from "../../data/normalizers/productArtifact.js";
 
-const guid = "[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}";
-const artifactRoute = new RegExp(`(?:^|/)(electronicproducts/([^/?#]+)/artifacts/(${guid}))$`, "i");
 const emptyGuid = "00000000-0000-0000-0000-000000000000";
 const rootOrHttpUrl = /^(?:https?:\/\/|\/(?!\/))/i;
 
@@ -26,43 +24,23 @@ export function getIcEncReportArtifact(artifact, expectedDatasetName, selectedUr
   ) {
     return null;
   }
-  const match = artifactRoute.exec(selectedUrl);
-  if (!match || match[3].toLowerCase() !== artifact.id.toLowerCase()) return null;
+  const url = getArtifactDownloadUrl(selectedUrl, artifact.id);
+  if (!url || selectedUrl !== url || !rootOrHttpUrl.test(url) || /[\s\\]/u.test(url)) return null;
 
-  const [, path, encodedOwner] = match;
-  const url = buildUrl(path);
-  if (selectedUrl !== url || !rootOrHttpUrl.test(url) || /[\s\\]/u.test(url)) return null;
-
-  // Artifact-history normalization rebases download URLs for existing callers.
-  // The preview also checks the input route, before that rebasing can mask a bad prefix.
+  // Dataset ownership comes from the authenticated history response, while
+  // the generic download route binds the link to the exact artifact ID.
   const originalUrl = artifact.originalReportUrl;
-  try {
-    const apiUrl = new URL(url, "https://product-catalogue.invalid/");
-    if (!["https:", "http:"].includes(apiUrl.protocol) || apiUrl.username || apiUrl.password)
-      return null;
-    if (![url, apiUrl.pathname, `/${path}`, path].includes(originalUrl)) return null;
-    const owner = decodeURIComponent(encodedOwner);
-    if (
-      /[/%\\]/u.test(owner) ||
-      [...owner].some(
-        (character) => character.charCodeAt(0) < 32 || character.charCodeAt(0) === 127
-      ) ||
-      owner === "." ||
-      owner === ".." ||
-      foldOwner(owner) !== foldOwner(expectedDatasetName) ||
-      foldOwner(owner) !== foldOwner(artifact.datasetName)
-    ) {
-      return null;
-    }
-    return Object.freeze({
-      id: artifact.id,
-      datasetName: artifact.datasetName,
-      fileName: artifact.fileName,
-      kind: artifact.kind,
-      originalReportUrl: originalUrl,
-      url,
-    });
-  } catch {
+  if (
+    getArtifactDownloadUrl(originalUrl, artifact.id) !== url ||
+    foldOwner(artifact.datasetName) !== foldOwner(expectedDatasetName)
+  )
     return null;
-  }
+  return Object.freeze({
+    id: artifact.id,
+    datasetName: artifact.datasetName,
+    fileName: artifact.fileName,
+    kind: artifact.kind,
+    originalReportUrl: originalUrl,
+    url,
+  });
 }

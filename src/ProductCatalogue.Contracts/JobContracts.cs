@@ -20,6 +20,10 @@ public enum ScheduledJobType
     DetectENCChanges = 7,
     /// <summary>Delivers the exact candidate exchange sets to the configured distributor.</summary>
     PublishDataset = 10,
+    /// <summary>Produces and validates a reserved S-102 exchange set on an external execution host.</summary>
+    ExportBathymetricSurface = 11,
+    /// <summary>Transfers a validated bathymetric candidate through the independently configured intake.</summary>
+    PublishBathymetricSurface = 12,
 }
 
 /// <summary>Reports queue progress independently of any product workflow state.</summary>
@@ -114,6 +118,10 @@ public sealed record JobLeaseStatus(TimeSpan LeaseLifetime)
 {
     /// <summary>Fixed archive scan window for a detection job.</summary>
     public EncScanPlan? Scan { get; init; }
+    /// <summary>Fixed historical source window for a bathymetric scan.</summary>
+    public BathymetricScanPlan? BathymetricScan { get; init; }
+    /// <summary>Version and source cutoff for a bathymetric producer.</summary>
+    public BathymetricExportPlan? BathymetricExport { get; init; }
     /// <summary>Immutable source preparation plan for an export without a compiled-member reservation.</summary>
     public EncSnapshotPlan? Snapshot { get; init; }
     /// <summary>One-time transport handoff for a publication job.</summary>
@@ -148,7 +156,14 @@ public sealed record VerifyJobRequest(JobLease Lease, bool Renew = false, bool P
 
 /// <summary>Reports one typed result under the exact execution lease.</summary>
 public sealed record CompleteJobRequest(JobLease Lease, EncSourceChange[]? Changes = null, EncSnapshotResult? Snapshot = null,
-    PublicationOutcome[]? Transfers = null);
+    PublicationOutcome[]? Transfers = null, string[]? BathymetricChanges = null);
+
+/// <summary>Identifies the S-102 exchange set an external producer must build for a leased job.</summary>
+/// <param name="DatasetName">Exact S-128 dataset identity.</param>
+/// <param name="PublishedEdition">Edition observed before queuing the candidate.</param>
+/// <param name="Edition">Reserved positive edition to declare in the exchange catalogue.</param>
+/// <param name="ThroughUtc">Inclusive historical source cutoff.</param>
+public sealed record BathymetricExportPlan(string DatasetName, int PublishedEdition, int Edition, DateTimeOffset ThroughUtc);
 
 /// <summary>Records the transport outcome for one reserved delivery.</summary>
 public sealed record PublicationOutcome(Guid DeliveryId, bool Delivered);

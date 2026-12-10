@@ -61,7 +61,9 @@ public sealed class PackageGeometryService(IEventStore eventStore, StreamNameMap
         return new() { Items = items, Page = page, PageSize = pageSize, TotalCount = selected.TotalCount };
     }
 
-    private static PackageGeometryResponse Map((string Aoi, IReadOnlyList<string> Points, string? Curves, string? Surfaces) geometry) {
+    internal static SemaphoreSlim EditGate => GeometryGate;
+
+    internal static PackageGeometryResponse Map((string Aoi, IReadOnlyList<string> Points, string? Curves, string? Surfaces) geometry) {
         // Each group is independent: packages can contain all three simultaneously.
         var hasDetails = geometry.Points.Count > 0 || geometry.Curves is not null || geometry.Surfaces is not null;
         var details = !hasDetails ? null : new PackageDetailedGeometryResponse(geometry.Points.Select(json => JsonSerializer.Deserialize<JsonElement>(json)).ToArray(), ParseJson(geometry.Curves), ParseJson(geometry.Surfaces));
@@ -97,7 +99,7 @@ public sealed class PackageGeometryService(IEventStore eventStore, StreamNameMap
             var references = await dispatcher.ExecuteAsync(() => {
                 cancellationToken.ThrowIfCancellationRequested();
                 var geometry = Parse(request);
-                return repository.AddPackageGeometries(geometry.Aoi, geometry.Points, geometry.Curves, geometry.Surfaces, id, absoluteUri, cancellationToken);
+                return repository.AddPackageGeometries(geometry.Aoi, geometry.Points, geometry.Curves, geometry.Surfaces, SimplifiedAoiPolicy.CalculateFromDetails, id, absoluteUri, cancellationToken);
             });
 
             try {

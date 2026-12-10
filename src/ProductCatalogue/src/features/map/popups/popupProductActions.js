@@ -140,7 +140,7 @@ export async function sendImmediately(datasetName, anchorElement, { afterResult 
       message:
         `Run the IC-ENC send simulation for ${datasetName}? ` +
         "The normal background-job flow will be tested, but no data will be sent to IC-ENC " +
-        "and the Product state will not change.",
+        "and the Product workflow will record the simulated acceptance.",
       confirmText: "Start simulation",
       cancelText: "Cancel",
       anchorElement,
@@ -181,7 +181,7 @@ export async function triggerRollback(datasetName, anchorElement, { afterResult 
       title: `Cancel Export ${datasetName}`,
       message:
         `Are you sure you want to cancel the current export for ${datasetName}? ` +
-        "The operation will continue in the background until it succeeds or fails.",
+        "The current candidate will be discarded if it is still eligible.",
       confirmText: "Confirm",
       cancelText: "Cancel",
       anchorElement,

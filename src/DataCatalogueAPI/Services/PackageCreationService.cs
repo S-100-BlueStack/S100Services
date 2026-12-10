@@ -31,14 +31,14 @@ public sealed class PackageCreationService(IEventStore eventStore, StreamNameMap
         // Initialization calls controllers directly, so validation must also run here.
         var validationErrors = new List<ValidationResult>();
         if (!Validator.TryValidateObject(request, new ValidationContext(request), validationErrors, validateAllProperties: true)
-            || !Uri.TryCreate(request.AbsoluteUri, UriKind.Absolute, out _)) {
+            || !Uri.TryCreate(request.AbsoluteUri, UriKind.Absolute, out var sourceUri)) {
             throw new PackageCreationException(PackageCreationError.Validation, "Invalid package request.", string.Join(" ", validationErrors.Select(error => error.ErrorMessage)));
         }
 
-        string? archiveFileName = null;
+        var sourceFileName = PackageSourceReference.GetReferenceFileName(sourceUri);
         if (request.ImportFromArchive) {
             try {
-                var id = Guid.Parse(new Uri(request.AbsoluteUri).Host);
+                var id = Guid.Parse(sourceUri.Host);
                 var maximumBytes = request.Category switch {
                     "WorkZone" => WorkZoneArchive.MaximumArchiveBytes,
                     "MarineAggregateExtraction" => MarineAggregateArchive.MaximumArchiveBytes,
@@ -62,13 +62,13 @@ public sealed class PackageCreationService(IEventStore eventStore, StreamNameMap
                     var submission = await ChartSubmissionArchive.ReadAsync(request.Category, input, cancellationToken);
                     (geometry, metadata, descriptions) = (submission.Geometry, submission.MetaData, submission.Descriptions);
                 }
-                archiveFileName = stored.Value.FileName;
+                sourceFileName = stored.Value.FileName;
                 request = new CreatePackageRequest {
                     Category = request.Category,
                     AbsoluteUri = request.AbsoluteUri,
                     Severity = request.Severity,
                     DisplayScale = request.DisplayScale,
-                    EsriJSON = geometry.Aoi,
+                    CalculateSimplifiedAoiIfMissing = true,
                     DetailedGeometry = geometry,
                     MetaData = metadata,
                     Descriptions = descriptions,
@@ -116,10 +116,15 @@ public sealed class PackageCreationService(IEventStore eventStore, StreamNameMap
                 cancellationToken.ThrowIfCancellationRequested();
 
                 if (request.DetailedGeometry is { } geometry) {
-                    var aoi = PolygonBuilderEx.FromJson(geometry.Aoi);
-                    var points = geometry.Points is null ? null : MultipointBuilderEx.FromJson(geometry.Points);
-                    var curves = geometry.Curves is null ? null : PolylineBuilderEx.FromJson(geometry.Curves);
-                    var surfaces = geometry.Surfaces is null ? null : PolygonBuilderEx.FromJson(geometry.Surfaces);
+                    var supplied = request.EsriJSON is not null;
+                    if (!supplied && !request.CalculateSimplifiedAoiIfMissing) {
+                        throw new InvalidDataException("Simplified AOI calculation must be explicitly enabled.");
+                    }
+                    var aoi = PackageCreationGeometryValidation.Parse(supplied ? request.EsriJSON! : geometry.Aoi,
+                        supplied ? "EsriJSON" : "DetailedGeometry.Aoi", json => PolygonBuilderEx.FromJson(json), "rings", "curveRings");
+                    var points = geometry.Points is null ? null : PackageCreationGeometryValidation.Parse(geometry.Points, "DetailedGeometry.Points", json => MultipointBuilderEx.FromJson(json), "points");
+                    var curves = geometry.Curves is null ? null : PackageCreationGeometryValidation.Parse(geometry.Curves, "DetailedGeometry.Curves", json => PolylineBuilderEx.FromJson(json), "paths", "curvePaths");
+                    var surfaces = geometry.Surfaces is null ? null : PackageCreationGeometryValidation.Parse(geometry.Surfaces, "DetailedGeometry.Surfaces", json => PolygonBuilderEx.FromJson(json), "rings", "curveRings");
 
                     if ((points is null && curves is null && surfaces is null)
                         || points?.IsEmpty == true
@@ -128,18 +133,19 @@ public sealed class PackageCreationService(IEventStore eventStore, StreamNameMap
                         throw new InvalidDataException("Detailed geometry must contain at least one group, and supplied groups must not be empty.");
                     }
 
-                    return packages.AddPackageGeometries(aoi, points, curves, surfaces, streamId, request.AbsoluteUri, cancellationToken);
+                    return packages.AddPackageGeometries(aoi, points, curves, surfaces,
+                        supplied ? SimplifiedAoiPolicy.PreserveSupplied : SimplifiedAoiPolicy.CalculateFromDetails,
+                        streamId, request.AbsoluteUri, cancellationToken);
                 }
 
-                var polygon = packages.FromEsriJson(request.EsriJSON!);
+                var polygon = PackageCreationGeometryValidation.Parse(request.EsriJSON!, "EsriJSON", json => PolygonBuilderEx.FromJson(json), "rings", "curveRings");
                 return (Aoi: packages.AddPackageAOI(polygon, streamId, request.AbsoluteUri), Details: (DetailedGeometry?)null);
             });
 
             geometryCommitted = true;
-            var filename = archiveFileName ?? IO.Path.GetFileName(request.AbsoluteUri);
 
             // Once geometry commits, finish recording its references even if the caller disconnects.
-            var command = new PackagesCommands.CreatePackage(streamId, category.State.Id, filename, request.AbsoluteUri, references.Aoi, request.Severity, metadata, request.DisplayScale, references.Details, request.Descriptions, request.Charts, actor);
+            var command = new PackagesCommands.CreatePackage(streamId, category.State.Id, sourceFileName, request.AbsoluteUri, references.Aoi, request.Severity, metadata, request.DisplayScale, references.Details, request.Descriptions, request.Charts, actor);
             try {
                 if (category.State.AutomaticPipelineIds.Count > 0) {
                     return await CreateWithBindingsAsync(command, category.State.AutomaticPipelineIds);

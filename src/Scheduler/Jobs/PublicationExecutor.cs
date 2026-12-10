@@ -13,7 +13,7 @@ internal sealed class PublicationExecutor(ProductCatalogueClient client, IcEncFt
             throw new InvalidDataException("A publication job requires reserved delivery IDs.");
 
         foreach (var transfer in transfers)
-            EnsureMode(transfer.Mode, options.CurrentValue.Mode, environment.IsDevelopment());
+            EnsureMode(transfer.Mode, ConfiguredMode(transfer.Specification), environment.IsDevelopment());
 
         var outcomes = new List<PublicationOutcome>(transfers.Length);
         foreach (var transfer in transfers) {
@@ -26,7 +26,7 @@ internal sealed class PublicationExecutor(ProductCatalogueClient client, IcEncFt
                 await client.DownloadPublicationAsync(job, transfer.DeliveryId, archive, token);
                 if (await client.CheckAsync(job, renew: false, token) is not { LeaseLifetime.Ticks: > 0 })
                     return null;
-                EnsureMode(transfer.Mode, options.CurrentValue.Mode, environment.IsDevelopment());
+                EnsureMode(transfer.Mode, ConfiguredMode(transfer.Specification), environment.IsDevelopment());
                 if (transfer.Mode == SendToIcEncMode.Simulation) {
                     token.ThrowIfCancellationRequested();
                     delivered = true;
@@ -48,6 +48,10 @@ internal sealed class PublicationExecutor(ProductCatalogueClient client, IcEncFt
 
         return new(Request: new(job.Lease, Transfers: outcomes.ToArray()));
     }
+
+    /// <summary>Uses the independent transport profile selected by the API-owned specification.</summary>
+    private SendToIcEncMode ConfiguredMode(string specification) =>
+        (specification == "S102" ? options.Get(SendToIcEncOptions.BathymetricSectionName) : options.CurrentValue).Mode;
 
     /// <summary>Rejects mismatched or disabled modes before any external transport can run.</summary>
     internal static void EnsureMode(SendToIcEncMode assigned, SendToIcEncMode configured, bool development) {

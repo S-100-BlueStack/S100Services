@@ -19,7 +19,7 @@ import {
 } from "../model/productHistoryAuditEvents.js";
 import { getStatusName, isFrozenStatus } from "../../data/stores/statusStore.js";
 
-const PRODUCT_HISTORY_ENDPOINT = "electronicproducts";
+const PRODUCT_HISTORY_ENDPOINT = "products";
 
 export async function fetchProductHistory(datasetName, options = {}) {
   const normalizedDatasetName = normalizeDatasetName(datasetName);

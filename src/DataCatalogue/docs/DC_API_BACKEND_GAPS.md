@@ -2,10 +2,10 @@
 
 Use the [tracker](PROJECT_TRACKER.md) for current priorities and acceptance,
 and [backend contracts](BACKEND_CONTRACTS.md) for source-verified resources.
-Current follow-ups include functional Compilation/QC, persistent contextual
-status and completion history, archived Package discovery, prospective
-Workspace matching, global Package search, broader binding concurrency and
-Workspace ownership actions. The tracker records local acceptance of COMMENT-01.
+Current follow-ups include local acceptance of the QC frontend candidate,
+coordinated History v5 rollout, archived Package
+discovery, deployed search verification, broader binding concurrency and
+Workspace lock deployment verification. The tracker records local acceptance of COMMENT-01.
 Earlier candidate notes preserve the gaps known at delivery. Later entries
 record the verified geometry and binding reads that superseded the original
 proposals.
@@ -14,6 +14,142 @@ proposals.
 > Pipeline remains the technical backend entity and API terminology throughout
 > this gap register. Workspace remains a distinct entity. No backend gap is
 > resolved by the display terminology change.
+
+## JOB-01 - Backend acceptance, frontend rollout and durability
+
+JOB-01-BE-01 is accepted at `9505e0145dce1dc41d5dcd2ae1bff350c9fc44d6`.
+JOB-01-FE-01 was accepted locally and committed at
+`0e7c7c7e9f19c60c0265f0b64489ee27a628ece4`. It reconciles status conflict
+and uncertain outcomes against the affected Workspace. Deployment remains
+unverified. History v5 supersedes the earlier v4 deployment target.
+
+The contextual QC backend was accepted at
+`3adb2ba92e764571e46b0eb29efde2b714fb23e0` with local backend and frontend
+tests passing as reported by the user. FE-01 supplies contextual QC and shared
+History v5 readers. Local acceptance and compatible deployment are pending.
+Use isolated data until the backend and all v5 readers, including Discard/Reopen
+verification, are deployed together. Whole-Package completion and archival remain
+separate. QC role separation is deferred. `DC-QC-REWORK-PACKAGE-01` tracks
+future related-Package creation on rejection, including decisions on copied
+content, references, assignment, source lifecycle and atomic retry safety.
+
+Restart loss in `InMemoryEventStore` is accepted for current development.
+STORE-01 remains separate. It must preserve committed event identities and
+versions, assignment-round boundaries, actors and contextual Compilation/QC evidence during
+a future provider migration. The existing legacy geometry PUT revision gap
+remains independent.
+
+## Main Map presentation follow-ups
+
+- **PAGE-02.** The 25-Package UI page bounds rendered DOM. The live adapter
+  still reads the complete membership snapshot using the Workspace overview
+  and `collectPages` for fallback and continuation. `loadLivePackageMetadata`
+  can issue targeted reads for large catalogues. Measure requests, payload,
+  latency and refresh at representative volumes before proposing server-side
+  Main Map filtering, pagination or summary counts. Coordinate that design
+  with map eligibility and outstanding counts.
+- **Compiler profile evidence.** `JobStatusResponse` carries the recorded
+  Compilation account and time but no Compilation event ID. The shared
+  revision is opaque. Reliable name/photo coverage for every QC row would
+  require separate approval of an additive reference such as
+  `compilationEventId`. Preserve the reference across QC-only writes, update
+  it on actual Compilation changes, and reset it with the assignment round.
+  The frontend could then reuse the existing event-scoped profile read with
+  bounded visible-page enrichment. Current UI falls back to the recorded
+  account and can use matching authorized profile evidence already loaded
+  for that Package. QC rejection already supplies its actual event reference.
+
+## PAGE-01 - Retained search and historical lifecycle (2026-12-01)
+
+PAGE-01-BE-01 was accepted locally at `968c7a95a9631659e095f522aec9b7c2bb954efb`.
+The revised FE-01 was accepted locally and committed at
+`1487857f0c4d3b0993db302eb3442b7cc17043b3` per the user. It uses the existing
+`GET /v1/packages` query and required acknowledgment in Package Assignment
+with read-only individual History. Deployed API/performance checks remain pending. Existing Assignment map inspection supersedes the proposed
+standalone FE-02 map preview. A category-specific Notice to Mariners viewer
+would require separate relation contract discovery. Older PAGE-01 and
+PAGE-02 notes below describe their original deliveries.
+
+DC-PACKAGE-HISTORY-01 is part of PAGE-01. Retained searches include discarded
+Packages and use canonical detail and individual History reads. Current
+assignment and contextual Compilation status do not establish an
+authoritative completed or archived Package. Durable Package identity,
+retention and history across restarts remain tied to STORE-01 and an agreed
+lifecycle and retention policy.
+
+## DC-PACKAGE-EDITOR-BE-01 - Edit deployment and original source retention
+
+The [accepted backend contract](BACKEND_CONTRACTS.md#dc-package-editor-be-01---edit-package-metadata-and-severity)
+compares original/current metadata and Severity and records committed deltas.
+The user reported acceptance of EDITOR-FE-01 at
+`db1564183e0dd7d390e68c3be13856ccf3d04271`, including both metadata/Severity
+History consumers. Shared writes require compatible deployments, which remain
+unverified. The accepted Geometry Editor contract and open rollout conditions are documented below.
+
+STORE-01 must supply restart-safe event persistence, including committed versions,
+event IDs, creation-batch evidence, and actor/time/correlation data under an
+agreed retention policy. Attachment-backed imports and reference-only sources
+need an immutable source retention and authorized retrieval policy, including
+source bytes, version/identity, access and availability guarantees. A reference
+may point outside retained storage. The edit API preserves existing references
+and attachments and performs no access or retention probe.
+
+## DC-PACKAGE-EDITOR-DESCRIPTIONS-BE-01 - Rollout and retained data
+
+The [version 2 contract](BACKEND_CONTRACTS.md#dc-package-editor-descriptions-be-01---version-2)
+was locally accepted and committed at
+`7ba2e9a412b61c42a41a7f4cf556cf7dab06c96c`. Deployment remains unverified.
+The user reported local visual acceptance and commit of DESCRIPTIONS-FE-01
+Correction 02 v3 at `32d85c612fab18d7f9a59181fc7172a06bbbea33`. Shared
+description writes still require coordinated backend/client rollout and
+retirement of incompatible clients.
+Once a description edit is retained, version 1 History explicitly returns
+409 on every valid page for that Package. Version 1 edits retain the
+metadata/Severity scope with the same revision mechanism.
+
+Structurally valid legacy lists beyond 16 entries or 8,192 default Web JSON
+bytes remain readable and comparable. Their description writes are disabled.
+Malformed descriptions are unavailable for comparison and description
+writes. Existing metadata/Severity permissions apply to both cases. The
+prevalence of larger or malformed stored values remains unmeasured. Editing
+them requires a separate bounded audit contract. STORE-01 and immutable
+source retention and authorized retrieval remain independent requirements.
+
+## DC-PACKAGE-EDITOR-BE-02 - Legacy geometry writes and native/event-store boundary
+
+The [geometry Editor contract](BACKEND_CONTRACTS.md#dc-package-editor-be-02---sparse-geometry-editing)
+uses a revision-protected PATCH for active GeneralSubmission Packages with
+verified Original evidence. Legacy PUT retains its request fingerprint,
+replacement policy and tests. Its external consumers and intended use are
+unknown. An intervening legacy event invalidates the revision used by PATCH.
+A later unguarded legacy PUT can overwrite a successful PATCH or change
+geometry outside the new Editor category/discarded policy. Coordinate any
+future revision protection or migration with the backend owner.
+
+Native geodatabase writes and the event store have separate transaction
+boundaries. Known append rejection after native commit may leave unreferenced
+new rows. Server logs identify only the bounded newly allocated set along
+with correlation and phase. Retain all potentially referenced rows on
+uncertain native or append outcomes. An operator must establish that rows
+are newly allocated and unreferenced by any current or historical consumer
+under guarded or quiesced writes before separately authorized cleanup.
+Missing durable retention evidence blocks deletion. STORE-01 still owns
+durable event, creation-batch, head and historical reference retention.
+Original Package geometry is the normalized stored creation geometry.
+Original source bytes and authorized access remain separate dependencies.
+
+The user reported local Windows x64/CoreHost acceptance of BE-02 v3 at
+`f309b6f4` (52 focused geometry and 563 backend tests). FE-02 v5 was locally
+accepted and committed at `5e290ba6f7f7df665631f5d879b5f7bcb099b2c1`, as
+reported by the user. Local npm gate acceptance follows the commit convention;
+exact logs and coordinated deployment remain unverified.
+Staged native writes are limited to local geodatabases and reject changes
+whose persisted precision or structure differs from the prepared shape.
+Readable unsupported or oversized groups can be retained or edited by
+permitted reference-only operations. History v3 is explicit opt-in.
+Coordinates, storage references and private source URIs are outside History
+evidence. Coordinate client rollout for History v3 and preserve existing
+description deployment gates before using either workflow on shared data.
 
 ## DC-CREATOR-EDITOR-02 - Create verification and reconciliation
 
@@ -25,48 +161,49 @@ may leave a recorded Package or persisted AOI. Without sufficient canonical
 ID evidence, retain uncertainty and review the operation with the backend
 operator. Absence from a projected list cannot prove a create failed.
 
-Confirm deployed category routing and SSO. AOI-only persistence inserts into
-the target directly, without grouped geometry projection or dimension matching.
-Verify the target's native AOI storage with the Creator's WGS 84 XY rectangle.
-If the target rejects a valid rectangle, capture the API error and target
-spatial reference and dimension settings for backend review. Projection lag
-may require normal list or Main Map Refresh, including when an ambiguous write
-completes after the first return read. Public existing-Package metadata/
-Severity editing and version-guarded AOI editing remain follow-up work.
+Confirm deployed category routing and SSO. DC-CREATOR-DUAL-GEOMETRY-01 projects
+explicit coverage with or without details and matches target dimensions.
+Verify the native target with the Creator's WGS 84 XY polygon, including
+multipart coverage and holes. If the target rejects valid geometry, capture
+the API error and native class spatial reference and dimensions. Projection
+lag may require normal list or Main Map Refresh, including when an ambiguous
+write completes after the first return read. The metadata and Severity edit candidate is described above. Version-guarded
+AOI editing remains separate.
 
 ## DC-CREATOR-EDITOR-03 - Native round-trip acceptance
 
-The grouped create contract is available. Verify that the native classes
-round-trip repeated point members in order and accept nondegenerate fallback
-AOIs for points and axis-aligned lines. Verify projected extents and saved
-Workspace membership using the target's spatial reference, tolerance and
-routing. These checks do not require a new API. If a case fails, capture
-its submitted geometry, stored readback or error and native class settings.
-
-## DC-CREATOR-CONTRACT-ALIGNMENT-01 - Deployment follow-ups
+Verify Rectangle and Circle as detailed polygon surfaces, repeated point
+members in order and Workspace membership for an explicitly drawn polygon
+with a gap or hole. For opted-in creation, samples, imports and replacement,
+verify the projected envelope and collapsed-axis fallback against the native
+target's reference and tolerance. Record submitted geometry, stored readback
+or errors for any discrepancy.
 
 The existing absolute Source URI contract applies while the backend owners
 review source-file locations. Creator requires description text when a
-language is selected. The inspected backend accepts an omitted description
-array. The reported deployed rejection remains unverified. If it persists
-with language set to Not specified and no description, capture the HTTP
-status and sanitized response, including any structured errors.
-
-Verify Rectangle and Circle round-trip as detailed polygon surfaces on the
-native target. If independent simplified coverage alongside detail groups is
-needed, it requires an explicit backend contract. The current grouped branch
-derives stored coverage from the projected details. AOI only remains the
-explicit path for manually drawn simplified coverage.
+language is selected. The backend accepts an omitted description array.
+The reported deployed rejection remains unverified. If it persists with
+language set to Not specified and no description, capture the HTTP status
+and sanitized response, including structured errors.
 
 ## OWNER-01 - Workspace responsibility actions
 
-The OWNER-01-DISPLAY candidate reads existing ownership fields from the accepted
-Main Map Overview. It leaves `Take workspace` disabled. Existing backend
-actions allow access-group takeover and clearing another user's ownership, and
-they lack a caller-supplied expected-owner/version precondition. Decide whether
-responsibility is advisory or exclusive, which actors may claim, take over or
-clear, and what stale-state protection is required before enabling writes.
-Workspace responsibility is separate from Package assignment, Job progress and QC.
+OWNER-01-BE-01 is the accepted backend for direct, advisory Workspace responsibility.
+Any caller with current catalogue access and a mapped B-number can take over.
+Only the owner can release. The lock is independent of Package assignment,
+Job progress and QC. The API uses a single-host ArcGIS transaction for
+conditional takeover and release. Same-account release and reacquire cannot
+be distinguished by an owner-only precondition. Multi-writer deployment
+requires a verified provider-level conditional write.
+
+Backend local acceptance is user-reported in the tracker. Deployments still
+need their own Windows/CoreHost, retained-row migration, Negotiate and AD
+checks. Externally managed schemas require reviewed preparation and an
+edit-transaction check. The user reports deployment and acceptance of
+OWNER-01-FE-01. The tracker records the accepted commit and follow-up
+browser acceptance for the hover and confirmation candidate.
+STORE-01, History Manager, lock enforcement and the ArcGIS Pro plugin remain
+separate.
 
 ## COMMENT-02 - Binding-scoped Main Map read contracts
 
@@ -134,7 +271,21 @@ No event types, field names or ordering contract are asserted by the example
 list. At that stage the history read remained open. See the history entry above
 for the implemented read, actor attribution and profile deployment checks.
 
-`DC-ASSIGN-MATCH-PREVIEW-01` also remains deferred: an authorized, read-only pre-Save intersection calculation must be verified or agreed with the backend owner. Current saved matches are not preview results. No backend changes or invented routes are included in this documentation update.
+## DC-ASSIGN-MATCH-PREVIEW-01 - Deployment and frontend acceptance
+
+BE-01 supplies an authorized, read-only snapshot for one Package/Pipeline
+pair. See the [backend contract](BACKEND_CONTRACTS.md#dc-assign-match-preview-be-01---prospective-workspace-matches)
+for exact input, output and failures. The user accepted BE-01 after a Windows
+x64 build, 10 focused endpoint tests and 573 full backend tests. The known
+test-identity correction is included in `7fb5a3e2`. Compatible deployment
+remains unverified.
+
+The user reported local FE-01 acceptance and commit at `425170a1`.
+The live Assignment page renders prospective matches for unsaved additions
+in an independent layer.
+A missing or incompatible evaluated AOI, an unsupported display geometry or
+an unavailable API produces a visible preview state. Save still depends on
+authoritative binding readback.
 
 ---
 
@@ -438,7 +589,7 @@ response shapes before frontend work begins.
 This is a frontend correction. No backend endpoints, contracts or auth rules have changed.
 
 Baseline: `829bb6ee9ff9b6925431d5f040f9a1b55eba297d`. Updated: 2026-10-29.
-Backend projects were read only. Confirmed product decisions are not reopened here.
+Historical snapshot. Use the current sections above for PAGE-01, OWNER-01 and JOB-01.
 
 | ID          | Status                                            | Evidence / precise gap                                                                                                                                                                                                                                             | Candidate behavior / verification needed                                                                                                                                                                                                                                                              |
 | ----------- | ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

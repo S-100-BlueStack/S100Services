@@ -7,6 +7,12 @@ namespace ProductCatalogueAPI.Options
     {
         public const string SectionName = "SendToIcEnc";
 
+        /// <summary>Independent S-102 delivery profile on the API and transport host.</summary>
+        public const string BathymetricSectionName = "BathymetricSurfaceDelivery";
+
+        /// <summary>Existing S-102 FTPS intake; configured only on the transport host.</summary>
+        public string? IntakeRoot { get; set; }
+
         public SendToIcEncMode Mode { get; set; } = SendToIcEncMode.Disabled;
 
         /// <summary>FTPS server used by the delivery worker.</summary>

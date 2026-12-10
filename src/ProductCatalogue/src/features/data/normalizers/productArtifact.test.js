@@ -12,7 +12,7 @@ const artifact = {
   Kind: "InternalValidationReport",
   FileName: "diagnostic.xml",
   MediaType: "application/xml",
-  Url: `/electronicproducts/Exact%20Product/artifacts/${id}`,
+  Url: `/artifact/${id}/download`,
 };
 
 test("artifact history preserves backend Product, track, revision and owner URL metadata", () => {
@@ -42,8 +42,8 @@ test("artifact history retains existing URL security and API-relative rebasing",
     normalizeArtifactHistory({ Data: [{ ...artifact, Url: "javascript:alert(1)" }] }),
     []
   );
-  assert.equal(
-    normalizeArtifactHistory({ Data: [{ ...artifact, Url: "/api" + artifact.Url }] })[0].url,
-    normalizeArtifactHistory({ Data: [artifact] })[0].url
+  assert.deepEqual(
+    normalizeArtifactHistory({ Data: [{ ...artifact, Url: "/api" + artifact.Url }] }),
+    []
   );
 });

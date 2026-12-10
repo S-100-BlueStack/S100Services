@@ -18,7 +18,7 @@ test("workspace freshness sends unique repeated datasetNames and normalizes the 
 
   assert.deepEqual(calls, [
     {
-      path: "electronicproducts/workspace/freshness?datasetNames=101DK001&datasetNames=DK3ABC",
+      path: "products/workspace/freshness?datasetNames=101DK001&datasetNames=DK3ABC",
       errorMessage: "Workspace freshness could not be checked",
     },
   ]);

@@ -20,3 +20,7 @@ Run `Create-All-Tables.sql` once against a fresh ProductCatalogue System databas
 | `JobRunState` | Recurring job checkpoints and source-specific replay windows retained when a dataset is blocked. |
 
 The export receipt, reference to the stored exchange set, product transition and validation job commit together. The final required distributor acceptance and authoritative application job also commit together. The S-128 write uses its own edit transaction and an attachment identity. The API verifies authoritative versions before closing the SQL candidate.
+
+The schema includes S-102 detection, producer and transfer job kinds in the existing Job table.
+Paired ENC delivery pause and its optimistic concurrency version are stored on the current
+EncPackage. Use this branch's create script for a fresh development System database.

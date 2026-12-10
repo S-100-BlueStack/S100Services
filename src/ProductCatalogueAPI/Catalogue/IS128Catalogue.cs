@@ -18,6 +18,10 @@ public interface IS128Catalogue : IEnumerable<string>
     /// <summary>Reads published version data from the current complete catalogue observation.</summary>
     Task<ElectronicProductVersion?> ReadElectronicProductVersionAsync(string datasetName, string specification, CancellationToken token);
 
+    /// <summary>Refreshes the catalogue before verifying an irreversible single-dataset transfer.</summary>
+    Task<ElectronicProductVersion?> ReadFreshElectronicProductVersionAsync(string datasetName, string specification, CancellationToken token) =>
+        ReadElectronicProductVersionAsync(datasetName, specification, token);
+
     /// <summary>Reads the source and its single mapped S-57 member from the same catalogue observation.</summary>
     Task<(ElectronicProductVersion? S101, ElectronicProductVersion? S57)> ReadMappedEncVersionsAsync(string source, CancellationToken token);
 

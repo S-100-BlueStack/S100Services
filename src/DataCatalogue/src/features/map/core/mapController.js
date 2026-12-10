@@ -1,10 +1,16 @@
 import {
   createWorkspaceGeometrySource,
   hasSameWorkspaceOverviewGeometry,
+  matchingWorkspaceOverviewGeometryKeys,
 } from "../workspaces/createWorkspaceGeometrySource.js";
 import { createPackageGeometrySource } from "../packages/createPackageGeometrySource.js";
 import { createPackageGraphics } from "../packages/createPackageGraphics.js";
-import { createPackageGeometryOverlay } from "../packages/createPackageGeometryOverlay.js";
+import { createPackageGeometryReceipts } from "../packages/createPackageGeometryReceipts.js";
+import {
+  createPackageGeometryOverlay,
+  packageGeometryMessage,
+} from "../packages/createPackageGeometryOverlay.js";
+import { createWorkspaceLockController } from "../workspaces/createWorkspaceLockController.js";
 import { createWorkspaceGraphics } from "../workspaces/createWorkspaceGraphics.js";
 import { createWorkspaceCoverageStatus } from "../workspaces/createWorkspaceCoverageStatus.js";
 import { createWorkspaceOverlay } from "../workspaces/createWorkspaceOverlay.js";
@@ -46,6 +52,8 @@ export function createMapController({
   onJobLayerError,
   onWorkspaceCoverageError,
   onPackageGeometryError,
+  onPackageGeometryReconciled,
+  packageGeometryReceipts = createPackageGeometryReceipts(),
   onShowRelatedJobs,
   onShowJobDetails,
   relationService = defaultRelationService,
@@ -53,6 +61,14 @@ export function createMapController({
 } = {}) {
   let mapResult = null;
   let workspaceOverlay = null;
+  let automaticCoverage = false;
+  let resumeCoverageOnReturn = false;
+  let workspaceRenderer = null;
+  let mainMapActive = true;
+  const workspaceLock =
+    runtimeConfig?.sourceMode === "live" && catalogue?.workspaceLocks
+      ? createWorkspaceLockController({ service: catalogue.workspaceLocks })
+      : null;
   let packageOverlay = null;
   let packageRenderErrorHandle = null;
   let packageRenderRecoveredHandle = null;
@@ -63,6 +79,7 @@ export function createMapController({
   let workspaceCatalog = [];
   let workspaceOverview = null;
   let openJobCounts = null;
+  let workMode = "compilation";
   let catalogOptions = { autoFocus: false };
   let workspaceCoverageStatus = null;
   let isDestroyed = false;
@@ -136,17 +153,20 @@ export function createMapController({
           onStatus: setStatus,
           onCoverageError: onWorkspaceCoverageError,
         });
+        workspaceRenderer = createWorkspaceGraphics({
+          map: mapResult.map,
+          view: mapResult.view,
+          id: "data-catalogue-jobs-workspace",
+          colorByOpenJobs: true,
+          lock: workspaceLock,
+          mainMapActive,
+        });
         workspaceOverlay = createWorkspaceOverlay({
           source: createWorkspaceGeometrySource({
             catalogue,
             getOverview: () => workspaceOverview,
           }),
-          renderer: createWorkspaceGraphics({
-            map: mapResult.map,
-            view: mapResult.view,
-            id: "data-catalogue-jobs-workspace",
-            colorByOpenJobs: true,
-          }),
+          renderer: workspaceRenderer,
           onStatus: workspaceCoverageStatus.onOverlayStatus,
         });
         packageRenderErrorHandle = mapResult.view.on("layerview-create-error", ({ layer }) => {
@@ -161,6 +181,10 @@ export function createMapController({
         });
         packageOverlay = createPackageGeometryOverlay({
           source: createPackageGeometrySource({ catalogue }),
+          receipts: packageGeometryReceipts,
+          onReceiptReconciled(id, _receipt, current) {
+            onPackageGeometryReconciled?.(id, current);
+          },
           renderer: createPackageGraphics({
             map: mapResult.map,
             view: mapResult.view,
@@ -168,19 +192,24 @@ export function createMapController({
           }),
           onStatus(state) {
             reportPackageGeometryError(
-              packageRenderingError || (state.status === "error" ? state.message : "")
+              packageRenderingError ||
+                (state.status === "error" ? packageGeometryMessage(state) : "")
             );
           },
         });
         if (selectedPackageId) {
           void packageOverlay.setPackage(selectedPackageId, { autoFocus: true });
         }
-        workspaceOverlay.setOpenJobCounts(openJobCounts);
+        workspaceOverlay.setOpenJobCounts(openJobCounts, workMode);
         workspaceOverlay.setVisibleWorkspaces(visibleWorkspaces);
-        void workspaceOverlay.setContext(
-          { id: "workspace-catalog", workspaces: workspaceCatalog },
-          catalogOptions
-        );
+        if (mainMapActive || !automaticCoverage) {
+          void workspaceOverlay.setContext(
+            { id: "workspace-catalog", workspaces: workspaceCatalog },
+            catalogOptions
+          );
+        } else {
+          resumeCoverageOnReturn = true;
+        }
         return { ok: true, data: mapResult };
       }
 
@@ -307,12 +336,19 @@ export function createMapController({
     }
   }
 
-  function setWorkspaceCatalog(workspaces, { overview = null, reuseUnchanged = false } = {}) {
+  function setWorkspaceCatalog(
+    workspaces,
+    { overview = null, reuseUnchanged = false, automatic = false } = {}
+  ) {
+    workspaceRenderer?.clearHover();
     const status = workspaceOverlay?.getStatus();
-    const reuseGeometry =
-      reuseUnchanged &&
-      (status === "ready" || status === "empty") &&
-      hasSameWorkspaceOverviewGeometry(workspaceOverview, overview);
+    const retainKeys = reuseUnchanged
+      ? matchingWorkspaceOverviewGeometryKeys(workspaceOverview, overview)
+      : null;
+    const sameGeometry =
+      reuseUnchanged && hasSameWorkspaceOverviewGeometry(workspaceOverview, overview);
+    const reuseGeometry = sameGeometry && (status === "ready" || status === "empty");
+    const alreadyLoading = sameGeometry && status === "loading";
     workspaceCatalog = [...workspaces];
     // The map needs only coverage, so it does not retain membership pages.
     workspaceOverview = overview
@@ -321,7 +357,10 @@ export function createMapController({
         )
       : null;
     // Keep identical healthy graphics (and their popup) through membership-only refreshes.
-    catalogOptions = { autoFocus: false, reload: !reuseGeometry };
+    catalogOptions = { autoFocus: false, reload: !reuseGeometry, retainKeys };
+    if (alreadyLoading) return;
+    automaticCoverage = automatic;
+    resumeCoverageOnReturn = false;
     return workspaceOverlay?.setContext(
       { id: "workspace-catalog", workspaces: workspaceCatalog },
       catalogOptions
@@ -338,9 +377,10 @@ export function createMapController({
     setVisibleWorkspaces(workspace ? [workspace] : []);
   }
 
-  function setWorkspaceJobCounts(counts) {
+  function setWorkspaceJobCounts(counts, mode = "compilation") {
     openJobCounts = counts;
-    workspaceOverlay?.setOpenJobCounts(counts);
+    workMode = mode;
+    workspaceOverlay?.setOpenJobCounts(counts, mode);
   }
 
   function focusWorkspace() {
@@ -382,6 +422,9 @@ export function createMapController({
     workspaceCoverageStatus = null;
     workspaceOverlay?.destroy();
     workspaceOverlay = null;
+    automaticCoverage = false;
+    resumeCoverageOnReturn = false;
+    workspaceRenderer = null;
     packageOverlay?.destroy();
     packageOverlay = null;
     packageRenderErrorHandle?.remove();
@@ -403,14 +446,26 @@ export function createMapController({
     return mapResult?.map ?? null;
   }
 
-  function highlightJob(selectedJob) {
+  function publishPackageGeometry(id, receipt) {
+    if (isDestroyed || !id || !receipt) return;
+    packageGeometryReceipts.remember(id, receipt);
+    if (id === selectedPackageId) void packageOverlay?.setPackage(id, { receipt });
+  }
+
+  function highlightJob(selectedJob, { reconcileReceipt = false } = {}) {
     if (runtimeConfig?.sourceMode === "live") {
       const nextId = normalizeOptionalString(selectedJob?.packageId);
       if (nextId === selectedPackageId) {
-        if (nextId && packageOverlay?.getState().status === "error") {
-          return packageOverlay.setPackage(nextId, { reload: true });
-        }
-        return Promise.resolve();
+        if (!nextId || !packageOverlay) return Promise.resolve();
+        const { status } = packageOverlay.getState();
+        const evidence = packageGeometryReceipts.capture(nextId);
+        const retry = status === "error" && (reconcileReceipt || !evidence?.denied);
+        const verifyReceipt = reconcileReceipt && evidence?.receipt && status !== "loading";
+        // Cross-map denial clears graphics without causing a same-selection
+        // rerender to start a new read. Manual refresh and reselection still can.
+        return retry || verifyReceipt
+          ? packageOverlay.setPackage(nextId, { reload: true })
+          : Promise.resolve();
       }
       selectedPackageId = nextId;
       return (
@@ -1031,9 +1086,29 @@ export function createMapController({
     focusWorkspace,
     start,
     destroy,
+    isWorkspaceCoverageLoading: () => workspaceOverlay?.getStatus() === "loading",
+    setMainMapActive(active, { resumeCoverage = true } = {}) {
+      mainMapActive = active;
+      workspaceRenderer?.setMainMapActive(active);
+      workspaceLock?.setEnabled(active);
+      if (!active && automaticCoverage && workspaceOverlay?.cancelPendingLoad()) {
+        resumeCoverageOnReturn = true;
+      }
+      if (active && resumeCoverage && resumeCoverageOnReturn) {
+        resumeCoverageOnReturn = false;
+        automaticCoverage = false;
+        void workspaceOverlay?.setContext(
+          { id: "workspace-catalog", workspaces: workspaceCatalog },
+          { ...catalogOptions, reload: true }
+        );
+      }
+    },
+    clearWorkspaceHover: () => workspaceRenderer?.clearHover(),
+    refreshWorkspaceLock: () => workspaceLock?.refresh(),
     getView,
     getMap,
     highlightJob,
+    publishPackageGeometry,
     clearJobHighlight,
     closeJobPopup,
     highlightRelatedAoisForJob,

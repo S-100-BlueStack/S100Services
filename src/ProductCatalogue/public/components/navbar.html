@@ -23,6 +23,7 @@
         text="Filters"
         title="Filters"
         aria-label="Filters"
+        scale="m"
       ></calcite-action>
       <span id="filter-count" hidden>0</span>
     </div>
@@ -39,22 +40,24 @@
       scale="m"
     ></calcite-action>
 
-    <!-- Refresh button -->
-    <calcite-action
-      id="refresh-button"
-      icon="refresh"
-      text="Refresh data"
-      scale="m"
-    ></calcite-action>
+    <div class="header-action-group header-action-group--refresh">
+      <!-- Refresh button -->
+      <calcite-action
+        id="refresh-button"
+        icon="refresh"
+        text="Refresh data"
+        scale="m"
+      ></calcite-action>
 
-    <!-- Last successful data refresh -->
-    <span
-      id="last-updated"
-      title="No successful data refresh yet."
-      aria-label="No successful data refresh yet."
-    >
-      -
-    </span>
+      <!-- Last successful data refresh -->
+      <span
+        id="last-updated"
+        title="No successful data refresh yet."
+        aria-label="No successful data refresh yet."
+      >
+        -
+      </span>
+    </div>
 
     <!-- Auto refresh toggle -->
     <!-- <div class="d-flex align-items-center">
@@ -64,23 +67,25 @@
         Automatically refreshes every 10 minutes
       </calcite-tooltip>
     </div> -->
-    <div class="notification-wrapper">
+    <div class="header-action-group header-action-group--utilities">
+      <div class="notification-wrapper">
+        <calcite-action
+          id="notification-button"
+          icon="bell"
+          text="Notifications"
+          scale="m"
+        ></calcite-action>
+        <span id="notification-count"></span>
+      </div>
       <calcite-action
-        id="notification-button"
-        icon="bell"
-        text="Notifications"
+        id="preferences-button"
+        icon="gear"
+        text="Preferences"
+        label="Preferences"
+        title="Preferences"
+        aria-label="Preferences"
         scale="m"
       ></calcite-action>
-      <span id="notification-count"></span>
     </div>
-    <calcite-action
-      id="preferences-button"
-      icon="gear"
-      text="Preferences"
-      label="Preferences"
-      title="Preferences"
-      aria-label="Preferences"
-      scale="m"
-    ></calcite-action>
   </div>
 </div>

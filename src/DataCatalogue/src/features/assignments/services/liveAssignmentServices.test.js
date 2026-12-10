@@ -116,13 +116,12 @@ test("failed reconciliation retains draft; retry re-reads without duplicate succ
   assert.equal(calls.filter((item) => item === "add:b").length, 1);
 });
 
-test("live assignment rejects comments and unsupported search without performing writes or page filtering", async () => {
+test("live assignment rejects unsupported comments without performing writes", async () => {
   const { services, calls } = fixture();
   await assert.rejects(
     services.assignments.save("p", { activeIds: [], comments: [{ text: "demo" }] }),
     /cannot be saved by this API/
   );
-  await assert.rejects(services.features.search({ search: "NM" }), /not supported/);
   assert.deepEqual(calls, []);
 });
 
@@ -137,7 +136,7 @@ test("destroyed session cannot publish a completed live save", async () => {
   assert.equal((await services.assignments.load("p")).relations.b.active, true);
 });
 
-test("live Package search sends category and binding filters rather than filtering a page locally", async () => {
+test("live Package search delegates category, status and literal query without page filtering", async () => {
   let query;
   const services = createLiveAssignmentServices({
     packages: async (value) => {
@@ -150,9 +149,12 @@ test("live Package search sends category and binding filters rather than filteri
     pageSize: 25,
     type: "cat",
     status: "Not assigned",
+    search: "Reference 42",
   });
   assert.equal(query.category, "cat");
-  assert.equal(query.hasPipeline, false);
+  assert.equal(query.assignmentStatus, "notAssigned");
+  assert.equal(query.q, "Reference 42");
+  assert.equal(query.hasPipeline, undefined);
   assert.equal(result.total, 150);
   assert.equal(result.items[0].status, null);
   assert.equal(result.items[0].pipelineIds, null);

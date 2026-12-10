@@ -9,8 +9,9 @@ const ENC_MEMBERS = [
   { key: "s57", field: "S57", specification: 0 },
 ];
 
-export function normalizeElectronicProductResponse(data) {
-  const product = findElectronicProductPayload(data);
+export function normalizeElectronicProductResponse(data, requestedDatasetName) {
+  const payload = findElectronicProductPayload(data);
+  const product = payload && adaptCurrentProduct(payload, requestedDatasetName);
 
   if (!product) {
     return {};
@@ -49,6 +50,70 @@ export function normalizeElectronicProductResponse(data) {
       readFirstDefined(product, ["exports", "Exports"])
     ),
   };
+}
+
+// The API returns one package with independently owned members. Select the requested
+// member for scalar values while retaining both members for Review and Analyze.
+function adaptCurrentProduct(product, requestedDatasetName) {
+  const members = product.Members ?? product.members;
+  if (!Array.isArray(members)) return product;
+  const read = (object, key) => object?.[key] ?? object?.[key[0].toLowerCase() + key.slice(1)];
+  const source = read(product, "Name");
+  const requested = requestedDatasetName ?? source;
+  const selected = members.find(
+    (member) => read(member, "DatasetName")?.toUpperCase() === requested?.toUpperCase()
+  );
+  if (!selected) return null;
+  const normalized = {
+    ...product,
+    datasetName: read(selected, "DatasetName"),
+    edition: read(selected, "CurrentEdition"),
+    update: read(selected, "CurrentUpdate"),
+    issueDate: read(selected, "IssueDate"),
+    status: read(selected, "Status"),
+    errorMessage: read(selected, "ErrorMessage"),
+    exports: [],
+  };
+  const observations = {};
+  for (const member of members) {
+    const datasetName = read(member, "DatasetName");
+    const specification = read(member, "ProductSpecification");
+    const key = { S101: "s101", S57: "s57" }[specification];
+    if (!key || !datasetName) continue;
+    normalized[key] = {
+      name: datasetName,
+      edition: read(member, "CurrentEdition"),
+      update: read(member, "CurrentUpdate"),
+      issueDate: read(member, "IssueDate"),
+    };
+    observations[key] = {
+      datasetName,
+      status: normalizeElectronicProductStatus(read(member, "Status")),
+      errorMessage: readStatusMessage(member),
+    };
+    if (read(member, "CandidateEdition") != null && !read(member, "Discarded")) {
+      normalized.exports.push({
+        type: specification,
+        datasetName,
+        edition: read(member, "CandidateEdition"),
+        update: read(member, "CandidateUpdate"),
+        status: read(member, "Status"),
+        date: read(member, "UpdatedAtUtc"),
+        errorMessage: read(member, "ErrorMessage"),
+        validationArtifacts: read(member, "ValidationArtifacts"),
+      });
+    }
+  }
+  if (observations.s101 && observations.s57) {
+    const status = { 1: 0, 5: 5, 6: 3, 11: 2, 15: 4 }[read(product, "Status")];
+    normalized.packageStatusObservation = {
+      sourceDatasetName: source,
+      status,
+      errorMessage: readStatusMessage(product),
+      members: observations,
+    };
+  }
+  return normalized;
 }
 
 function normalizePackageDetailStatus(payload, status) {

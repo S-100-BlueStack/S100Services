@@ -1,6 +1,6 @@
 # Dashboard
 
-Current reviewed Dashboard baseline: `6a29ee5abee23b5ce741a69732d9f67ad805b95d`.
+PC-UX-POLISH-01D was accepted by the developer at `5695be6db30a6f49e8858bfb9aed99daf8bbff5c`.
 
 FI-001 introduces a separate read-only Dashboard route at `/dashboard`. The Dashboard is intentionally isolated from the main map, Product Collection, Analyze and Review state. It summarizes operational activity for a selected range and links users onward to product-level Review or Analyze pages.
 
@@ -21,8 +21,10 @@ Implemented scope:
 - Committed valid date and time changes apply automatically; invalid or incomplete drafts remain editable without requesting or changing the route.
 - Compact icon-only `Refresh` reloads the currently applied range and retains an accessible name and hover help.
 - An adjacent `HH:MM` value represents only the most recent accepted successful Dashboard load.
-- Summary cards for operational activity counts.
-- Compact activity list with product links.
+- Grouped overview of six operational metrics, with independent help and a Failed events filter.
+- Compact activity list with product links. Activity status labels fit on one line at the shared
+  typography scale; the status column reserves additional space without reducing text size.
+  Narrow layouts retain horizontal scrolling in the existing Activity table wrapper.
 - Debounced server-side search.
 - Server-side filters for type, status, importance, reports and product.
 - Cursor-paginated activity rows with a user-selectable page size of 25, 50, 100, or 200; 50 remains the default.
@@ -45,6 +47,20 @@ Implemented scope:
 - Dashboard History panel uses the shared collapsed Product History event renderer.
 - Backend activity classification maps raw product states into dashboard-oriented activity type, status, severity and title values.
 - Direct report URLs when supplied and on-demand artifact-history downloads for electronic Product report links.
+
+## PC-UX-POLISH-01D presentation (accepted)
+
+The Activity workspace contains responsive labeled filters, a sticky native table header,
+and a separate paging row. The table retains its own vertical and horizontal scroll viewport.
+At narrower widths the reporting or detail area follows Activity. The shared type roles
+still apply at all widths.
+
+The reporting column uses dividers between sections and between independent insight scopes.
+Sparse trend plots show each recorded day's exact series values below the bars. Zero and
+unavailable values remain distinct. The latest-14-bucket display limit, proportional
+bar heights, date labels, totals, summary filter actions and distribution disclosure retain
+their existing contracts. The accepted commit includes the local Activity table minimum of
+925 type units and Product-column width of 170 type units. FI-010 manual verification remains open.
 
 ## Backend contract
 
@@ -492,7 +508,7 @@ The following work remains intentionally outside phase 1:
 - Improve important-change classification only if it becomes useful as a filterable activity concept.
 - Consider explicit daily zero buckets and a longer-term trend zoom if reporting ranges become substantially longer; the current chart uses backend-owned event-day buckets.
 
-## PC-UX-R05 tooltip follow-up (candidate)
+## Historical PC-UX-R05 tooltip follow-up (candidate record)
 
 The visible Product cell, Search/Type/Status/Importance/Reports/Product filter
 controls and Rows per page selector use their existing visible labels and native
@@ -778,3 +794,12 @@ The Product-scoped fallback can preview a verified `IcEncReport` via the
 [shared viewer](../icEncReportViewer/README.md). Direct Activity links without a verified typed
 artifact retain their original download. The fallback continues to describe Product files and
 carries no inferred Activity or revision association.
+
+## Activity and report help
+
+Activity titles, descriptions and details wrap in the table. The visible details
+and ordinary action labels provide their own context. Sort buttons show the next
+direction. Calendar navigation icons, exact chart values, breakdown filter effects,
+unavailable report reasons and explicit metric help retain their existing purpose.
+The report tile heading carries the file identity, and its Download link includes
+the identity in its accessible name.

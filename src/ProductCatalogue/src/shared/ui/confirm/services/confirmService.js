@@ -36,6 +36,8 @@ export function confirmAction({
   popover.setAttribute("aria-hidden", "false");
 
   positionPopover(card, anchorElement);
+  messageElement.scrollTop = 0;
+  messageElement.tabIndex = messageElement.scrollHeight > messageElement.clientHeight ? 0 : -1;
 
   // Programmatic focus does not always match :focus-visible. Add an explicit
   // class so keyboard users can see the initial safe default action.
@@ -70,7 +72,7 @@ export function registerConfirmDialog() {
     return;
   }
 
-  const { popover, confirmButton, cancelButton } = getConfirmElements();
+  const { popover, messageElement, confirmButton, cancelButton } = getConfirmElements();
 
   confirmButton.addEventListener("click", (event) => {
     closeActivePopover(true, {
@@ -107,8 +109,9 @@ export function registerConfirmDialog() {
 
   window.addEventListener(
     "scroll",
-    () => {
-      if (!popover.hidden) {
+    (event) => {
+      // Only external scrolling can invalidate the anchor's position.
+      if (!popover.hidden && event.target !== messageElement) {
         closeActivePopover(false);
       }
     },
@@ -287,23 +290,22 @@ function positionPopover(card, anchorElement) {
   const viewportPadding = 12;
   const gap = 10;
 
-  if (!anchorElement) {
-    card.style.top = "80px";
-    card.style.left = "50%";
-    card.style.transform = "translateX(-50%)";
-    card.style.setProperty("--confirm-popover-arrow-left", "50%");
-    card.dataset.placement = "bottom";
-    return;
-  }
-
-  const anchorRect = anchorElement.getBoundingClientRect();
-
   card.style.top = "0px";
   card.style.left = "0px";
   card.style.transform = "none";
 
   const cardRect = card.getBoundingClientRect();
+  const maxTop = window.innerHeight - cardRect.height - viewportPadding;
 
+  if (!anchorElement) {
+    card.style.top = `${Math.max(viewportPadding, Math.min(80, maxTop))}px`;
+    card.style.left = "50%";
+    card.style.transform = "translateX(-50%)";
+    card.dataset.placement = "floating";
+    return;
+  }
+
+  const anchorRect = anchorElement.getBoundingClientRect();
   const preferredLeft = anchorRect.left + anchorRect.width / 2 - cardRect.width / 2;
   const minLeft = viewportPadding;
   const maxLeft = window.innerWidth - cardRect.width - viewportPadding;
@@ -313,14 +315,15 @@ function positionPopover(card, anchorElement) {
   let top = anchorRect.bottom + gap;
   let placement = "bottom";
 
-  if (top + cardRect.height > window.innerHeight - viewportPadding) {
+  if (top < viewportPadding || top > maxTop) {
     const topAbove = anchorRect.top - cardRect.height - gap;
 
-    if (topAbove >= viewportPadding) {
+    if (topAbove >= viewportPadding && topAbove <= maxTop) {
       top = topAbove;
       placement = "top";
     } else {
-      top = Math.max(viewportPadding, window.innerHeight - cardRect.height - viewportPadding);
+      top = Math.max(viewportPadding, Math.min(top, maxTop));
+      placement = "floating";
     }
   }
 

@@ -171,7 +171,7 @@ async function checkPackageFailures() {
 
 async function checkDialog() {
   const id = "11111111-1111-1111-1111-111111111111";
-  const url = buildUrl(`electronicproducts/SAMPLE57/artifacts/${id}`);
+  const url = buildUrl(`artifact/${id}/download`);
   const artifact = {
     id,
     kind: "IcEncReport",

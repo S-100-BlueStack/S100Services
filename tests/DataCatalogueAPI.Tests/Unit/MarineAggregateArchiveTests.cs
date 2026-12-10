@@ -124,7 +124,7 @@ public sealed class MarineAggregateArchiveTests
     [InlineData("https://example.org/input.zip", false, true, true)]
     [InlineData("https://example.org/input.zip", false, false, false)]
     public void Creation_requires_an_upload_URI_or_explicit_geometry_without_conflicting_sources(string uri, bool import, bool geometry, bool expected) {
-        var request = new CreatePackageRequest { Category = "MarineAggregateExtraction", AbsoluteUri = uri, ImportFromArchive = import, EsriJSON = geometry ? "provided" : null };
+        var request = new CreatePackageRequest { Category = "MarineAggregateExtraction", AbsoluteUri = uri, ImportFromArchive = import, EsriJSON = geometry ? """{"rings":[[[12,55],[12,56],[13,56],[13,55],[12,55]]],"spatialReference":{"wkid":4326}}""" : null };
         Assert.Equal(expected, Validator.TryValidateObject(request, new ValidationContext(request), new List<ValidationResult>(), validateAllProperties: true));
     }
 

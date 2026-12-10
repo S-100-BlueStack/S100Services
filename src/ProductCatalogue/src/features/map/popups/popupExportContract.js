@@ -5,11 +5,12 @@ import {
 } from "../../products/domain/productContext.js";
 
 export const EXPORT_TYPE = Object.freeze({
+  CANDIDATE: "Candidate",
   EDITION: "Edition",
   UPDATE: "Update",
 });
 
-export const SUPPORTED_EXPORT_ACTION_ID = "export-edition";
+export const SUPPORTED_EXPORT_ACTION_ID = "export-candidate";
 
 export function isSupportedExportAction({
   id,
@@ -28,10 +29,11 @@ export function isSupportedExportAction({
   const resolvedTarget = backendTarget ?? target;
   const resolvedOperationKind = operationKind ?? exportType;
   const resolvedHandler = handler ?? request;
-  const capability =
-    resolvedOperationKind === EXPORT_TYPE.UPDATE
-      ? PRODUCT_OPERATION_CAPABILITY.EXPORT_UPDATE
-      : PRODUCT_OPERATION_CAPABILITY.EXPORT_EDITION;
+  const capability = {
+    [EXPORT_TYPE.CANDIDATE]: "popupExport",
+    [EXPORT_TYPE.UPDATE]: PRODUCT_OPERATION_CAPABILITY.EXPORT_UPDATE,
+    [EXPORT_TYPE.EDITION]: PRODUCT_OPERATION_CAPABILITY.EXPORT_EDITION,
+  }[resolvedOperationKind];
   const contextAllowsOperation =
     productContext === undefined || productContextSupportsCapability(productContext, capability);
   const configurationAllowsOperation =

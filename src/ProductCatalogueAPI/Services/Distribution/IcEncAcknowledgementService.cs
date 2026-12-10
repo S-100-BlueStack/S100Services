@@ -49,7 +49,7 @@ public sealed class IcEncAcknowledgementService(IEncPackageAcknowledgementReposi
     /// <exception cref="ArgumentException">The acknowledgement lacks a valid identity or notice reference.</exception>
     public async Task<IcEncAcknowledgementResult?> RecordAsync(IcEncAcknowledgement acknowledgement, CancellationToken cancellationToken) {
         ArgumentNullException.ThrowIfNull(acknowledgement);
-        if (acknowledgement.Specification is not (ProductSpecification.S57 or ProductSpecification.S101) ||
+        if (acknowledgement.Specification is not (ProductSpecification.S57 or ProductSpecification.S101 or ProductSpecification.S102) ||
             string.IsNullOrWhiteSpace(acknowledgement.DatasetName) || acknowledgement.DatasetName.Length > 64 ||
             acknowledgement.Edition < 0 || acknowledgement.Update < 0 ||
             !Enum.IsDefined(acknowledgement.Decision) || !Enum.IsDefined(acknowledgement.Source) ||
@@ -60,7 +60,7 @@ public sealed class IcEncAcknowledgementService(IEncPackageAcknowledgementReposi
                 (string.IsNullOrWhiteSpace(acknowledgement.SourceEventId) || acknowledgement.SourceEventId.Length > 256)) ||
             (acknowledgement.Source == IcEncAcknowledgementSource.Manual && acknowledgement.SourceEventId is not null) ||
             acknowledgement.DeliveryId is null || acknowledgement.DeliveryId == Guid.Empty)
-            throw new ArgumentException("The IC-ENC acknowledgement requires an exact ENC product/version and a bounded notice reference.", nameof(acknowledgement));
+            throw new ArgumentException("The IC-ENC acknowledgement requires an exact product/version and a bounded notice reference.", nameof(acknowledgement));
 
         var result = await repository.RecordAsync(acknowledgement with { DatasetName = acknowledgement.DatasetName.Trim(), NoticeReference = acknowledgement.NoticeReference.Trim() },
             clock.GetUtcNow().UtcDateTime, cancellationToken);

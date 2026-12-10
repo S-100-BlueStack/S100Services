@@ -8,7 +8,7 @@ const artifact = {
   fileName: "Harbour.vld",
   datasetName: "Harbour",
   kind: "ValidationDiagnostic",
-  url: `/electronicproducts/Harbour/artifacts/${id}`,
+  url: `/artifact/${id}/download`,
 };
 function harness() {
   const events = new Map();

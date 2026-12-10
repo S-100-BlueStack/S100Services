@@ -1033,6 +1033,17 @@
   display: none;
 }
 
+.package-history__changes {
+  margin: 0.15rem 0 0;
+  font-size: 0.77rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.package-history__changes dd {
+  margin: 0;
+}
+
 .package-history__comment {
   margin: 0;
   white-space: pre-wrap;
@@ -1162,4 +1173,227 @@
   width: 1.35rem;
   height: 1.35rem;
   object-fit: cover;
+}
+
+.job-list__toolbar--live {
+  position: sticky;
+  top: var(--dc-jobs-panel-header-height, 3rem);
+  z-index: 5;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.2rem 0.45rem;
+  margin-bottom: 0.4rem;
+  padding-block: 0.2rem;
+  background: var(--dc-surface);
+}
+
+.job-list__toolbar--live[hidden] {
+  display: none;
+}
+
+.job-list__pager {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  margin-inline-start: auto;
+}
+
+.job-list__pager button {
+  display: inline-grid;
+  place-items: center;
+  min-width: 1.65rem;
+  min-height: 1.65rem;
+  padding: 0;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--dc-text);
+}
+
+.job-list__pager button:not(:disabled):hover {
+  border-color: var(--dc-border);
+}
+
+.job-list__pager button:disabled {
+  opacity: 0.45;
+}
+
+.job-list__pager .job-list__count {
+  font-size: 0.75rem;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.job-list__status-filter {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  color: var(--dc-text);
+  font-size: 0.8rem;
+}
+
+.job-list__status-filter select {
+  min-height: 1.65rem;
+  padding-inline: 0.25rem;
+  border: 1px solid var(--dc-border);
+  border-radius: 0;
+  background: var(--dc-surface);
+  color: var(--dc-text);
+  font: inherit;
+}
+
+.job-list__status-filter select:focus-visible,
+.job-list__pager button:focus-visible {
+  outline: 2px solid var(--calcite-color-focus, Highlight);
+  outline-offset: 2px;
+}
+
+.job-qc-workflow {
+  display: grid;
+  gap: 0.25rem;
+  min-width: 0;
+  width: 100%;
+}
+
+.job-qc-workflow .job-card__actions {
+  margin-top: 0.15rem;
+}
+
+.job-qc-status,
+.job-qc-compiler,
+.job-qc-decision {
+  margin: 0;
+  overflow-wrap: anywhere;
+  color: var(--dc-text);
+  font-size: 0.75rem;
+}
+
+.job-qc-status {
+  font-weight: 600;
+}
+
+.job-qc-compiler time {
+  color: var(--dc-text-muted);
+}
+
+.job-details--live .job-qc-decision {
+  padding: 0.35rem 0.75rem;
+}
+
+.job-qc-compiler,
+.job-qc-feedback__attribution,
+.job-card__evidence-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.25rem 0.35rem;
+}
+
+.job-card__evidence-actions {
+  justify-content: flex-end;
+}
+
+.job-qc-feedback-trigger {
+  min-width: 0;
+  border-color: var(--dc-border);
+  color: var(--dc-text);
+  font-size: 0.73rem;
+  white-space: nowrap;
+}
+
+.job-qc-feedback-trigger[aria-expanded="true"] {
+  background: var(--dc-surface-alt);
+}
+
+.job-qc-feedback {
+  width: min(22rem, calc(100vw - 1rem));
+}
+
+.job-qc-feedback__context,
+.job-qc-feedback__attribution time {
+  color: var(--dc-text-muted);
+  font-size: 0.75rem;
+}
+
+.job-qc-feedback__attribution p {
+  margin: 0;
+  font-weight: 600;
+}
+
+.job-qc-feedback h4 {
+  margin: 0.5rem 0 0.15rem;
+  padding-top: 0.3rem;
+  border-top: 1px solid var(--dc-border);
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+
+.package-history__qc-reason {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.dc-qc-rejection {
+  box-sizing: border-box;
+  width: min(28rem, calc(100vw - 2rem));
+  max-height: calc(100dvh - 2rem);
+  margin: auto;
+  padding: 1rem;
+  border: 1px solid var(--calcite-color-border-2, GrayText);
+  background: var(--calcite-color-foreground-1, Canvas);
+  color: var(--calcite-color-text-1, CanvasText);
+  font-size: 0.875rem;
+  overflow: auto;
+}
+
+.dc-qc-rejection::backdrop {
+  background: rgb(0 0 0 / 45%);
+}
+
+.dc-qc-rejection h2 {
+  margin: 0 0 0.5rem;
+  font-size: 1rem;
+}
+
+.dc-qc-rejection p {
+  margin: 0 0 0.5rem;
+  overflow-wrap: anywhere;
+}
+
+.dc-qc-rejection label,
+.dc-qc-rejection textarea {
+  display: block;
+  width: 100%;
+}
+
+.dc-qc-rejection textarea {
+  margin-block: 0.25rem 0.5rem;
+  resize: vertical;
+  font: inherit;
+  background: var(--calcite-color-foreground-1, Canvas);
+  color: inherit;
+}
+
+.dc-qc-rejection__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.4rem;
+}
+
+.dc-qc-rejection button {
+  background: var(--calcite-color-foreground-2, Canvas);
+  color: inherit;
+  border: 1px solid var(--calcite-color-border-2, GrayText);
+  padding: 0.25rem 0.65rem;
+}
+
+.dc-qc-rejection button:disabled {
+  opacity: 0.6;
+}
+
+.dc-qc-rejection :focus-visible {
+  outline: 2px solid var(--calcite-color-focus, Highlight);
+  outline-offset: 2px;
 }

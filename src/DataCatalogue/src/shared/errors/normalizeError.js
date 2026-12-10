@@ -15,6 +15,9 @@ export function normalizeError(error, fallbackMessage = DEFAULT_ERROR_MESSAGE) {
     return createNormalizedError({
       name: error.name,
       message: error.message || fallbackMessage,
+      ...(error.name === "CatalogueApiError"
+        ? { status: error.status, kind: error.kind, reason: error.reason }
+        : {}),
     });
   }
 
@@ -32,12 +35,14 @@ export function normalizeError(error, fallbackMessage = DEFAULT_ERROR_MESSAGE) {
   });
 }
 
-function createNormalizedError({ name, message, status, code }) {
+function createNormalizedError({ name, message, status, code, kind, reason }) {
   return {
     isNormalizedError: true,
     name: name || "Error",
     message: message || DEFAULT_ERROR_MESSAGE,
     status: status || null,
     code: code || null,
+    ...(typeof kind === "string" ? { kind } : {}),
+    ...(typeof reason === "string" && /^[a-zA-Z][a-zA-Z0-9]{0,79}$/.test(reason) ? { reason } : {}),
   };
 }

@@ -19,6 +19,8 @@ public static class BackendRegistrations
     public static IServiceCollection AddProductCatalogueBackend(this IServiceCollection services, IConfiguration configuration) {
         services.AddSingleton<IValidateOptions<SendToIcEncOptions>, SendToIcEncOptionsValidator>();
         services.AddOptions<SendToIcEncOptions>().Bind(configuration.GetSection(SendToIcEncOptions.SectionName)).ValidateOnStart();
+        services.AddOptions<SendToIcEncOptions>(SendToIcEncOptions.BathymetricSectionName)
+            .Bind(configuration.GetSection(SendToIcEncOptions.BathymetricSectionName)).ValidateOnStart();
         services.AddScoped<IcEncDeliveryRepository>();
         services.AddScoped<ScheduledPublication>();
         services.AddScoped<AcceptedEncPublicationWorkflow>();
@@ -26,6 +28,8 @@ public static class BackendRegistrations
         services.AddScoped<CandidateDiscard>();
         services.AddSingleton<DbConnectionFactory>();
         services.AddScoped<BathymetricSurfaceService>();
+        services.AddScoped<EncPackageControls>();
+        services.AddScoped<ScheduledBathymetricWorkflow>();
         services.AddScoped<ProductRepository>();
         services.AddScoped<IProductRepository>(provider => provider.GetRequiredService<ProductRepository>());
         services.AddScoped<IDashboardReportingRepository, SqlDashboardReportingRepository>();

@@ -2,6 +2,7 @@ import {
   assignmentPath,
   getApplicationBasePath,
 } from "../../../shared/navigation/workflowRoutes.js";
+import { historyActorLabel, historyTimeLabel } from "../../../shared/domain/historyPresentation.js";
 import { severityChipPresentation } from "../../../shared/domain/severity.js";
 import {
   filterJobs,
@@ -29,7 +30,15 @@ import { getLiveJobPresentation } from "./liveJobPresentation.js";
 import { createPackageHistory } from "./createPackageHistory.js";
 import { createPackageHistoryLoader } from "../services/createPackageHistoryLoader.js";
 import { createJobsFocusRecovery } from "./createJobsFocusRecovery.js";
-import { filterJobsByPackageScope, groupJobsByPackage } from "../domain/packageScopeFilter.js";
+import { createJobActorAvatar } from "./createJobActorAvatar.js";
+import { createQcFeedbackViewer } from "./createQcFeedbackViewer.js";
+import { createQcRejectionDialog } from "./createQcRejectionDialog.js";
+import {
+  filterJobsByPackageScope,
+  groupJobsByPackage,
+  isQcMode,
+  matchesPackageStatus,
+} from "../domain/packageScopeFilter.js";
 
 const DATE_FORMATTER = new Intl.DateTimeFormat("en-GB", {
   dateStyle: "medium",
@@ -40,19 +49,64 @@ const JOB_LIST_VIEW_MODE = Object.freeze({
   DETAILS: "details",
 });
 
+const LIVE_PAGE_SIZE = 25;
+
+const LIVE_STATUS_OPTIONS = {
+  compilation: [
+    ["open", "Open"],
+    ["completed", "Completed"],
+    ["all", "All"],
+  ],
+  qc: [
+    ["pending", "Pending QC"],
+    ["approved", "Approved"],
+    ["all", "All"],
+  ],
+};
+
 export function createJobList({
   jobFilterStore,
   store = createJobStore(),
   sourceMode = "mock",
+  scrollContainer,
   readPackageHistory,
   readPackageHistoryProfile,
+  onStatusChange = () => {},
 } = {}) {
   const rootElement = document.createElement("div");
   rootElement.className = "job-list";
   rootElement.tabIndex = -1;
   const focusRecovery = createJobsFocusRecovery(rootElement);
+  const live = sourceMode === "live";
+  const content = live ? document.createElement("div") : rootElement;
+  const listStatuses = { compilation: "open", qc: "pending" };
+  const workMode = () => (isQcMode(packageScope) ? "qc" : "compilation");
+  let page = 1;
+  const liveStatusToolbar = live
+    ? createLiveStatusToolbar({
+        onStatus(value) {
+          const mode = workMode();
+          if (
+            !LIVE_STATUS_OPTIONS[mode].some(([key]) => key === value) ||
+            listStatuses[mode] === value
+          )
+            return;
+          listStatuses[mode] = value;
+          page = 1;
+          onStatusChange(value);
+          render();
+        },
+        onPage(direction) {
+          page += direction;
+          if (scrollContainer) scrollContainer.scrollTop = 0;
+          render();
+        },
+      })
+    : null;
+  if (liveStatusToolbar) rootElement.append(liveStatusToolbar.element, content);
 
   let alive = true;
+  let mainMapVisit = 0;
   let currentState = store.getSnapshot();
   let jobFilters = jobFilterStore?.getSnapshot?.().filters ?? null;
   let packageScope = null;
@@ -62,47 +116,151 @@ export function createJobList({
   let shouldNotifySelectionClearedOnBack = false;
   let openInformationOnRender = false;
   const expandedJobIds = new Set();
-  const visibleCompletedJobIds = new Set();
+  const mockVisibleCompletedJobIds = new Set();
   const pendingMutationJobIds = new Set();
   const collapsedPackageIds = new Set();
   let historyView = null;
+  let mainMapActive = true;
   let commentViewer = null;
-  let membershipRefresh = null;
+  let currentRefresh = null;
   const history = createPackageHistoryLoader({
     read: readPackageHistory,
     readProfile: readPackageHistoryProfile,
     onChange(snapshot) {
-      if (historyView?.packageId === snapshot.packageId) historyView.update(snapshot);
+      if (!historyView || historyView.packageId !== snapshot.packageId) return;
+      const scrollTop = scrollContainer?.scrollTop;
+      historyView.update(snapshot);
+      if (Number.isFinite(scrollTop)) scrollContainer.scrollTop = scrollTop;
     },
   });
 
-  function runJobsRefresh({ source = "manual", showSuccessNoticeOnSuccess = false } = {}) {
-    const cancelOnLeave = sourceMode === "live" && source !== "panel-open";
-    const pendingMembership = sourceMode === "live" && store.hasPendingMembershipRefresh?.();
-    if (pendingMembership) {
-      // All triggers for this Store generation share its publication and notices.
-      // Keep the current list context when reconciling after Assignment.
-      const load = store.loadJobs({ cancelOnLeave });
-      if (membershipRefresh?.load === load) return membershipRefresh.completion;
-      const completion = completeJobsRefresh(load, source, showSuccessNoticeOnSuccess).finally(
-        () => {
-          if (membershipRefresh?.load === load) membershipRefresh = null;
-        }
-      );
-      membershipRefresh = { load, completion };
-      return completion;
-    }
+  function getHistoryProfile(packageId, actor, snapshot = history.getSnapshot()) {
+    if (snapshot.packageId !== packageId) return undefined;
+    return snapshot.entries.find((entry) => entry.actorIdentity === actor && entry.profile)
+      ?.profile;
+  }
 
-    return completeJobsRefresh(
-      loadJobs(store, visibleCompletedJobIds, { showErrorNoticeOnFailure: false, cancelOnLeave }),
-      source,
-      showSuccessNoticeOnSuccess
+  function getKnownProfile(packageId, actor, snapshot) {
+    return (
+      getHistoryProfile(packageId, actor, snapshot) ??
+      feedbackViewer?.getCachedProfile(packageId, actor)
     );
   }
 
-  async function completeJobsRefresh(load, source, showSuccessNoticeOnSuccess) {
+  const feedbackViewer = live
+    ? createQcFeedbackViewer({
+        list: rootElement,
+        host: scrollContainer ?? rootElement,
+        getJob: (id) => !isQcMode(packageScope) && getJobById(currentState.jobs, id),
+        readProfile: readPackageHistoryProfile,
+        getHistoryProfile,
+        onOpen: () => commentViewer?.close(),
+        restoreFocus(id) {
+          if (id) focusRecovery.restore({ jobId: id, action: "qc:feedback" });
+          else if (viewMode === JOB_LIST_VIEW_MODE.LIST) liveStatusToolbar.focus();
+          else rootElement.focus({ preventScroll: true });
+        },
+      })
+    : null;
+  let rejectionDialog = null;
+  let qcViewGeneration = 0;
+
+  function getPendingQcJob(id) {
+    if (!mainMapActive || !isQcMode(packageScope)) return null;
+    return (
+      getFilteredScopedJobs(currentState.jobs, aoiFilter, jobFilters, packageScope).find(
+        (job) => job.id === id && job.jobStatus.qc.status === "pending"
+      ) ?? null
+    );
+  }
+
+  async function updateQc(jobId, action, revision, reason) {
+    if (
+      !alive ||
+      !mainMapActive ||
+      !isQcMode(packageScope) ||
+      !filterJobsByPackageScope(currentState.jobs, packageScope).some((job) => job.id === jobId)
+    ) {
+      return { ok: false, stale: true };
+    }
+    const generation = qcViewGeneration;
+    const result = await store.updateJobQc(jobId, action, revision, reason);
+    if (!alive || generation !== qcViewGeneration || result.stale) return result;
+    if (!result.ok) {
+      showErrorNotice({ title: "QC update failed", message: result.error.message });
+    } else if (result.data.changed) {
+      const message = {
+        approve: "The Package was approved in this Workspace.",
+        undoApproval: "The Package is pending QC again.",
+        reject: "The Package is open again in this Workspace.",
+      };
+      showSuccessNotice({ title: "QC updated", message: message[action] });
+    }
+    return result;
+  }
+
+  function retireQcView() {
+    qcViewGeneration++;
+    rejectionDialog?.close({ focus: false });
+    feedbackViewer?.close();
+  }
+
+  function openQcRejection(job) {
+    rejectionDialog ??= createQcRejectionDialog({
+      host: scrollContainer ?? document.body,
+      getPendingJob: getPendingQcJob,
+      isBlocked: (item) => store.statusBlocked?.(item),
+      reject: (id, revision, reason) => updateQc(id, "reject", revision, reason),
+      onRetired() {
+        showInfoNotice({
+          title: "QC rejection closed",
+          message: "The Package is no longer pending QC in this Work Scope.",
+        });
+      },
+      restoreFocus(id) {
+        queueMicrotask(() => {
+          if (alive && mainMapActive) focusRecovery.restore({ jobId: id, action: "qc:reject" });
+        });
+      },
+    });
+    rejectionDialog.open(job);
+  }
+
+  function runJobsRefresh({ source = "manual", showSuccessNoticeOnSuccess = false } = {}) {
+    const cancelOnLeave = sourceMode === "live" && source !== "panel-open";
+    if (sourceMode !== "live") {
+      return completeJobsRefresh(
+        loadJobs(store, mockVisibleCompletedJobIds, { showErrorNoticeOnFailure: false }),
+        { source, showSuccessNoticeOnSuccess }
+      );
+    }
+
+    const load = store.loadJobs({ cancelOnLeave, source });
+    if (currentRefresh?.load === load) {
+      // Preserve explicit feedback when a user joins a silent or startup read.
+      if (source === "manual" || (source === "retry" && currentRefresh.source !== "manual")) {
+        currentRefresh.source = source;
+        currentRefresh.showSuccessNoticeOnSuccess = showSuccessNoticeOnSuccess;
+      }
+      return currentRefresh.completion;
+    }
+
+    const refresh = { load, source, showSuccessNoticeOnSuccess, visit: mainMapVisit };
+    refresh.completion = completeJobsRefresh(load, refresh).finally(() => {
+      if (currentRefresh === refresh) currentRefresh = null;
+    });
+    currentRefresh = refresh;
+    return refresh.completion;
+  }
+
+  async function completeJobsRefresh(load, refresh) {
     const result = await load;
-    if (!alive || result.stale) return result;
+    const { source, showSuccessNoticeOnSuccess } = refresh;
+    if (!alive || (sourceMode === "live" && refresh.visit !== mainMapVisit)) {
+      return { ...result, stale: true };
+    }
+    if (result.stale || result.skipped) return result;
+    if (!result.ok && source === "auto") return result;
     if (!result.ok) {
       showErrorNotice({
         title: source === "manual" ? "Refresh failed" : "Packages could not be loaded",
@@ -130,7 +288,9 @@ export function createJobList({
   }
 
   const clearAoiFilter = () => {
+    retireQcView();
     const hadAoiFilter = Boolean(aoiFilter);
+    if (hadAoiFilter) page = 1;
 
     aoiFilter = null;
     selectedJobId = "";
@@ -145,6 +305,7 @@ export function createJobList({
   };
 
   const clearSelectedJob = () => {
+    retireQcView();
     if (!selectedJobId && viewMode === JOB_LIST_VIEW_MODE.LIST) {
       return;
     }
@@ -170,6 +331,7 @@ export function createJobList({
   };
 
   const showJobListFromDetails = () => {
+    retireQcView();
     const shouldDispatchSelectionCleared = shouldNotifySelectionClearedOnBack;
 
     selectedJobId = "";
@@ -189,29 +351,65 @@ export function createJobList({
       return;
     }
 
+    retireQcView();
     selectedJobId = normalizedJobId;
     viewMode = JOB_LIST_VIEW_MODE.DETAILS;
     openInformationOnRender = true;
     shouldNotifySelectionClearedOnBack = false;
-    makeSelectedCompletedJobVisible(visibleCompletedJobIds, currentState.jobs, selectedJobId);
+    revealSelectedMockJob();
     render();
     focusJobDetails(rootElement, selectedJobId);
   };
 
+  function selectVisiblePage(groups, hasData) {
+    const total = hasData ? groups.length : null;
+    const pages = Math.ceil((total ?? 0) / LIVE_PAGE_SIZE);
+    if (total !== null) page = Math.min(page, Math.max(1, pages));
+    const offset = (page - 1) * LIVE_PAGE_SIZE;
+    liveStatusToolbar.update(workMode(), listStatuses[workMode()], { total, page, pages, offset });
+    return groups.slice(offset, offset + LIVE_PAGE_SIZE);
+  }
+
   const render = () => {
     if (!alive) return false;
+    const retiredQcDetails =
+      isQcMode(packageScope) &&
+      selectedJobId &&
+      currentState.lastSuccessfulLoadAt != null &&
+      !filterJobsByPackageScope(currentState.jobs, packageScope).some(
+        (job) => job.id === selectedJobId
+      );
+    const focusedRetiredDetails = retiredQcDetails && rootElement.contains(document.activeElement);
+    if (retiredQcDetails) {
+      viewMode = JOB_LIST_VIEW_MODE.LIST;
+      selectedJobId = "";
+      shouldNotifySelectionClearedOnBack = false;
+    }
     rootElement.classList.toggle("job-list--details", viewMode === JOB_LIST_VIEW_MODE.DETAILS);
 
     const focusTarget = focusRecovery.capture();
+    if (liveStatusToolbar) {
+      liveStatusToolbar.element.hidden = viewMode === JOB_LIST_VIEW_MODE.DETAILS;
+    }
+    const scrollTop = scrollContainer?.scrollTop;
     const selectedJob =
       viewMode === JOB_LIST_VIEW_MODE.DETAILS ? getJobById(currentState.jobs, selectedJobId) : null;
+    const packageId =
+      mainMapActive && selectedJob?.source === "live" ? selectedJob.packageId : null;
+    const historyPosition =
+      historyView && historyView.jobId === selectedJob?.id && historyView.packageId === packageId
+        ? historyView.captureReadingPosition()
+        : undefined;
     historyView = null;
-    history.select(
-      selectedJob?.source === "live" && selectedJob.packageId ? selectedJob.packageId : null
-    );
+    history.select(packageId || null);
     historyView = renderJobList({
-      rootElement,
+      rootElement: content,
+      liveStatusToolbar,
+      listStatus: listStatuses[workMode()],
+      selectVisiblePage,
+      feedbackViewer: isQcMode(packageScope) ? null : feedbackViewer,
       history,
+      historyPosition,
       commentViewer,
       state: currentState,
       store,
@@ -219,10 +417,11 @@ export function createJobList({
       jobFilters,
       aoiFilter,
       packageScope,
+      qcActions: isQcMode(packageScope) ? { updateQc, openQcRejection, getKnownProfile } : null,
       selectedJobId,
       viewMode,
       expandedJobIds,
-      visibleCompletedJobIds,
+      mockVisibleCompletedJobIds,
       pendingMutationJobIds,
       collapsedPackageIds,
       clearAoiFilter,
@@ -235,7 +434,16 @@ export function createJobList({
       clearJobMapFocus,
     });
 
+    historyView?.restoreScroll(historyPosition);
+    if (sourceMode === "live" && Number.isFinite(scrollTop)) {
+      scrollContainer.scrollTop = scrollTop;
+    }
     focusRecovery.restore(focusTarget);
+    if (focusedRetiredDetails && !content.contains(document.activeElement)) {
+      liveStatusToolbar?.focus();
+    }
+    rejectionDialog?.sync();
+    feedbackViewer?.sync();
     commentViewer?.syncList();
     const openInformation = openInformationOnRender;
     openInformationOnRender = false;
@@ -248,70 +456,123 @@ export function createJobList({
     );
   };
 
+  function revealSelectedMockJob() {
+    if (!live) {
+      makeSelectedCompletedJobVisible(mockVisibleCompletedJobIds, currentState.jobs, selectedJobId);
+    }
+  }
+
+  function pruneExpandedMockJobs() {
+    if (!live) {
+      removeInvisibleExpandedJobs(
+        expandedJobIds,
+        getFilteredScopedJobs(currentState.jobs, aoiFilter, jobFilters, packageScope),
+        mockVisibleCompletedJobIds,
+        jobFilters
+      );
+    }
+  }
+
   const unsubscribeJobs = store.subscribe((state, workspaceCatalogue) => {
     currentState = state;
-    if (workspaceCatalogue && selectedJobId && !getJobById(state.jobs, selectedJobId)) {
+    if (
+      (workspaceCatalogue || state.lastChange?.membershipChanged) &&
+      selectedJobId &&
+      !getJobById(state.jobs, selectedJobId)
+    ) {
       selectedJobId = "";
       viewMode = JOB_LIST_VIEW_MODE.LIST;
       shouldNotifySelectionClearedOnBack = false;
     }
-    makeSelectedCompletedJobVisible(visibleCompletedJobIds, state.jobs, selectedJobId);
-    removeInvisibleExpandedJobs(
-      expandedJobIds,
-      getFilteredScopedJobs(state.jobs, aoiFilter, jobFilters, packageScope),
-      visibleCompletedJobIds,
-      jobFilters
-    );
-    removeMissingVisibleCompletedJobs(visibleCompletedJobIds, state.jobs);
+    revealSelectedMockJob();
+    pruneExpandedMockJobs();
+    if (!live) removeMissingVisibleCompletedJobs(mockVisibleCompletedJobIds, state.jobs);
     render();
   });
 
   const unsubscribeFilters =
     jobFilterStore?.subscribe?.((snapshot) => {
+      if (
+        live &&
+        JSON.stringify(filtersForLiveList(jobFilters)) !==
+          JSON.stringify(filtersForLiveList(snapshot.filters))
+      )
+        page = 1;
       jobFilters = snapshot.filters;
-      removeInvisibleExpandedJobs(
-        expandedJobIds,
-        getFilteredScopedJobs(currentState.jobs, aoiFilter, jobFilters, packageScope),
-        visibleCompletedJobIds,
-        jobFilters
-      );
+      pruneExpandedMockJobs();
       render();
     }) ?? (() => {});
 
   return {
     element: rootElement,
+    setMainMapActive(active) {
+      if (mainMapActive === active) return;
+      mainMapActive = active;
+      if (!active) {
+        retireQcView();
+        mainMapVisit++;
+        currentRefresh = null;
+        history.select(null);
+        historyView = null;
+      } else if (viewMode === JOB_LIST_VIEW_MODE.DETAILS) render();
+    },
     setCommentViewer(viewer) {
       commentViewer = viewer;
       render();
     },
+    getStatusForMode: (mode) => listStatuses[mode] ?? listStatuses.compilation,
     setPackageScope(nextScope) {
       if (sourceMode !== "live" || !alive) return;
       const next = nextScope ?? { pipelineIds: [], workspaceKeys: null };
       if (JSON.stringify(next) === JSON.stringify(packageScope)) return;
+      const modeChanged = isQcMode(next) !== isQcMode(packageScope);
+      if (
+        modeChanged ||
+        JSON.stringify(selectedScopes(next)) !== JSON.stringify(selectedScopes(packageScope))
+      ) {
+        page = 1;
+      }
       packageScope = next;
-      removeInvisibleExpandedJobs(
-        expandedJobIds,
-        getFilteredScopedJobs(currentState.jobs, aoiFilter, jobFilters, packageScope),
-        visibleCompletedJobIds,
-        jobFilters
-      );
+      if (modeChanged) retireQcView();
+      if (!modeChanged) pruneExpandedMockJobs();
       render();
     },
-    refreshJobs({ manual = false, afterAssignment = false } = {}) {
+    invalidatePackageHistory(id) {
+      if (history.getSnapshot().packageId === id) void history.invalidate();
+    },
+    refreshJobs({
+      manual = false,
+      afterAssignment = false,
+      automatic = false,
+      afterMetadata = false,
+    } = {}) {
       return runJobsRefresh({
-        source: afterAssignment ? "assignment-return" : manual ? "manual" : "panel-open",
+        source: automatic
+          ? "auto"
+          : afterAssignment
+            ? "assignment-return"
+            : afterMetadata
+              ? "metadata-return"
+              : manual
+                ? "manual"
+                : "panel-open",
         showSuccessNoticeOnSuccess: manual,
       });
     },
     showJobsForAoi(selectedAoi) {
+      retireQcView();
       selectedJobId = "";
       viewMode = JOB_LIST_VIEW_MODE.LIST;
       shouldNotifySelectionClearedOnBack = false;
-      aoiFilter = normalizeAoiFilter(selectedAoi);
+      const nextAoi = normalizeAoiFilter(selectedAoi);
+      if (nextAoi.aoiId !== aoiFilter?.aoiId) page = 1;
+      aoiFilter = nextAoi;
       expandedJobIds.clear();
 
       if (currentState.jobs.length === 0 && !currentState.isLoading) {
-        return loadJobs(store, visibleCompletedJobIds);
+        return sourceMode === "live"
+          ? runJobsRefresh({ source: "selection" })
+          : loadJobs(store, mockVisibleCompletedJobIds);
       }
 
       render();
@@ -321,6 +582,7 @@ export function createJobList({
       });
     },
     async showJobDetails(selectedJob) {
+      retireQcView();
       const normalizedSelectedJob = normalizeSelectedJob(selectedJob);
 
       if (!normalizedSelectedJob.jobId) {
@@ -337,16 +599,19 @@ export function createJobList({
       expandedJobIds.add(selectedJobId);
 
       if (currentState.jobs.length === 0 && !currentState.isLoading) {
-        const result = await loadJobs(store, visibleCompletedJobIds);
+        const result = await (sourceMode === "live"
+          ? runJobsRefresh({ source: "selection" })
+          : loadJobs(store, mockVisibleCompletedJobIds));
 
-        makeSelectedCompletedJobVisible(visibleCompletedJobIds, currentState.jobs, selectedJobId);
+        if (sourceMode === "live" && (!alive || result.stale)) return result;
+        revealSelectedMockJob();
         render();
         focusJobDetails(rootElement, selectedJobId);
 
         return result;
       }
 
-      makeSelectedCompletedJobVisible(visibleCompletedJobIds, currentState.jobs, selectedJobId);
+      revealSelectedMockJob();
       render();
       focusJobDetails(rootElement, selectedJobId);
 
@@ -358,18 +623,19 @@ export function createJobList({
     clearAoiFilter,
     clearSelectedJob,
     hideCompletedJobs() {
-      visibleCompletedJobIds.clear();
-      makeSelectedCompletedJobVisible(visibleCompletedJobIds, currentState.jobs, selectedJobId);
-      removeInvisibleExpandedJobs(
-        expandedJobIds,
-        getFilteredScopedJobs(currentState.jobs, aoiFilter, jobFilters, packageScope),
-        visibleCompletedJobIds,
-        jobFilters
-      );
+      if (live) return;
+      mockVisibleCompletedJobIds.clear();
+      revealSelectedMockJob();
+      pruneExpandedMockJobs();
       render();
+    },
+    closeQcConfirmation() {
+      retireQcView();
     },
     destroy() {
       alive = false;
+      rejectionDialog?.destroy();
+      feedbackViewer?.destroy();
       history.destroy();
       historyView = null;
       focusRecovery.destroy();
@@ -382,10 +648,10 @@ export function createJobList({
 
 async function loadJobs(
   store,
-  visibleCompletedJobIds,
+  mockVisibleCompletedJobIds,
   { showErrorNoticeOnFailure = true, cancelOnLeave = false } = {}
 ) {
-  visibleCompletedJobIds.clear();
+  mockVisibleCompletedJobIds.clear();
 
   const result = await store.loadJobs(cancelOnLeave ? { cancelOnLeave } : undefined);
 
@@ -401,7 +667,12 @@ async function loadJobs(
 
 function renderJobList({
   rootElement,
+  liveStatusToolbar,
+  listStatus,
+  selectVisiblePage,
+  feedbackViewer,
   history,
+  historyPosition,
   commentViewer,
   state,
   store,
@@ -409,10 +680,11 @@ function renderJobList({
   jobFilters,
   aoiFilter,
   packageScope,
+  qcActions,
   selectedJobId,
   viewMode,
   expandedJobIds,
-  visibleCompletedJobIds,
+  mockVisibleCompletedJobIds,
   pendingMutationJobIds,
   collapsedPackageIds,
   clearAoiFilter,
@@ -427,11 +699,14 @@ function renderJobList({
   if (viewMode === JOB_LIST_VIEW_MODE.DETAILS) {
     return renderJobDetailsView({
       rootElement,
+      feedbackViewer,
       history,
+      historyPosition,
+      qcActions,
       state,
       store,
       selectedJobId,
-      visibleCompletedJobIds,
+      mockVisibleCompletedJobIds,
       pendingMutationJobIds,
       runJobsRefresh,
       render,
@@ -441,14 +716,22 @@ function renderJobList({
     });
   }
 
+  const qc = isQcMode(packageScope);
+  if (liveStatusToolbar) jobFilters = filtersForLiveList(jobFilters);
   const scopedJobs = getScopedJobs(state.jobs, aoiFilter, packageScope);
   const filteredScopedJobs = filterJobs(scopedJobs, jobFilters);
-  const visibleJobs = getVisibleJobs(filteredScopedJobs, visibleCompletedJobIds, jobFilters);
-  const hiddenCompletedCount = getHiddenCompletedCount(
-    filteredScopedJobs,
-    visibleCompletedJobIds,
-    jobFilters
-  );
+  const visibleJobs = liveStatusToolbar
+    ? filteredScopedJobs.filter((job) => matchesPackageStatus(job, packageScope?.mode, listStatus))
+    : getVisibleJobs(filteredScopedJobs, mockVisibleCompletedJobIds, jobFilters);
+  const hiddenCompletedCount = liveStatusToolbar
+    ? 0
+    : getHiddenCompletedCount(filteredScopedJobs, mockVisibleCompletedJobIds, jobFilters);
+  const groups = liveStatusToolbar
+    ? groupJobsByPackage(visibleJobs)
+    : visibleJobs.map((job) => ({ key: job.id, jobs: [job] }));
+  const visibleGroups = liveStatusToolbar
+    ? selectVisiblePage(groups, state.jobs.length > 0 || (!state.isLoading && !state.error))
+    : groups;
   const contentElements = [];
 
   if (aoiFilter) {
@@ -479,15 +762,11 @@ function renderJobList({
     return;
   }
 
-  const toolbarElement = createListToolbar({
-    visibleJobs,
-    hiddenCompletedCount,
-    expandedJobIds,
-    sourceMode,
-    render,
-  });
-
-  contentElements.push(toolbarElement);
+  if (!liveStatusToolbar) {
+    contentElements.push(
+      createMockListToolbar({ visibleJobs, hiddenCompletedCount, expandedJobIds, render })
+    );
+  }
 
   if (state.error) {
     contentElements.push(
@@ -506,7 +785,11 @@ function renderJobList({
   }
 
   if (visibleJobs.length === 0) {
-    contentElements.push(createEmptyState({ hiddenCompletedCount, aoiFilter, jobFilters }));
+    contentElements.push(
+      liveStatusToolbar
+        ? createLiveEmptyState(qc, listStatus)
+        : createEmptyState({ hiddenCompletedCount, aoiFilter, jobFilters })
+    );
     rootElement.replaceChildren(...contentElements);
     return;
   }
@@ -514,11 +797,7 @@ function renderJobList({
   const listElement = document.createElement("div");
   listElement.className = "job-list__items";
 
-  const groups =
-    sourceMode === "live"
-      ? groupJobsByPackage(visibleJobs)
-      : visibleJobs.map((job) => ({ key: job.id, jobs: [job] }));
-  for (const group of groups) {
+  for (const group of visibleGroups) {
     if (sourceMode === "live" && group.jobs.length > 1) {
       listElement.appendChild(
         createPackageGroup({
@@ -526,10 +805,12 @@ function renderJobList({
           collapsedPackageIds,
           cardOptions: {
             commentViewer,
+            feedbackViewer,
+            qcActions,
             selectedJobId,
             store,
             expandedJobIds,
-            visibleCompletedJobIds,
+            mockVisibleCompletedJobIds,
             pendingMutationJobIds,
             render,
             openJobDetailsFromList,
@@ -542,10 +823,12 @@ function renderJobList({
       createJobCard({
         job: group.jobs[0],
         commentViewer,
+        feedbackViewer,
+        qcActions,
         selectedJobId,
         store,
         expandedJobIds,
-        visibleCompletedJobIds,
+        mockVisibleCompletedJobIds,
         pendingMutationJobIds,
         render,
         openJobDetailsFromList,
@@ -559,11 +842,14 @@ function renderJobList({
 
 function renderJobDetailsView({
   rootElement,
+  feedbackViewer,
   history,
+  historyPosition,
+  qcActions,
   state,
   store,
   selectedJobId,
-  visibleCompletedJobIds,
+  mockVisibleCompletedJobIds,
   pendingMutationJobIds,
   runJobsRefresh,
   render,
@@ -606,6 +892,7 @@ function renderJobDetailsView({
   contentElements.push(
     createJobDetailsHeader({
       job: selectedJob,
+      feedbackViewer,
       requestJobMapFocus,
       clearJobMapFocus,
     })
@@ -634,16 +921,25 @@ function renderJobDetailsView({
   detailsElement.dataset.jobId = selectedJob.id;
   detailsElement.tabIndex = -1;
 
+  const compiler = qcActions
+    ? createCompilationAttribution(selectedJob, qcActions.getKnownProfile)
+    : null;
+  compiler?.update(history.getSnapshot());
   detailsElement.append(
     createJobDetailsStatusSection({
       job: selectedJob,
+      qcActions,
+      compiler,
       store,
-      visibleCompletedJobIds,
+      mockVisibleCompletedJobIds,
       pendingMutationJobIds,
       render,
     }),
     ...(selectedJob.source === "live" ? [] : [createJobDetailsSummary(selectedJob)]),
     createJobDetailsFactSection(selectedJob),
+    ...(selectedJob.jobStatus?.qc?.updatedAtUtc && !selectedJob.jobStatus.qc.rejection
+      ? [createQcDecisionEvidence(selectedJob)]
+      : []),
     ...(selectedJob.source === "live" ? [] : [createJobDetailsAoiSection(selectedJob)])
   );
   const historySection =
@@ -653,31 +949,26 @@ function renderJobDetailsView({
           onRefresh: history.refresh,
           onLoadOlder: history.loadOlder,
           onRetry: history.retry,
+          readingPosition: historyPosition,
         })
       : null;
-  let historyScrollTop = 0;
-  if (historySection) {
-    // Reuse the existing contextual focus identity and restore scroll only for the
-    // same Details selection when a store emission replaces the DOM.
-    const previousDetails = [...rootElement.querySelectorAll("[data-job-details-id]")].find(
-      (element) => element.dataset.jobDetailsId === selectedJob.id
-    );
-    const previousHistory = previousDetails
-      ? [...previousDetails.querySelectorAll("[data-job-focus]")].find(
-          (element) => element.dataset.jobFocus === "history"
-        )
-      : null;
-    historyScrollTop = previousHistory?.scrollTop ?? 0;
-    detailsElement.append(historySection.element);
-  }
+  if (historySection) detailsElement.append(historySection.element);
 
   contentElements.push(detailsElement);
   rootElement.replaceChildren(...contentElements);
-  if (historySection) historySection.scrollElement.scrollTop = historyScrollTop;
-  return historySection;
+  return (
+    historySection && {
+      ...historySection,
+      jobId: selectedJob.id,
+      update(snapshot) {
+        historySection.update(snapshot);
+        compiler?.update(snapshot);
+      },
+    }
+  );
 }
 
-function createJobDetailsHeader({ job, requestJobMapFocus, clearJobMapFocus }) {
+function createJobDetailsHeader({ job, feedbackViewer, requestJobMapFocus, clearJobMapFocus }) {
   const headerElement = document.createElement("div");
   headerElement.className = "job-details__header";
   if (job.source === "live") headerElement.classList.add("job-details__header--live");
@@ -702,6 +993,9 @@ function createJobDetailsHeader({ job, requestJobMapFocus, clearJobMapFocus }) {
     ...(job.source === "live" ? [] : [createAffectedAoiBadge(job)])
   );
 
+  if (feedbackViewer && job.jobStatus?.qc?.rejection) {
+    metaElement.append(feedbackViewer.createButton(job));
+  }
   if (!livePresentation) titleGroupElement.append(eyebrowElement);
   titleGroupElement.append(titleElement);
   if (livePresentation?.packageTitle) {
@@ -754,7 +1048,10 @@ function createJobDetailsFactSection(job) {
     const presentation = getLiveJobPresentation(job);
     factGridElement.append(createJobDetailFact("Workstream", presentation.pipeline));
     if (job.createdAt) {
-      factGridElement.append(createJobDetailFact("Created", formatDate(job.createdAt)));
+      const label = /^\d{4}-\d{2}-\d{2}$/.test(job.createdAt)
+        ? formatDate(job.createdAt)
+        : historyTimeLabel(job.createdAt);
+      factGridElement.append(createJobDetailFact("Created", label));
     }
   } else {
     factGridElement.append(
@@ -775,8 +1072,10 @@ function createJobDetailsFactSection(job) {
 
 function createJobDetailsStatusSection({
   job,
+  qcActions,
+  compiler,
   store,
-  visibleCompletedJobIds,
+  mockVisibleCompletedJobIds,
   pendingMutationJobIds,
   render,
 }) {
@@ -784,14 +1083,17 @@ function createJobDetailsStatusSection({
 
   const hintElement = document.createElement("p");
   hintElement.className = "job-details__hint";
-  hintElement.textContent =
-    job.source === "live"
-      ? "Temporary status · not saved to the API."
-      : "Status changes are saved through the current Packages service.";
+  hintElement.textContent = "Status changes are saved through the current Packages service.";
+
+  if (qcActions) {
+    sectionElement.classList.add("job-details__section--live-status");
+    sectionElement.append(createQcWorkflow({ job, store, qcActions, compiler }));
+    return sectionElement;
+  }
 
   const actionsElement = createStatusActions({
     job,
-    visibleCompletedJobIds,
+    mockVisibleCompletedJobIds,
     pendingMutationJobIds,
     store,
     render,
@@ -899,7 +1201,14 @@ function createSelectedJobMissingState({ selectedJobId, showJobListFromDetails }
 }
 
 function getFilteredScopedJobs(jobs, aoiFilter, jobFilters, packageScope) {
-  return filterJobs(getScopedJobs(jobs, aoiFilter, packageScope), jobFilters);
+  return filterJobs(
+    getScopedJobs(jobs, aoiFilter, packageScope),
+    isQcMode(packageScope) ? filtersForLiveList(jobFilters) : jobFilters
+  );
+}
+
+function filtersForLiveList(filters) {
+  return { ...filters, activeOnly: false, statusValues: [] };
 }
 
 function getScopedJobs(jobs, aoiFilter, packageScope) {
@@ -914,22 +1223,22 @@ function getScopedJobs(jobs, aoiFilter, packageScope) {
   return filterJobsByPackageScope(jobs, packageScope);
 }
 
-function getVisibleJobs(jobs, visibleCompletedJobIds, jobFilters) {
+function getVisibleJobs(jobs, mockVisibleCompletedJobIds, jobFilters) {
   const revealCompletedJobs = shouldRevealCompletedJobsForFilters(jobFilters);
 
   return jobs.filter(
     (job) =>
-      revealCompletedJobs || isActiveJobStatus(job.status) || visibleCompletedJobIds.has(job.id)
+      revealCompletedJobs || isActiveJobStatus(job.status) || mockVisibleCompletedJobIds.has(job.id)
   );
 }
 
-function getHiddenCompletedCount(jobs, visibleCompletedJobIds, jobFilters) {
+function getHiddenCompletedCount(jobs, mockVisibleCompletedJobIds, jobFilters) {
   if (shouldRevealCompletedJobsForFilters(jobFilters)) {
     return 0;
   }
 
   return jobs.filter(
-    (job) => isCompletedJobStatus(job.status) && !visibleCompletedJobIds.has(job.id)
+    (job) => isCompletedJobStatus(job.status) && !mockVisibleCompletedJobIds.has(job.id)
   ).length;
 }
 
@@ -943,7 +1252,7 @@ function getJobById(jobs, jobId) {
   return jobs.find((job) => job.id === normalizedJobId) ?? null;
 }
 
-function makeSelectedCompletedJobVisible(visibleCompletedJobIds, jobs, selectedJobId) {
+function makeSelectedCompletedJobVisible(mockVisibleCompletedJobIds, jobs, selectedJobId) {
   if (!selectedJobId) {
     return;
   }
@@ -951,13 +1260,13 @@ function makeSelectedCompletedJobVisible(visibleCompletedJobIds, jobs, selectedJ
   const selectedJob = jobs.find((job) => job.id === selectedJobId);
 
   if (isCompletedJobStatus(selectedJob?.status)) {
-    visibleCompletedJobIds.add(selectedJobId);
+    mockVisibleCompletedJobIds.add(selectedJobId);
   }
 }
 
-function removeInvisibleExpandedJobs(expandedJobIds, jobs, visibleCompletedJobIds, jobFilters) {
+function removeInvisibleExpandedJobs(expandedJobIds, jobs, mockVisibleCompletedJobIds, jobFilters) {
   const visibleJobIds = new Set(
-    getVisibleJobs(jobs, visibleCompletedJobIds, jobFilters).map((job) => job.id)
+    getVisibleJobs(jobs, mockVisibleCompletedJobIds, jobFilters).map((job) => job.id)
   );
 
   for (const jobId of expandedJobIds) {
@@ -967,12 +1276,12 @@ function removeInvisibleExpandedJobs(expandedJobIds, jobs, visibleCompletedJobId
   }
 }
 
-function removeMissingVisibleCompletedJobs(visibleCompletedJobIds, jobs) {
+function removeMissingVisibleCompletedJobs(mockVisibleCompletedJobIds, jobs) {
   const jobIds = new Set(jobs.map((job) => job.id));
 
-  for (const jobId of visibleCompletedJobIds) {
+  for (const jobId of mockVisibleCompletedJobIds) {
     if (!jobIds.has(jobId)) {
-      visibleCompletedJobIds.delete(jobId);
+      mockVisibleCompletedJobIds.delete(jobId);
     }
   }
 }
@@ -1029,13 +1338,89 @@ function createJobFilterScope({ jobFilters, clearJobFilters }) {
   return scopeElement;
 }
 
-function createListToolbar({
-  visibleJobs,
-  hiddenCompletedCount,
-  expandedJobIds,
-  sourceMode,
-  render,
-}) {
+function selectedScopes(scope) {
+  const ids = scope?.pipelineIds ?? [scope?.pipelineId];
+  const keys = scope?.workspaceKeys ?? (scope?.workspaceId ? [scope.workspaceId] : null);
+  return [[...ids].sort(), keys && [...keys].sort()];
+}
+
+function createLiveStatusToolbar({ onStatus, onPage }) {
+  const element = document.createElement("div");
+  element.className = "job-list__toolbar job-list__toolbar--live";
+  const label = document.createElement("label");
+  label.className = "job-list__status-filter";
+  label.textContent = "Status";
+  const select = document.createElement("select");
+  select.dataset.jobFocus = "list-status";
+  select.addEventListener("change", () => onStatus(select.value));
+  label.append(select);
+  const pager = document.createElement("div");
+  pager.className = "job-list__pager";
+  pager.setAttribute("role", "group");
+  pager.setAttribute("aria-label", "Package pages");
+
+  function pageButton(direction, name, iconName) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.title = name;
+    button.setAttribute("aria-label", name);
+    const icon = document.createElement("calcite-icon");
+    icon.icon = iconName;
+    icon.scale = "s";
+    icon.setAttribute("aria-hidden", "true");
+    button.append(icon);
+    button.addEventListener("click", () => {
+      if (!button.disabled) onPage(direction);
+    });
+    return button;
+  }
+  const previous = pageButton(-1, "Previous page", "chevron-left");
+  const next = pageButton(1, "Next page", "chevron-right");
+  const count = document.createElement("p");
+  count.className = "job-list__count";
+  count.setAttribute("role", "status");
+  pager.append(previous, count, next);
+  element.append(label, pager);
+  let currentMode = null;
+  return {
+    element,
+    focus: () => select.focus({ preventScroll: true }),
+    update(mode, selection, { total, page, pages, offset }) {
+      if (currentMode !== mode) {
+        currentMode = mode;
+        select.replaceChildren(
+          ...LIVE_STATUS_OPTIONS[mode].map(([value, name]) => {
+            const option = document.createElement("option");
+            option.value = value;
+            option.textContent = name;
+            return option;
+          })
+        );
+      }
+      if (select.value !== selection) select.value = selection;
+      const active = document.activeElement;
+      pager.setAttribute(
+        "aria-label",
+        pages ? `Package pages · Page ${page} of ${pages}` : "Package pages"
+      );
+      previous.disabled = !pages || page <= 1;
+      next.disabled = !pages || page >= pages;
+      if ((active === previous && previous.disabled) || (active === next && next.disabled)) {
+        const other = active === previous ? next : previous;
+        (other.disabled ? select : other).focus({ preventScroll: true });
+      }
+      const text =
+        total > LIVE_PAGE_SIZE
+          ? `${offset + 1}–${Math.min(offset + LIVE_PAGE_SIZE, total)} of ${total} · Page ${page}/${pages}`
+          : total === null
+            ? ""
+            : `${total} Package${total === 1 ? "" : "s"}`;
+      if (count.textContent !== text) count.textContent = text;
+    },
+  };
+}
+
+function createMockListToolbar({ visibleJobs, hiddenCompletedCount, expandedJobIds, render }) {
   const toolbarElement = document.createElement("div");
   toolbarElement.className = "job-list__toolbar";
 
@@ -1044,10 +1429,7 @@ function createListToolbar({
 
   const countElement = document.createElement("p");
   countElement.className = "job-list__count";
-  const packageCount =
-    sourceMode === "live" ? groupJobsByPackage(visibleJobs).length : visibleJobs.length;
-  countElement.textContent =
-    sourceMode === "live" ? `${packageCount} Packages` : `${packageCount} visible Packages`;
+  countElement.textContent = `${visibleJobs.length} visible Packages`;
 
   countGroupElement.append(countElement);
   if (hiddenCompletedCount > 0) {
@@ -1060,31 +1442,29 @@ function createListToolbar({
   const toolbarActionsElement = document.createElement("div");
   toolbarActionsElement.className = "job-list__toolbar-actions";
 
-  if (sourceMode !== "live") {
-    const expandActionsElement = document.createElement("div");
-    expandActionsElement.className = "job-list__toolbar-action-row";
+  const expandActionsElement = document.createElement("div");
+  expandActionsElement.className = "job-list__toolbar-action-row";
 
-    const expandAllButton = createToolbarButton("Expand all");
-    expandAllButton.disabled =
-      visibleJobs.length === 0 || areAllVisibleJobsExpanded(visibleJobs, expandedJobIds);
-    expandAllButton.addEventListener("click", () => {
-      for (const job of visibleJobs) {
-        expandedJobIds.add(job.id);
-      }
+  const expandAllButton = createToolbarButton("Expand all");
+  expandAllButton.disabled =
+    visibleJobs.length === 0 || areAllVisibleJobsExpanded(visibleJobs, expandedJobIds);
+  expandAllButton.addEventListener("click", () => {
+    for (const job of visibleJobs) {
+      expandedJobIds.add(job.id);
+    }
 
-      render();
-    });
+    render();
+  });
 
-    const collapseAllButton = createToolbarButton("Collapse all");
-    collapseAllButton.disabled = !hasExpandedVisibleJobs(visibleJobs, expandedJobIds);
-    collapseAllButton.addEventListener("click", () => {
-      expandedJobIds.clear();
-      render();
-    });
+  const collapseAllButton = createToolbarButton("Collapse all");
+  collapseAllButton.disabled = !hasExpandedVisibleJobs(visibleJobs, expandedJobIds);
+  collapseAllButton.addEventListener("click", () => {
+    expandedJobIds.clear();
+    render();
+  });
 
-    expandActionsElement.append(expandAllButton, collapseAllButton);
-    toolbarActionsElement.append(expandActionsElement);
-  }
+  expandActionsElement.append(expandAllButton, collapseAllButton);
+  toolbarActionsElement.append(expandActionsElement);
   toolbarElement.append(countGroupElement, toolbarActionsElement);
 
   return toolbarElement;
@@ -1158,6 +1538,7 @@ function createPackageGroup({ group, collapsedPackageIds, cardOptions }) {
     if (container.open) collapsedPackageIds.delete(group.key);
     else collapsedPackageIds.add(group.key);
     cardOptions.commentViewer?.syncList();
+    cardOptions.feedbackViewer?.sync();
   });
   return container;
 }
@@ -1165,10 +1546,12 @@ function createPackageGroup({ group, collapsedPackageIds, cardOptions }) {
 function createJobCard({
   job,
   commentViewer,
+  feedbackViewer,
+  qcActions,
   selectedJobId,
   store,
   expandedJobIds,
-  visibleCompletedJobIds,
+  mockVisibleCompletedJobIds,
   pendingMutationJobIds,
   render,
   openJobDetailsFromList,
@@ -1193,9 +1576,11 @@ function createJobCard({
     createJobCardSummary({
       job,
       commentViewer,
+      feedbackViewer,
+      qcActions,
       isExpanded,
       expandedJobIds,
-      visibleCompletedJobIds,
+      mockVisibleCompletedJobIds,
       pendingMutationJobIds,
       store,
       render,
@@ -1214,9 +1599,11 @@ function createJobCard({
 function createJobCardSummary({
   job,
   commentViewer,
+  feedbackViewer,
+  qcActions,
   isExpanded,
   expandedJobIds,
-  visibleCompletedJobIds,
+  mockVisibleCompletedJobIds,
   pendingMutationJobIds,
   store,
   render,
@@ -1230,20 +1617,22 @@ function createJobCardSummary({
   topRowElement.className = "job-card__top-row";
   topRowElement.append(
     createJobTitleRow({ job, isExpanded, expandedJobIds, render, openJobDetailsFromList, nested }),
-    createBadgeColumn(job, commentViewer)
+    createBadgeColumn(job, commentViewer, feedbackViewer)
   );
 
   const bottomRowElement = document.createElement("div");
   bottomRowElement.className = "job-card__bottom-row";
   if (job.source !== "live") bottomRowElement.append(createDateChips(job));
   bottomRowElement.append(
-    createStatusActions({
-      job,
-      visibleCompletedJobIds,
-      pendingMutationJobIds,
-      store,
-      render,
-    })
+    qcActions
+      ? createQcWorkflow({ job, store, qcActions })
+      : createStatusActions({
+          job,
+          mockVisibleCompletedJobIds,
+          pendingMutationJobIds,
+          store,
+          render,
+        })
   );
 
   summaryElement.append(topRowElement, bottomRowElement);
@@ -1342,15 +1731,23 @@ function createJobTitleRow({
   return titleRowElement;
 }
 
-function createBadgeColumn(job, commentViewer) {
+function createBadgeColumn(job, commentViewer, feedbackViewer) {
   const badgeColumnElement = document.createElement("div");
   badgeColumnElement.className = "job-card__badge-column";
   badgeColumnElement.append(createPriorityBadge(job));
-  if (job.source !== "live") badgeColumnElement.append(createAffectedAoiBadge(job));
-  else if (job.packageId && job.pipelineId && commentViewer) {
-    badgeColumnElement.append(commentViewer.createButton(job));
+  if (job.source !== "live") {
+    badgeColumnElement.append(createAffectedAoiBadge(job));
+    return badgeColumnElement;
   }
-
+  const actions = document.createElement("div");
+  actions.className = "job-card__evidence-actions";
+  if (job.packageId && job.pipelineId && commentViewer) {
+    actions.append(commentViewer.createButton(job));
+  }
+  if (feedbackViewer && job.jobStatus?.qc?.rejection) {
+    actions.append(feedbackViewer.createButton(job));
+  }
+  if (actions.children.length) badgeColumnElement.append(actions);
   return badgeColumnElement;
 }
 
@@ -1468,9 +1865,85 @@ function getAffectedAoiImpact(aoiCount) {
   return "high";
 }
 
+function createQcDecisionEvidence(job) {
+  const qc = job.jobStatus.qc;
+  const evidence = document.createElement("p");
+  evidence.className = "job-qc-decision";
+  const decision = qc.status === "approved" ? "QC approved" : "QC approval undone";
+  evidence.textContent = `${decision} · ${historyActorLabel(qc.updatedBy)} · ${historyTimeLabel(qc.updatedAtUtc)}`;
+  return evidence;
+}
+
+function createCompilationAttribution(job, getKnownProfile) {
+  const { updatedBy, updatedAtUtc } = job.jobStatus;
+  const label = job.status === JOB_STATUS.NO_UPDATE ? "No update by" : "Compiled by";
+  const element = document.createElement("p");
+  element.className = "job-qc-compiler";
+  const actor = document.createElement("span");
+  actor.title = updatedBy ?? "";
+  const time = document.createElement("time");
+  time.dateTime = updatedAtUtc ?? "";
+  time.textContent = updatedAtUtc ? ` · ${historyTimeLabel(updatedAtUtc)}` : "";
+  const avatar = createJobActorAvatar();
+  element.append(avatar.element, actor, time);
+  function update(snapshot) {
+    const profile = getKnownProfile(job.packageId, updatedBy, snapshot);
+    const displayName = profile?.displayName;
+    const account = historyActorLabel(updatedBy);
+    actor.textContent = `${label} ${displayName ? `${displayName} (${account})` : account}`;
+    avatar.update(profile);
+  }
+  update();
+  return { element, update };
+}
+
+function createQcWorkflow({
+  job,
+  store,
+  qcActions,
+  compiler = createCompilationAttribution(job, qcActions.getKnownProfile),
+}) {
+  const workflow = document.createElement("div");
+  workflow.className = "job-qc-workflow";
+  const actions = document.createElement("div");
+  actions.className = "job-card__actions";
+  actions.setAttribute("role", "group");
+  actions.setAttribute("aria-label", "Quality control");
+  const approved = job.jobStatus.qc.status === "approved";
+  const evidence = document.createElement("p");
+  evidence.className = "job-qc-status";
+  evidence.textContent = `${getJobStatusLabel(job.status)} · ${approved ? "Approved" : "Pending QC"}`;
+  workflow.append(evidence, compiler.element, actions);
+  const options = approved
+    ? [["undoApproval", "Undo approval"]]
+    : [
+        ["approve", "Approve"],
+        ["reject", "Reject"],
+      ];
+  for (const [action, label] of options) {
+    const control = document.createElement("calcite-button");
+    control.className = "job-status-button";
+    control.scale = "s";
+    control.kind = { approve: "brand", reject: "danger", undoApproval: "neutral" }[action];
+    control.width = "full";
+    control.appearance = action === "approve" ? "solid" : "outline";
+    control.disabled = Boolean(store.statusBlocked?.(job));
+    control.dataset.jobFocus = `qc:${action}`;
+    control.textContent = label;
+    installPointerFocusSuppression(control);
+    control.addEventListener("click", () => {
+      if (control.isConnected === false || store.statusBlocked?.(job)) return;
+      if (action === "reject") qcActions.openQcRejection(job);
+      else void qcActions.updateQc(job.id, action, job.jobStatus.revision);
+    });
+    actions.append(control);
+  }
+  return workflow;
+}
+
 function createStatusActions({
   job,
-  visibleCompletedJobIds,
+  mockVisibleCompletedJobIds,
   pendingMutationJobIds,
   store,
   render,
@@ -1487,7 +1960,7 @@ function createStatusActions({
       createStatusButton({
         job,
         statusOption,
-        visibleCompletedJobIds,
+        mockVisibleCompletedJobIds,
         pendingMutationJobIds,
         store,
         render,
@@ -1514,13 +1987,13 @@ function createJobCardDetails(job) {
 function createStatusButton({
   job,
   statusOption,
-  visibleCompletedJobIds,
+  mockVisibleCompletedJobIds,
   pendingMutationJobIds,
   store,
   render,
 }) {
   const isActive = job.status === statusOption.value;
-  const isPending = pendingMutationJobIds.has(job.id);
+  const isPending = () => pendingMutationJobIds.has(job.id) || store.statusBlocked?.(job);
   const buttonElement = document.createElement("calcite-button");
 
   buttonElement.className = "job-status-button";
@@ -1528,7 +2001,7 @@ function createStatusButton({
   buttonElement.scale = "s";
   buttonElement.kind = isActive ? "brand" : "neutral";
   buttonElement.appearance = isActive ? "solid" : "outline";
-  buttonElement.disabled = isPending;
+  buttonElement.disabled = Boolean(isPending());
   buttonElement.textContent = statusOption.label;
   buttonElement.setAttribute("aria-pressed", String(isActive));
 
@@ -1539,27 +2012,25 @@ function createStatusButton({
   }
 
   buttonElement.addEventListener("click", async () => {
-    if (pendingMutationJobIds.has(job.id)) {
+    if (isPending()) {
       return;
     }
 
     pendingMutationJobIds.add(job.id);
-    const wasVisible = visibleCompletedJobIds.has(job.id);
+    const wasVisible = mockVisibleCompletedJobIds.has(job.id);
 
-    if (isCompletedJobStatus(statusOption.value)) {
-      visibleCompletedJobIds.add(job.id);
+    if (job.source !== "live" && isCompletedJobStatus(statusOption.value)) {
+      mockVisibleCompletedJobIds.add(job.id);
     }
 
     const nextStatus = isActive ? JOB_STATUS.TODO : statusOption.value;
-    const result = await store.updateJobStatus(job.id, nextStatus);
+    const result = await store.updateJobStatus(job.id, nextStatus, job.jobStatus?.revision);
 
     pendingMutationJobIds.delete(job.id);
-    if (render() === false) return;
+    if (!result.ok && !wasVisible) mockVisibleCompletedJobIds.delete(job.id);
+    if (render() === false || result.stale) return;
 
-    if (result.stale) return;
     if (!result.ok) {
-      if (!wasVisible) visibleCompletedJobIds.delete(job.id);
-
       showErrorNotice({
         title: "Package update failed",
         message: result.error.message,
@@ -1568,8 +2039,9 @@ function createStatusButton({
       return;
     }
 
+    if (result.data.changed === false) return;
     showSuccessNotice({
-      title: job.source === "live" ? "Temporary Package status changed" : "Package status changed",
+      title: "Package status changed",
       message: isActive
         ? `${result.data.job.title} is open again.`
         : `${result.data.job.title} is now ${statusOption.label}.`,
@@ -1674,6 +2146,19 @@ function createStateMessage(text) {
   messageElement.textContent = text;
 
   return messageElement;
+}
+
+function createLiveEmptyState(qc, listStatus) {
+  const element = document.createElement("p");
+  element.className = "job-list__state";
+  const label = LIVE_STATUS_OPTIONS[qc ? "qc" : "compilation"].find(
+    ([value]) => value === listStatus
+  )[1];
+  element.textContent =
+    listStatus === "all"
+      ? "No Packages match this Work Scope and its filters."
+      : `No Packages match ${label}. Choose All to check other statuses in this scope.`;
+  return element;
 }
 
 function createEmptyState({ hiddenCompletedCount, aoiFilter, jobFilters }) {
@@ -1866,7 +2351,7 @@ function formatDate(value) {
     return "-";
   }
 
-  const date = new Date(value);
+  const date = new Date(/^\d{4}-\d{2}-\d{2}$/.test(value) ? `${value}T00:00:00` : value);
 
   if (Number.isNaN(date.getTime())) {
     return "-";

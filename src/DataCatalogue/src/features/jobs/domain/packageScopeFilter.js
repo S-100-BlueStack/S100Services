@@ -1,4 +1,4 @@
-import { isActiveJobStatus } from "./jobStatus.js";
+import { isActiveJobStatus, isCompletedJobStatus } from "./jobStatus.js";
 
 // The same Pipeline/Workspace identity must be used by the list and map scope.
 export function packageWorkspaceKey({ pipelineId, workspaceId } = {}) {
@@ -28,6 +28,18 @@ export function normalizePackageScope(scope) {
   };
 }
 
+export function isQcMode(scope) {
+  return scope?.mode === "qc";
+}
+
+export function isQcEligible(job) {
+  return (
+    job?.source === "live" &&
+    isCompletedJobStatus(job.status) &&
+    ["pending", "approved"].includes(job.jobStatus?.qc?.status)
+  );
+}
+
 export function filterJobsByPackageScope(jobs = [], scope) {
   const normalized = normalizePackageScope(scope);
   if (normalized === null) return jobs;
@@ -35,20 +47,38 @@ export function filterJobsByPackageScope(jobs = [], scope) {
   const workspaces = normalized.workspaceKeys === null ? null : new Set(normalized.workspaceKeys);
   return jobs.filter(
     (job) =>
-      pipelines.has(job.pipelineId) && (!workspaces || workspaces.has(packageWorkspaceKey(job)))
+      pipelines.has(job.pipelineId) &&
+      (!workspaces || workspaces.has(packageWorkspaceKey(job))) &&
+      (!isQcMode(scope) || isQcEligible(job))
+  );
+}
+
+export function matchesPackageStatus(job, mode, selection) {
+  if (mode === "qc") {
+    return isQcEligible(job) && (selection === "all" || job.jobStatus.qc.status === selection);
+  }
+  if (selection === "all") return true;
+  return selection === "completed"
+    ? isCompletedJobStatus(job.status)
+    : isActiveJobStatus(job.status);
+}
+
+export function filterJobsBySelectedStatus(jobs, scope) {
+  return filterJobsByPackageScope(jobs, scope).filter((job) =>
+    matchesPackageStatus(job, scope?.mode, scope?.status ?? (isQcMode(scope) ? "pending" : "open"))
   );
 }
 
 // The paged Pipeline geometry response includes Packages with no Workspace
 // intersection. Only the contextual Job catalogue proves membership.
-export function getVisiblePackageIdsForScope(jobs = [], scope) {
-  return [
+export function projectPackageOverview(jobs, scope) {
+  const contexts = filterJobsBySelectedStatus(jobs, scope);
+  const packageIds = [
     ...new Set(
-      filterJobsByPackageScope(jobs, scope)
-        .map((job) => job.packageId)
-        .filter((id) => typeof id === "string" && id.trim())
+      contexts.map((job) => job.packageId).filter((id) => typeof id === "string" && id.trim())
     ),
   ];
+  return { contexts, packageIds };
 }
 
 export function filterWorkspacesByPackageScope(workspaces = [], scope, openJobCounts = null) {
@@ -68,15 +98,23 @@ export function filterWorkspacesByPackageScope(workspaces = [], scope, openJobCo
 }
 
 export function countOpenJobsByWorkspace(jobs = []) {
+  return countOutstandingJobsByWorkspace(jobs);
+}
+
+export function countOutstandingJobsByWorkspace(jobs = [], mode = "compilation") {
   const counts = new Map();
   const seen = new Set();
   for (const job of jobs) {
     if (!job?.id || !job?.pipelineId || !job?.workspaceId) continue;
     const key = packageWorkspaceKey(job);
-    const identity = JSON.stringify([key, job.id]);
+    const identity = JSON.stringify([key, job.packageId ?? job.id]);
     if (seen.has(identity)) continue;
     seen.add(identity);
-    if (isActiveJobStatus(job.status)) counts.set(key, (counts.get(key) ?? 0) + 1);
+    const outstanding =
+      mode === "qc"
+        ? isQcEligible(job) && job.jobStatus.qc.status === "pending"
+        : isActiveJobStatus(job.status);
+    if (outstanding) counts.set(key, (counts.get(key) ?? 0) + 1);
   }
   return counts;
 }

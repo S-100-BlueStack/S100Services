@@ -221,13 +221,11 @@ function createElectronicSource({
     defaultEnabled: mainMapSelectable,
     workUnit,
     targetedStatus:
-      workUnit?.kind === "package"
-        ? { type: "electronic-package-status", path: "electronicproducts" }
-        : null,
+      workUnit?.kind === "package" ? { type: "electronic-package-status", path: "products" } : null,
     loader: workUnit
       ? {
           type: "http-json",
-          path: "electronicproducts/aoi?layer=ENC",
+          path: "products/aoi?layer=ENC",
           errorMessage: `${label} AOI request failed`,
         }
       : null,
@@ -348,7 +346,7 @@ function createBathymetricSurfaceSource(optedIn, configuredIds) {
     loader: enabledByConfiguration
       ? {
           type: "http-json",
-          path: "electronicproducts/aoi?layer=BathymetricSurface",
+          path: "products/aoi?layer=BathymetricSurface",
           errorMessage: "S-102 AOI request failed",
         }
       : null,

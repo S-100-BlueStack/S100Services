@@ -7,6 +7,9 @@ using System.Text.Json;
 using System.Text;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Options;
+using ProductCatalogueAPI.Options;
+using SendToIcEncMode = ProductCatalogue.Contracts.SendToIcEncMode;
 using Microsoft.Extensions.Caching.Memory;
 using ProductCatalogueAPI.Contracts;
 using ProductCatalogueAPI.Data.Models;
@@ -311,7 +314,8 @@ namespace ProductCatalogueAPI.Controllers
         [HttpGet("{name}/status", Name = "GetElectronicProductPackageStatus")]
         [ResponseCache(NoStore = true)]
         public async Task<IActionResult> GetElectronicProductPackageStatus(string name, CancellationToken cancellationToken,
-            [FromServices] BathymetricSurfaceService? bathymetry = null)
+            [FromServices] BathymetricSurfaceService? bathymetry = null, [FromServices] EncPackageControls? controls = null,
+            [FromServices] IAuthorizationService? authorization = null, [FromServices] IOptionsMonitor<SendToIcEncOptions>? distribution = null)
         {
             var bathymetricStatus = bathymetry is null ? null : await bathymetry.GetCurrentAsync(name, cancellationToken);
             if (bathymetricStatus is not null)
@@ -336,13 +340,32 @@ namespace ProductCatalogueAPI.Controllers
                 ? null
                 : (await _packageRepository.GetActiveAsync([sourceName], cancellationToken, includeSourceYaml: false))
                     .GetValueOrDefault(sourceName);
-            return Ok(new ApiResponse<Attributes>
-            {
-                Data = s57 is null ? CreateStandaloneAttributes(product, s101Track)
-                    : CreateEncPackageAttributes(PackageLayer.ENC, product, s57, s101Track, s57Track, active),
-                TotalHits = 1,
-                DurationMs = sw.ElapsedMilliseconds
-            });
+            var attributes = s57 is null ? CreateStandaloneAttributes(product, s101Track)
+                : CreateEncPackageAttributes(PackageLayer.ENC, product, s57, s101Track, s57Track, active);
+            if (active is not null && controls is not null && authorization is not null)
+                attributes.Actions = await ReadPackageActionsAsync(active, s101Track, s57Track, controls, authorization,
+                    distribution?.CurrentValue.Mode, cancellationToken);
+            return Ok(new ApiResponse<Attributes> { Data = attributes, TotalHits = 1, DurationMs = sw.ElapsedMilliseconds });
+        }
+
+        /// <summary>Projects only actions allowed by the same pair state and policies used at mutation time.</summary>
+        private async Task<EncPackageActionsResponse> ReadPackageActionsAsync(EncPackage package, ProductExportTrackRecord? s101,
+            ProductExportTrackRecord? s57, EncPackageControls controls, IAuthorizationService permission, SendToIcEncMode? mode, CancellationToken token) {
+            var canManage = (await permission.AuthorizeAsync(User, "productmanager:manage")).Succeeded;
+            var canDistribute = mode == SendToIcEncMode.Simulation &&
+                (await permission.AuthorizeAsync(User, "productmanager:distribute")).Succeeded;
+            var pair = new[] { s101, s57 };
+            var canControl = canManage && !package.S101Discarded && !package.S57Discarded && pair.All(member =>
+                member is { IsManuallyFrozen: false, State: ProductState.ReadyForDistribution or ProductState.Error or ProductState.Rejected });
+            var canDiscard = canManage && pair.All(member => member is { IsManuallyFrozen: false } &&
+                member.State != ProductState.Rejected && ProductCandidateRecovery.CanDiscard(member.State, member.CandidatePreviousState,
+                    member.CandidateEdition, member.CandidateUpdate));
+            var rejected = canManage && EncPackageFailureRules.CanAcknowledge(package, s101, s57)
+                ? await controls.ReadRejectedDeliveriesAsync(package.Id, token) : [];
+            var canSend = canDistribute && !package.IsPaused && EncPackageStatusResolver.Resolve(package, s57, s101) == EncPackageStatus.Ready &&
+                pair.All(member => member is { CandidateEdition: > 0, CandidateUpdate: >= 0 });
+            return new(package.Id, package.IsPaused, package.ControlVersion, canControl && !package.IsPaused,
+                canControl && package.IsPaused, canDiscard, canSend, rejected);
         }
 
         /// <summary>Gets one detail representation with each mapped product and its candidate shown once.</summary>
@@ -441,7 +464,10 @@ namespace ProductCatalogueAPI.Controllers
                 return NotFound(response);
             }
 
-            var tracks = await GetRelatedEncTracksAsync(electronicProduct, cancellationToken);
+            var tracks = MatchesProductSpecification(electronicProduct, ProductSpecification.S102)
+                ? (await _workflowRepository.GetTracksAsync(electronicProduct.datasetName!, cancellationToken))
+                    .Where(track => track.ProductSpecification == ProductSpecification.S102).ToArray()
+                : await GetRelatedEncTracksAsync(electronicProduct, cancellationToken);
             var artifacts = new List<ProductArtifactHistoryResponse>();
             foreach (var track in tracks)
             {
@@ -1245,12 +1271,25 @@ namespace ProductCatalogueAPI.Controllers
         /// <summary>Blocks new export work and publication while preserving the current candidate.</summary>
         [Authorize("productmanager:manage")]
         [HttpPut("{name}/hold")]
-        public Task<IActionResult> Hold(string name, [FromServices] IDatasetLockService locks, CancellationToken token) => SetHoldAsync(name, true, locks, token);
+        public Task<IActionResult> Hold(string name, [FromServices] IDatasetLockService locks, CancellationToken token,
+            [FromServices] EncPackageControls controls, [FromBody(EmptyBodyBehavior = Microsoft.AspNetCore.Mvc.ModelBinding.EmptyBodyBehavior.Allow)] PackageHoldRequest? request = null) =>
+            request is null ? SetHoldAsync(name, true, locks, token) : SetPackageHoldAsync(name, request, true, controls, token);
 
         /// <summary>Releases a manual hold so the persisted source replay can resume.</summary>
         [Authorize("productmanager:manage")]
         [HttpDelete("{name}/hold")]
-        public Task<IActionResult> Release(string name, [FromServices] IDatasetLockService locks, CancellationToken token) => SetHoldAsync(name, false, locks, token);
+        public Task<IActionResult> Release(string name, [FromServices] IDatasetLockService locks, CancellationToken token,
+            [FromServices] EncPackageControls controls, [FromBody(EmptyBodyBehavior = Microsoft.AspNetCore.Mvc.ModelBinding.EmptyBodyBehavior.Allow)] PackageHoldRequest? request = null) =>
+            request is null ? SetHoldAsync(name, false, locks, token) : SetPackageHoldAsync(name, request, false, controls, token);
+
+        /// <summary>Updates the exact package delivery pause using the operator's last observed version.</summary>
+        private async Task<IActionResult> SetPackageHoldAsync(string name, PackageHoldRequest request, bool paused, EncPackageControls controls, CancellationToken token) {
+            if (request.PackageId == Guid.Empty || request.ExpectedControlVersion < 0)
+                return BadRequest();
+            return await controls.SetPausedAsync(name, request.PackageId, request.ExpectedControlVersion, paused, token) is long controlVersion
+                ? Ok(new { request.PackageId, Paused = paused, ControlVersion = controlVersion })
+                : Conflict("The selected package changed or can no longer be paused or resumed.");
+        }
 
         private async Task<IActionResult> SetHoldAsync(string name, bool enabled, IDatasetLockService locks, CancellationToken token) {
             var catalogue = _electronicProductManager;
@@ -1285,3 +1324,6 @@ namespace ProductCatalogueAPI.Controllers
 
 /// <summary>Optionally pins a discard to a package or supplies exact rejected deliveries to retire.</summary>
 public sealed record CandidateDiscardRequest(Guid? PackageId, Guid[]? RejectedDeliveryIds);
+
+/// <summary>Identifies the exact package and its current delivery control version.</summary>
+public sealed record PackageHoldRequest(Guid PackageId, long ExpectedControlVersion);

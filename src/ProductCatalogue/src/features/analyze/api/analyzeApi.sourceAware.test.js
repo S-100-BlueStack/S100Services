@@ -64,7 +64,7 @@ test("compatibility Analyze keeps the existing AOI endpoint", async () => {
       return { Data: { Name: "AOI-1", Geometry: { rings: [] }, Status: 4 } };
     },
   });
-  assert.equal(calls[0][0], "electronicproducts/AOI-1/aoi");
+  assert.equal(calls[0][0], "products/AOI-1/aoi");
   assert.equal(result.workspaceLoadState, "loaded");
   assert.ok(result.aoiGeometry);
 });
@@ -271,10 +271,7 @@ test("Analyze resolves S-102 by authoritative datasetName and mixed routes keep 
     },
     get,
   });
-  assert.deepEqual(calls, [
-    "electronicproducts/101DK0041149E",
-    "electronicproducts/101DK0041149E/artifacts/history",
-  ]);
+  assert.deepEqual(calls, ["products/101DK0041149E", "products/101DK0041149E/artifacts/history"]);
   assert.deepEqual(
     mixed.map((product) => [product.datasetName, product.sourceId]),
     [

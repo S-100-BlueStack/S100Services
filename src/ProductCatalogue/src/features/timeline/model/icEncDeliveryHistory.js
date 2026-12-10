@@ -1,4 +1,4 @@
-import { buildUrl } from "../../../shared/api/apiClient.js";
+import { getArtifactDownloadUrl } from "../../data/normalizers/productArtifact.js";
 import { isWorkspaceAvailableDataSource } from "../../dataSources/config/dataSourceRegistry.js";
 import {
   PRODUCT_CONTENT_TYPE,
@@ -10,7 +10,6 @@ import {
 const GUID = "[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}";
 const filenameGuidPattern = new RegExp(GUID, "gi");
 const guidPattern = new RegExp(`^${GUID}$`, "i");
-const reportRoute = new RegExp(`(?:^|/)(electronicproducts/([^/?#]+)/artifacts/(${GUID}))$`, "i");
 const transportStatuses = new Set(["Sending", "Delivered", "Uncertain", "NotDelivered"]);
 const outcomes = new Set(["Accepted", "Rejected"]);
 const attemptLimit = 50;
@@ -54,9 +53,7 @@ export function normalizeIcEncDeliveryHistory(section, datasetName, specificatio
     return unavailable;
   }
 
-  const items = section.Items.slice(0, attemptLimit).map((item) =>
-    normalizeItem(item, datasetName)
-  );
+  const items = section.Items.slice(0, attemptLimit).map((item) => normalizeItem(item));
   if (items.some((item) => !item) || new Set(items.map((item) => item.id)).size !== items.length) {
     return unavailable;
   }
@@ -69,7 +66,7 @@ export function normalizeIcEncDeliveryHistory(section, datasetName, specificatio
   };
 }
 
-function normalizeItem(item, datasetName) {
+function normalizeItem(item) {
   const id = normalizeGuid(item?.DeliveryId);
   const reservedAt = normalizeUtc(item?.ReservedAtUtc);
   if (
@@ -101,7 +98,7 @@ function normalizeItem(item, datasetName) {
     return null;
   }
 
-  const { reports, reportsAvailability } = normalizeReports(item, datasetName, decision);
+  const { reports, reportsAvailability } = normalizeReports(item, decision);
   return {
     id,
     edition: item.Edition,
@@ -115,7 +112,7 @@ function normalizeItem(item, datasetName) {
   };
 }
 
-function normalizeReports(item, datasetName, decision) {
+function normalizeReports(item, decision) {
   if (
     !["Available", "Partial"].includes(item.ReportsAvailability) ||
     !Array.isArray(item.Reports)
@@ -128,7 +125,7 @@ function normalizeReports(item, datasetName, decision) {
   for (const report of item.Reports.slice(0, reportLimit)) {
     const id = normalizeGuid(report?.ArtifactId);
     const storedAt = normalizeUtc(report?.StoredAtUtc);
-    const url = id && normalizeDownload(report.DownloadUrl, datasetName, id);
+    const url = id && getArtifactDownloadUrl(report.DownloadUrl, id);
     if (!url || !storedAt || typeof report.FileName !== "string" || !report.FileName.trim()) {
       continue;
     }
@@ -148,32 +145,6 @@ function normalizeReports(item, datasetName, decision) {
     reportsAvailability:
       reports.length < item.Reports.length ? "Partial" : item.ReportsAvailability,
   };
-}
-
-function normalizeDownload(value, datasetName, artifactId) {
-  const match = typeof value === "string" && value.match(reportRoute);
-  if (!match || normalizeGuid(match[3]) !== artifactId) return null;
-  const [, path, encodedName] = match;
-  const url = buildUrl(path);
-  if (value !== url && value !== `/${path}` && value !== path) return null;
-
-  try {
-    const owner = decodeURIComponent(encodedName);
-    if (
-      owner === "." ||
-      owner === ".." ||
-      [...owner].some((character) => {
-        const code = character.charCodeAt(0);
-        return character === "/" || character === "\\" || code < 32 || code === 127;
-      }) ||
-      !sameDataset(owner, datasetName)
-    ) {
-      return null;
-    }
-    return url;
-  } catch {
-    return null;
-  }
 }
 
 function normalizeGuid(value) {

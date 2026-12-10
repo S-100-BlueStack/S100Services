@@ -19,12 +19,12 @@ const compatibilityContext = resolveProductContext({
   },
 });
 
-test("only the implemented compatibility Edition tuple is dispatchable", () => {
+test("only the implemented compatibility candidate tuple is dispatchable", () => {
   assert.equal(
     isSupportedExportAction({
       actionId: SUPPORTED_EXPORT_ACTION_ID,
       target: EXPORT_TARGET.S101,
-      exportType: EXPORT_TYPE.EDITION,
+      exportType: EXPORT_TYPE.CANDIDATE,
       implemented: true,
       request,
       productContext: compatibilityContext,
@@ -90,7 +90,7 @@ test("a Product context without export capability rejects otherwise valid metada
     isSupportedExportAction({
       actionId: SUPPORTED_EXPORT_ACTION_ID,
       target: EXPORT_TARGET.S101,
-      exportType: EXPORT_TYPE.EDITION,
+      exportType: EXPORT_TYPE.CANDIDATE,
       implemented: true,
       request,
       productContext: unsupportedContext,

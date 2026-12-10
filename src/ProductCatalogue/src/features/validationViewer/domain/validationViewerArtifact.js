@@ -1,7 +1,5 @@
-import { buildUrl } from "../../../shared/api/apiClient.js";
+import { getArtifactDownloadUrl } from "../../data/normalizers/productArtifact.js";
 
-const artifactRoute =
-  /(?:^|\/)(electronicproducts\/([^/?#]+)\/artifacts\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}))$/i;
 const internalKinds = new Set(["ValidationReport", "ValidationDiagnostic"]);
 
 // The caller supplies an existing authorized download, not a guessed report URL.
@@ -11,38 +9,17 @@ export function getValidationViewerArtifact(artifact, expectedDatasetName) {
     return null;
   }
   if (artifact.kind != null && !internalKinds.has(artifact.kind)) return null;
-  if (typeof artifact.url !== "string" || typeof artifact.id !== "string") return null;
-  const match = artifact.url.match(artifactRoute);
-  if (!match || match[3].toLowerCase() !== artifact.id.toLowerCase()) return null;
-  const [, path, encodedName] = match;
-  const url = buildUrl(path);
-  // A server DTO can use an API-relative path; an already normalized URL must
-  // match our configured API base exactly, including any deployment prefix.
-  if (artifact.url !== url && artifact.url !== `/${path}` && artifact.url !== path) return null;
-  let datasetName;
-  try {
-    datasetName = decodeURIComponent(encodedName);
-  } catch {
-    return null;
-  }
+  const url = getArtifactDownloadUrl(artifact.url, artifact.id);
+  const datasetName = artifact.datasetName;
   if (
+    !url ||
+    typeof datasetName !== "string" ||
     !datasetName.trim() ||
-    [...datasetName].some((character) => {
-      const code = character.charCodeAt(0);
-      return character === "\\" || character === "/" || code <= 0x1f || code === 0x7f;
-    }) ||
-    [".", ".."].includes(datasetName)
-  ) {
+    (expectedDatasetName != null &&
+      (typeof expectedDatasetName !== "string" ||
+        expectedDatasetName.trim().toUpperCase() !== datasetName.trim().toUpperCase()))
+  )
     return null;
-  }
-  for (const owner of [artifact.datasetName, expectedDatasetName]) {
-    if (
-      owner != null &&
-      (typeof owner !== "string" || owner.trim().toUpperCase() !== datasetName.toUpperCase())
-    ) {
-      return null;
-    }
-  }
   return Object.freeze({
     id: artifact.id,
     fileName: artifact.fileName,

@@ -4,9 +4,11 @@ export const PRODUCT_JOB_STATUS = Object.freeze({
   SUCCEEDED: "Succeeded",
   FAILED: "Failed",
   CANCELLED: "Cancelled",
+  SUPERSEDED: "Superseded",
 });
 
 export const PRODUCT_JOB_OPERATION = Object.freeze({
+  EXPORT: "ExportCandidate",
   EXPORT_EDITION: "ExportEdition",
   EXPORT_UPDATE: "ExportUpdate",
   ROLLBACK: "CancelExport",
@@ -25,6 +27,7 @@ const TERMINAL_STATUSES = new Set([
   PRODUCT_JOB_STATUS.SUCCEEDED.toLowerCase(),
   PRODUCT_JOB_STATUS.FAILED.toLowerCase(),
   PRODUCT_JOB_STATUS.CANCELLED.toLowerCase(),
+  PRODUCT_JOB_STATUS.SUPERSEDED.toLowerCase(),
 ]);
 
 export function createProductJobRecord({
@@ -57,6 +60,7 @@ export function createProductJobRecord({
   const deliveryStatus = normalizeNullableText(response?.deliveryStatus);
   if (
     isSendToIcEncOperation(normalizedOperationType) &&
+    !response?.jobType &&
     (mode !== SEND_SIMULATION_MODE || deliveryStatus !== SEND_NOT_DELIVERED_STATUS)
   ) {
     return null;
@@ -126,7 +130,7 @@ export function createProductJobActionResult(statusResponse, { expectedOperation
   }
 
   if (status.toLowerCase() === PRODUCT_JOB_STATUS.SUCCEEDED.toLowerCase()) {
-    if (isSendToIcEncOperation(statusResponse?.operationType)) {
+    if (isSendToIcEncOperation(statusResponse?.operationType) && !statusResponse?.jobType) {
       const contractError = validateSendSimulationResult(statusResponse);
       if (contractError) {
         return {

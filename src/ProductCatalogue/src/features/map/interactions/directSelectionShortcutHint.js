@@ -25,7 +25,6 @@ export function bindDirectSelectionShortcutHint(
   const hint = documentRef.createElement("div");
   hint.className = "map-direct-selection-hint";
   hint.textContent = text;
-  hint.title = text;
   hint.hidden = true;
   hint.setAttribute("role", "note");
   hint.setAttribute("aria-label", text);

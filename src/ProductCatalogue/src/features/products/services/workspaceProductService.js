@@ -12,7 +12,7 @@ import {
 } from "../domain/productContext.js";
 import { normalizeProductCatalog } from "../domain/productCatalog.js";
 
-const PRODUCT_CATALOG_ENDPOINT = "electronicproducts";
+const PRODUCT_CATALOG_ENDPOINT = "products";
 const COMPATIBILITY_PROVIDER_ID = "compatibility-aoi";
 const AMBIGUOUS_DATASET_NAME_REASON = "ambiguous-dataset-name";
 const TARGETED_PRODUCT_PROVIDER_ID = "targeted-product-aoi";

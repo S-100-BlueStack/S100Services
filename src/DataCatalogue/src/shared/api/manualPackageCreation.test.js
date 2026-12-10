@@ -299,7 +299,7 @@ test("stored AOI read is scoped to canonical ID; failed preview retries only GET
   overlay.destroy();
 });
 
-test("each active geometry mode posts once using the grouped Esri string contract", async () => {
+test("one POST carries drawn coverage and each populated Esri geometry group", async () => {
   const points = {
     points: [
       [13, 56],
@@ -322,12 +322,11 @@ test("each active geometry mode posts once using the grouped Esri string contrac
     spatialReference: aoi.spatialReference,
   };
   const cases = [
-    { geometryMode: "aoi", groups: {}, priority: "", token: undefined },
-    { geometryMode: "detailed", groups: { points }, priority: "", token: undefined },
-    { geometryMode: "detailed", groups: { curves }, priority: "highest", token: "0" },
-    { geometryMode: "detailed", groups: { surfaces: aoi }, priority: "", token: undefined },
+    { groups: null, priority: "", token: undefined },
+    { groups: { points }, priority: "", token: undefined },
+    { groups: { curves }, priority: "highest", token: "0" },
+    { groups: { surfaces: aoi }, priority: "", token: undefined },
     {
-      geometryMode: "detailed",
       groups: { points, curves, surfaces: aoi },
       priority: "custom",
       token: "9007199254740993",
@@ -335,18 +334,17 @@ test("each active geometry mode posts once using the grouped Esri string contrac
   ];
   const { service, calls } = fixture(() => response(400, '{"title":"Fixture rejection"}'));
   const session = createPackageCreationSession({ service, onCatalogueChange() {}, onState() {} });
-  for (const [index, { geometryMode, groups, priority, token }] of cases.entries()) {
+  for (const [index, { groups, priority, token }] of cases.entries()) {
     const payload = createPackageRequest(
       {
         category: request.category,
         absoluteUri: request.absoluteUri,
-        geometryMode,
         priority,
         severity: token,
       },
       [{ id: request.category }],
       aoi,
-      { aoi, ...groups }
+      groups
     );
     await session.submit(payload);
     assert.equal(session.snapshot().status, "rejected");
@@ -357,7 +355,8 @@ test("each active geometry mode posts once using the grouped Esri string contrac
     const wire = parseExactJson(body);
     assert.equal(wire.esriJSON, JSON.stringify(aoi));
     assert.equal(Object.hasOwn(wire, "importFromArchive"), false);
-    if (geometryMode === "aoi") assert.equal(Object.hasOwn(wire, "detailedGeometry"), false);
+    assert.equal(Object.hasOwn(wire, "calculateSimplifiedAoiIfMissing"), false);
+    if (!groups) assert.equal(Object.hasOwn(wire, "detailedGeometry"), false);
     else {
       const expected = { aoi: wire.esriJSON };
       for (const [name, group] of Object.entries(groups)) expected[name] = JSON.stringify(group);
@@ -367,12 +366,49 @@ test("each active geometry mode posts once using the grouped Esri string contrac
   assert.throws(
     () =>
       createPackageRequest(
-        { category: request.category, absoluteUri: request.absoluteUri, geometryMode: "detailed" },
+        { category: request.category, absoluteUri: request.absoluteUri },
         [{ id: request.category }],
         aoi,
-        { aoi, points: { points: [] } }
+        { points: { points: [] } }
       ),
-    /Draw at least one valid point/
+    /invalid detailed geometry/
   );
   assert.equal(calls.length, cases.length);
+});
+
+test("the calculated request keeps the boolean flag and omits top-level coverage on the wire", async () => {
+  const { service, calls } = fixture(() => response(400, '{"title":"Fixture rejection"}'));
+  const session = createPackageCreationSession({ service, onCatalogueChange() {}, onState() {} });
+  const curves = {
+    paths: [
+      [
+        [12, 55],
+        [13, 55],
+      ],
+    ],
+    spatialReference: aoi.spatialReference,
+  };
+  const payload = createPackageRequest(
+    {
+      absoluteUri: request.absoluteUri,
+      calculateSimplifiedAoiIfMissing: true,
+      priority: "custom",
+      severity: "9007199254740993",
+    },
+    [{ id: request.category }],
+    null,
+    { aoi, curves }
+  );
+  await session.submit(payload);
+  const [{ method, body }] = calls;
+  assert.equal(method, "POST");
+  assert.ok(body.endsWith(',"severity":9007199254740993}'));
+  const wire = JSON.parse(body);
+  assert.equal(wire.calculateSimplifiedAoiIfMissing, true);
+  assert.equal(Object.hasOwn(wire, "esriJSON"), false);
+  assert.deepEqual(wire.detailedGeometry, {
+    aoi: JSON.stringify(aoi),
+    curves: JSON.stringify(curves),
+  });
+  assert.equal(calls.length, 1);
 });

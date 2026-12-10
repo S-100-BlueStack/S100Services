@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using ProductCatalogueAPI.Services.Detection;
+using ProductCatalogueAPI.Services.BathymetricSurfaces;
 using ProductCatalogueAPI.Services.Export;
 using ProductCatalogueAPI.Catalogue;
 using ProductCatalogueAPI.Data.Models;
@@ -21,12 +22,20 @@ public sealed class ExportController(IS128Catalogue products, ScheduledEncWorkfl
     /// <param name="token">Cancels admission before it commits.</param>
     /// <returns>HTTP 202 with the job, or HTTP 409 when the current package cannot be reserved.</returns>
     [HttpPost("{datasetName}")]
-    public async Task<IActionResult> NewExport(string datasetName, CancellationToken token) {
-        if (!ScheduledEncWorkflow.ValidName(datasetName))
+    public async Task<IActionResult> NewExport(string datasetName, CancellationToken token, [FromServices] ScheduledBathymetricWorkflow bathymetry, [FromServices] TimeProvider clock) {
+        if (!BathymetricSurfaceService.IsDatasetName(datasetName))
             return BadRequest("Provide a valid dataset name.");
         var product = ExportProductResolver.Resolve(products, datasetName);
         if (product is null)
             return NotFound();
+        if (product.ProductSpecification == ProductSpecification.S102) {
+            if (!products.IsAvailable)
+                return StatusCode(StatusCodes.Status503ServiceUnavailable);
+            var exportId = await bathymetry.QueueExportAsync(product.DatasetName, clock.GetUtcNow(), token);
+            return AcceptedAtRoute(JobsController.StatusRoute, new { id = exportId }, new { jobId = exportId, datasetName = product.DatasetName });
+        }
+        if (!ScheduledEncWorkflow.ValidName(datasetName))
+            return BadRequest("Provide a valid ENC dataset name.");
         if (product.ProductSpecification is not (ProductSpecification.S101 or ProductSpecification.S57))
             return BadRequest("Export execution is available for S-101 and its mapped S-57 products.");
         var source = ExportProductResolver.ResolveEncSource(products, product);
@@ -36,6 +45,6 @@ public sealed class ExportController(IS128Catalogue products, ScheduledEncWorkfl
         if (job is not Guid id)
             return Conflict("The package or its mapped member is unavailable.");
         logger.LogInformation("API accepted export request. JobId: {JobId}. DatasetName: {DatasetName}.", id, source);
-        return AcceptedAtRoute(JobsController.StatusRoute, new { id }, new { jobId = id });
+        return AcceptedAtRoute(JobsController.StatusRoute, new { id }, new { jobId = id, datasetName = source, requestedDatasetName = datasetName });
     }
 }

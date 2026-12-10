@@ -31,6 +31,9 @@ namespace ProductCatalogueAPI.Contracts
             /// <summary>Gets the ENC package represented by this S-101 AOI.</summary>
             [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
             public EncPackageResponse? Package { get; set; }
+            /// <summary>Current authorized actions on the exact ENC package, when requested through status.</summary>
+            [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+            public EncPackageActionsResponse? Actions { get; set; }
             /// <summary>Whether the catalogue has a unique S-57 member for the S-101 footprint.</summary>
             [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
             public bool? PairedActionsAvailable { get; set; }

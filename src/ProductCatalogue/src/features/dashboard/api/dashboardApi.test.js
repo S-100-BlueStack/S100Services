@@ -24,7 +24,7 @@ test("createDashboardActivityPath includes range, server filters, and cursor", (
   );
   const url = new URL(path, "https://example.invalid/");
 
-  assert.equal(url.pathname, "/electronicproducts/dashboard");
+  assert.equal(url.pathname, "/products/dashboard");
   assert.equal(url.searchParams.get("from"), "2026-07-20T00:00");
   assert.equal(url.searchParams.get("to"), "2026-07-27T23:59");
   assert.equal(url.searchParams.get("search"), "failed export");

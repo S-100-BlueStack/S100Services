@@ -28,7 +28,7 @@ public sealed partial class ScheduledJobRepository(DbConnectionFactory connectio
     private const string StatusDatasetName = """
         COALESCE(p.dataset_name, CASE
             WHEN j.job_type = 2 AND j.revision_id IS NULL THEN j.work_key
-            WHEN j.job_type = 10 THEN JSON_VALUE(j.payload, '$.DatasetName')
+            WHEN j.job_type IN (10, 11, 12) THEN JSON_VALUE(j.payload, '$.DatasetName')
         END) AS DatasetName
         """;
     private const string StatusJoins = """
@@ -42,15 +42,18 @@ public sealed partial class ScheduledJobRepository(DbConnectionFactory connectio
     /// <param name="token">Cancels the SQL read.</param>
     /// <param name="packageId">Optional exact ENC package whose member jobs should be returned.</param>
     /// <returns>Up to 100 jobs with the newest first.</returns>
-    public async Task<IReadOnlyList<ScheduledJobStatus>> ListAsync(bool activeOnly, CancellationToken token, Guid? packageId = null) {
+    public async Task<IReadOnlyList<ScheduledJobStatus>> ListAsync(bool activeOnly, CancellationToken token, Guid? packageId = null, string? datasetName = null) {
         await using var db = (SqlConnection)connections.Create();
         var rows = await db.QueryAsync<JobRow>(new CommandDefinition($"""
-            SELECT TOP (100) {Columns}, {StatusDatasetName} FROM dbo.Job j
-            {StatusJoins}
-            WHERE (@ActiveOnly = 0 OR j.finished_at_utc IS NULL)
-              AND (@PackageId IS NULL OR j.package_id = @PackageId)
-            ORDER BY j.created_at_utc DESC, j.job_id DESC;
-            """, new { ActiveOnly = activeOnly, PackageId = packageId }, cancellationToken: token));
+            SELECT TOP (100) * FROM (
+                SELECT {Columns}, {StatusDatasetName} FROM dbo.Job j
+                {StatusJoins}
+                WHERE (@ActiveOnly = 0 OR j.finished_at_utc IS NULL)
+                  AND (@PackageId IS NULL OR j.package_id = @PackageId)
+            ) jobs
+            WHERE @DatasetName IS NULL OR DatasetName = @DatasetName
+            ORDER BY CreatedAtUtc DESC, JobId DESC;
+            """, new { ActiveOnly = activeOnly, PackageId = packageId, DatasetName = datasetName }, cancellationToken: token));
         return rows.Select(row => row.Status()).ToArray();
     }
 
@@ -112,6 +115,11 @@ public sealed partial class ScheduledJobRepository(DbConnectionFactory connectio
                  SELECT 1 FROM dbo.ProductRevision r
                  JOIN dbo.ProductExportTrackFreezeHold h ON h.product_export_track_id = r.product_export_track_id
                  WHERE r.product_revision_id = j.revision_id AND j.job_type IN (2, 3)))
+              AND (j.state <> 0 OR j.job_type <> 11 OR NOT EXISTS (
+                 SELECT 1 FROM dbo.Product p
+                 JOIN dbo.ProductExportTrack t ON t.product_id = p.product_id AND t.product_specification = 'S102'
+                 LEFT JOIN dbo.ProductExportTrackFreezeHold h ON h.product_export_track_id = t.product_export_track_id
+                 WHERE p.dataset_name = j.work_key AND (t.state = 6 OR h.product_export_track_id IS NOT NULL)))
             ORDER BY CASE WHEN j.state = 1 THEN 0 ELSE 1 END, j.available_at_utc, j.created_at_utc, j.job_id;
             """, parameters, tx, cancellationToken: token));
         var now = await UtcNowAsync(db, tx, token);
@@ -217,7 +225,7 @@ public sealed partial class ScheduledJobRepository(DbConnectionFactory connectio
         await using var tx = (SqlTransaction)await db.BeginTransactionAsync(token);
 
         var job = await LockJobAsync(db, tx, jobId, token);
-        if (job is null || job.OperationId != lease.OperationId || (failure == JobFailureCode.ResultRejected && !IsEncMember(job)))
+        if (job is null || job.OperationId != lease.OperationId || (failure == JobFailureCode.ResultRejected && !IsEncMember(job) && job.JobType != ScheduledJobType.ExportBathymetricSurface))
             return null;
 
         var attempt = await db.QuerySingleOrDefaultAsync<AttemptRow>(new CommandDefinition("""

@@ -1,11 +1,18 @@
 # Product Catalogue demo-readiness plan
 
-Status: **verification planned; not yet accepted as demo-ready**.
+Status: **retained regression reference; no standalone demo-verification task scheduled**.
+Full-system browser/deployment acceptance remains unverified.
 
 Original planning baseline: `c4b0f7e1108b40b2cb4f4b40f0ac95e2280d906c` (2026-10-26).
 Documentation-audit snapshot: `ff807a4923fcef01dccae85d2e8db5c594eb612a`
 (2026-11-25, verified committed documentation and scoped R10 source; not a new full-system demo acceptance).
 The previous reconciliation snapshot was `2d8c1637425e971572bd09d98de9e29e45745de4` (2026-10-27).
+Current documentation reconciliation: `7898a0b110e9e7ff7d67d9127bec82ed849979f1`
+(2026-12-03; developer-accepted PC-UX-POLISH-01A–01F; no new runtime tests).
+PC-TOOLTIP-REVIEW-01 was developer-tested, accepted and committed at
+`56b883895f1b78254de5db40ef8623df377819d1`. [PC-ONBOARDING-REVIEW-01](fi-043-onboarding-refresh.md#pc-onboarding-review-01-current-guidance)
+v2 was developer-accepted and committed at `00d8550aca2bf456c27207c28374da7c10069f77`.
+The matrix remains a reference for targeted regression checks.
 
 Scope: **stabilize existing behavior only**. No SDK upgrade, new map visualization, alternate test framework or broad refactor in the demo stabilization branch.
 
@@ -46,7 +53,7 @@ cross-browser or deployment verification result.
 | Dashboard                    | Range, filters/sort/cursor paging, reporting aggregates, chart actions, History/IC-ENC/Validation toggles, Links, errors                       | Check complete-result versus page counts, distinct current-health/report scopes, focus, Escape, onboarding and no duplicate logical requests.                       |
 | Analyze and Review           | Direct-route initial Analyze loading/readiness, popup content, Product composition, History/validation, toggles, targeted refresh and errors   | Preserve unaffected Products, focus and source-isolated state; no second full loader on interactive changes                                                         |
 | Timeline / reports           | Product History and available IC-ENC/internal validation artifact files across Analyze, Review and Dashboard                                   | Verify actual authorized downloads and exact Product/revision provenance; missing reports remain empty/unavailable. Do not infer provider verdicts from file names. |
-| Onboarding (FI-043)          | Main map, Dashboard, Analyze and Review first visit and replay; known/missing target, popup steps, Escape, focus return and session cleanup    | Recheck selectors and controls changed by FI-027 and FI-029                                                                                                         |
+| Onboarding (FI-043)          | Main map, Dashboard, Analyze and Review first visit and replay; known/missing target, popup steps, Escape, focus return and session cleanup    | Recheck current step targets and text after accepted FI-027, FI-029 and PC-UX-POLISH-01A–01F                                                                        |
 | Refresh / async lifecycle    | Reopen popup during refresh, rapid Product/source changes, superseded requests and route leaving                                               | Stale operations must not publish newer state; investigate observers only with actual evidence                                                                      |
 | Accessibility / visual       | Light/dark, pointer hover, Tab/Shift+Tab, Escape, focus return, reduced motion, 320–820px layout and 100–150% zoom                             | Check accessible confirmation dialog, keyboard-operable Close notifications, calendar and navbar with no hidden actions                                             |
 
@@ -57,14 +64,14 @@ The following is a future regression checklist, not a claim that each scenario h
 been executed in this reconciliation. Use approved real or controlled test artifacts;
 no Product mutation or new validation is required for these checks.
 
-| Scenario                              | Expected result                                                                                                                                                                                                                                                                                              |
-| ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Main Map                              | Open a Package with S-101/S-57 member files. Verified VLDs show compact View report/download actions; a single ZIP is download-only. Distinct historical files retain filenames and correct member ownership.                                                                                                |
-| Dashboard                             | Open Validation for a selected activity; report tiles wrap without clipping or losing the full-width activity context. Verify the exact file/revision is previewed; Product history is not proof of activity-specific attribution. IC-ENC attachments remain download-only.                                  |
-| Analyze and Review                    | Open an eligible internal VLD from each workspace; preserve Product cards, selection, scroll and History/IC-ENC state. Foreign member or unsupported files never receive a viewer action.                                                                                                                    |
-| Findings and Raw file                 | Compare summary totals with the original Analyzer report. Show reported totals separately from available occurrences; filter and search only available data. Verify metadata, occurrence navigation, related objects, Raw file find/copy and original-byte download.                                         |
-| Unsupported formats and read failures | Malformed/unsupported XML with readable bytes uses Raw file with an explanation. Oversized (over 16 MiB), empty, unauthorized, redirected or failed downloads do not render fabricated findings. Original download remains available; general S-57 parsing is not assumed.                                   |
-| Lifecycle and accessibility           | Verify keyboard activation, Tab/Shift+Tab containment, Escape, outside press/click, text selection without accidental close, return focus, light/dark and narrow layout. Rapid reopen, close during a throttled request and route navigation must not publish a stale report or duplicate a logical request. |
+| Scenario                              | Expected result                                                                                                                                                                                                                                                                                                                                                                         |
+| ------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Main Map                              | Open a Package with S-101/S-57 member files. Verified VLDs show compact View report/download actions; a single ZIP is download-only. Distinct historical files retain filenames and correct member ownership.                                                                                                                                                                           |
+| Dashboard                             | Open Validation for a selected activity; report tiles wrap without clipping or losing the full-width activity context. Verify the exact file/revision is previewed; Product history is not proof of activity-specific attribution. Direct Activity attachments without typed ownership remain download-only; eligible Product-scoped IC-ENC reports use the separate structured viewer. |
+| Analyze and Review                    | Open an eligible internal VLD from each workspace; preserve Product cards, selection, scroll and History/IC-ENC state. Foreign member or unsupported files never receive a viewer action.                                                                                                                                                                                               |
+| Findings and Raw file                 | Compare summary totals with the original Analyzer report. Show reported totals separately from available occurrences; filter and search only available data. Verify metadata, occurrence navigation, related objects, Raw file find/copy and original-byte download.                                                                                                                    |
+| Unsupported formats and read failures | Malformed/unsupported XML with readable bytes uses Raw file with an explanation. Oversized (over 16 MiB), empty, unauthorized, redirected or failed downloads do not render fabricated findings. Original download remains available; general S-57 parsing is not assumed.                                                                                                              |
+| Lifecycle and accessibility           | Verify keyboard activation, Tab/Shift+Tab containment, Escape, outside press/click, text selection without accidental close, return focus, light/dark and narrow layout. Rapid reopen, close during a throttled request and route navigation must not publish a stale report or duplicate a logical request.                                                                            |
 
 Verify that no artifact body is requested before View report is activated, that the
 exact existing authorized route is used and that the request is retired when the
@@ -72,12 +79,24 @@ viewer closes. Keep live IC-ENC receipt, report ingestion, and exact event attri
 checks separate from this internal-validation viewer regression. Record the deployed
 commit and actual pass/fail/skipped results in the test log.
 
-## Post-R06 verification and next performance investigation
+## Later IC-ENC viewer and report presentation
+
+PC-ICENC-03 adds a separate structured reader for verified IC-ENC artifacts in
+Product History, Dashboard Product fallback, Analyze and Review. Preserve exact
+artifact ownership, on-demand retrieval, original downloads and truthful fallback
+for unsupported documents. The [IC-ENC viewer contract](../src/features/icEncReportViewer/README.md)
+describes its own format and lifecycle; do not apply the VLD parser assumptions to it.
+PC-UX-POLISH-01F refines both viewers and the confirmation popover. The committed
+SevenCs split-sizing correction preserves its desktop investigation panes and
+short-viewport scrolling. These accepted changes do not constitute new real-data
+or deployed verification.
+
+## Post-R06 verification and retained performance investigation
 
 R06 backend `dca718363ec901add42985e4da1755fecf409a31` and frontend
 `c382d760f2f137974eaade673e5029112b288cc4` are developer-accepted; frontend merge
 `c45a1255ea9a7138cc5045de0bc8ec90d39d48dd` is the historical R06 merge baseline.
-The current documentation snapshot additionally includes the accepted R10 viewer at
+The November documentation snapshot additionally included the accepted R10 viewer at
 `ff807a4923fcef01dccae85d2e8db5c594eb612a`. Neither acceptance certifies a full deployed smoke. Earlier R06 candidate
 checks and the actual November 17 API samples remain recorded historical evidence.
 
@@ -93,7 +112,7 @@ checks and the actual November 17 API samples remain recorded historical evidenc
 
 The previous November capture was a Vite development-server run, not a production
 baseline. Do not change dependencies, bundle splitting, map loading or backend SQL
-on that evidence alone. The next independent technical task is a comparable
+on that evidence alone. If startup performance is investigated later, use a comparable
 built/deployed Main-map measurement:
 
 1. Use the actual deployed/built ProductCatalogue frontend and record the deployed

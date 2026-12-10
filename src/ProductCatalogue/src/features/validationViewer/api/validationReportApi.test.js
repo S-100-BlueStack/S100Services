@@ -9,7 +9,7 @@ const artifact = {
   fileName: "Harbour.vld",
   datasetName: "Harbour east",
   kind: "ValidationDiagnostic",
-  url: `/electronicproducts/Harbour%20east/artifacts/${id}`,
+  url: `/artifact/${id}/download`,
   revisionId: "old-revision",
 };
 
@@ -24,11 +24,14 @@ test("only exact authorized artifact identity and configured API routes are elig
     { id: "another" },
     { url: `https://example.invalid${artifact.url}` },
     { url: `${artifact.url}?other=1` },
-    { url: artifact.url.replace("Harbour%20east", "..") },
-    { url: artifact.url.replace("Harbour%20east", "Harbour%2Feast") },
+    { url: artifact.url.replace("artifact", "..") },
+    { url: artifact.url.replace("artifact", "Harbour%2Feast") },
     { datasetName: "Another Product" },
   ])
-    assert.equal(getValidationViewerArtifact({ ...artifact, ...invalid }), null);
+    assert.equal(
+      getValidationViewerArtifact({ ...artifact, ...invalid }, artifact.datasetName),
+      null
+    );
   assert.equal(getValidationViewerArtifact(artifact, "OTHER"), null);
 });
 

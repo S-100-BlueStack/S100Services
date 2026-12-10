@@ -1,5 +1,5 @@
 import { bindPopupActionHelp, hideActivePopupActionHelp } from "./popupActionHelp.js";
-import { getPopupActionHelpText } from "./popupActionHelpText.js";
+import { getPopupMenuItemHelpText } from "./popupActionHelpText.js";
 import { focusWithVisibleState } from "../../../shared/ui/focus/visibleFocus.js";
 
 let activeDropdown = null;
@@ -138,13 +138,14 @@ function createDropdownItem(itemConfig, level = 0) {
   }
 
   if (disabled) item.setAttribute("aria-disabled", "true");
-  const helpText = getPopupActionHelpText(itemConfig);
+  const helpText = getPopupMenuItemHelpText(itemConfig);
   // Native disabled buttons do not reliably emit pointer events across browsers.
   // The menu node owns hover help for disabled entries, without changing menu eligibility.
   const tooltipAnchor = disabled ? node : item;
-  const tooltip = bindPopupActionHelp(tooltipAnchor, helpText);
-  item.popupHelp = tooltip;
-  if (disabled) item.setAttribute("aria-description", helpText);
+  if (helpText) {
+    item.popupHelp = bindPopupActionHelp(tooltipAnchor, helpText);
+    if (disabled) item.setAttribute("aria-description", helpText);
+  }
 
   item.appendChild(createDropdownLeadingVisual(itemConfig));
 
@@ -546,12 +547,24 @@ function positionDropdown(dropdown, anchorElement) {
   const dropdownOffset = 8;
   const viewportPadding = 8;
 
-  const left = Math.min(rect.left, window.innerWidth - dropdown.offsetWidth - viewportPadding);
+  const width = dropdown.offsetWidth;
+  const height = dropdown.offsetHeight;
+  const maxLeft = window.innerWidth - width - viewportPadding;
+  const left = Math.max(viewportPadding, Math.min(rect.left, maxLeft));
+  const below = rect.bottom + dropdownOffset;
+  const above = rect.top - dropdownOffset - height;
+  const maxTop = window.innerHeight - height - viewportPadding;
+  const opensAbove = below > maxTop && rect.top > window.innerHeight - rect.bottom;
+  const top = Math.max(viewportPadding, Math.min(opensAbove ? above : below, maxTop));
   const arrowLeft = rect.left + rect.width / 2 - left - 5;
 
-  dropdown.style.top = `${rect.bottom + dropdownOffset}px`;
+  dropdown.classList.toggle("popup-action-dropdown--above", opensAbove);
+  dropdown.style.top = `${top}px`;
   dropdown.style.left = `${left}px`;
-  dropdown.style.setProperty("--pc-popup-dropdown-arrow-left", `${Math.max(12, arrowLeft)}px`);
+  dropdown.style.setProperty(
+    "--pc-popup-dropdown-arrow-left",
+    `${Math.max(8, Math.min(arrowLeft, width - 18))}px`
+  );
 }
 
 function handleOutsideDropdownClick(event) {

@@ -439,7 +439,7 @@ public sealed partial class EncPackageRepository(DbConnectionFactory connectionF
         SELECT package_id AS Id, source_dataset_name AS SourceDatasetName, s57_dataset_name AS S57DatasetName,
                scan_from_utc AS ScanFromUtc, detected_at_utc AS DetectedAtUtc, built_at_utc AS BuiltAtUtc,
                s57_discarded AS S57Discarded, s101_discarded AS S101Discarded,
-               error_message AS ErrorMessage
+               error_message AS ErrorMessage, is_paused AS IsPaused, control_version AS ControlVersion
         FROM dbo.EncPackage
         """;
 
@@ -448,7 +448,7 @@ public sealed partial class EncPackageRepository(DbConnectionFactory connectionF
         SELECT package_id AS Id, source_dataset_name AS SourceDatasetName, s57_dataset_name AS S57DatasetName,
                scan_from_utc AS ScanFromUtc, detected_at_utc AS DetectedAtUtc, built_at_utc AS BuiltAtUtc, dataset_yaml AS DatasetYaml,
                summary_yaml AS SummaryYaml, s57_discarded AS S57Discarded, s101_discarded AS S101Discarded,
-               error_message AS ErrorMessage
+               error_message AS ErrorMessage, is_paused AS IsPaused, control_version AS ControlVersion
         FROM dbo.EncPackage
         """;
 

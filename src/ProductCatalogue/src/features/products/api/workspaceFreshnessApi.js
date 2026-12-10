@@ -18,7 +18,7 @@ export async function fetchWorkspaceFreshness(datasetNames, { get = apiGet } = {
     }
 
     const payload = await get(
-      `electronicproducts/workspace/freshness?${query.toString()}`,
+      `products/workspace/freshness?${query.toString()}`,
       "Workspace freshness could not be checked"
     );
     const values = payload?.Data ?? payload?.data ?? payload;

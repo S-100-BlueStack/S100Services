@@ -12,6 +12,7 @@ using ProductCatalogueAPI.Options;
 using ProductCatalogueAPI.Services.Detection;
 using ProductCatalogueAPI.Services.Distribution;
 using ProductCatalogueAPI.Services.Scheduling;
+using ProductCatalogueAPI.Services.BathymetricSurfaces;
 
 namespace ProductCatalogueAPI.Controllers;
 
@@ -28,19 +29,30 @@ public sealed class PublicationController(ScheduledPublication publication, IS12
     /// <param name="token">Cancels package and candidate reads before queue admission.</param>
     /// <returns>HTTP 202 with the publication job, or HTTP 409 when any member is unavailable.</returns>
     [HttpPut("{datasetName}")]
-    public async Task<IActionResult> PublishAsync(string datasetName, CancellationToken token) {
-        var settings = options.CurrentValue;
-        if (AccessFailure(settings) is { } failure)
-            return failure;
-        if (!ScheduledEncWorkflow.ValidName(datasetName))
+    public async Task<IActionResult> PublishAsync(string datasetName, CancellationToken token,
+        [FromBody(EmptyBodyBehavior = Microsoft.AspNetCore.Mvc.ModelBinding.EmptyBodyBehavior.Allow)] PublishDatasetRequest? request = null) {
+        if (!BathymetricSurfaceService.IsDatasetName(datasetName))
             return BadRequest("Provide a valid dataset name.");
         var product = ExportProductResolver.Resolve(catalogue, datasetName);
         if (product is null)
             return NotFound();
+        var settings = Profile(product.ProductSpecification);
+        if (AccessFailure(settings) is { } failure)
+            return failure;
+        if (product.ProductSpecification == ProductSpecification.S102) {
+            var track = await products.GetTrackAsync(product.DatasetName, product.ProductSpecification, token);
+            if (track is not { IsManuallyFrozen: false, CandidateEdition: > 0, CandidateUpdate: 0, State: ProductState.ReadyForDistribution } ||
+                await products.GetLatestRevisionIdAsync(track.Id, token) is not Guid revision ||
+                request?.RevisionId is Guid expectedRevision && revision != expectedRevision)
+                return Conflict("The selected bathymetric candidate is unavailable.");
+            var id = await publication.QueueBathymetricAsync(new(product.DatasetName, product.ProductSpecification,
+                track.CandidateEdition.Value, 0, revision), track.PublishedEdition, settings.Mode, token);
+            return AcceptedAtRoute(JobsController.StatusRoute, new { id }, new { jobId = id });
+        }
         if (product.ProductSpecification is not (ProductSpecification.S101 or ProductSpecification.S57))
             return BadRequest("Publication is supported for ENC products.");
         var package = await packages.GetCurrentForDatasetAsync(product.DatasetName, product.ProductSpecification, token);
-        if (package is null || package.S101Discarded || package.S57Discarded || !string.IsNullOrWhiteSpace(package.ErrorMessage))
+        if (package is null || request?.PackageId is Guid expectedPackage && package.Id != expectedPackage || package.IsPaused || package.S101Discarded || package.S57Discarded || !string.IsNullOrWhiteSpace(package.ErrorMessage))
             return Conflict("The current source package is unavailable.");
 
         var members = new List<EncPackageSendMember>(2);
@@ -64,13 +76,16 @@ public sealed class PublicationController(ScheduledPublication publication, IS12
     /// <summary>Records the distributor's verified decision for an exact delivered revision.</summary>
     [HttpPut("{datasetName}/decision")]
     public async Task<IActionResult> DecisionAsync(string datasetName, DeliveryDecisionRequest request, CancellationToken token) {
-        var settings = options.CurrentValue;
+        if (!BathymetricSurfaceService.IsDatasetName(datasetName) ||
+            !Enum.TryParse<ProductSpecification>(request.ProductSpecification.Replace("-", "", StringComparison.Ordinal), true, out var specification) ||
+            specification is not (ProductSpecification.S57 or ProductSpecification.S101 or ProductSpecification.S102))
+            return BadRequest();
+        var settings = Profile(specification);
         if (AccessFailure(settings) is { } failure)
             return failure;
         if (settings.Mode == SendToIcEncMode.Simulation)
             return Conflict("Simulation decisions are recorded automatically; external decisions require Live mode.");
-        if (!ScheduledEncWorkflow.ValidName(datasetName) || !Enum.TryParse<ProductSpecification>(request.ProductSpecification, true, out var specification) ||
-            specification is not (ProductSpecification.S57 or ProductSpecification.S101) || request.DeliveryId == Guid.Empty ||
+        if (request.DeliveryId == Guid.Empty ||
             !(string.Equals(request.Decision, "Accepted", StringComparison.OrdinalIgnoreCase) ||
               string.Equals(request.Decision, "Rejected", StringComparison.OrdinalIgnoreCase)))
             return BadRequest();
@@ -89,10 +104,12 @@ public sealed class PublicationController(ScheduledPublication publication, IS12
     /// <summary>Resolves an uncertain handoff after provider verification and confirmation that the original worker stopped.</summary>
     [HttpPut("{datasetName}/transfer")]
     public async Task<IActionResult> ResolveTransferAsync(string datasetName, TransferResolutionRequest request, CancellationToken token) {
-        var settings = options.CurrentValue;
+        var bathymetric = string.Equals(request.ProductSpecification?.Replace("-", "", StringComparison.Ordinal), "S102", StringComparison.OrdinalIgnoreCase);
+        var specification = bathymetric ? ProductSpecification.S102 : ProductSpecification.S101;
+        var settings = Profile(specification);
         if (AccessFailure(settings) is { } failure)
             return failure;
-        if (!ScheduledEncWorkflow.ValidName(datasetName) || !request.WorkerStopped || request.Received is null ||
+        if (!BathymetricSurfaceService.IsDatasetName(datasetName) || !request.WorkerStopped || request.Received is null ||
             request.JobId == Guid.Empty || request.DeliveryId == Guid.Empty || request.RevisionId == Guid.Empty ||
             request.EvidenceReference is not { Length: > 0 and <= 128 } ||
             request.EvidenceReference.Any(ch => !char.IsAsciiLetterOrDigit(ch) && ch is not ('-' or '_' or '.' or '#' or '/')))
@@ -103,9 +120,13 @@ public sealed class PublicationController(ScheduledPublication publication, IS12
             return BadRequest("An interrupted simulation can only be reset as not delivered.");
         return await jobs.IsTerminalPublicationAsync(request.JobId, token) &&
             await deliveries.ReconcileOrphanedEncAsync(request.DeliveryId, request.RevisionId, request.JobId,
-                request.Received.Value, request.EvidenceReference, User.Identity?.Name, token, datasetName, settings.Mode)
+                request.Received.Value, request.EvidenceReference, User.Identity?.Name, token, datasetName, settings.Mode, bathymetric)
             ? NoContent() : Conflict();
     }
+
+    /// <summary>Resolves API approval rules for the exact product specification.</summary>
+    private SendToIcEncOptions Profile(ProductSpecification specification) =>
+        specification == ProductSpecification.S102 ? options.Get(SendToIcEncOptions.BathymetricSectionName) : options.CurrentValue;
 
     private IActionResult? AccessFailure(SendToIcEncOptions settings) {
         // The options validator restricts Simulation to Development; the Windows distribute policy still applies.
@@ -120,9 +141,12 @@ public sealed class PublicationController(ScheduledPublication publication, IS12
     }
 }
 
+/// <summary>Pins an operator send to the exact package or standalone revision displayed.</summary>
+public sealed record PublishDatasetRequest(Guid? PackageId, Guid? RevisionId);
+
 /// <summary>Identifies a decision and its exact delivery and candidate version.</summary>
 public sealed record DeliveryDecisionRequest(Guid DeliveryId, string ProductSpecification, int Edition, int Update,
     string Decision, string NoticeReference, string? Reason);
 
 /// <summary>Identifies an ambiguous transfer and the independently verified outcome.</summary>
-public sealed record TransferResolutionRequest(Guid JobId, Guid DeliveryId, Guid RevisionId, bool? Received, bool WorkerStopped, string EvidenceReference);
+public sealed record TransferResolutionRequest(Guid JobId, Guid DeliveryId, Guid RevisionId, bool? Received, bool WorkerStopped, string EvidenceReference, string? ProductSpecification = null);

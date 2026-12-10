@@ -2,8 +2,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   countOpenJobsByWorkspace,
+  countOutstandingJobsByWorkspace,
   filterJobsByPackageScope,
-  getVisiblePackageIdsForScope,
+  projectPackageOverview,
   filterWorkspacesByPackageScope,
   groupJobsByPackage,
   normalizePackageScope,
@@ -132,15 +133,24 @@ test("one Package groups contextual Jobs while retaining their own identities", 
   );
 });
 
+const getVisiblePackageIdsForScope = (jobs, scope) =>
+  projectPackageOverview(jobs, scope).packageIds;
+
 test("AOI overview excludes Pipeline-only Packages outside every Workspace", () => {
   const scope = { pipelineIds: ["enc", "paper"], workspaceKeys: null };
   // A package missing from the Workspace membership reads does not become a
   // contextual Job, even when the geometry endpoint returns it.
-  assert.deepEqual(getVisiblePackageIdsForScope(jobs, scope), ["a", "b"]);
+  assert.deepEqual(getVisiblePackageIdsForScope(jobs, scope), ["a"]);
+  assert.deepEqual(getVisiblePackageIdsForScope(jobs, { ...scope, status: "all" }), ["a", "b"]);
+  assert.deepEqual(getVisiblePackageIdsForScope(jobs, { ...scope, status: "completed" }), [
+    "a",
+    "b",
+  ]);
   assert.deepEqual(
     getVisiblePackageIdsForScope(jobs, {
       pipelineIds: ["enc"],
       workspaceKeys: [packageWorkspaceKey(jobs[1])],
+      status: "completed",
     }),
     ["a"],
     "terminal statuses still have a valid Workspace membership"
@@ -158,4 +168,29 @@ test("AOI overview excludes Pipeline-only Packages outside every Workspace", () 
     [],
     "an unverified membership read must not allow all Pipeline geometry to render"
   );
+});
+
+test("QC shows eligible contexts with deduplicated AOIs and counts only pending work", () => {
+  const active = { ...jobs[0], jobStatus: { qc: { status: "notReady" } } };
+  const pending = { ...jobs[1], jobStatus: { qc: { status: "pending" } } };
+  const approved = { ...jobs[3], packageId: "a", jobStatus: { qc: { status: "approved" } } };
+  const scope = { pipelineIds: ["enc", "paper"], workspaceKeys: null, mode: "qc" };
+  const rows = [active, pending, approved];
+  const counts = countOutstandingJobsByWorkspace([...rows, { ...pending, id: "duplicate" }], "qc");
+  assert.deepEqual([...counts], [[packageWorkspaceKey(pending), 1]]);
+  assert.deepEqual(filterJobsByPackageScope(rows, scope), [pending, approved]);
+  assert.deepEqual(projectPackageOverview(rows, scope), { packageIds: ["a"], contexts: [pending] });
+  assert.deepEqual(projectPackageOverview(rows, { ...scope, status: "approved" }), {
+    packageIds: ["a"],
+    contexts: [approved],
+  });
+  assert.deepEqual(projectPackageOverview(rows, { ...scope, status: "all" }), {
+    packageIds: ["a"],
+    contexts: [pending, approved],
+  });
+  assert.deepEqual(filterWorkspacesByPackageScope(rows, scope, counts), [pending]);
+  const explicit = { ...scope, workspaceKeys: [packageWorkspaceKey(approved)] };
+  assert.deepEqual(filterWorkspacesByPackageScope(rows, explicit, counts), [approved]);
+  assert.deepEqual(filterJobsByPackageScope(rows, explicit), [approved]);
+  assert.deepEqual(filterWorkspacesByPackageScope(rows, scope, null), rows);
 });

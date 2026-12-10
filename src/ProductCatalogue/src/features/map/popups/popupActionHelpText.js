@@ -1,3 +1,5 @@
+import { normalizeHelpText } from "../../../shared/ui/tooltips/helpTooltip.js";
+
 const ACTION_HELP = Object.freeze({
   "freeze-feature": "Freeze product.",
   "unfreeze-feature": "Unfreeze product.",
@@ -37,4 +39,17 @@ export function getPopupActionHelpText(config) {
     return config.helpText;
   }
   return config?.label ? `${config.label.replace(/[.]+$/, "")}.` : "More information.";
+}
+
+/** Visible menu labels already identify enabled items. Keep explicit consequences. */
+export function getPopupMenuItemHelpText(config) {
+  if (config.loading && !config.disabled) {
+    return getPopupActionHelpText({ ...config, disabled: true });
+  }
+  if (config.disabled) return getPopupActionHelpText(config);
+
+  const help = normalizeHelpText(config.helpText);
+  const label = normalizeHelpText(config.label).toLowerCase();
+  const repeatsLabel = [label, `open ${label}`].includes(help.toLowerCase());
+  return repeatsLabel ? "" : help;
 }

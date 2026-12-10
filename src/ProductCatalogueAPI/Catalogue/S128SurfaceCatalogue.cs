@@ -60,6 +60,10 @@ internal sealed class S128SurfaceCatalogue : IS128Catalogue, IDisposable
     }
 
     /// <inheritdoc/>
+    public async Task<ElectronicProductVersion?> ReadFreshElectronicProductVersionAsync(string datasetName, string specification, CancellationToken token) =>
+        (await RefreshAsync(token)).Version(datasetName, specification);
+
+    /// <inheritdoc/>
     public Task<(ElectronicProductVersion? S101, ElectronicProductVersion? S57)> ReadPublicationVersionsAsync(string source, string target, CancellationToken token) {
         token.ThrowIfCancellationRequested();
         var snapshot = _cache.Read();

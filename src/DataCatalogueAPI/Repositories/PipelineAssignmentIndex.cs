@@ -34,7 +34,11 @@ public sealed class PipelineAssignmentIndex
         }
     }
 
-    internal bool Contains(string packageId, string pipelineId) => _packages.TryGetValue(packageId, out var pipelines) && pipelines.TryGetValue(pipelineId, out var assignment) && assignment.Active;
+    internal bool Contains(string packageId, string pipelineId) => this.GetActiveBindingPosition(packageId, pipelineId).HasValue;
+
+    internal ulong? GetActiveBindingPosition(string packageId, string pipelineId) =>
+        _packages.TryGetValue(packageId, out var pipelines) && pipelines.TryGetValue(pipelineId, out var assignment) && assignment.Active
+            ? assignment.Position : null;
     internal bool HasAssignments(string packageId) => _packages.TryGetValue(packageId, out var pipelines) && pipelines.Values.Any(value => value.Active);
     internal string[] GetPipelines(string packageId) => _packages.TryGetValue(packageId, out var pipelines)
         ? pipelines.Where(pair => pair.Value.Active).Select(pair => pair.Key).Order(StringComparer.Ordinal).ToArray() : [];

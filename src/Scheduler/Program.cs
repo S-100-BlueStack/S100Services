@@ -71,8 +71,13 @@ internal static class Program
             if (settings.EncSourceEnabled)
                 builder.Services.AddSingleton<EncSourceExecutor>();
 
-            if (settings.EncSourceEnabled || settings.CataloguePublicationEnabled)
+            if (settings.EncSourceEnabled || settings.CataloguePublicationEnabled || settings.BathymetricDetectionEnabled)
                 builder.Services.AddSingleton<IBathyDataManager, BathyDataManager>();
+
+            if (settings.BathymetricDetectionEnabled) {
+                builder.Services.AddSingleton<IBathymetricSurfaceChangeDetector, BathymetricSurfaceChangeDetector>();
+                builder.Services.AddSingleton<DetectBathymetricSurfaceChangesJob>();
+            }
 
             if (settings.PublicationEnabled || settings.CataloguePublicationEnabled) {
                 builder.Services.AddOptions<SendToIcEncOptions>().Bind(builder.Configuration.GetSection(SendToIcEncOptions.SectionName))
@@ -80,6 +85,10 @@ internal static class Program
                         "Simulated publication is allowed only in Development.").ValidateOnStart();
             }
             if (settings.PublicationEnabled) {
+                builder.Services.AddOptions<SendToIcEncOptions>(SendToIcEncOptions.BathymetricSectionName)
+                    .Bind(builder.Configuration.GetSection(SendToIcEncOptions.BathymetricSectionName))
+                    .Validate(options => options.Mode != SendToIcEncMode.Simulation || builder.Environment.IsDevelopment(),
+                        "Simulated publication is allowed only in Development.").ValidateOnStart();
                 builder.Services.AddSingleton<IcEncFtpsTransport>();
                 builder.Services.AddSingleton<PublicationExecutor>();
             }

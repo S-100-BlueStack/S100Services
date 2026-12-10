@@ -64,7 +64,10 @@ export async function runProductJob({
 
   const record = createProductJobRecord({
     response: startResult.data,
-    datasetName,
+    datasetName:
+      startResult.data?.requestedDatasetName === datasetName
+        ? startResult.data.datasetName
+        : datasetName,
     operationType,
     exportTarget,
     label,

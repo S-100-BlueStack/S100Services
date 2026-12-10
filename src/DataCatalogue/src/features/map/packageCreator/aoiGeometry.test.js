@@ -171,5 +171,14 @@ test("installed ArcGIS operators dissolve overlaps and keep gaps between disjoin
   assert.equal(intersects(surfaces, point(10.5, 55.5)), true);
   assert.equal(intersects(surfaces, point(12, 55.5)), true);
   assert.equal(intersects(surfaces, point(12.45, 55.95)), false);
-  assert.equal(intersects(Polygon.fromJSON(grouped.aoi), point(12.45, 55.95)), true);
+  const drawnCoverage = separate.toJSON();
+  const request = createPackageRequest(
+    { absoluteUri: "urn:example:aoi" },
+    [{ id: "GeneralSubmission" }],
+    drawnCoverage,
+    grouped
+  );
+  assert.equal(request.esriJSON, JSON.stringify(drawnCoverage));
+  assert.equal(request.detailedGeometry.aoi, request.esriJSON);
+  assert.equal(intersects(Polygon.fromJSON(JSON.parse(request.esriJSON)), point(12, 55.5)), false);
 });

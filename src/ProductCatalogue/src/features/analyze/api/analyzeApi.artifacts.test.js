@@ -35,7 +35,7 @@ test("historical revisions stay with their Product and empty members do not inhe
   const old = validationArtifact(0, {
     Id: "33333333-3333-4333-8333-333333333333",
     RevisionId: "66666666-6666-4666-8666-666666666666",
-    Url: `/electronicproducts/${encodeURIComponent(memberNames[0])}/artifacts/33333333-3333-4333-8333-333333333333`,
+    Url: `/artifact/33333333-3333-4333-8333-333333333333/download`,
   });
   const [product] = await fetchAnalyzeProducts(
     memberNames,

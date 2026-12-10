@@ -740,7 +740,7 @@ for (const [decisionSource, expectedSource] of [
                         ArtifactId: artifactId,
                         FileName: `report-${artifactId}.DOC`,
                         StoredAtUtc: time,
-                        DownloadUrl: `/electronicproducts/${encodeURIComponent(name)}/artifacts/${artifactId}`,
+                        DownloadUrl: `/artifact/${artifactId}/download`,
                         FromDecisionEmail: true,
                       },
                     ],
@@ -763,8 +763,8 @@ for (const [decisionSource, expectedSource] of [
 
     await h.panel.openHistory(h.names.s101, { productContext: h.context, graphic: h.graphic });
     assert.deepEqual(paths, [
-      `electronicproducts/${encodeURIComponent(h.names.s101)}/history?includeIcEncDeliveries=true&specification=S101`,
-      `electronicproducts/${encodeURIComponent(h.names.s57)}/history?includeIcEncDeliveries=true&specification=S57`,
+      `products/${encodeURIComponent(h.names.s101)}/history?includeIcEncDeliveries=true&specification=S101`,
+      `products/${encodeURIComponent(h.names.s57)}/history?includeIcEncDeliveries=true&specification=S57`,
     ]);
     const sections = walk(h.root).filter((e) => e.className === "pc-icenc-history");
     assert.equal(sections.length, 2);
@@ -787,7 +787,7 @@ for (const [decisionSource, expectedSource] of [
     assert.match(text(sections[0]), /Up to 20 reports are shown/);
     assert.match(text(sections[1]), /IC-ENC deliveries could not be loaded/);
     const link = sections[0].querySelector("a");
-    assert.ok(link.getAttribute("href").endsWith(`/artifacts/${artifactId}`));
+    assert.ok(link.getAttribute("href").endsWith(`/artifact/${artifactId}/download`));
     const viewer = walk(sections[0]).find((node) => node.textContent === "View report");
     assert.equal(viewer.dataset.icEncReportKey, link.getAttribute("href"));
     assert.ok(!walk(sections[1]).some((node) => node.textContent === "View report"));
@@ -852,7 +852,7 @@ test("a registered standalone electronic Product uses one History request and on
   });
   await h.panel.openHistory(name, { source: "external", productContext: context });
   assert.deepEqual(calls, [
-    "electronicproducts/Standalone%20ENC/history?includeIcEncDeliveries=true&specification=S101",
+    "products/Standalone%20ENC/history?includeIcEncDeliveries=true&specification=S101",
   ]);
   assert.equal(find(h.root, "pc-product-history-member"), undefined);
   assert.match(text(find(h.root, "pc-icenc-history")), /No IC-ENC deliveries found/);

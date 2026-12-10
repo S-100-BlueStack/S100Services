@@ -38,7 +38,7 @@ public sealed class BathymetricExportContractTests
     public void ResolvesOnlyUsableCanonicalBathymetricDatasets(string? catalogueName, int? edition, string? expectedName, int expectedEdition) {
         var products = DispatchProxy.Create<IS128Catalogue, BathymetricProductLookup>();
         ((BathymetricProductLookup)(object)products).Product = new ElectronicProduct { datasetName = catalogueName, editionNumber = edition };
-        var catalogue = new BathymetricSurfaceService(products);
+        var catalogue = new BathymetricSurfaceService(products, null!, null!);
 
         var resolved = catalogue.ResolveDataset("102dk00test");
 

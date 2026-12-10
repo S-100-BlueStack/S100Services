@@ -54,11 +54,11 @@ namespace DataCatalague.Api.Repositories
                 this.createGeodatabase = () => { return new Geodatabase(new DatabaseConnectionFile(new Uri(IO.Path.GetFullPath(IO.Path.Combine(AppDomain.CurrentDomain.BaseDirectory, geodatabase))))); };
             }
             else if (IO.Directory.Exists(geodatabase) && ".gdb".Equals(IO.Path.GetExtension(geodatabase), StringComparison.OrdinalIgnoreCase)) {
-                this.createGeodatabase = () => { return new Geodatabase(new FileGeodatabaseConnectionPath(new Uri(IO.Path.GetFullPath(IO.Path.Combine(AppDomain.CurrentDomain.BaseDirectory, geodatabase))))); };
+                this.createGeodatabase = () => { return new Geodatabase(new FileGeodatabaseConnectionPath(new Uri(ResolveGeodatabasePath(geodatabase)))); };
             }
             else if (".geodatabase".Equals(IO.Path.GetExtension(geodatabase), StringComparison.OrdinalIgnoreCase)) {
                 this.createGeodatabase = () => {
-                    return new Geodatabase(new MobileGeodatabaseConnectionPath(new Uri(IO.Path.GetFullPath(IO.Path.Combine(AppDomain.CurrentDomain.BaseDirectory, geodatabase)))));
+                    return new Geodatabase(new MobileGeodatabaseConnectionPath(new Uri(ResolveGeodatabasePath(geodatabase))));
                 };
             }
             else if (geodatabase.StartsWith("https://")) {
@@ -90,10 +90,11 @@ namespace DataCatalague.Api.Repositories
         /// <param name="hasPipeline">True for packages bound to at least one pipeline; false for unbound packages; null for both.</param>
         /// <param name="pipelineId">Optional exact pipeline assignment.</param>
         /// <param name="assignmentStatus">Optional exact effective status applied before pagination.</param>
+        /// <param name="query">Optional validated, trimmed literal search term. Null or empty includes all metadata.</param>
         /// <returns>A page in ordinal catalogue identifier order and its total matching count.</returns>
         /// <exception cref="ArgumentOutOfRangeException">A paging argument is outside the supported range.</exception>
         /// <exception cref="InvalidDataException">The supplied query geometry is invalid or cannot be projected.</exception>
-        public async Task<(IReadOnlyList<PackageState> Items, int TotalCount)> GetPackagesAsync(string? category, CancellationToken cancellationToken, string? geometry = null, int page = 1, int pageSize = 20, bool? hasPipeline = null, string? pipelineId = null, string? assignmentStatus = null) {
+        public async Task<(IReadOnlyList<PackageState> Items, int TotalCount)> GetPackagesAsync(string? category, CancellationToken cancellationToken, string? geometry = null, int page = 1, int pageSize = 20, bool? hasPipeline = null, string? pipelineId = null, string? assignmentStatus = null, string? query = null) {
             ArgumentOutOfRangeException.ThrowIfLessThan(page, 1);
             ArgumentOutOfRangeException.ThrowIfLessThan(pageSize, 1);
             ArgumentOutOfRangeException.ThrowIfGreaterThan(pageSize, MaximumPageSize);
@@ -117,22 +118,42 @@ namespace DataCatalague.Api.Repositories
                 candidates = resolved.ToArray();
             }
 
+            return SelectPage(candidates, this._assignments, category, page, pageSize, hasPipeline, pipelineId, assignmentStatus, query, cancellationToken);
+        }
+
+        internal static (IReadOnlyList<PackageState> Items, int TotalCount) SelectPage(
+            IEnumerable<KeyValuePair<string, PackageState>> candidates, PipelineAssignmentIndex assignments,
+            string? category, int page, int pageSize, bool? hasPipeline, string? pipelineId, string? assignmentStatus,
+            string? query, CancellationToken cancellationToken) {
             cancellationToken.ThrowIfCancellationRequested();
-            // Count and page use the same captured states; no event-store reads or geometry hydration.
-            var matching = candidates
-                .Where(item => category is null || string.Equals(item.Value.Category?.Value, category, StringComparison.Ordinal))
-                .Select(item => (item.Key, State: item.Value, Assignment: this._assignments.GetSnapshot(item.Key)))
-                .Where(item => (hasPipeline is null || (item.Assignment.PipelineIds.Length > 0) == hasPipeline.Value)
-                    && (pipelineId is null || item.Assignment.PipelineIds.Contains(pipelineId, StringComparer.Ordinal))
-                    && (assignmentStatus is null || item.Assignment.Status == assignmentStatus))
-                .OrderBy(item => item.Key, StringComparer.Ordinal)
-                .ToArray();
+            // Count and page use the same captured states and assignments, without event-store or geometry reads.
+            var matching = new List<(string Id, PackageState State, PackageAssignmentSnapshot Assignment)>();
+            foreach (var candidate in candidates) {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (category is not null && !string.Equals(candidate.Value.Category?.Value, category, StringComparison.Ordinal)) {
+                    continue;
+                }
+                if (!string.IsNullOrEmpty(query) && !PackageSearchQuery.Matches(candidate.Key, candidate.Value.MetaData, query)) {
+                    continue;
+                }
+
+                var assignment = assignments.GetSnapshot(candidate.Key);
+                if ((hasPipeline is null || (assignment.PipelineIds.Length > 0) == hasPipeline.Value)
+                    && (pipelineId is null || assignment.PipelineIds.Contains(pipelineId, StringComparer.Ordinal))
+                    && (assignmentStatus is null || assignment.Status == assignmentStatus)) {
+                    matching.Add((candidate.Key, candidate.Value, assignment));
+                }
+            }
+
+            cancellationToken.ThrowIfCancellationRequested();
+            matching.Sort(static (left, right) => StringComparer.Ordinal.Compare(left.Id, right.Id));
+            cancellationToken.ThrowIfCancellationRequested();
             var offset = ((long)page - 1) * pageSize;
-            IReadOnlyList<PackageState> items = offset >= matching.Length
+            IReadOnlyList<PackageState> items = offset >= matching.Count
                 ? []
                 : matching.Skip((int)offset).Take(pageSize).Select(item => item.State with { AssignmentSnapshot = item.Assignment }).ToArray();
             cancellationToken.ThrowIfCancellationRequested();
-            return (items, matching.Length);
+            return (items, matching.Count);
         }
 
         private Dictionary<string, HashSet<string>> FindIntersectingAois(string json, CancellationToken cancellationToken) {
@@ -310,45 +331,46 @@ namespace DataCatalague.Api.Repositories
             }
         }
 
-        public string AddPackageAOI(Geometry geometry, string packageId, string absoluteUri) {
-            using (var connector = this.createGeodatabase()) {
-                using var fc = geometry.GeometryType switch {
-                    GeometryType.Point => connector.OpenDataset<FeatureClass>(this._featureClassDefinitions["point"].GetName()),
-                    GeometryType.Multipoint => connector.OpenDataset<FeatureClass>(this._featureClassDefinitions["pointset"].GetName()),
-                    GeometryType.Polyline => connector.OpenDataset<FeatureClass>(this._featureClassDefinitions["curve"].GetName()),
-                    GeometryType.Polygon => connector.OpenDataset<FeatureClass>(this._featureClassDefinitions["surface"].GetName()),
-                    _ => throw new NotImplementedException(),
-                };
-
-                using var buffer = fc.CreateRowBuffer();
-                buffer["ps"] = "S-840";
-                buffer["code"] = nameof(PackageCoverage);
-                buffer["attributebindings"] = new PackageCoverage { packageId = packageId, absoluteUri = absoluteUri }.Flatten();
-                buffer["shape"] = geometry;
-
-                using var row = fc.CreateRow(buffer);
-
-                return $"{fc.GetName().Split('.')[^1]}::{row.GetGlobalID():B}";
+        /// <summary>Stores the supplied simplified polygon in the native surface class without enveloping it.</summary>
+        public string AddPackageAOI(Polygon geometry, string packageId, string absoluteUri) {
+            using var connector = this.createGeodatabase();
+            using var fc = connector.OpenDataset<FeatureClass>(this._featureClassDefinitions["surface"].GetName());
+            using var definition = fc.GetDefinition();
+            var projected = ProjectPackageGeometry(geometry, definition.GetSpatialReference(), nameof(PackageCoverage), validateCoverage: true);
+            if (projected.GeometryType != definition.GetShapeType()) {
+                throw new InvalidOperationException($"Cannot store package coverage in '{fc.GetName()}': target type {definition.GetShapeType()}.");
             }
+            var compatible = MatchDimensions(projected, definition.HasZ(), definition.HasM());
+            using var buffer = fc.CreateRowBuffer();
+            buffer["ps"] = "S-840";
+            buffer["code"] = nameof(PackageCoverage);
+            buffer["attributebindings"] = new PackageCoverage { packageId = packageId, absoluteUri = absoluteUri }.Flatten();
+            buffer[definition.GetShapeField()] = compatible;
+            using var row = fc.CreateRow(buffer);
+            return $"{fc.GetName().Split('.')[^1]}::{row.GetGlobalID():B}";
         }
 
         /// <summary>Stores a package AOI and its complete detail groups in one geodatabase transaction.</summary>
-        /// <param name="aoi">The WGS84 envelope rectangle.</param>
+        /// <param name="aoi">The authoritative supplied polygon, or the fallback polygon for calculated coverage.</param>
         /// <param name="points">All detailed points, if present.</param>
         /// <param name="curves">All detailed line parts, if present.</param>
         /// <param name="surfaces">All detailed polygon rings, if present.</param>
+        /// <param name="aoiPolicy">Preserve supplied coverage or calculate the legacy post-projection envelope.</param>
         /// <param name="packageId">The package identity written to attribute bindings.</param>
         /// <param name="absoluteUri">The URI of the original source document.</param>
         /// <param name="cancellationToken">Cancels before or between row writes.</param>
         /// <returns>References used by PackageCreated and DetailedGeometryAdded.</returns>
-        public (string Aoi, DetailedGeometry Details) AddPackageGeometries(Polygon aoi, Multipoint? points, Polyline? curves, Polygon? surfaces, string packageId, string absoluteUri, CancellationToken cancellationToken) {
+        public (string Aoi, DetailedGeometry Details) AddPackageGeometries(Polygon aoi, Multipoint? points, Polyline? curves, Polygon? surfaces, SimplifiedAoiPolicy aoiPolicy, string packageId, string absoluteUri, CancellationToken cancellationToken) {
             cancellationToken.ThrowIfCancellationRequested();
+            if (aoiPolicy is not (SimplifiedAoiPolicy.PreserveSupplied or SimplifiedAoiPolicy.CalculateFromDetails)) {
+                throw new ArgumentOutOfRangeException(nameof(aoiPolicy));
+            }
             using var connector = this.createGeodatabase();
             string aoiRef = string.Empty;
             var pointRefs = new List<string>();
             string? curveRef = null, surfaceRef = null;
             connector.ApplyEdits(() => {
-                aoiRef = Insert(aoi, "surface", nameof(PackageCoverage), true);
+                aoiRef = Insert(aoi, "surface", nameof(PackageCoverage), aoiPolicy == SimplifiedAoiPolicy.CalculateFromDetails);
                 if (points is not null && !points.IsEmpty) {
                     var table = points.PointCount == 1 ? "point" : "pointset";
                     using var pointClass = connector.OpenDataset<FeatureClass>(this._featureClassDefinitions[table].GetName());
@@ -380,12 +402,12 @@ namespace DataCatalague.Api.Repositories
                 using var fc = connector.OpenDataset<FeatureClass>(this._featureClassDefinitions[table].GetName());
                 using var definition = fc.GetDefinition();
                 var spatialReference = definition.GetSpatialReference();
-                var projected = GeometryEngine.Instance.Project(geometry, spatialReference);
+                var projected = ProjectPackageGeometry(geometry, spatialReference, code, validateCoverage: code == nameof(PackageCoverage) && !rectangle);
                 if (rectangle) {
                     // Envelope the full details after projection so the AOI is
                     // still an axis-aligned rectangle in the destination system.
                     Geometry?[] details = [points, curves, surfaces];
-                    var extents = details.OfType<Geometry>().Select(detail => GeometryEngine.Instance.Project(detail, spatialReference).Extent).ToArray();
+                    var extents = details.OfType<Geometry>().Select(detail => ProjectPackageGeometry(detail, spatialReference, nameof(PackageDetailedGeometry)).Extent).ToArray();
                     var xmin = extents.Min(extent => extent.XMin);
                     var ymin = extents.Min(extent => extent.YMin);
                     var xmax = extents.Max(extent => extent.XMax);
@@ -394,6 +416,7 @@ namespace DataCatalague.Api.Repositories
                     if (xmin == xmax) { xmin = Math.Min(xmin, fallback.XMin); xmax = Math.Max(xmax, fallback.XMax); }
                     if (ymin == ymax) { ymin = Math.Min(ymin, fallback.YMin); ymax = Math.Max(ymax, fallback.YMax); }
                     projected = PolygonBuilderEx.CreatePolygon(EnvelopeBuilderEx.CreateEnvelope(xmin, ymin, xmax, ymax, spatialReference));
+                    PackageCreationGeometryValidation.ValidateNative(projected, nameof(PackageCoverage));
                 }
                 var expectedType = definition.GetShapeType();
                 var hasZ = definition.HasZ();
@@ -417,6 +440,24 @@ namespace DataCatalague.Api.Repositories
                     this._logger.LogError(exception, "Package geometry write failed. PackageId: {PackageId}, Table: {Table}, ShapeField: {ShapeField}, GeometryType: {GeometryType}, HasZ: {HasZ}, HasM: {HasM}.", packageId, fc.GetName(), definition.GetShapeField(), compatible.GeometryType, compatible.HasZ, compatible.HasM);
                     throw new InvalidOperationException($"Could not write package '{packageId}' geometry to '{fc.GetName()}' ({expectedType}, HasZ={hasZ}, HasM={hasM}). See the geometry diagnostics for the native error.", exception);
                 }
+            }
+        }
+
+        private static Geometry ProjectPackageGeometry(Geometry geometry, SpatialReference spatialReference, string name, bool validateCoverage = false) {
+            if (spatialReference is null || spatialReference.IsUnknown) {
+                throw new InvalidOperationException("The package feature class must have a known spatial reference.");
+            }
+            try {
+                var projected = GeometryEngine.Instance.Project(geometry, spatialReference);
+                PackageCreationGeometryValidation.ValidateCoordinates(projected, name);
+                if (projected.GeometryType != geometry.GeometryType || !projected.SpatialReference.IsEqual(spatialReference)) {
+                    throw new InvalidDataException($"{name} did not project to the expected geometry type and spatial reference.");
+                }
+                if (validateCoverage) { PackageCreationGeometryValidation.ValidateNative(projected, name); }
+                return projected;
+            }
+            catch (Exception exception) when (exception is ArcGIS.Core.Geometry.Exceptions.GeometryException or ArgumentException) {
+                throw new InvalidDataException($"{name} cannot be projected into the package feature class spatial reference.", exception);
             }
         }
 
@@ -478,6 +519,8 @@ namespace DataCatalague.Api.Repositories
         public ValueTask<EventHandlingStatus> HandleEvent(IMessageConsumeContext context) {
             var status = context.Message switch {
                 PackagesEvents.V1.PackageCreated evt => this.Handle_PackageCreated(evt),
+                PackagesEvents.V1.DescriptionsUpdated evt => this.Handle_PackageUpdated(context.Stream.GetId(), evt),
+                PackagesEvents.V1.MetadataUpdated evt => this.Handle_PackageUpdated(context.Stream.GetId(), evt),
                 PackagesEvents.V1.SeverityUpdated evt => this.Handle_PackageUpdated(context.Stream.GetId(), evt),
                 PackagesEvents.V1.DetailedGeometryAdded evt => this.Handle_PackageUpdated(context.Stream.GetId(), evt),
                 PackagesEvents.V1.GeometryReplaced evt => this.Handle_PackageUpdated(context.Stream.GetId(), evt),

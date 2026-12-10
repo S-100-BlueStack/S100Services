@@ -684,8 +684,10 @@ intended for normal operation; demo disclosure remains in Send/Accept notices on
 A single viewport-clamped tooltip is shown at a time. It follows the mouse with a small offset,
 while keyboard-focus help remains anchored to its control. Tooltips cannot capture pointer events
 or block hover on neighboring Tools/Export menu items. Tooltip state updates in place with action
-changes and is disposed with its owner. Escape dismisses action help; inside an open Tools menu,
-Escape also follows the established menu-close path. Non-interactive headings and empty action-bar
+changes and is disposed with its owner. Enabled Analyze, Review and History Tools items
+use their visible labels. Explicit consequences and disabled or busy explanations still
+use the shared tooltip, with hover bound to the menu node for native disabled buttons.
+Escape follows the established menu-close path inside Tools. Non-interactive headings and empty action-bar
 areas do not show tooltips merely because they have accessible labels. Product error triggers show
 only the existing selectable error overlay on hover/focus, which can be pinned by clicking.
 
@@ -716,6 +718,14 @@ navigation semantics are unchanged.
 ## Unified popup action presentation (FI-029)
 
 All resolved Product contexts use the same four-slot F7A-style action bar and stable keyed controls. `popupWorkflowActions.js` owns the shared action descriptors. `popupActionConfig.js` attaches live dispatch only through a verified source-owned session; unsupported controls remain focusable with explanation and cannot dispatch. The established `packageActionSession.js` still requires authoritative package identity and must not be invoked for standalone or mock sources. Backend Freeze/Export/Cancel Export modules remain in the codebase but no longer define a separate popup action row. Tools navigations remain capability-aware.
+
+### PC-UX-POLISH-01B popup presentation
+
+The status-tinted header keeps its existing copy, Collection and close controls. The 40 px action
+slots use native medium Calcite icons, with Tools visually separated at the end of the Main Map
+row. The Tools menu can open above the trigger when space below is limited. Analyze continues to
+use its three page-owned workflow slots. A separate Package status band precedes the member table,
+where report previews and downloads use aligned square controls inside the owning member column.
 
 ### FI-029 UI acceptance record (2026-10-26)
 
@@ -804,3 +814,11 @@ provides the canonical Product name, external export status label and optional c
 The rendered body updates from a committed bulk refresh in the existing popup. The header
 Collection action revalidates the current Graphic and exact source-qualified identity. S-102
 opens no action bar, workspace, report or compatibility backend session.
+
+### Scheduler-backed package actions
+
+The selected S-101 product status includes the exact package identity, authorized controls,
+pause version and rejected delivery IDs. Pause and Resume use the product hold resource.
+Discard and Accept complete through the product discard resource. Send enqueues publication
+for the exact package and polls the shared job. The UI refreshes authoritative status after
+a command and keeps the selected popup session and focus.

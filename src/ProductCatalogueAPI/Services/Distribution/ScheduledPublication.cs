@@ -15,31 +15,36 @@ namespace ProductCatalogueAPI.Services.Distribution;
 
 /// <summary>Queues exact delivery intent and fences the non-repeatable provider handoff.</summary>
 public sealed class ScheduledPublication(ScheduledJobRepository jobs, IOptionsMonitor<SendToIcEncOptions> enc,
-    EncCatalogueVersionFence versions, TimeProvider clock)
+    EncCatalogueVersionFence versions, TimeProvider clock, IS128Catalogue catalogue)
 {
     /// <summary>Persists the selected mode and candidate identities before assigning a lease.</summary>
     internal Task<Guid> QueuePairAsync(string name, Guid packageId, EncPackageSendMember[] members, CancellationToken token, SendToIcEncMode mode = SendToIcEncMode.Live) =>
         jobs.EnqueueWorkflowAsync(ScheduledJobType.PublishDataset, packageId.ToString("D"),
             new PublicationWork(name, ProductSpecification.S101, mode, packageId, members), token, packageId);
 
-    internal Task<PublicationInput[]?> PrepareAsync(Guid id, JobLease lease, string sid, CancellationToken token) =>
-        jobs.UseWorkflowAsync<PublicationInput[]>(id, lease, sid, ScheduledJobType.PublishDataset, async (db, tx, payload) => {
+    /// <summary>Queues a single independent bathymetric candidate on the common publication slot.</summary>
+    internal Task<Guid> QueueBathymetricAsync(EncPackageSendMember member, int publishedEdition, SendToIcEncMode mode, CancellationToken token) =>
+        jobs.EnqueueWorkflowAsync(ScheduledJobType.PublishBathymetricSurface, member.RevisionId.ToString("D"),
+            new PublicationWork(member.DatasetName, ProductSpecification.S102, mode, null, [member], publishedEdition), token);
+
+    internal Task<PublicationInput[]?> PrepareAsync(Guid id, JobLease lease, string sid, CancellationToken token, ScheduledJobType type = ScheduledJobType.PublishDataset) =>
+        jobs.UseWorkflowAsync<PublicationInput[]>(id, lease, sid, type, async (db, tx, payload) => {
             var work = payload is null ? null : JsonSerializer.Deserialize<PublicationWork>(payload);
             if (work is null || !ModeMatches(work))
                 return null;
-            return await ReservePairAsync(db, tx, work, id, token);
+            return await ReserveAsync(db, tx, work, id, token);
         }, token);
 
     /// <summary>Revalidates the live publication observation after bytes have been staged locally.</summary>
-    internal async Task<bool> IsTransferCurrentAsync(Guid id, JobLease lease, string sid, CancellationToken token, bool refreshCatalogue = false) {
-        var work = await jobs.ReadWorkflowAsync<PublicationWork>(id, lease, sid, ScheduledJobType.PublishDataset, token);
+    internal async Task<bool> IsTransferCurrentAsync(Guid id, JobLease lease, string sid, CancellationToken token, bool refreshCatalogue = false, ScheduledJobType type = ScheduledJobType.PublishDataset) {
+        var work = await jobs.ReadWorkflowAsync<PublicationWork>(id, lease, sid, type, token);
         return work is not null && ModeMatches(work) &&
             await IsCurrentAsync(work, token, refreshCatalogue);
     }
 
     /// <summary>Records all reserved outcomes together, including uncertain or interrupted transfers.</summary>
-    internal Task<JobReceipt?> SubmitAsync(Guid id, string sid, JobLease lease, PublicationOutcome[] outcomes, CancellationToken token) =>
-        jobs.CompleteWorkflowAsync(id, lease, sid, ScheduledJobType.PublishDataset, async (db, tx, payload) => {
+    internal Task<JobReceipt?> SubmitAsync(Guid id, string sid, JobLease lease, PublicationOutcome[] outcomes, CancellationToken token, ScheduledJobType type = ScheduledJobType.PublishDataset) =>
+        jobs.CompleteWorkflowAsync(id, lease, sid, type, async (db, tx, payload) => {
             var work = payload is null ? null : JsonSerializer.Deserialize<PublicationWork>(payload);
             if (work is null || work.Mode is not (SendToIcEncMode.Live or SendToIcEncMode.Simulation) ||
                 (work.Mode == SendToIcEncMode.Simulation && !ModeMatches(work)))
@@ -90,10 +95,18 @@ public sealed class ScheduledPublication(ScheduledJobRepository jobs, IOptionsMo
             return true;
         }, token, ScheduledJobRepository.HashWorkflowResult(outcomes));
 
-    private async Task<PublicationInput[]?> ReservePairAsync(SqlConnection db, SqlTransaction tx, PublicationWork work,
+    private async Task<PublicationInput[]?> ReserveAsync(SqlConnection db, SqlTransaction tx, PublicationWork work,
         Guid jobId, CancellationToken token) {
         var packageId = work.PackageId;
         var members = work.Members;
+        if (work.Specification == ProductSpecification.S102) {
+            if (packageId is not null || members is not [{ Specification: ProductSpecification.S102 } member] ||
+                !await IsCurrentAsync(work, token, refreshCatalogue: true))
+                return null;
+            var reserved = await IcEncDeliveryRepository.ReserveScheduledAsync(db, tx, member.DatasetName, member.Specification,
+                member.Edition, member.Update, jobId, clock.GetUtcNow().UtcDateTime, token, revisionId: member.RevisionId, mode: work.Mode);
+            return reserved is null ? null : [reserved];
+        }
         var s101 = members.SingleOrDefault(m => m.Specification == ProductSpecification.S101);
         var s57 = members.SingleOrDefault(m => m.Specification == ProductSpecification.S57);
         if (s101 is null || members.Length != (s57 is null ? 1 : 2))
@@ -101,7 +114,7 @@ public sealed class ScheduledPublication(ScheduledJobRepository jobs, IOptionsMo
         var active = await db.ExecuteScalarAsync<int>(new CommandDefinition("""
             SELECT COUNT(*) FROM dbo.EncPackage p WITH (UPDLOCK, HOLDLOCK)
             WHERE p.package_id = @PackageId AND p.source_dataset_name = @S101 AND (p.s57_dataset_name = @S57 OR p.s57_dataset_name IS NULL AND @S57 IS NULL)
-              AND p.s101_discarded = 0 AND p.s57_discarded = 0 AND NULLIF(LTRIM(RTRIM(p.error_message)), '') IS NULL;
+              AND p.s101_discarded = 0 AND p.s57_discarded = 0 AND p.is_paused = 0 AND NULLIF(LTRIM(RTRIM(p.error_message)), '') IS NULL;
             """, new { PackageId = packageId, S101 = s101.DatasetName, S57 = s57?.DatasetName }, tx, cancellationToken: token));
         if (active != 1)
             return null;
@@ -130,9 +143,20 @@ public sealed class ScheduledPublication(ScheduledJobRepository jobs, IOptionsMo
     }
 
     private bool ModeMatches(PublicationWork work) =>
-        (work.Mode is SendToIcEncMode.Live or SendToIcEncMode.Simulation) && enc.CurrentValue.Mode == work.Mode;
+        (work.Mode is SendToIcEncMode.Live or SendToIcEncMode.Simulation) &&
+        (work.Specification == ProductSpecification.S102 ? enc.Get(SendToIcEncOptions.BathymetricSectionName) : enc.CurrentValue).Mode == work.Mode;
 
     private async Task<bool> IsCurrentAsync(PublicationWork work, CancellationToken token, bool refreshCatalogue = false) {
+        if (work.Specification == ProductSpecification.S102) {
+            if (!catalogue.IsAvailable || work.Members is not [{ Specification: ProductSpecification.S102 } surface] ||
+                work.PublishedEdition is not int expected)
+                return false;
+            var version = refreshCatalogue
+                ? await catalogue.ReadFreshElectronicProductVersionAsync(surface.DatasetName, "S102", token)
+                : await catalogue.ReadElectronicProductVersionAsync(surface.DatasetName, "S102", token);
+            return version is not null && (version.Edition ?? 0) == expected;
+        }
+
         foreach (var member in work.Members) {
             var export = await jobs.FindEncExportAsync(member.RevisionId, token);
             if (export is not Guid exportId || await jobs.ReadEncPlanAsync(exportId, token) is not { } plan ||
@@ -144,5 +168,5 @@ public sealed class ScheduledPublication(ScheduledJobRepository jobs, IOptionsMo
         return true;
     }
 
-    internal sealed record PublicationWork(string DatasetName, ProductSpecification Specification, SendToIcEncMode Mode, Guid PackageId, EncPackageSendMember[] Members);
+    internal sealed record PublicationWork(string DatasetName, ProductSpecification Specification, SendToIcEncMode Mode, Guid? PackageId, EncPackageSendMember[] Members, int? PublishedEdition = null);
 }

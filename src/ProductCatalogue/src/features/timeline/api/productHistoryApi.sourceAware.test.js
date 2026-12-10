@@ -61,7 +61,7 @@ test("legacy compatibility History calls backend directly without workspace reso
 
   assert.equal(resolverCalls, 0);
   assert.equal(getCalls.length, 1);
-  assert.equal(getCalls[0][0], "electronicproducts/AOI-1/history");
+  assert.equal(getCalls[0][0], "products/AOI-1/history");
   assert.equal(history.endpointAvailable, true);
   assert.equal(history.source, "backend");
   assert.equal(history.datasetName, "AOI-1");
@@ -80,7 +80,7 @@ test("explicit compatibility ProductContext keeps the established backend reques
   });
 
   assert.equal(calls.length, 1);
-  assert.equal(calls[0][0], "electronicproducts/AOI-1/history");
+  assert.equal(calls[0][0], "products/AOI-1/history");
   assert.equal(history.endpointAvailable, true);
 });
 

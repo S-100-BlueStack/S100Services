@@ -6,7 +6,7 @@ const artifact = {
   id: "12345678-1234-1234-1234-123456789abc",
   fileName: "Harbour.vld",
   datasetName: "Harbour",
-  url: "/electronicproducts/Harbour/artifacts/12345678-1234-1234-1234-123456789abc",
+  url: "/artifact/12345678-1234-1234-1234-123456789abc/download",
 };
 
 function harness(t) {

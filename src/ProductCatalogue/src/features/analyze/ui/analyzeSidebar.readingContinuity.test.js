@@ -4,6 +4,7 @@ import { runInNewContext } from "node:vm";
 import test from "node:test";
 import * as reading from "./analyzeReadingContinuity.js";
 import * as datasets from "../domain/analyzeDatasetList.js";
+import * as catalogDomain from "../../products/domain/productCatalog.js";
 
 // Model the native DOM operations used by the sidebar. The isolated browser
 // acceptance separately verifies real layout, scroll clamping and focus.
@@ -24,7 +25,19 @@ function createDocument() {
     listeners = {};
     classList = {
       add: (...names) => {
-        this.className += ` ${names.join(" ")}`;
+        this.className = [
+          ...new Set([...this.className.split(/\s+/).filter(Boolean), ...names]),
+        ].join(" ");
+      },
+      remove: (name) => {
+        this.className = this.className
+          .split(/\s+/)
+          .filter((value) => value !== name)
+          .join(" ");
+      },
+      toggle: (name, force) => {
+        if (force) this.classList.add(name);
+        else this.classList.remove(name);
       },
     };
     constructor(tag) {
@@ -111,12 +124,31 @@ function createDocument() {
     addEventListener(name, callback) {
       this.listeners[name] = callback;
     }
+    dispatchEvent(event) {
+      const parent = this.parentElement;
+      this.listeners[event.type]?.(event);
+      if (event.bubbles) parent?.dispatchEvent(event);
+      return !event.defaultPrevented;
+    }
+    emit(type, options = {}) {
+      const event = {
+        type,
+        target: this,
+        preventDefault() {
+          this.defaultPrevented = true;
+        },
+        ...options,
+      };
+      this.dispatchEvent(event);
+      return event;
+    }
     click() {
-      this.listeners.click?.();
+      this.emit("click");
     }
     getClientRects() {
       if (!this.isConnected || this.hidden) return [];
       for (let node = this; node.parentElement; node = node.parentElement) {
+        if (node.parentElement.hidden) return [];
         if (
           node.parentElement.tagName === "DETAILS" &&
           !node.parentElement.open &&
@@ -131,11 +163,16 @@ function createDocument() {
       return { top: 0, bottom: 0 };
     }
     focus() {
-      if (!this.disabled && this.getClientRects().length) document.activeElement = this;
+      if (this.disabled || !this.getClientRects().length || document.activeElement === this) return;
+      const previous = document.activeElement;
+      document.activeElement = this;
+      previous?.emit("focusout", { bubbles: true });
+      this.emit("focus");
     }
-    setSelectionRange(start, end) {
+    setSelectionRange(start, end, direction = "none") {
       this.selectionStart = start;
       this.selectionEnd = end;
+      this.selectionDirection = direction;
     }
   }
   document.createElement = (tag) => new Element(tag);
@@ -152,8 +189,22 @@ const source = (await readFile(new URL("./analyzeSidebar.js", import.meta.url), 
   .replace(/^import "[^"]+";\s*/gm, "")
   .replace(/export function/g, "function");
 
+const pickerSource = (
+  await readFile(new URL("../../products/ui/productPicker.js", import.meta.url), "utf8")
+)
+  .replace(/^import[\s\S]*?from "[^"]+";\s*/gm, "")
+  .replace(/export function/g, "function");
+
 function harness() {
   const document = createDocument();
+  const timeouts = [];
+  const createPicker = runInNewContext(`${pickerSource}\ncreateProductPickerForm;`, {
+    document,
+    CustomEvent,
+    window: { setTimeout: (callback) => timeouts.push(callback) },
+    ...catalogDomain,
+  });
+  let pickerOptions;
   const el = (tag, text) => Object.assign(document.createElement(tag), { textContent: text });
   const render = runInNewContext(`${source}\nrenderAnalyzeSidebar;`, {
     document,
@@ -170,13 +221,9 @@ function harness() {
     createProductHistoryStateMessage: ({ title, message }) => el("p", `${title}: ${message}`),
     createProductHistorySummary: () => el("div", "Summary"),
     createProductHistoryEventList: () => el("div", "History events"),
-    createProductPickerForm() {
-      const form = el("form", "");
-      form.className = "pc-product-picker";
-      const input = el("input", "");
-      input.className = "pc-product-picker__input";
-      form.append(input);
-      return form;
+    createProductPickerForm(options) {
+      pickerOptions = options;
+      return createPicker(options);
     },
     appendValidationViewerAction: (container) => container.appendChild(el("button", "View report")),
     appendIcEncReportViewerAction: (container) =>
@@ -186,6 +233,11 @@ function harness() {
   let owner = {};
   return {
     document,
+    pickerOptions: () => pickerOptions,
+    flushFocusout() {
+      while (timeouts.length) timeouts.shift()();
+    },
+    results: () => document.querySelector(".pc-product-picker__results"),
     render(products, options = {}) {
       render({
         datasetNames: products.map((product) => product.datasetName),
@@ -207,7 +259,7 @@ function harness() {
 }
 
 function report(id, datasetName = "A", kind = "ValidationDiagnostic", revisionId = "r1") {
-  const url = `/electronicproducts/${datasetName}/artifacts/${id}`;
+  const url = `/artifact/${id}/download`;
   return {
     id,
     title: "Report.vld",
@@ -239,6 +291,17 @@ function product(datasetName, source = "enc", extra = {}) {
 }
 const section = (card, name) => card.querySelector(`.analyze-${name}`);
 const reports = (card) => card.querySelectorAll(".analyze-internal-validation__report");
+
+test("Analyze requests an anchored picker overlay that stays closed after selection", () => {
+  const h = harness();
+  h.render([product("A")]);
+  const options = h.pickerOptions();
+  assert.equal(options.overlayResults, true);
+  assert.equal(options.suppressResultsOnCommit, true);
+  assert.equal(options.requireCatalogMatch, true);
+  assert.equal(options.eventName, "pc-analyze-dataset-add");
+  assert.deepEqual([...options.excludedProductNames], ["A"]);
+});
 
 test("targeted refresh keeps unrelated Product DOM, report nodes, focus and disclosures", () => {
   const h = harness();
@@ -412,4 +475,114 @@ test("duplicate Product identity cannot reuse an ambiguous card or reading state
   h.render([a]);
   assert.ok(!before.includes(h.cards()[0]));
   assert.equal(h.cards()[0].open, true);
+});
+
+test("Analyze preserves an explicitly dismissed picker draft when replacing the catalog", () => {
+  const h = harness();
+  const a = product("A");
+  h.render([a]);
+  const input = h.picker();
+  input.value = "Harbour";
+  input.setSelectionRange(1, 4);
+  input.focus();
+  input.dataset.productPickerResultsDismissed = "true";
+
+  for (let count = 0; count < 2; count++) {
+    h.render([a], { productCatalog: { products: ["A", "Harbour"] } });
+    const next = h.picker();
+    assert.equal(h.document.activeElement, next);
+    assert.equal(next.value, "Harbour");
+    assert.deepEqual([next.selectionStart, next.selectionEnd], [1, 4]);
+    assert.equal(next.dataset.productPickerResultsDismissed, "true");
+  }
+  const outside = h.document.body.appendChild(h.document.createElement("button"));
+  outside.focus();
+  h.render([a], { productCatalog: { products: ["A", "Harbour"] } });
+  assert.equal(h.document.activeElement, outside);
+  assert.equal(h.picker().dataset.productPickerResultsDismissed, undefined);
+});
+
+for (const selection of ["suggestion", "submit"]) {
+  test(`Analyze ${selection} keeps suggestions closed through synchronous and later sidebar renders`, () => {
+    const h = harness();
+    h.render([]);
+    const input = h.picker();
+    input.focus();
+    input.value = "A";
+    input.emit("input");
+    assert.equal(h.results().hidden, false);
+    const additions = [];
+    h.root().addEventListener("pc-analyze-dataset-add", (event) => {
+      const names = [...event.detail.productNames];
+      additions.push(names);
+      // Publish the selected composition before the asynchronous content load,
+      // as Analyze does when the Introduction selection requirement becomes ready.
+      h.render([], { datasetNames: names, loading: true });
+    });
+
+    if (selection === "suggestion") {
+      const option = h.results().querySelector(".pc-product-picker__option");
+      option.focus();
+      option.click();
+    } else {
+      input.closest(".pc-product-picker").emit("submit");
+    }
+    h.flushFocusout();
+    assert.deepEqual(additions, [["A"]]);
+    assert.equal(input.isConnected, false);
+    assert.equal(h.list().querySelector(".analyze-dataset-list__item-name").textContent, "A");
+
+    const assertClosed = () => {
+      assert.equal(h.document.activeElement, h.picker());
+      assert.equal(h.picker().value, "");
+      assert.equal(h.picker().getAttribute("aria-expanded"), "false");
+      assert.equal(h.results().hidden, true, "suggestions must not cover Manage Products");
+    };
+    assertClosed();
+    for (let count = 0; count < 2; count++) {
+      const previous = h.picker();
+      h.render([product("A")], { productCatalog: { products: ["A", "B", "C"] } });
+      h.flushFocusout();
+      assert.notEqual(h.picker(), previous);
+      assertClosed();
+    }
+
+    const next = h.picker();
+    next.click();
+    assert.equal(h.results().hidden, false);
+    assert.equal(h.results().querySelector(".pc-product-picker__option").textContent, "B");
+    next.emit("keydown", { key: "Escape" });
+    assert.equal(h.results().hidden, true);
+    next.emit("keydown", { key: "ArrowDown" });
+    assert.equal(h.results().hidden, false);
+    assert.equal(h.document.activeElement, h.results().querySelector(".pc-product-picker__option"));
+    const outside = h.document.body.appendChild(h.document.createElement("button"));
+    outside.focus();
+    h.flushFocusout();
+    h.render([product("A")], { productCatalog: { products: ["A", "B", "C"] } });
+    assert.equal(h.document.activeElement, outside);
+    assert.equal(h.results().hidden, true);
+    h.picker().focus();
+    assert.equal(h.results().hidden, false);
+    assert.deepEqual(additions, [["A"]]);
+  });
+}
+
+test("Analyze invalid typed selection keeps the editable draft and open suggestions", () => {
+  const h = harness();
+  h.render([]);
+  const input = h.picker();
+  input.focus();
+  input.value = "UNKNOWN";
+  input.emit("input");
+  let additions = 0;
+  h.root().addEventListener("pc-analyze-dataset-add", () => additions++);
+  input.closest(".pc-product-picker").emit("submit");
+  assert.equal(additions, 0);
+  assert.equal(input.value, "UNKNOWN");
+  assert.equal(h.results().hidden, false);
+  assert.match(
+    h.document.querySelector(".pc-product-picker__help").textContent,
+    /Product not found/
+  );
 });

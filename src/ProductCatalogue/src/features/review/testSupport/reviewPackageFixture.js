@@ -146,7 +146,7 @@ export function createReviewPackageFixture() {
     Kind: "ValidationReport",
     FileName: `${record.Id}.txt`,
     MediaType: "text/plain",
-    Url: `electronicproducts/${encodeURIComponent(record.DatasetName ?? "Unknown")}/artifacts/${record.Id}`,
+    Url: `/artifact/${record.Id}/download`,
   }));
   const options = {
     workspaceProductService: productService,

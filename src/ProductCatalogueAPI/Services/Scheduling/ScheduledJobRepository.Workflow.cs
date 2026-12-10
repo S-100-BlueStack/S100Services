@@ -14,7 +14,7 @@ public sealed partial class ScheduledJobRepository
     /// <summary>Streams only the immutable payload named by the current prepared publication attempt.</summary>
     internal async Task<bool> StreamPublicationAsync(Guid jobId, JobLease lease, string sid, Guid deliveryId,
         Func<Stream, string, long, CancellationToken, Task> write, CancellationToken token) {
-        if (await GetAsync(jobId, token) is not { JobType: ScheduledJobType.PublishDataset } ||
+        if (await GetAsync(jobId, token) is not { JobType: ScheduledJobType.PublishDataset or ScheduledJobType.PublishBathymetricSurface } ||
             await CheckLeaseAsync(jobId, lease, sid, renew: false, token) is null)
             return false;
 
@@ -45,7 +45,7 @@ public sealed partial class ScheduledJobRepository
         await db.OpenAsync(token);
         await using var tx = (SqlTransaction)await db.BeginTransactionAsync(token);
         var job = await LockJobAsync(db, tx, id, token);
-        if (job?.JobType != ScheduledJobType.PublishDataset)
+        if (job?.JobType is not (ScheduledJobType.PublishDataset or ScheduledJobType.PublishBathymetricSurface))
             return false;
         if (job.FinishedAtUtc.HasValue)
             return true;
@@ -73,7 +73,7 @@ public sealed partial class ScheduledJobRepository
     }
 
     /// <summary>Locks admission for the work key so the caller can decide whether to reuse the active job.</summary>
-    private static Task<Guid?> FindActiveWorkflowAsync(SqlConnection db, SqlTransaction tx, ScheduledJobType type, string key, CancellationToken token) =>
+    internal static Task<Guid?> FindActiveWorkflowAsync(SqlConnection db, SqlTransaction tx, ScheduledJobType type, string key, CancellationToken token) =>
         db.QuerySingleOrDefaultAsync<Guid?>(new CommandDefinition("""
             SELECT job_id FROM dbo.Job WITH (UPDLOCK, HOLDLOCK, INDEX(UX_Job_ActiveWork))
             WHERE job_type = @Type AND work_key = @Key AND work_key IS NOT NULL AND finished_at_utc IS NULL;
@@ -88,7 +88,7 @@ public sealed partial class ScheduledJobRepository
                 scan_through_utc, attempt, max_attempts, work_key, payload, enqueue_request_id, package_id, revision_id, related_revision_id)
             VALUES (@Id, @Operation, @Type, 0, @Now, @Now, @Now, 0, @Attempts, @Key, @Payload, @RequestId, @PackageId, @RevisionId, @RelatedRevisionId);
             """, new { Id = id, Operation = Guid.NewGuid(), Type = (int)type, Key = key, Payload = payload is null ? null : JsonSerializer.Serialize(payload), RequestId = requestId, PackageId = packageId, RevisionId = revisionId, RelatedRevisionId = relatedRevisionId,
-                Attempts = type is ScheduledJobType.PublishDataset or ScheduledJobType.ExportDataset ? 1 : options.Value.MaxAttempts },
+                Attempts = type is ScheduledJobType.PublishDataset or ScheduledJobType.PublishBathymetricSurface or ScheduledJobType.ExportDataset ? 1 : options.Value.MaxAttempts },
             tx, cancellationToken: token));
         return id;
     }
@@ -132,12 +132,11 @@ public sealed partial class ScheduledJobRepository
     }
 
     /// <summary>Coalesces Scheduler scan ticks and allows a timed-out enqueue to be replayed.</summary>
-    internal async Task<Guid> EnqueueDetectionAsync(Guid requestId, CancellationToken token) {
+    internal async Task<Guid> EnqueueDetectionAsync(ScheduledJobType type, Guid requestId, CancellationToken token) {
         await using var db = (SqlConnection)connections.Create();
         await db.OpenAsync(token);
         await using var tx = (SqlTransaction)await db.BeginTransactionAsync(token);
         const string key = "recurrence";
-        const ScheduledJobType type = ScheduledJobType.DetectENCChanges;
         var active = await FindActiveWorkflowAsync(db, tx, type, key, token);
         var previous = await db.QuerySingleOrDefaultAsync<Guid?>(new CommandDefinition("""
             SELECT job_id FROM dbo.Job WITH (UPDLOCK, HOLDLOCK)

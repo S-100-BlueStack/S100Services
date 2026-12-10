@@ -44,7 +44,7 @@ const artifact = {
   Id: artifactId,
   FileName: "diagnostic.vld",
   Kind: "ValidationDiagnostic",
-  Url: `/electronicproducts/PRODUCT/artifacts/${artifactId}`,
+  Url: `/artifact/${artifactId}/download`,
   ProductSpecification: "S101",
   DatasetName: "PRODUCT",
   TrackId: "track",
@@ -69,10 +69,7 @@ for (const id of ["s57", "s101"]) {
   test(`${id} normalizes source identity independently of Main-map transport`, () => {
     const source = registry.byId.get(id);
     const result = normalizeDataSourcePayload([aoi("NAME-WITHOUT-STANDARD")], source);
-    assert.equal(
-      source.loader?.path ?? null,
-      id === "s101" ? "electronicproducts/aoi?layer=ENC" : null
-    );
+    assert.equal(source.loader?.path ?? null, id === "s101" ? "products/aoi?layer=ENC" : null);
     assert.equal(result.products[0].sourceId, id);
     assert.equal(result.products[0].productSpecification, id.toUpperCase());
     assert.equal(result.products[0].datasetName, "NAME-WITHOUT-STANDARD");
@@ -85,7 +82,7 @@ for (const id of ["s57", "s101"]) {
     const actions = createPopupExportActions(productContext);
     assert.deepEqual(
       actions.map((action) => action.operationKind),
-      id === "s101" ? [] : ["Edition", "Update"]
+      id === "s101" ? [] : ["Candidate"]
     );
     for (const action of actions) {
       assert.equal(isSupportedExportAction(action), true);
@@ -171,10 +168,8 @@ test("failed targeted electronic Product never resolves through another source",
   assert.equal(bulkCalls, 0);
 });
 
-test("normalized export routes have no target override or obsolete jobs suffix", () => {
-  for (const action of ["newedition", "newupdate", "cancel-export"])
-    assert.equal(buildExportRequestPath("A /?", action), `export/A%20%2F%3F/${action}`);
-  assert.throws(() => buildExportRequestPath("A", "rollback"));
+test("normalized export route uses the exact dataset without a version override", () => {
+  assert.equal(buildExportRequestPath("A /?"), "export/A%20%2F%3F");
 });
 
 test("export metadata retains the backend S100 alias and validation diagnostics", () => {
@@ -220,10 +215,7 @@ test("artifact normalization retains revision identity and rejects unsafe URLs",
     "/unrelated/file",
   ])
     assert.equal(normalizeProductArtifact({ ...artifact, Url: url }), null);
-  assert.equal(
-    normalizeProductArtifact({ ...artifact, Url: "/api" + artifact.Url }).url,
-    artifact.Url
-  );
+  assert.equal(normalizeProductArtifact({ ...artifact, Url: "/api" + artifact.Url }), null);
   assert.throws(() => normalizeArtifactHistory({ Success: false }));
 });
 
@@ -245,10 +237,7 @@ test("Analyze loads public metadata and validation history while retaining sourc
         : { Data: { Name: "PRODUCT", Edition: 3, Update: 2, Status: 11 } };
     },
   });
-  assert.deepEqual(calls, [
-    "electronicproducts/PRODUCT",
-    "electronicproducts/PRODUCT/artifacts/history",
-  ]);
+  assert.deepEqual(calls, ["products/PRODUCT", "products/PRODUCT/artifacts/history"]);
   assert.deepEqual(product.aoiGeometry, geometry);
   assert.equal(product.edition, 3);
   assert.equal(product.status, 11);

@@ -13,18 +13,20 @@ export async function uploadProduct(datasetName, { onAccepted } = {}) {
     operationType: PRODUCT_JOB_OPERATION.SEND_TO_ICENC,
     label: "Simulating IC-ENC send",
     onAccepted,
-    startJob: () =>
-      apiRequest(`upload/${encodeURIComponent(datasetName)}`, {
+    startJob: async () => {
+      const result = await apiRequest(`publication/${encodeURIComponent(datasetName)}`, {
         method: "PUT",
-      }),
+      });
+      return result.success
+        ? { ...result, data: { ...result.data, jobType: "PublishDataset" } }
+        : result;
+    },
   });
 }
 
 export async function changeFreezeState(datasetName, state) {
-  const action = state === true ? "freeze" : "unfreeze";
-
-  return apiRequest(`upload/${encodeURIComponent(datasetName)}/${action}`, {
-    method: "PUT",
+  return apiRequest(`products/${encodeURIComponent(datasetName)}/hold`, {
+    method: state === true ? "PUT" : "DELETE",
     timeoutMs: PRODUCT_MUTATION_TIMEOUT_MS,
     headers: {
       "Content-Type": "application/json",
@@ -40,7 +42,7 @@ export async function fetchProductPropertiesByDatasetName(datasetName) {
     };
   }
 
-  const result = await apiRequest(`electronicproducts/${encodeURIComponent(datasetName)}`, {
+  const result = await apiRequest(`products/${encodeURIComponent(datasetName)}`, {
     method: "GET",
     timeoutMs: SELECTED_PRODUCT_REFRESH_TIMEOUT_MS,
     cache: "no-store",
@@ -57,6 +59,6 @@ export async function fetchProductPropertiesByDatasetName(datasetName) {
   }
   return {
     ...result,
-    data: normalizeElectronicProductResponse(result.data),
+    data: normalizeElectronicProductResponse(result.data, datasetName),
   };
 }

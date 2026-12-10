@@ -6,7 +6,7 @@ import { openIcEncReportViewer } from "../ui/icEncReportViewer.js";
 
 const artifactFor = (datasetName, digit) => {
   const id = `${digit}1111111-1111-1111-1111-111111111111`;
-  const url = `/electronicproducts/${datasetName}/artifacts/${id}`;
+  const url = `/artifact/${id}/download`;
   return {
     id,
     datasetName,

@@ -3,8 +3,6 @@ import test from "node:test";
 
 import { applyGlobalHelpTooltips } from "./globalHelpTooltips.js";
 
-const LOCATOR_HELP = "Find a place on the map";
-
 test("replaces the generic Locator action tooltip with geographic hover help", () => {
   const attributes = new Map([
     ["aria-label", "Locator"],
@@ -24,10 +22,16 @@ test("replaces the generic Locator action tooltip with geographic hover help", (
       attributes.delete(name);
     },
     matches(selector) {
-      return selector === "#main-map-locator-button";
+      return selector
+        .split(",")
+        .some((part) => ["#main-map-locator-button", "calcite-action"].includes(part.trim()));
     },
     closest() {
       return null;
+    },
+    toggleAttribute(name, state) {
+      if (state) attributes.set(name, "");
+      else attributes.delete(name);
     },
     hasAttribute(name) {
       return attributes.has(name);
@@ -35,7 +39,7 @@ test("replaces the generic Locator action tooltip with geographic hover help", (
   };
   const root = {
     querySelectorAll(selector) {
-      return selector === "#main-map-locator-button" ? [locatorAction] : [];
+      return selector.includes("#main-map-locator-button") ? [locatorAction] : [];
     },
   };
 
@@ -45,7 +49,6 @@ test("replaces the generic Locator action tooltip with geographic hover help", (
   assert.equal(locatorAction.hasAttribute("title"), false);
   assert.equal(locatorAction.getAttribute("data-app-original-title"), "Locator");
   assert.equal(locatorAction.hasAttribute("data-app-help"), true);
-  assert.equal(LOCATOR_HELP, "Find a place on the map");
 });
 
 test("global help does not restore native titles on application-owned popup controls", () => {
@@ -69,7 +72,7 @@ test("global help does not restore native titles on application-owned popup cont
   };
   applyGlobalHelpTooltips({
     querySelectorAll(selector) {
-      return selector.includes(".popup-action-bar__action") ? [popupControl] : [];
+      return selector.includes("[aria-label]") ? [popupControl] : [];
     },
   });
   assert.equal(popupControl.hasAttribute("title"), false);
@@ -92,28 +95,44 @@ test("Product search help belongs to the navbar action, not the search input", (
       attributes.delete(name);
     },
     matches(selector) {
-      return selector === "#main-map-product-search-button";
+      return selector
+        .split(",")
+        .some((part) =>
+          ["#main-map-product-search-button", "calcite-action"].includes(part.trim())
+        );
     },
     closest() {
       return null;
+    },
+    toggleAttribute(name, state) {
+      if (state) attributes.set(name, "");
+      else attributes.delete(name);
     },
     hasAttribute(name) {
       return attributes.has(name);
     },
   };
+  const searchInputAttributes = new Map([["aria-label", "Find product on map"]]);
   const searchInput = {
-    hasAttribute() {
-      return false;
+    ...action,
+    tagName: "INPUT",
+    getAttribute: (name) => searchInputAttributes.get(name) ?? null,
+    hasAttribute: (name) => searchInputAttributes.has(name),
+    removeAttribute: (name) => searchInputAttributes.delete(name),
+    matches: (selector) => selector === "input, select, textarea, calcite-input, calcite-combobox",
+    toggleAttribute(name, state) {
+      if (state) searchInputAttributes.set(name, "");
+      else searchInputAttributes.delete(name);
     },
   };
   applyGlobalHelpTooltips({
     querySelectorAll(selector) {
-      if (selector === "#main-map-product-search-button") return [action];
-      if (selector === ".main-map-product-search__input") return [searchInput];
+      if (selector.includes("#main-map-product-search-button")) return [action, searchInput];
       return [];
     },
   });
   assert.equal(action.getAttribute("aria-label"), "Search products");
   assert.equal(action.hasAttribute("data-app-help"), true);
   assert.equal(searchInput.hasAttribute("title"), false);
+  assert.equal(searchInput.hasAttribute("data-app-help"), false);
 });

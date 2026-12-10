@@ -5,7 +5,7 @@ import {
 } from "../domain/dashboardActivity.js";
 import { appendDashboardQueryParameters } from "../domain/dashboardQuery.js";
 
-const DASHBOARD_ACTIVITY_ENDPOINT = "electronicproducts/dashboard";
+const DASHBOARD_ACTIVITY_ENDPOINT = "products/dashboard";
 const DASHBOARD_REQUEST_TIMEOUT_MS = 30_000;
 
 export async function fetchDashboardActivity(range, queryState, { signal } = {}) {

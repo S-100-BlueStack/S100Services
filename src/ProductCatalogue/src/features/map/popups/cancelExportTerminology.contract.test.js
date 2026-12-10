@@ -9,23 +9,15 @@ async function readSource(path) {
 }
 
 test("retired Cancel Export popup action leaves the normalized backend wire contract intact", async () => {
-  const [
-    actionConfig,
-    productActions,
-    actionAvailability,
-    exportApi,
-    productJob,
-    operationState,
-    tooltips,
-  ] = await Promise.all([
-    readSource("src/features/map/popups/popupActionConfig.js"),
-    readSource("src/features/map/popups/popupProductActions.js"),
-    readSource("src/features/products/domain/productActionAvailability.js"),
-    readSource("src/features/data/api/exportApi.js"),
-    readSource("src/features/products/domain/productJob.js"),
-    readSource("src/features/products/state/productOperationState.js"),
-    readSource("src/shared/ui/tooltips/globalHelpTooltips.js"),
-  ]);
+  const [actionConfig, productActions, actionAvailability, exportApi, productJob, operationState] =
+    await Promise.all([
+      readSource("src/features/map/popups/popupActionConfig.js"),
+      readSource("src/features/map/popups/popupProductActions.js"),
+      readSource("src/features/products/domain/productActionAvailability.js"),
+      readSource("src/features/data/api/exportApi.js"),
+      readSource("src/features/products/domain/productJob.js"),
+      readSource("src/features/products/state/productOperationState.js"),
+    ]);
 
   assert.doesNotMatch(actionConfig, /id: "rollback"/);
   assert.match(actionConfig, /createPopupWorkflowActions/);
@@ -45,13 +37,8 @@ test("retired Cancel Export popup action leaves the normalized backend wire cont
   assert.match(actionAvailability, /Cancel Export requires an unverified candidate/);
 
   assert.match(exportApi, /export function exportRollback\(datasetName\)/);
-  assert.match(exportApi, /PRODUCT_JOB_OPERATION\.ROLLBACK/);
-  assert.match(
-    exportApi,
-    /runExport\(datasetName, "cancel-export", PRODUCT_JOB_OPERATION\.ROLLBACK\)/
-  );
+  assert.match(exportApi, /products.+\/discard.*method: "PUT"/);
   assert.match(productJob, /ROLLBACK: "CancelExport"/);
   assert.match(operationState, /ROLLBACK: "rollback"/);
   assert.match(operationState, /\[PRODUCT_OPERATION_TYPE\.ROLLBACK\]: "Cancel Export"/);
-  assert.match(tooltips, /rollback: "Cancel export"/);
 });

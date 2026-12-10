@@ -52,7 +52,7 @@ export function createPackageActionSession({
   let hasRetiredPackage = false;
   let restrictionCode = null;
   const abort = new AbortController();
-  const path = `electronicproducts/packages/${encodeURIComponent(sourceName)}`;
+  const path = `products/${encodeURIComponent(sourceName)}`;
 
   function current() {
     return !disposed && isCurrent?.() !== false;
@@ -61,54 +61,51 @@ export function createPackageActionSession({
     if (current()) onChange?.();
   }
 
-  function validate(data) {
-    const get = (name) => data?.[name] ?? data?.[name[0].toUpperCase() + name.slice(1)];
-    const packageId = get("packageId");
-    const canonicalSource = get("sourceDatasetName");
-    const members = get("eligibleMembers");
+  function validate(payload) {
+    const data = payload?.Data ?? payload?.data;
+    const pkg = data?.Package ?? data?.package;
+    const actions = data?.Actions ?? data?.actions;
+    const read = (object, key) => object?.[key] ?? object?.[key[0].toLowerCase() + key.slice(1)];
+    const packageId = read(pkg, "PackageId");
+    const canonicalSource = read(pkg, "SourceDatasetName");
+    const paused = read(actions, "Paused");
     if (
       !/^[0-9a-f-]{36}$/i.test(packageId ?? "") ||
+      read(actions, "PackageId") !== packageId ||
       canonicalSource?.toUpperCase() !== sourceName.toUpperCase() ||
-      typeof get("paused") !== "boolean" ||
-      !Array.isArray(members)
+      typeof paused !== "boolean"
     )
       return null;
-    const eligibleMembers = [];
-    const seen = new Set();
-    const resolvedMemberNames = typeof memberNames === "function" ? memberNames() : memberNames;
-    for (const member of members) {
-      const key = member.key ?? member.Key;
-      const datasetName = member.datasetName ?? member.DatasetName;
-      if (
-        !Object.hasOwn(resolvedMemberNames ?? {}, key) ||
-        datasetName !== resolvedMemberNames[key] ||
-        seen.has(key)
-      )
-        return null;
-      seen.add(key);
-      eligibleMembers.push({ key, datasetName });
-    }
+
+    const resolved = typeof memberNames === "function" ? memberNames() : memberNames;
+    const eligibleMembers = ["s101", "s57"].flatMap((key) => {
+      const datasetName =
+        read(read(pkg, key.toUpperCase()), "DatasetName") ?? read(pkg?.[key], "DatasetName");
+      return datasetName && datasetName === resolved?.[key] ? [{ key, datasetName }] : [];
+    });
+    if (eligibleMembers.length !== 2) return null;
+    const controlVersion = read(actions, "ControlVersion");
+    const validVersion = Number.isSafeInteger(controlVersion) && controlVersion >= 0;
+    const rejectedDeliveryIds = read(actions, "RejectedDeliveryIds");
+    const canAcknowledge =
+      Array.isArray(rejectedDeliveryIds) &&
+      rejectedDeliveryIds.length > 0 &&
+      rejectedDeliveryIds.length <= 2 &&
+      rejectedDeliveryIds.every((id) => /^[0-9a-f-]{36}$/i.test(id));
     return {
       packageId,
-      paused: get("paused"),
-      controlVersion: get("controlVersion") ?? null,
-      canPause: get("canPause") === true,
-      canResume: get("canResume") === true,
-      canDiscard: get("canDiscard") === true,
-      canAcknowledge: get("canAcknowledge") === true,
+      paused,
+      controlVersion,
+      canPause: validVersion && read(actions, "CanPause") === true,
+      canResume: validVersion && read(actions, "CanResume") === true,
+      canDiscard: read(actions, "CanDiscard") === true,
+      canAcknowledge,
+      rejectedDeliveryIds: canAcknowledge ? rejectedDeliveryIds : [],
       canSend:
-        get("canSend") === true &&
-        normalizeEncPackageStatus(get("status")) === 2 &&
-        !get("errorMessage") &&
-        eligibleMembers.length === 2 &&
-        eligibleMembers.some((member) => member.key === "s101") &&
-        eligibleMembers.some((member) => member.key === "s57"),
+        read(actions, "CanSend") === true &&
+        normalizeEncPackageStatus(read(pkg, "Status")) === 2 &&
+        !read(pkg, "ErrorMessage"),
       eligibleMembers,
-      restrictionCode: ["MEMBER_TRACK_MISSING", "MEMBERS_NOT_READY"].includes(
-        get("restrictionCode")
-      )
-        ? get("restrictionCode")
-        : null,
     };
   }
 
@@ -125,7 +122,7 @@ export function createPackageActionSession({
       return false;
     }
     try {
-      const response = await request(`${path}/actions`, {
+      const response = await request(`${path}/status`, {
         method: "GET",
         cache: "no-store",
         signal: abort.signal,
@@ -202,21 +199,33 @@ export function createPackageActionSession({
     publish();
     const currentPackageId = snapshot.packageId;
     try {
-      // Accept is the operator-facing action; Acknowledge remains the backend command.
-      const usesAcknowledgeEndpoint = operation === "accept";
-      const body = ["discard", "send", "accept"].includes(operation)
-        ? { packageId: currentPackageId }
-        : { packageId: currentPackageId, expectedControlVersion: snapshot.controlVersion };
-      const result = await request(
-        `${path}/${usesAcknowledgeEndpoint ? "acknowledge" : operation}`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(body),
-          signal: abort.signal,
-          timeoutMs: REQUEST_TIMEOUT,
-        }
-      );
+      const command = {
+        send: {
+          path: `publication/${encodeURIComponent(sourceName)}`,
+          body: { packageId: currentPackageId },
+        },
+        discard: { path: `${path}/discard`, body: { packageId: currentPackageId } },
+        accept: {
+          path: `${path}/discard`,
+          body: { packageId: currentPackageId, rejectedDeliveryIds: snapshot.rejectedDeliveryIds },
+        },
+        pause: {
+          path: `${path}/hold`,
+          body: { packageId: currentPackageId, expectedControlVersion: snapshot.controlVersion },
+        },
+        resume: {
+          path: `${path}/hold`,
+          method: "DELETE",
+          body: { packageId: currentPackageId, expectedControlVersion: snapshot.controlVersion },
+        },
+      }[operation];
+      const result = await request(command.path, {
+        method: command.method ?? "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(command.body),
+        signal: abort.signal,
+        timeoutMs: REQUEST_TIMEOUT,
+      });
       if (!current()) return false;
       if (!result.success) {
         // An unsuccessful acceptance invalidates backend permission until a fresh snapshot.
@@ -236,24 +245,14 @@ export function createPackageActionSession({
         globalThis.window?.dispatchEvent?.(new CustomEvent("pc-package-action-refresh"));
         if (completed)
           notify.success?.(
-            "Simulation completed",
-            "The simulated send completed. Refresh the package to see validation results."
+            "Simulation job completed",
+            "Refresh the package to see its current delivery and acceptance status."
           );
         return completed;
       }
       if (operation === "accept") {
-        const resultPackageId = result.data?.packageId ?? result.data?.PackageId;
-        const resultSource = result.data?.sourceDatasetName ?? result.data?.SourceDatasetName;
-        const resultStatus = result.data?.status ?? result.data?.Status;
-        if (
-          resultPackageId !== currentPackageId ||
-          typeof resultSource !== "string" ||
-          resultSource.toUpperCase() !== sourceName.toUpperCase() ||
-          normalizeEncPackageStatus(resultStatus) !== 0
-        ) {
-          // A 200 alone cannot establish that this exact package was resolved.
+        if (result.status !== 204) {
           snapshot = null;
-          notify.warning?.("Acceptance unverified", "Refresh the package before continuing.");
           return false;
         }
         hasRetiredPackage = true;
@@ -280,8 +279,7 @@ export function createPackageActionSession({
         return true;
       }
       if (operation === "discard") {
-        const jobId = result.data?.jobId ?? result.data?.JobId;
-        if (!jobId || !(await waitForDiscard(jobId))) return false;
+        if (result.status !== 204) return false;
         hasRetiredPackage = true;
         snapshot = null;
         simulatedAccept = false;
@@ -334,18 +332,22 @@ export function createPackageActionSession({
   async function waitForSend(jobId) {
     for (let elapsed = 0; elapsed <= JOB_WAIT_MS; elapsed += JOB_POLL_MS) {
       if (!current()) return false;
-      const response = await request(
-        `electronicproducts/packages/send-jobs/${encodeURIComponent(jobId)}`,
-        {
-          method: "GET",
-          cache: "no-store",
-          signal: abort.signal,
-          timeoutMs: REQUEST_TIMEOUT,
-        }
-      );
+      const response = await request(`jobs/${encodeURIComponent(jobId)}`, {
+        method: "GET",
+        cache: "no-store",
+        signal: abort.signal,
+        timeoutMs: REQUEST_TIMEOUT,
+      });
       if (!current()) return false;
-      const status = response.data?.status ?? response.data?.Status;
-      if (!response.success || status === "Failed" || status === "Cancelled") {
+      const status = response.data?.state ?? response.data?.State;
+      const type = response.data?.jobType ?? response.data?.JobType;
+      const name = response.data?.datasetName ?? response.data?.DatasetName;
+      if (
+        !response.success ||
+        type !== "PublishDataset" ||
+        name?.toUpperCase() !== sourceName.toUpperCase() ||
+        ["Failed", "Cancelled", "Superseded"].includes(status)
+      ) {
         notify.warning?.(
           "Send requires attention",
           "Refresh the package and check the Worker before retrying."
@@ -358,41 +360,6 @@ export function createPackageActionSession({
     notify.info?.(
       "Simulation queued",
       "The Worker is still processing the package. Refresh to see its result."
-    );
-    return false;
-  }
-
-  async function waitForDiscard(jobId) {
-    for (let elapsed = 0; elapsed <= JOB_WAIT_MS; elapsed += JOB_POLL_MS) {
-      if (!current()) return false;
-      const response = await request(
-        `electronicproducts/packages/discard-jobs/${encodeURIComponent(jobId)}`,
-        {
-          method: "GET",
-          cache: "no-store",
-          signal: abort.signal,
-          timeoutMs: REQUEST_TIMEOUT,
-        }
-      );
-      if (!current()) return false;
-      if (!response.success) {
-        notify.warning?.("Discard status unavailable", "Check the Worker before retrying Discard.");
-        return false;
-      }
-      const status = response.data?.status ?? response.data?.Status;
-      if (status === "Succeeded") return true;
-      if (status === "Failed" || status === "Cancelled") {
-        notify.error?.(
-          "Package discard failed",
-          "The Worker could not discard the package. Refresh before retrying."
-        );
-        return false;
-      }
-      if (elapsed < JOB_WAIT_MS) await wait(JOB_POLL_MS, abort.signal);
-    }
-    notify.warning?.(
-      "Discard still processing",
-      "The Worker has not confirmed completion. Check the package before retrying."
     );
     return false;
   }

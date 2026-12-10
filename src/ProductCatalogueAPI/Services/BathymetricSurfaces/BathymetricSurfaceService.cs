@@ -1,3 +1,8 @@
+using Dapper;
+using ProductCatalogue.Contracts;
+using ProductCatalogueAPI.Data.Database;
+using ProductCatalogueAPI.Options;
+using Microsoft.Extensions.Options;
 using ProductCatalogueAPI.Contracts;
 using ProductCatalogueAPI.Data.Models;
 using ProductCatalogueAPI.Catalogue;
@@ -7,7 +12,9 @@ namespace ProductCatalogueAPI.Services.BathymetricSurfaces;
 
 /// <summary>Resolves authoritative bathymetric datasets and projects their SQL-owned workflow state.</summary>
 /// <param name="productManager">Provides the ArcGIS-backed S-128 catalogue.</param>
-public sealed class BathymetricSurfaceService(IS128Catalogue productManager)
+/// <param name="connections">Connects to the separate System database.</param>
+/// <param name="delivery">Provides the independent bathymetric delivery capability.</param>
+public sealed class BathymetricSurfaceService(IS128Catalogue productManager, DbConnectionFactory connections, IOptionsMonitor<SendToIcEncOptions> delivery)
 {
     /// <summary>Existing IHO product metadata that identifies bathymetric rows in S-128 and SQL.</summary>
     internal const ProductSpecification Specification = ProductSpecification.S102;
@@ -19,22 +26,98 @@ public sealed class BathymetricSurfaceService(IS128Catalogue productManager)
         var aois = await productManager.GetDatasetAOIs(Specification.ToString(), token);
         if (aois.Count == 0)
             return [];
+        var states = await ReadStatesAsync(null, token);
         return aois.Select(aoi => new AOIResponse {
             Geometry = aoi.Value,
             Attributes = new Attributes {
                 DatasetName = aoi.Key,
                 ProductSpecification = "S-102",
-                BathymetricSurface = new ExternalProductExportResponse(aoi.Key, null, null, ExternalProductExportStatus.Idle, null, null, null, null)
+                BathymetricSurface = Project(aoi.Key, ResolveDataset(aoi.Key)?.PublishedEdition, states.GetValueOrDefault(aoi.Key))
             }
         }).ToArray();
     }
 
     /// <summary>Reads the independent workflow state for one current bathymetric dataset.</summary>
-    internal Task<ExternalProductExportResponse?> GetCurrentAsync(string name, CancellationToken token) {
-        token.ThrowIfCancellationRequested();
-        return Task.FromResult<ExternalProductExportResponse?>(ResolveDataset(name) is { } product
-            ? new(product.DatasetName, null, null, ExternalProductExportStatus.Idle, null, null, null, null)
-            : null);
+    internal async Task<ExternalProductExportResponse?> GetCurrentAsync(string name, CancellationToken token) {
+        if (ResolveDataset(name) is not { } product)
+            return null;
+        var states = await ReadStatesAsync(product.DatasetName, token);
+        return Project(product.DatasetName, product.PublishedEdition, states.GetValueOrDefault(product.DatasetName));
+    }
+
+    /// <summary>Loads the latest independent candidate, delivery and active producer work in a single query.</summary>
+    private async Task<Dictionary<string, SurfaceState>> ReadStatesAsync(string? name, CancellationToken token) {
+        using var db = connections.Create();
+        var rows = await db.QueryAsync<SurfaceState>(new CommandDefinition("""
+            WITH names AS (
+                SELECT p.dataset_name FROM dbo.Product p JOIN dbo.ProductExportTrack t ON t.product_id = p.product_id
+                WHERE t.product_specification = 'S102' AND (@Name IS NULL OR p.dataset_name = @Name)
+                UNION
+                SELECT CONVERT(nvarchar(64), work_key) FROM dbo.Job
+                WHERE job_type = @Export AND finished_at_utc IS NULL AND (@Name IS NULL OR work_key = @Name)
+            )
+            SELECT n.dataset_name AS DatasetName, r.product_revision_id AS RevisionId, t.candidate_edition AS Edition,
+                t.state AS State, COALESCE(t.updated_at_utc, CONVERT(datetime2(7), j.created_at_utc)) AS UpdatedAtUtc,
+                a.product_artifact_id AS ValidationArtifactId, d.delivery_id AS DeliveryId, d.status AS DeliveryStatus,
+                TRY_CONVERT(int, JSON_VALUE(deliveryJob.payload, '$.Mode')) AS DeliveryMode,
+                j.job_id AS ActiveJobId, j.state AS JobState,
+                CONVERT(bit, CASE WHEN h.product_export_track_id IS NULL THEN 0 ELSE 1 END) AS Held
+            FROM names n
+            LEFT JOIN dbo.Product p ON p.dataset_name = n.dataset_name
+            LEFT JOIN dbo.ProductExportTrack t ON t.product_id = p.product_id AND t.product_specification = 'S102'
+            LEFT JOIN dbo.ProductExportTrackFreezeHold h ON h.product_export_track_id = t.product_export_track_id
+            LEFT JOIN dbo.Job j ON j.work_key = n.dataset_name AND j.job_type = @Export AND j.finished_at_utc IS NULL
+            OUTER APPLY (SELECT TOP 1 product_revision_id FROM dbo.ProductRevision r0
+                WHERE r0.product_export_track_id = t.product_export_track_id AND r0.edition_number = t.candidate_edition
+                ORDER BY r0.created_at_utc DESC, r0.product_revision_id DESC) r
+            OUTER APPLY (SELECT TOP 1 product_artifact_id FROM dbo.ProductArtifact a0
+                WHERE a0.product_revision_id = r.product_revision_id AND a0.artifact_kind = 'ValidationReport'
+                ORDER BY a0.created_at_utc DESC, a0.product_artifact_id DESC) a
+            OUTER APPLY (SELECT TOP 1 * FROM dbo.ProductDelivery d0
+                WHERE d0.product_revision_id = r.product_revision_id AND d0.status <> 'NotDelivered'
+                ORDER BY d0.reserved_at_utc DESC, d0.delivery_id DESC) d
+            LEFT JOIN dbo.Job deliveryJob ON deliveryJob.job_id = d.job_id;
+            """, new { Name = name, Export = (int)ScheduledJobType.ExportBathymetricSurface }, cancellationToken: token));
+        return rows.ToDictionary(row => row.DatasetName, StringComparer.OrdinalIgnoreCase);
+    }
+
+    /// <summary>Maps producer, validation and delivery state onto the independent map layer.</summary>
+    private ExternalProductExportResponse Project(string name, int? publishedEdition, SurfaceState? state) {
+        var mode = delivery.Get(SendToIcEncOptions.BathymetricSectionName).Mode;
+        var status = state switch {
+            { DeliveryStatus: "Sending" } => ExternalProductExportStatus.Sending,
+            { DeliveryStatus: "Uncertain" } => ExternalProductExportStatus.DeliveryNeedsReview,
+            { State: ProductState.AcceptedForDistribution, Edition: var edition } when edition <= publishedEdition => ExternalProductExportStatus.Idle,
+            { State: ProductState.AcceptedForDistribution } => ExternalProductExportStatus.Submitted,
+            { State: ProductState.InTransit } => ExternalProductExportStatus.Submitted,
+            { JobState: ScheduledJobState.Running } => ExternalProductExportStatus.Exporting,
+            { State: ProductState.ReadyForDistribution } => ExternalProductExportStatus.ReadyForDistribution,
+            { State: ProductState.Error or ProductState.Rejected } => ExternalProductExportStatus.Error,
+            { ActiveJobId: not null } => ExternalProductExportStatus.Exporting,
+            _ => ExternalProductExportStatus.Idle
+        };
+        return new(name, state?.RevisionId ?? state?.ActiveJobId, state?.Edition, status,
+            state?.UpdatedAtUtc is DateTime updated ? DateTime.SpecifyKind(updated, DateTimeKind.Utc) : null,
+            state?.ValidationArtifactId, state?.DeliveryId, state?.DeliveryMode) {
+            CanPublish = status == ExternalProductExportStatus.ReadyForDistribution &&
+                state is { Held: false, RevisionId: not null, ActiveJobId: null } && mode == SendToIcEncMode.Simulation
+        };
+    }
+
+    private sealed class SurfaceState
+    {
+        public string DatasetName { get; set; } = string.Empty;
+        public Guid? RevisionId { get; set; }
+        public int? Edition { get; set; }
+        public ProductState? State { get; set; }
+        public DateTime? UpdatedAtUtc { get; set; }
+        public Guid? ValidationArtifactId { get; set; }
+        public Guid? DeliveryId { get; set; }
+        public string? DeliveryStatus { get; set; }
+        public SendToIcEncMode? DeliveryMode { get; set; }
+        public Guid? ActiveJobId { get; set; }
+        public ScheduledJobState? JobState { get; set; }
+        public bool Held { get; set; }
     }
 
     /// <summary>Resolves the canonical name of a dataset currently classified as a bathymetric surface.</summary>

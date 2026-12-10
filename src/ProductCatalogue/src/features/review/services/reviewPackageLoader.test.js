@@ -73,7 +73,7 @@ for (const names of [
       );
       assert.ok(
         member.validationArtifacts.every((artifact) =>
-          artifact.url.includes(`${encodeURIComponent(packageNames[index])}/artifacts/`)
+          artifact.url.endsWith(`/artifact/${artifact.id}/download`)
         )
       );
       assert.match(member.artifactWarning, /ambiguous or missing/);

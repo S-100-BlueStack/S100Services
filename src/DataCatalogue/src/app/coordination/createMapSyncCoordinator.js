@@ -12,10 +12,11 @@ export function createMapSyncCoordinator({
   let refreshRequestSequence = 0;
   let handledJobChangeSequence = 0;
 
-  async function refreshMapAfterJobsRefresh({ jobs } = {}) {
+  async function refreshMapAfterJobsRefresh({ jobs, reconcileReceipt = false } = {}) {
     await syncMapAfterJobsSnapshot({
       jobs,
       failureTitle: "Map refresh failed",
+      reconcileReceipt,
     });
   }
 
@@ -46,7 +47,7 @@ export function createMapSyncCoordinator({
     );
   }
 
-  async function syncMapAfterJobsSnapshot({ jobs, failureTitle }) {
+  async function syncMapAfterJobsSnapshot({ jobs, failureTitle, reconcileReceipt }) {
     const refreshRequestId = refreshRequestSequence + 1;
     refreshRequestSequence = refreshRequestId;
 
@@ -76,7 +77,7 @@ export function createMapSyncCoordinator({
     }
 
     if (selectedJob?.jobId) {
-      await refreshSelectedJobMapState(selectedJob, refreshRequestId);
+      await refreshSelectedJobMapState(selectedJob, refreshRequestId, reconcileReceipt);
     }
   }
 
@@ -123,7 +124,7 @@ export function createMapSyncCoordinator({
     }
   }
 
-  async function refreshSelectedJobMapState(selectedJob, refreshRequestId) {
+  async function refreshSelectedJobMapState(selectedJob, refreshRequestId, reconcileReceipt) {
     if (getIsSelectedJobMapScopeActive()) {
       try {
         const scopeResult = await mapController.applySelectedJobMapScope(selectedJob);
@@ -153,7 +154,9 @@ export function createMapSyncCoordinator({
     }
 
     try {
-      await mapController.highlightJob(selectedJob);
+      if (reconcileReceipt)
+        await mapController.highlightJob(selectedJob, { reconcileReceipt: true });
+      else await mapController.highlightJob(selectedJob);
     } catch (error) {
       if (refreshRequestId !== refreshRequestSequence) {
         return;

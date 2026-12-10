@@ -100,7 +100,7 @@ test("IC-ENC artifact reports display real downloads, revision IDs and storage t
       status: "Attachment",
       source: "S-101",
       generatedAt: "2026-11-13T08:20:00Z",
-      url: "/electronicproducts/101DK001/artifacts/11111111-1111-4111-8111-111111111111",
+      url: "/artifact/11111111-1111-4111-8111-111111111111/download",
       raw: { revisionId: "22222222-2222-4222-8222-222222222222" },
     },
   ];

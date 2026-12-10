@@ -54,7 +54,7 @@ test("shortcut hint is contextual, visible, and exposes pointer plus keyboard gu
   assert.equal(element.textContent, DIRECT_SELECTION_SHORTCUT_TEXT);
   assert.match(element.textContent, /Ctrl-click/);
   assert.match(element.textContent, /Ctrl\+Enter/);
-  assert.equal(element.title, DIRECT_SELECTION_SHORTCUT_TEXT);
+  assert.equal(element.title, "");
   assert.equal(attributes.get("role"), "note");
   assert.equal(attributes.get("aria-label"), DIRECT_SELECTION_SHORTCUT_TEXT);
 
@@ -92,7 +92,7 @@ test("shortcut hints show only the platform-appropriate modifier", () => {
     hoverManager: { subscribeHighlightedGraphicIdentity: () => () => {} },
   });
   assert.match(element.textContent, /^Cmd-click/);
-  assert.equal(element.title, element.textContent);
+  assert.equal(element.title, undefined);
   assert.equal(attributes.get("aria-label"), element.textContent);
   cleanup();
 });

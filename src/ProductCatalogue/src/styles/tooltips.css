@@ -14,7 +14,7 @@
   color: var(--pc-text);
   background: var(--pc-surface-alt);
   box-shadow: var(--pc-shadow);
-  font-size: 12px;
+  font-size: var(--pc-type-label);
   line-height: 1.4;
   white-space: normal;
   overflow-wrap: anywhere;

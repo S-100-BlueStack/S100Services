@@ -7,7 +7,7 @@ import {
 
 export function getCurrentReviewRoute() {
   const route = parseWorkspaceRoute(window.location.href);
-  return route?.name === "review" ? route : { name: "review", datasetNames: [] };
+  return route?.name === "review" ? route : null;
 }
 
 export function buildReviewUrl(datasetNames) {

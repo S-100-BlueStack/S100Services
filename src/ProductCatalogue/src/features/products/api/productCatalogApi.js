@@ -1,7 +1,7 @@
 import { apiGet } from "../../../shared/api/apiClient.js";
 import { normalizeProductCatalog } from "../domain/productCatalog.js";
 
-const PRODUCT_CATALOG_ENDPOINT = "electronicproducts";
+const PRODUCT_CATALOG_ENDPOINT = "products";
 
 export async function fetchProductCatalog({ get = apiGet } = {}) {
   const payload = await get(PRODUCT_CATALOG_ENDPOINT, "Product catalog request failed");

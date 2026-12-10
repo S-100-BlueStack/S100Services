@@ -52,6 +52,10 @@ public sealed class McpReadOnlyTests
             Assert.DoesNotContain("currentUser", schema);
             Assert.DoesNotContain("httpContext", schema);
             Assert.NotNull(tool.ProtocolTool.OutputSchema);
+            if (tool.Name == "list_packages") {
+                Assert.False(tool.ProtocolTool.InputSchema.GetProperty("properties").TryGetProperty("q", out _));
+                Assert.DoesNotContain("appliedQuery", JsonSerializer.Serialize(tool.ProtocolTool.OutputSchema), StringComparison.OrdinalIgnoreCase);
+            }
         }
         Assert.Equal(0, host.Reads.Calls);
     }
@@ -68,6 +72,9 @@ public sealed class McpReadOnlyTests
             var result = await client.CallToolAsync(tool, arguments);
             Assert.NotEqual(true, result.IsError);
             Assert.NotNull(result.StructuredContent);
+            if (tool.StartsWith("list_", StringComparison.Ordinal)) {
+                Assert.DoesNotContain("appliedQuery", JsonSerializer.Serialize(result.StructuredContent), StringComparison.OrdinalIgnoreCase);
+            }
         }
         Assert.Equal(ToolNames.Length, host.Reads.Calls);
     }

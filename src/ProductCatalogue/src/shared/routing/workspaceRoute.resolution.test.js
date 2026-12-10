@@ -68,10 +68,7 @@ for (const routeName of ["analyze", "review"]) {
       assert.equal(results[0].productContext.sourceId, sourceProduct.sourceId);
       assert.equal(results[1].productContext, null);
       assert.equal(results[1].isMock, false);
-      assert.deepEqual(calls, [
-        "electronicproducts/A%26B",
-        "electronicproducts/A%26B/artifacts/history",
-      ]);
+      assert.deepEqual(calls, ["products/A%26B", "products/A%26B/artifacts/history"]);
     } else {
       const results = await loadReviewHistories(route.datasetNames, {
         workspaceProductService: service,

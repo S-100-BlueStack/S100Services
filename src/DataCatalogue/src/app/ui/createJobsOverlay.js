@@ -18,14 +18,18 @@ export function createJobsOverlay({
   onScopeChange = () => {},
   now = () => Date.now(),
 } = {}) {
+  const panelElement = document.createElement("aside");
   const jobList = createJobList({
     jobFilterStore,
     store: jobStore,
     sourceMode,
+    scrollContainer: panelElement,
     readPackageHistory,
     readPackageHistoryProfile,
+    onStatusChange(status) {
+      onScopeChange({ ...scopeControls.getScope(), status }, { statusOnly: true });
+    },
   });
-  const panelElement = document.createElement("aside");
   panelElement.id = "data-catalogue-jobs-panel";
   panelElement.className = "data-catalogue-overlay-panel data-catalogue-jobs-overlay";
   panelElement.setAttribute("aria-labelledby", "data-catalogue-jobs-title");
@@ -115,8 +119,8 @@ export function createJobsOverlay({
     sourceMode === "live"
       ? createPackageScopeControls({
           onChange(scope) {
+            onScopeChange({ ...scope, status: jobList.getStatusForMode(scope.mode) });
             jobList.setPackageScope(scope);
-            onScopeChange(scope);
           },
         })
       : null;
@@ -158,7 +162,12 @@ export function createJobsOverlay({
     if (!visible || state.isLoading) {
       commentAvailability.setContext({ visible, busy: state.isLoading });
     }
-    if (state.lastChange?.type === JOB_STORE_CHANGE_TYPE.JOBS_LOADED && !state.isLoading) {
+    const change = state.lastChange;
+    if (
+      !state.isLoading &&
+      (change?.type === JOB_STORE_CHANGE_TYPE.JOBS_LOADED ||
+        (change?.type === JOB_STORE_CHANGE_TYPE.WORKSPACE_RECONCILED && change.membershipChanged))
+    ) {
       commentAvailability.acceptJobs(state.lastChange.sequence, state.jobs);
     }
     if (visible && !state.isLoading) {
@@ -182,16 +191,17 @@ export function createJobsOverlay({
     if (
       scopeControls &&
       !state.isLoading &&
-      !state.error &&
       (state.lastChange?.type === JOB_STORE_CHANGE_TYPE.JOBS_LOADED ||
-        state.lastChange?.type === JOB_STORE_CHANGE_TYPE.JOB_STATUS_UPDATED)
+        state.lastChange?.type === JOB_STORE_CHANGE_TYPE.JOB_STATUS_UPDATED ||
+        state.lastChange?.type === JOB_STORE_CHANGE_TYPE.WORKSPACE_RECONCILED)
     ) {
       scopeControls.setJobs(state.jobs);
     }
     lastJobsState = state;
     syncComments();
-    refreshButton.disabled = state.isLoading;
-    const label = state.isLoading ? "Refreshing Packages" : "Refresh Packages";
+    const userRefreshBusy = state.isLoading && state.loadingSource !== "auto";
+    refreshButton.disabled = userRefreshBusy;
+    const label = userRefreshBusy ? "Refreshing Packages" : "Refresh Packages";
     refreshButton.title = label;
     refreshButton.setAttribute("aria-label", label);
   });
@@ -236,12 +246,17 @@ export function createJobsOverlay({
     setPanelOpen(open) {
       panelOpen = open;
       waitingForPanelOpen = false;
+      if (!open) jobList.closeQcConfirmation();
       syncComments();
     },
     setMainMapActive(active, { openJobs = false } = {}) {
       mainMapActive = active;
+      if (sourceMode === "live") jobList.setMainMapActive(active);
       waitingForPanelOpen = active && openJobs;
       syncComments();
+    },
+    invalidatePackageHistory(id) {
+      jobList.invalidatePackageHistory(id);
     },
     invalidateComments(binding) {
       commentAvailability?.invalidate(binding);
@@ -249,7 +264,12 @@ export function createJobsOverlay({
     getWorkScope() {
       return scopeControls?.getScope() ?? null;
     },
-    refreshJobs({ onPanelOpen = false, afterAssignment = false } = {}) {
+    refreshJobs({
+      onPanelOpen = false,
+      afterAssignment = false,
+      automatic = false,
+      afterMetadata = false,
+    } = {}) {
       if (onPanelOpen && sourceMode === "live") {
         const snapshot = jobStore.getSnapshot();
         const loadedAt = snapshot.lastSuccessfulLoadAt;
@@ -260,6 +280,8 @@ export function createJobsOverlay({
         if (
           !snapshot.error &&
           !jobStore.hasPendingMembershipRefresh() &&
+          !jobStore.hasPendingMetadataRefresh?.() &&
+          !jobStore.hasUnverifiedStatus?.() &&
           Number.isFinite(loadedAt) &&
           age >= 0 &&
           age < LIVE_PACKAGE_PANEL_REUSE_MS
@@ -267,7 +289,11 @@ export function createJobsOverlay({
           return Promise.resolve({ ok: true, reused: true });
         }
       }
-      return jobList.refreshJobs({ afterAssignment });
+      return jobList.refreshJobs({
+        afterAssignment,
+        automatic,
+        afterMetadata: afterMetadata || (onPanelOpen && jobStore.hasPendingMetadataRefresh?.()),
+      });
     },
     showJobsForAoi(selectedAoi) {
       return jobList.showJobsForAoi(selectedAoi);

@@ -74,7 +74,7 @@ test("one selectable Main-map provider makes exactly one live ENC AOI request", 
   for (const provider of getRuntimeSelectableDataSources(registry)) await load(provider);
   assert.deepEqual(
     calls.map(([path]) => path),
-    ["electronicproducts/aoi?layer=ENC"]
+    ["products/aoi?layer=ENC"]
   );
   await assert.rejects(load(registry.byId.get("s57")), /no loader/);
 });

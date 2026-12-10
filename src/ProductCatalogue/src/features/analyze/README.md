@@ -123,6 +123,14 @@ hover and through its accessible label, without hiding the existing Message row.
 The outer ENC Package heading includes a separate `Package status` indicator. Each verified
 S-101/S-57 member keeps its own ProductState chip and public message.
 
+## PC-UX-POLISH-01E sidebar presentation (accepted)
+
+The Products list, Package members and report disclosures use separators on a continuous
+surface. The desktop sidebar grows to 440 px where space permits. Product, member, artifact
+and History titles wrap, with the timestamp below its History title. The map, native
+disclosures and bounded report regions retain their existing owners. The developer accepted v2
+and committed it at `31ac28d0e3424394b81a6f35075d591c90504a3b`.
+
 ## Shared workspace Product picker
 
 Analyze uses the shared source-aware workspace catalog/resolver in:
@@ -141,6 +149,20 @@ infer S57/S101 from naming conventions: the backend performs unique identity res
 missing specification, identity mismatch or unavailable configured source fails closed. Main-map source
 toggles remain independent from workspace resolution. Review reuses the same targeted resolver and
 lightweight picker model.
+
+The Analyze add form uses the shared anchored suggestion overlay, as Review already does.
+Opening, filtering or dismissing suggestions does not insert results into the sidebar's layout.
+The existing sidebar scroll owner and Product selection contract remain unchanged. After a valid
+selection, the focused picker keeps suggestions closed through composition and catalogue replacement,
+so the Products list remains visible when Introduction advances to Manage Products. Click, typing or
+ArrowDown opens suggestions again; leaving the picker clears the focused interaction. Loading and
+validation help still appear when relevant.
+
+The [shared picker keyboard contract](../products/README.md#workspace-picker-keyboard-dismissal)
+keeps an Escape-dismissed draft closed through current focused picker replacement. The existing
+PC-FE-046 manager snapshot retains the draft and caret; no new workspace state or requests are
+introduced. A later Escape with the list already closed remains available to Analyze's existing
+keyboard-close handler.
 
 ## DSA-08 direct-route startup and picker ownership
 

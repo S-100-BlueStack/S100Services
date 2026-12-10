@@ -180,6 +180,8 @@ CREATE TABLE dbo.EncPackage (
     summary_yaml nvarchar(max) NOT NULL,
     s57_discarded bit NOT NULL CONSTRAINT DF_EncPackage_S57Discarded DEFAULT (0),
     s101_discarded bit NOT NULL CONSTRAINT DF_EncPackage_S101Discarded DEFAULT (0),
+    is_paused bit NOT NULL CONSTRAINT DF_EncPackage_IsPaused DEFAULT (0),
+    control_version bigint NOT NULL CONSTRAINT DF_EncPackage_ControlVersion DEFAULT (0),
     error_message nvarchar(1024) NULL,
     CONSTRAINT UQ_EncPackage_SourceDataset UNIQUE (source_dataset_name),
     built_at_utc datetime2(7) NULL CONSTRAINT DF_EncPackage_BuiltAtUtc DEFAULT (SYSUTCDATETIME()),
@@ -275,7 +277,7 @@ CREATE TABLE dbo.Job (
     last_failure int NULL,
     CONSTRAINT FK_Job_InputArtifact FOREIGN KEY (input_artifact_id, revision_id)
         REFERENCES dbo.ProductArtifact(product_artifact_id, product_revision_id),
-    CONSTRAINT CK_Job_Type CHECK (job_type IN (2, 3, 6, 7, 10)),
+    CONSTRAINT CK_Job_Type CHECK (job_type IN (1, 2, 3, 6, 7, 10, 11, 12)),
     CONSTRAINT CK_Job_State CHECK (state BETWEEN 0 AND 5),
     CONSTRAINT CK_Job_Payload CHECK (payload IS NULL OR ISJSON(payload) = 1),
     CONSTRAINT CK_Job_Request CHECK (enqueue_request_id IS NULL OR work_key IS NOT NULL),

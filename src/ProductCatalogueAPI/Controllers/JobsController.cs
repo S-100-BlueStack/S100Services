@@ -11,6 +11,7 @@ using ProductCatalogue.Contracts;
 using ProductCatalogueAPI.Services.Scheduling;
 using ProductCatalogueAPI.Services.Distribution;
 using ProductCatalogueAPI.Hosting;
+using ProductCatalogueAPI.Services.BathymetricSurfaces;
 
 namespace ProductCatalogueAPI.Controllers;
 
@@ -38,8 +39,8 @@ public sealed class JobsController(ScheduledJobRepository jobs, EncCatalogueVers
     /// <returns>Recent scheduled jobs.</returns>
     [Authorize("productmanager:access")]
     [HttpGet]
-    public Task<IReadOnlyList<ScheduledJobStatus>> ListAsync([FromQuery] bool active, [FromQuery] Guid? packageId, CancellationToken token) =>
-        jobs.ListAsync(active, token, packageId);
+    public Task<IReadOnlyList<ScheduledJobStatus>> ListAsync([FromQuery] bool active, [FromQuery] Guid? packageId, CancellationToken token, [FromQuery] string? datasetName = null) =>
+        jobs.ListAsync(active, token, packageId, datasetName);
 
     /// <summary>Gets status for a stable API job ID.</summary>
     /// <param name="id">Identifier returned by the execution queue.</param>
@@ -60,7 +61,7 @@ public sealed class JobsController(ScheduledJobRepository jobs, EncCatalogueVers
     [HttpPut("claim")]
     public async Task<ActionResult<ClaimedJob>> ClaimAsync(ClaimJobRequest request, CancellationToken token) {
         if (request.InstanceId == Guid.Empty || request.RequestId == Guid.Empty ||
-            !Enum.IsDefined(request.Capability) || request.Capability is ScheduledJobType.DetectBathymetricSurfaceChanges or ScheduledJobType.PollDeliveryDecisionEmails)
+            !Enum.IsDefined(request.Capability) || request.Capability == ScheduledJobType.PollDeliveryDecisionEmails)
             return BadRequest();
 
         // Avoid spending attempts while the catalogue cannot establish eligibility. This check is memory-only.
@@ -109,7 +110,7 @@ public sealed class JobsController(ScheduledJobRepository jobs, EncCatalogueVers
     /// <summary>Verifies current eligibility and can return the exact work assigned to the lease.</summary>
     [Authorize("productmanager:execute")]
     [HttpPut("{id:guid}/verify")]
-    public async Task<ActionResult<JobLeaseStatus>> VerifyAsync(Guid id, VerifyJobRequest request, CancellationToken token) {
+    public async Task<ActionResult<JobLeaseStatus>> VerifyAsync(Guid id, VerifyJobRequest request, CancellationToken token, [FromServices] ScheduledBathymetricWorkflow bathymetry) {
         var (lease, renew, prepare) = request;
         if (renew && prepare)
             return BadRequest();
@@ -144,9 +145,9 @@ public sealed class JobsController(ScheduledJobRepository jobs, EncCatalogueVers
                     return Conflict();
                 }
             }
-            if (checkedLease.JobType == ScheduledJobType.PublishDataset) {
+            if (checkedLease.JobType is ScheduledJobType.PublishDataset or ScheduledJobType.PublishBathymetricSurface) {
                 stage = "CheckPublication";
-                if (!await publication.IsTransferCurrentAsync(id, lease, WorkerSid, token, refreshCatalogue: !prepare))
+                if (!await publication.IsTransferCurrentAsync(id, lease, WorkerSid, token, refreshCatalogue: !prepare, type: checkedLease.JobType))
                     return Conflict();
             }
             if (checkedLease.JobType == ScheduledJobType.ApplyAcceptedDataset) {
@@ -154,16 +155,23 @@ public sealed class JobsController(ScheduledJobRepository jobs, EncCatalogueVers
                 if (!await accepted.IsModeCurrentAsync(id, lease, WorkerSid, token))
                     return Conflict();
             }
+            if (checkedLease.JobType == ScheduledJobType.ExportBathymetricSurface) {
+                var export = await bathymetry.GetExportPlanAsync(id, lease, WorkerSid, token);
+                return export is null ? Conflict() : Verified(status with { BathymetricExport = export });
+            }
             if (!prepare)
                 return Verified(status);
 
             stage = "PrepareExecutionPlan";
+            if (checkedLease.JobType == ScheduledJobType.DetectBathymetricSurfaceChanges)
+                return await bathymetry.PlanScanAsync(id, lease, WorkerSid, token) is { } bathymetricScan
+                    ? Verified(status with { BathymetricScan = bathymetricScan }) : Conflict();
             if (checkedLease.JobType == ScheduledJobType.DetectENCChanges)
                 return await source.PlanScanAsync(id, lease, WorkerSid, token) is { } scan ? Verified(status with { Scan = scan }) : Conflict();
             if (checkedLease.JobType == ScheduledJobType.ExportDataset && checkedLease.EncMember is null)
                 return await source.ReadSnapshotAsync(id, lease, WorkerSid, token) is { } snapshot ? Verified(status with { Snapshot = snapshot }) : Conflict();
-            if (checkedLease.JobType == ScheduledJobType.PublishDataset)
-                return await publication.PrepareAsync(id, lease, WorkerSid, token) is { } transfers ? Verified(status with { Publication = transfers }) : Conflict();
+            if (checkedLease.JobType is ScheduledJobType.PublishDataset or ScheduledJobType.PublishBathymetricSurface)
+                return await publication.PrepareAsync(id, lease, WorkerSid, token, checkedLease.JobType) is { } transfers ? Verified(status with { Publication = transfers }) : Conflict();
             return Verified(status);
         }
         finally {
@@ -180,9 +188,9 @@ public sealed class JobsController(ScheduledJobRepository jobs, EncCatalogueVers
     [Authorize("productmanager:execute")]
     [HttpPost]
     public async Task<IActionResult> EnqueueAsync(EnqueueRecurringJob request, CancellationToken token) {
-        if (request.RequestId == Guid.Empty || request.JobType != ScheduledJobType.DetectENCChanges)
-            return BadRequest("Only the ENC source scan can be enqueued here.");
-        var id = await jobs.EnqueueDetectionAsync(request.RequestId, token);
+        if (request.RequestId == Guid.Empty || request.JobType is not (ScheduledJobType.DetectENCChanges or ScheduledJobType.DetectBathymetricSurfaceChanges))
+            return BadRequest("Only recurring source scans can be enqueued here.");
+        var id = await jobs.EnqueueDetectionAsync(request.JobType, request.RequestId, token);
         return AcceptedAtRoute(StatusRoute, new { id }, new { jobId = id });
     }
 
@@ -193,7 +201,7 @@ public sealed class JobsController(ScheduledJobRepository jobs, EncCatalogueVers
         if (!IsValid(request.Lease) || await jobs.CheckLeaseDetailsAsync(id, request.Lease, WorkerSid, false, token) is not { } checkedLease)
             return Conflict();
         if (request.DeliveryId is Guid deliveryId)
-            return await publication.IsTransferCurrentAsync(id, request.Lease, WorkerSid, token) &&
+            return await publication.IsTransferCurrentAsync(id, request.Lease, WorkerSid, token, type: checkedLease.JobType) &&
                 await jobs.StreamPublicationAsync(id, request.Lease, WorkerSid, deliveryId, async (stream, hash, length, ct) => {
                     Response.ContentType = "application/octet-stream";
                     Response.ContentLength = length;
@@ -224,7 +232,7 @@ public sealed class JobsController(ScheduledJobRepository jobs, EncCatalogueVers
     [RequestSizeLimit(MaximumRequestBytes)]
     [RequestFormLimits(MultipartBodyLengthLimit = MaximumRequestBytes)]
     [ProducesResponseType<JobReceipt>(StatusCodes.Status200OK)]
-    public async Task<ActionResult<JobReceipt>> ReceiptAsync(Guid id, CancellationToken token) {
+    public async Task<ActionResult<JobReceipt>> ReceiptAsync(Guid id, CancellationToken token, [FromServices] ScheduledBathymetricWorkflow bathymetry) {
         if (Request.HasFormContentType) {
             IFormCollection form;
             try {
@@ -242,7 +250,19 @@ public sealed class JobsController(ScheduledJobRepository jobs, EncCatalogueVers
                     return RejectArtifactReceipt(id, EncReceiptRejection.InvalidForm, "Invalid validationPassed field.");
                 passed = validationPassed;
             }
-            return await AcceptArtifactsAsync(id, new(instanceId, operationId, leaseId), passed, form.Files, token);
+            var uploadLease = new JobLease(instanceId, operationId, leaseId);
+            if ((await jobs.GetAsync(id, token))?.JobType == ScheduledJobType.ExportBathymetricSurface) {
+                if (!IsValid(uploadLease) || passed is null)
+                    return BadRequest("A valid lease and validation result are required.");
+                try {
+                    var export = await bathymetry.CompleteExportAsync(id, uploadLease, WorkerSid, passed.Value, form.Files, token);
+                    return export is null ? Conflict() : Ok(export);
+                }
+                catch (Exception error) when (error is InvalidDataException or System.Xml.XmlException) {
+                    return BadRequest("Invalid bathymetric exchange set or validation output.");
+                }
+            }
+            return await AcceptArtifactsAsync(id, uploadLease, passed, form.Files, token);
         }
 
         if (HttpContext.Features.Get<IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } size)
@@ -260,14 +280,16 @@ public sealed class JobsController(ScheduledJobRepository jobs, EncCatalogueVers
         var job = await jobs.GetAsync(id, token);
         logger.LogInformation("API processing job result receipt. JobId: {JobId}. JobType: {JobType}.", id, job?.JobType);
         var receipt = job?.JobType switch {
-            ScheduledJobType.DetectENCChanges when request is { Changes: { } changes, Snapshot: null, Transfers: null } =>
+            ScheduledJobType.DetectBathymetricSurfaceChanges when request is { BathymetricChanges: { } datasets, Changes: null, Snapshot: null, Transfers: null } =>
+                await bathymetry.AcceptScanAsync(id, request.Lease, WorkerSid, datasets, token),
+            ScheduledJobType.DetectENCChanges when request is { BathymetricChanges: null, Changes: { } changes, Snapshot: null, Transfers: null } =>
                 await source.AcceptScanAsync(id, WorkerSid, new(request.Lease, changes), token),
-            ScheduledJobType.ExportDataset when request is { Changes: null, Snapshot: { } snapshot, Transfers: null } =>
+            ScheduledJobType.ExportDataset when request is { BathymetricChanges: null, Changes: null, Snapshot: { } snapshot, Transfers: null } =>
                 await source.AcceptSnapshotAsync(id, WorkerSid, snapshot with { Lease = request.Lease }, token),
-            ScheduledJobType.PublishDataset when request is { Changes: null, Snapshot: null, Transfers: { Length: > 0 and <= 2 } transfers }
+            ScheduledJobType.PublishDataset or ScheduledJobType.PublishBathymetricSurface when request is { BathymetricChanges: null, Changes: null, Snapshot: null, Transfers: { Length: > 0 and <= 2 } transfers }
                 && transfers.All(transfer => transfer is not null && transfer.DeliveryId != Guid.Empty) =>
-                await publication.SubmitAsync(id, WorkerSid, request.Lease, transfers, token),
-            ScheduledJobType.ApplyAcceptedDataset when request is { Changes: null, Snapshot: null, Transfers: null } =>
+                await publication.SubmitAsync(id, WorkerSid, request.Lease, transfers, token, job!.JobType),
+            ScheduledJobType.ApplyAcceptedDataset when request is { BathymetricChanges: null, Changes: null, Snapshot: null, Transfers: null } =>
                 await accepted.CompleteAsync(id, request.Lease, WorkerSid, token),
             _ => null
         };

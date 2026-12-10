@@ -10,8 +10,8 @@
 
   position: fixed;
   z-index: 1400;
-  width: var(--pc-popup-dropdown-width);
-  min-width: var(--pc-popup-dropdown-width);
+  box-sizing: border-box;
+  width: min(var(--pc-popup-dropdown-width), calc(100vw - 16px));
   padding: 4px;
   overflow: visible;
   color: var(--pc-popup-text);
@@ -23,7 +23,7 @@
    * Use a mostly downward shadow so the dropdown does not look detached from
    * the popup action bar above it.
    */
-  box-shadow: 0 8px 16px rgba(0, 0, 0, 0.18);
+  box-shadow: var(--pc-shadow);
 }
 
 /* Connector arrow from the top-level action button into the root dropdown. */
@@ -38,6 +38,12 @@
   border-top: 1px solid var(--pc-popup-border);
   border-left: 1px solid var(--pc-popup-border);
   transform: rotate(45deg);
+}
+
+.popup-action-dropdown--above:not(.popup-action-dropdown--submenu)::before {
+  top: auto;
+  bottom: -6px;
+  transform: rotate(225deg);
 }
 
 .popup-action-dropdown__node {
@@ -64,22 +70,26 @@
   gap: 8px;
   align-items: center;
   width: 100%;
-  min-height: 32px;
+  min-height: 34px;
   padding: 6px 8px;
   color: var(--pc-popup-text);
   background: transparent;
   border: 0;
   border-radius: 0;
   font: inherit;
-  font-size: 13px;
+  font-size: var(--pc-type-body);
   font-weight: 400;
   line-height: 1.25;
   text-align: left;
   cursor: pointer;
 }
 
-.popup-action-dropdown__item:hover {
-  background: var(--pc-popup-surface-alt);
+.popup-action-dropdown__item:not(:disabled, [aria-disabled="true"]):hover {
+  background: var(--pc-button-secondary-bg-hover);
+}
+
+.popup-action-dropdown__item:not(:disabled, [aria-disabled="true"]):active {
+  background: var(--pc-button-secondary-bg-press);
 }
 
 .popup-action-dropdown__item:focus {
@@ -91,7 +101,8 @@
     .is-visible-focused
   ) {
   background: var(--pc-popup-surface-alt);
-  box-shadow: inset 0 0 0 2px var(--pc-popup-focus-ring);
+  outline: 2px solid var(--pc-popup-focus-ring);
+  outline-offset: -2px;
 }
 
 .popup-action-dropdown__item:disabled,
@@ -127,8 +138,7 @@
   font-size: inherit;
   font-weight: inherit;
   line-height: inherit;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 .popup-action-dropdown__icon-placeholder {

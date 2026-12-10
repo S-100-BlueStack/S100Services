@@ -11,7 +11,8 @@ namespace ProductCatalogue.Scheduler.Jobs;
 internal sealed class IcEncFtpsTransport(IOptionsMonitor<SendToIcEncOptions> options, ILogger<IcEncFtpsTransport> logger)
 {
     internal async Task UploadAsync(PublicationInput delivery, Stream exchangeSet, CancellationToken cancellationToken) {
-        var settings = options.CurrentValue;
+        var bathymetric = delivery.Specification == "S102";
+        var settings = bathymetric ? options.Get(SendToIcEncOptions.BathymetricSectionName) : options.CurrentValue;
         if (settings.Mode != SendToIcEncMode.Live || delivery.Mode != SendToIcEncMode.Live)
             throw new InvalidOperationException("Live IC-ENC delivery is no longer configured.");
 
@@ -20,19 +21,27 @@ internal sealed class IcEncFtpsTransport(IOptionsMonitor<SendToIcEncOptions> opt
         // Extract only the exchange-set root. The S-57 build ZIP also contains working YAML.
         var root = delivery.Specification switch {
             "S57" => "ENC_ROOT/",
-            "S101" => "S100_ROOT/",
-            _ => throw new NotSupportedException("Only S-57 and S-101 exchange sets can be sent.")
+            "S101" or "S102" => "S100_ROOT/",
+            _ => throw new NotSupportedException("Only S-57, S-101 and S-102 exchange sets can be sent.")
         };
-        var remoteRoot = delivery.Specification == "S57" ? settings.S57RemoteRoot : settings.S101RemoteRoot;
+        var remoteRoot = delivery.Specification switch {
+            "S57" => settings.S57RemoteRoot,
+            "S102" => settings.IntakeRoot,
+            _ => settings.S101RemoteRoot
+        };
         var stagingRoot = settings.StagingRoot;
         EnsureRemoteRoots(remoteRoot, stagingRoot);
-        if (delivery.DatasetName.Length is < 1 or > 100 || delivery.DatasetName.Any(ch => !char.IsAsciiLetterOrDigit(ch) && ch is not '_' and not '-'))
+        var datasetName = bathymetric ? ProductCatalogueAPI.Services.BathymetricSurfaces.BathymetricExchangeSet.DatasetStem(delivery.DatasetName) : delivery.DatasetName;
+        if (datasetName.Length is < 1 or > 100 || datasetName.Any(ch => !char.IsAsciiLetterOrDigit(ch) && ch is not '_' and not '-'))
             throw new InvalidOperationException("The dataset name cannot be used as an IC-ENC remote path.");
 
-        var target = $"{remoteRoot}/{delivery.DatasetName}_{delivery.Edition}_{delivery.Update:000}";
-        var staging = $"{stagingRoot}/{delivery.DatasetName}_{delivery.DeliveryId:N}";
+        var target = $"{remoteRoot}/{datasetName}_{delivery.Edition}_{delivery.Update:000}";
+        var staging = $"{stagingRoot}/{datasetName}_{delivery.DeliveryId:N}";
         using var archive = new ZipArchive(exchangeSet, ZipArchiveMode.Read, leaveOpen: true);
-        var files = SelectFiles(archive, root);
+        var files = bathymetric
+            ? ProductCatalogueAPI.Services.BathymetricSurfaces.BathymetricExchangeSet.GetFiles(archive, delivery.DatasetName)
+                .Select(entry => (entry.FullName[root.Length..], entry)).ToList()
+            : SelectFiles(archive, root);
         cancellationToken.ThrowIfCancellationRequested();
         logger.LogInformation("Starting IC-ENC transfer. Dataset: {DatasetName}. Product: {Specification}. RemoteDirectory: {RemoteDirectory}. DeliveryId: {DeliveryId}",
             delivery.DatasetName, delivery.Specification, target, delivery.DeliveryId);
@@ -77,8 +86,12 @@ internal sealed class IcEncFtpsTransport(IOptionsMonitor<SendToIcEncOptions> opt
     /// <summary>Checks the local configuration for both live ENC transfer capabilities, without contacting IC-ENC.</summary>
     /// <param name="settings">The current live transport settings.</param>
     /// <exception cref="InvalidOperationException">Required credentials or valid, disjoint directories are missing.</exception>
-    internal static void EnsureConfigured(SendToIcEncOptions settings) {
+    internal static void EnsureConfigured(SendToIcEncOptions settings, bool bathymetric = false) {
         EnsureConnectionConfigured(settings);
+        if (bathymetric) {
+            EnsureRemoteRoots(settings.IntakeRoot, settings.StagingRoot);
+            return;
+        }
         EnsureRemoteRoots(settings.S57RemoteRoot, settings.StagingRoot);
         EnsureRemoteRoots(settings.S101RemoteRoot, settings.StagingRoot);
     }

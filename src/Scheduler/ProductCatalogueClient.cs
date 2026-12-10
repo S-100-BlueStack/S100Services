@@ -27,8 +27,8 @@ internal sealed class ProductCatalogueClient(HttpClient http, HttpClient? transf
     }
 
     /// <summary>Requests a scan tick with an ID preserved across HTTP retries.</summary>
-    internal async Task EnqueueDetectionAsync(CancellationToken token) =>
-        _ = await SendAsync<EnqueuedJob>(HttpMethod.Post, "jobs", new EnqueueRecurringJob(Guid.NewGuid(), ScheduledJobType.DetectENCChanges),
+    internal async Task EnqueueDetectionAsync(ScheduledJobType type, CancellationToken token) =>
+        _ = await SendAsync<EnqueuedJob>(HttpMethod.Post, "jobs", new EnqueueRecurringJob(Guid.NewGuid(), type),
             HttpStatusCode.Conflict, token);
 
     /// <summary>Reports execution failure for the active attempt.</summary>

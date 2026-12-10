@@ -15,7 +15,7 @@ import {
 } from "../domain/reportZip.js";
 
 const id = "12345678-1234-1234-1234-123456789abc";
-const url = `/electronicproducts/SAMPLE57/artifacts/${id}`;
+const url = `/artifact/${id}/download`;
 const artifact = {
   id,
   kind: "IcEncReport",
@@ -48,11 +48,11 @@ test("preview identity requires a typed artifact, both owners and the selected A
     `https://example.invalid${url}`,
     `/prefix${url}`,
     `${url}?query=1`,
-    url.replace("SAMPLE57", "%2e%2e"),
-    url.replace("SAMPLE57", "%252e"),
-    url.replace("SAMPLE57", "SAMPLE%ab57"),
-    url.replace("SAMPLE57", "SAMPLE%2f57"),
-    url.replace("SAMPLE57", "SAMPLE%5c57"),
+    url.replace("artifact", "%2e%2e"),
+    url.replace("artifact", "%252e"),
+    url.replace("artifact", "SAMPLE%ab57"),
+    url.replace("artifact", "SAMPLE%2f57"),
+    url.replace("artifact", "SAMPLE%5c57"),
   ]) {
     assert.equal(
       getIcEncReportArtifact({ ...artifact, url: path, originalReportUrl: path }, "SAMPLE57", path),

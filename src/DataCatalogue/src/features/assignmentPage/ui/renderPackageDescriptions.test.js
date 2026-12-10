@@ -55,3 +55,73 @@ test("A missing Package description language does not manufacture an unspecified
     globalThis.document = originalDocument;
   }
 });
+
+test("imported Editor tables scroll within their own sanitized, keyboard-accessible boundary", () => {
+  const prior = globalThis.document;
+  const makeNode = (tagName, attrs = {}, childNodes = []) => ({
+    nodeType: 1,
+    tagName: tagName.toUpperCase(),
+    attrs,
+    childNodes,
+    getAttribute(key) {
+      return this.attrs[key] ?? null;
+    },
+    setAttribute(key, value) {
+      this.attrs[key] = value;
+    },
+    append(...children) {
+      this.childNodes.push(...children);
+    },
+    replaceChildren() {
+      this.childNodes = [];
+    },
+  });
+  const input = [
+    makeNode("p", {}, [{ nodeType: 3, textContent: "Notice text" }]),
+    makeNode("table", { class: "position-table injected", onclick: "alert(1)" }, [
+      makeNode("tbody", {}, [
+        makeNode("tr", {}, [
+          makeNode("th", { colspan: "2" }, [{ nodeType: 3, textContent: "Positions" }]),
+          makeNode("script", {}, [{ nodeType: 3, textContent: "unsafe" }]),
+        ]),
+      ]),
+    ]),
+  ];
+  globalThis.document = {
+    createElement(tag) {
+      const result = makeNode(tag);
+      if (tag === "template") result.content = { childNodes: input };
+      return result;
+    },
+    createDocumentFragment: () => makeNode("fragment"),
+    createTextNode: (textContent) => ({ nodeType: 3, textContent }),
+  };
+  try {
+    const render = (options) => {
+      const root = makeNode("div");
+      renderPackageDescriptions(root, [{ description: "formatted source" }], null, options);
+      return root.childNodes[0].childNodes[0].childNodes[0].childNodes;
+    };
+    const [paragraph, wrapper] = render({ scrollTables: true });
+    assert.equal(paragraph.tagName, "P");
+    assert.equal(wrapper.className, "dc-package-editor__description-table");
+    assert.equal(wrapper.tabIndex, 0);
+    const [table] = wrapper.childNodes;
+    assert.equal(table.tagName, "TABLE");
+    assert.equal(table.className, "position-table");
+    assert.equal(table.getAttribute("onclick"), null);
+    const cells = table.childNodes[0].childNodes[0].childNodes;
+    assert.deepEqual(
+      cells.map((child) => child.tagName),
+      ["TH"]
+    );
+    assert.equal(cells[0].getAttribute("colspan"), "2");
+    assert.equal(
+      render()[1].tagName,
+      "TABLE",
+      "Other Details consumers retain their existing structure"
+    );
+  } finally {
+    globalThis.document = prior;
+  }
+});

@@ -17,8 +17,8 @@ Two explicit source modes are available:
 - `mock` (default): existing Jobs/AOI and four-panel Feature/Work stream demo, including its
   isolated saved assignments, comments, failure controls and reset.
 - `live`: whole Packages with multiple Workstream bindings; read-only derived Workspaces;
-  contextual Jobs displayed in the Packages panel. Job status is mock-only, in memory and
-  independently keyed by Package, Pipeline and Workspace. Live failures never load demo data.
+  contextual Jobs displayed in the Packages panel. The backend owns Compilation
+  and QC for each Package, Workstream and Workspace context. Live failures never load demo data.
 
 Severity is exact uint64 priority, with smaller values first, `0` highest and
 `18446744073709551615` displayed as `Not prioritized`. Null is `Unspecified`.
@@ -48,9 +48,10 @@ identity. Workstream/Workspace context and exact Severity remain visible without
 treating every value as a heading. Status actions (`Done` and `No update`) are
 presented together on each row and in Package Details. Details use compact
 label/value rows with alternating neutral surfaces in light and dark modes.
-This changes presentation only: contextual identity, temporary status mutations,
-keyboard focus recovery and map behavior remain unchanged. Mock Packages retain
-their existing distinct presentation. The header Refresh action is available only
+Live status actions save against the revision for the selected Package, Workstream
+and Workspace. Press the active outcome again to reopen. The status controls stay
+disabled while the action is pending or the current status is unverified.
+Mock Packages retain their separate presentation and simulated status behavior. The header Refresh action is available only
 in list mode; error-only Retry remains available in Details.
 
 When live Package Details is opened, the right-hand `Package information` panel
@@ -71,16 +72,35 @@ and thumbnail for a recorded event. Unavailable profiles fall back to the
 recorded account and neutral icon. The user confirmed local profile rendering
 and checks. Verify the deployed IIS execution identity and cross-account access
 when deploying. History follows the current in-memory event store's retention.
-Temporary `Done` and `No update` statuses create no events. See
-[backend contracts](docs/BACKEND_CONTRACTS.md#dc-package-timeline-04---actor-profile-enrichment-2026-11-25)
+History v5 shows contextual Compilation and QC alongside existing Package and
+binding evidence. Repeating the current outcome creates no event. Use isolated
+data until compatible backend and History readers are deployed together.
+See the [QC and History contract](docs/BACKEND_CONTRACTS.md#dc-package-qc-01-be-01---contextual-quality-control)
 and [acceptance records](docs/PROJECT_TRACKER.md).
 
 The accepted live Main Map labels display Workspace names at 1:5,000,000 or
 closer and Package Short IDs at 1:3,000,000 or closer. Labels reuse existing
 visible geometry and metadata and use native SDK collision handling. No
 additional catalogue read is required. See `docs/PROJECT_TRACKER.md` for
-DC-MAP-LABEL. The accepted Compilation/QC design preview is presentation-only;
-functional QC filtering remains open pending a verified backend contract.
+DC-MAP-LABEL.
+
+Compilation is the default Work Scope mode. Status offers Open, Completed or
+All in Compilation and Pending QC, Approved or All in QC. Each mode remembers
+its choice through refresh. The same contextual status selection drives the
+Packages list and the Main Map Package AOI overview. The list shows up to 25
+Package groups at a time. The overview includes all matching Packages.
+Workspace colors, counts and Show empty continue to represent outstanding work.
+An explicitly opened Details view retains an eligible context when its status
+changes. Back returns to the current list page.
+
+QC shows both terminal Compilation outcomes and their recorded compiler.
+Approve preserves that outcome, Undo approval returns the context to Pending
+QC, and Reject requires a reason and returns the affected context to Open.
+The contextual QC feedback disclosure opens immediately with the recorded
+reason, account and time. It can enrich the rejector's identity using the
+recorded History event. Compiler names and photos use matching profile
+evidence already loaded for the Package. Displayed timestamps use the
+browser's local time.
 
 See [DC-UX-03D validation](docs/DC_UX_03D_VALIDATION.md) for browser acceptance.
 

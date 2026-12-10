@@ -9,7 +9,7 @@ const EMPTY_COMMENTS = Object.freeze([]);
 
 // The saved binding owns Workspace membership. Comment reads and draft edits
 // belong to the assignment session, independent of the map and its geometry.
-export function createPipelineRow(pipeline, session) {
+export function createPipelineRow(pipeline, session, onPreviewRetry = null) {
   const element = document.createElement("article");
   element.className = "dc-work-stream-row dc-pipeline-binding-row";
   const heading = document.createElement("div");
@@ -82,13 +82,28 @@ export function createPipelineRow(pipeline, session) {
   matchStatus.setAttribute("role", "status");
   const matchList = document.createElement("ul");
   matchList.className = "dc-auto-workspaces__list";
+  const retryPreview = onPreviewRetry && document.createElement("button");
+  if (retryPreview) {
+    retryPreview.type = "button";
+    retryPreview.textContent = "Retry";
+    retryPreview.className = "dc-auto-workspaces__retry";
+    retryPreview.setAttribute("aria-label", `Retry Workspace preview for ${pipeline.name}`);
+    retryPreview.hidden = true;
+    retryPreview.addEventListener("click", () => {
+      checkbox.focus?.({ preventScroll: true });
+      onPreviewRetry();
+    });
+  }
   matches.append(matchStatus, matchList);
+  if (retryPreview) matches.append(retryPreview);
   element.append(heading, commentEditor, matches);
 
   let currentState = null;
   let renderedHistory = null;
   let visibleCount = VISIBLE_COMMENTS;
   let renderedMatchesKey = null;
+  let preview = null;
+  let renderedPreview = null;
   let destroyed = false;
   const commentListeners = new AbortController();
 
@@ -183,15 +198,51 @@ export function createPipelineRow(pipeline, session) {
         ? savedWorkspaces.map((workspace) => [workspace.id, workspace.name])
         : null,
     ]);
-    if (key === renderedMatchesKey) return;
+    const prospective = active && !saved?.active ? preview : null;
+    if (key === renderedMatchesKey && prospective === renderedPreview) return;
     renderedMatchesKey = key;
+    renderedPreview = prospective;
+    if (retryPreview) {
+      const showRetry = prospective?.status === "error";
+      if (!showRetry && document.activeElement === retryPreview)
+        checkbox.focus?.({ preventScroll: true });
+      retryPreview.hidden = !showRetry;
+    }
     matches.hidden = !active;
+    matches.setAttribute(
+      "aria-label",
+      onPreviewRetry && !saved?.active
+        ? `Expected Workspace matches for ${pipeline.name}`
+        : `Automatically matched Workspaces for ${pipeline.name}`
+    );
+    const advisory =
+      prospective?.status === "ready" ? "The server recalculates matches at Save." : "";
+    matchStatus.title = advisory;
+    matches.setAttribute("aria-description", advisory);
     matchList.replaceChildren();
     if (!active) {
       matchStatus.textContent = "";
     } else if (!saved?.active) {
-      // A new Pipeline draft has no authoritative Workspace membership until Save reconciles.
-      matchStatus.textContent = "Workspace matches are calculated after Save.";
+      if (prospective?.status === "ready") {
+        const count = prospective.names.length;
+        matchStatus.textContent = count
+          ? `${count} expected Workspace ${count === 1 ? "match" : "matches"}`
+          : "No matching Workspaces";
+        matchList.replaceChildren(
+          ...prospective.names.map((name) => {
+            const row = document.createElement("li");
+            row.className = "dc-auto-workspaces__item";
+            row.textContent = name.trim() ? name : "Unnamed Workspace";
+            return row;
+          })
+        );
+      } else {
+        matchStatus.textContent =
+          prospective?.message ??
+          (onPreviewRetry
+            ? "Expected Workspace matches are unavailable."
+            : "Workspace matches are calculated after Save.");
+      }
     } else if (!Array.isArray(savedWorkspaces)) {
       matchStatus.textContent = "Saved Workspace matches are unavailable.";
     } else {
@@ -310,9 +361,15 @@ export function createPipelineRow(pipeline, session) {
         closePopup();
         renderedHistory = null;
         visibleCount = VISIBLE_COMMENTS;
+        preview = null;
       }
       currentState = state;
       updateControls();
+    },
+    updatePreview(value) {
+      if (destroyed || preview === value) return;
+      preview = value;
+      renderMatches();
     },
     destroy() {
       destroyed = true;

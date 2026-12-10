@@ -63,8 +63,22 @@
 }
 
 .esri-popup__header-title {
-  font-size: 14px;
+  font-size: var(--pc-type-heading);
+  line-height: var(--pc-leading-ui);
   font-weight: 600;
+}
+
+.esri-popup:has(.popup-container) {
+  --calcite-action-background-color-hover: color-mix(in srgb, currentColor 13%, transparent);
+  --calcite-action-background-color-press: color-mix(in srgb, currentColor 22%, transparent);
+}
+
+.esri-popup:has(.popup-container) :is(.esri-popup__header-title, .esri-features__heading) {
+  min-inline-size: 0;
+  font-size: var(--pc-type-heading);
+  font-weight: 700;
+  line-height: var(--pc-leading-ui);
+  overflow-wrap: anywhere;
 }
 
 .esri-popup__footer {

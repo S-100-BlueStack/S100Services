@@ -19,6 +19,7 @@
     <ProjectReference Include="../../src/ProductCatalogue.Contracts/ProductCatalogue.Contracts.csproj" />
     <Compile Include="../TestProductCatalogue/EncPackageFailureRulesTests.cs" />
     <Compile Include="MutationAuditLogFilterTests.cs" />
+    <Compile Include="../TestProductCatalogue/BathymetricExchangeSetTests.cs" />
   </ItemGroup>
 
   <ItemGroup Condition="'$(PortableTests)' == 'true'">
@@ -40,7 +41,6 @@
     <ProjectReference Include="../../src/ProductCatalogueAPI/ProductCatalogue.API.csproj" />
     <Compile Include="Integration/**/*.cs;Support/**/*.cs;Unit/**/*.cs" />
     <Compile Include="../TestProductCatalogue/EncPackageTestFixtures.cs" />
-    <Compile Include="../TestProductCatalogue/BathymetricExchangeSetTests.cs" />
     <Compile Include="../TestProductCatalogue/BathymetricExportContractTests.cs" />
     <None Include="../../src/ProductCatalogueAPI/Data/Migrations/*.sql" Link="DpcMigrations/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <Using Include="TestProductCatalogueAPI.Support" />

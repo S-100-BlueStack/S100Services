@@ -1,3 +1,7 @@
+import {
+  createProspectiveWorkspaceGraphics,
+  PROSPECTIVE_LAYER_ID,
+} from "./createProspectiveWorkspaceGraphics.js";
 import { createBaseMapView } from "../core/createBaseMapView.js";
 import { createPackageGeometrySource } from "../packages/createPackageGeometrySource.js";
 import { createPackageGraphics } from "../packages/createPackageGraphics.js";
@@ -16,6 +20,10 @@ export function createLiveCatalogueMap({
   runtimeConfig,
   catalogue,
   onStatus,
+  onReceiptReconciled,
+  onAoiEvidence,
+  onProspectiveLayerError,
+  packageGeometryReceipts,
   basemapSettings,
 }) {
   const { map, view, detachBasemap } = createBaseMapView({
@@ -31,6 +39,7 @@ export function createLiveCatalogueMap({
   let mapError = "";
   let contextError = "";
   let selectedPackageId = null;
+  let packageGeometryGeneration = 0;
   let packageMapError = "";
   let packageState = { status: "empty", hasGeometry: false, detailCount: 0 };
   let geometryState = { status: "empty", count: 0, total: 0, failures: [] };
@@ -53,6 +62,9 @@ export function createLiveCatalogueMap({
         .join(" ")
     );
   }
+  const prospective =
+    onAoiEvidence &&
+    createProspectiveWorkspaceGraphics({ map, view, onFailure: onProspectiveLayerError });
   const overlay = createWorkspaceOverlay({
     source: createWorkspaceGeometrySource({ catalogue }),
     renderer: createWorkspaceGraphics({ map, view, id: "data-catalogue-assignment-workspaces" }),
@@ -63,6 +75,13 @@ export function createLiveCatalogueMap({
   });
   const packageOverlay = createPackageGeometryOverlay({
     source: createPackageGeometrySource({ catalogue }),
+    onReceiptReconciled,
+    onAoiEvidence:
+      onAoiEvidence &&
+      ((id, status, aoi) => {
+        if (status !== "ready" || !packageMapError) onAoiEvidence(id, status, aoi);
+      }),
+    receipts: packageGeometryReceipts,
     renderer: createPackageGraphics({
       map,
       view,
@@ -74,11 +93,17 @@ export function createLiveCatalogueMap({
     },
   });
   const errors = view.on("layerview-create-error", ({ layer }) => {
+    if (layer?.id === PROSPECTIVE_LAYER_ID) {
+      prospective?.fail();
+      onProspectiveLayerError?.();
+      return;
+    }
     if (layer?.id === "data-catalogue-assignment-workspaces") {
       mapError =
         "Workspace rendering failed. Retry map; Package lists and binding operations remain available.";
     } else if (layer?.id === "data-catalogue-assignment-package") {
       packageMapError = "Package geometry rendering failed. Retry map to recover.";
+      onAoiEvidence?.(selectedPackageId, "unavailable");
     } else return;
     publish();
   });
@@ -96,6 +121,7 @@ export function createLiveCatalogueMap({
   publish();
   return {
     view,
+    prospective,
     selectContext(feature, record) {
       if (!alive) return;
       selected = Boolean(feature);
@@ -103,9 +129,9 @@ export function createLiveCatalogueMap({
       const nextId = feature?.packageId ?? feature?.id ?? null;
       if (selectedPackageId !== nextId) {
         selectedPackageId = nextId;
-        const pendingId = nextId;
+        const generation = ++packageGeometryGeneration;
         void packageOverlay.setPackage(nextId, { autoFocus: Boolean(nextId) }).then((state) => {
-          if (alive && selectedPackageId === pendingId && nextId && !state.hasGeometry) {
+          if (alive && generation === packageGeometryGeneration && nextId && !state.hasGeometry) {
             // The Package can legitimately have no AOI. Saved Workspace coverage remains focusable.
             void overlay.focus();
           }
@@ -120,6 +146,12 @@ export function createLiveCatalogueMap({
       }
       publish();
     },
+    publishPackageGeometry(id, receipt) {
+      if (!alive || selectedPackageId !== id) return;
+      // Publication refreshes the geometry in place, including when it supersedes selection.
+      packageGeometryGeneration++;
+      void packageOverlay.setPackage(id, { receipt });
+    },
     async focus() {
       if (packageOverlay.getState().status === "loading") {
         // Queue focus for the new Package instead of flying to stale Workspace coverage.
@@ -133,6 +165,7 @@ export function createLiveCatalogueMap({
       alive = false;
       errors.remove();
       recovered.remove();
+      prospective?.destroy();
       packageOverlay.destroy();
       overlay.destroy();
       detachBasemap();

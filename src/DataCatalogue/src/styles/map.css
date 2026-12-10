@@ -269,39 +269,145 @@ html[data-theme="dark"] .esri-popup {
   background: var(--dc-popup-surface);
 }
 
-.dc-workspace-popup__take {
+.dc-workspace-popup__button {
   display: inline-flex;
   align-items: center;
   gap: 0.4rem;
   min-width: 0;
-  font: inherit;
-  line-height: 1.25;
-  white-space: nowrap;
-}
-
-.dc-workspace-popup__take {
   min-height: 32px;
-  padding: 5px 6px;
-  border: 0;
+  box-sizing: border-box;
+  padding: 4px 6px;
+  border: 1px solid var(--calcite-color-border-input, var(--dc-popup-border));
   border-radius: 0;
   color: var(--dc-popup-text);
-  background: transparent;
+  background: var(--dc-popup-surface);
+  font: inherit;
+  font-weight: 600;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+  cursor: pointer;
   text-align: left;
 }
 
-.dc-workspace-popup__take:disabled {
+.dc-workspace-popup__lock-action {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  flex: 0 0 min(10rem, 72%);
+}
+
+.dc-workspace-popup__lock-action > span,
+.dc-workspace-popup__lock-action::after {
+  grid-area: 1 / 2;
+}
+
+.dc-workspace-popup__lock-action::after {
+  content: attr(data-slot-label);
+  visibility: hidden;
+}
+
+.dc-workspace-popup__button:not([aria-disabled="true"]):hover {
+  background: var(--dc-popup-surface-alt);
+}
+
+.dc-workspace-popup__button:not([aria-disabled="true"]):active {
+  background: color-mix(in srgb, var(--dc-popup-text) 12%, var(--dc-popup-surface));
+}
+
+.dc-workspace-popup__button[data-appearance="primary"] {
+  border-color: transparent;
+  color: var(--calcite-color-text-inverse, #ffffff);
+  background: var(--calcite-color-brand, #00619b);
+}
+
+.dc-workspace-popup__button[data-appearance="primary"]:not([aria-disabled="true"]):hover {
+  background: var(--calcite-color-brand-hover, #005589);
+}
+
+.dc-workspace-popup__button[data-appearance="primary"]:not([aria-disabled="true"]):active {
+  background: var(--calcite-color-brand-press, #004874);
+}
+
+.dc-workspace-popup__button[aria-disabled="true"]:not([aria-expanded="true"]) {
+  border-color: var(--dc-popup-border);
   color: var(--dc-popup-text-muted);
-  opacity: 0.65;
+  background: var(--dc-popup-surface-alt);
   cursor: not-allowed;
 }
 
+.dc-workspace-popup__button:focus-visible {
+  outline: 2px solid var(--dc-focus-ring);
+  outline-offset: 2px;
+}
+
+.dc-workspace-popup__feedback {
+  color: var(--dc-popup-text-muted);
+  background: var(--dc-popup-surface-alt);
+}
+
+.dc-workspace-popup__status:not(:empty) {
+  padding: 5px 10px;
+}
+
+.dc-workspace-popup__popover {
+  position: fixed;
+  z-index: 31;
+  font-size: 0.82rem;
+  --calcite-popover-background-color: var(--dc-popup-surface);
+  --calcite-popover-border-color: var(--dc-popup-border);
+  --calcite-popover-text-color: var(--dc-popup-text);
+  --calcite-popover-corner-radius: 0;
+  --calcite-popover-max-size-x: min(16rem, calc(100vw - 2rem));
+}
+
+.dc-workspace-popup__confirmation {
+  display: grid;
+  gap: 0.4rem;
+  max-block-size: min(16rem, 40dvh);
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 0.5rem;
+}
+
+.dc-workspace-popup__confirmation-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 0.35rem;
+}
+
+.dc-workspace-popup__status,
+.dc-workspace-popup__confirmation p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.dc-workspace-popup [hidden] {
+  display: none;
+}
+
 .dc-workspace-popup__lock-owner {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
   min-width: 0;
   margin-left: auto;
   overflow-wrap: anywhere;
   color: var(--dc-popup-text-muted);
   line-height: 1.25;
   text-align: right;
+}
+
+.dc-workspace-popup__lock-owner > span:not(.visually-hidden) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dc-workspace-popup__photo {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  object-fit: cover;
 }
 
 .dc-workspace-popup__information {
@@ -327,10 +433,6 @@ html[data-theme="dark"] .esri-popup {
   column-gap: 0.6rem;
   padding: 0.4rem 0;
   border-top: 1px solid var(--dc-popup-border);
-}
-
-.dc-workspace-popup__detail[hidden] {
-  display: none;
 }
 
 .dc-workspace-popup__detail dt,

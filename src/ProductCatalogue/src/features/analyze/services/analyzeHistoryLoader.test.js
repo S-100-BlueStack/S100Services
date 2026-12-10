@@ -45,7 +45,7 @@ test("compatibility Analyze Product History uses explicit context and compatibil
   );
 
   assert.equal(requests.length, 1);
-  assert.equal(requests[0][0], "electronicproducts/AOI-1/history");
+  assert.equal(requests[0][0], "products/AOI-1/history");
   assert.equal(result[0].history.endpointAvailable, true);
   assert.equal(result[0].historyError, null);
 });

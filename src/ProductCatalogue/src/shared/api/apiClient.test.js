@@ -70,7 +70,7 @@ test("a successful HTTP response with invalid JSON is not reported as successful
   });
 
   try {
-    const result = await apiRequest("electronicproducts/dashboard");
+    const result = await apiRequest("products/dashboard");
     assert.equal(result.success, false);
     assert.equal(result.networkError, true);
     assert.equal(result.aborted, false);
@@ -154,7 +154,7 @@ test("an external abort during successful response body reading is classified as
   });
 
   try {
-    const pending = apiRequest("electronicproducts/dashboard", { signal: controller.signal });
+    const pending = apiRequest("products/dashboard", { signal: controller.signal });
     await new Promise((resolve) => setImmediate(resolve));
     controller.abort();
     rejectBody(new Error("Body read cancelled"));
@@ -191,7 +191,7 @@ test("a timeout during response body reading retains the timeout classification"
   });
 
   try {
-    const pending = apiRequest("electronicproducts/dashboard", { timeoutMs: 1500 });
+    const pending = apiRequest("products/dashboard", { timeoutMs: 1500 });
     await new Promise((resolve) => setImmediate(resolve));
     fireTimeout();
     const result = await pending;
@@ -219,7 +219,7 @@ test("a body that resolves after cancellation cannot publish a successful respon
   });
 
   try {
-    const pending = apiRequest("electronicproducts/dashboard", { signal: controller.signal });
+    const pending = apiRequest("products/dashboard", { signal: controller.signal });
     await new Promise((resolve) => setImmediate(resolve));
     controller.abort();
     completeBody({ Success: true, Data: { Activities: [] } });

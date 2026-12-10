@@ -156,35 +156,60 @@ async function bootstrapAnalyzeRoute(route) {
 }
 
 async function bootstrapReviewRoute(route) {
+  const lifetime = new AbortController();
+  const onPageHide = (event) => {
+    // A cached document can resume its existing Review session on Back.
+    if (!event.persisted) lifetime.abort();
+  };
+  window.addEventListener("pagehide", onPageHide, { signal: lifetime.signal });
+
   try {
     const ui = await initUI();
+    if (lifetime.signal.aborted) return;
 
     showLoader("Preparing Product Review...", {
       progress: 0.01,
     });
     await waitForNextPaint();
     await waitForCalcite();
+    if (lifetime.signal.aborted || getCurrentRoute().name !== "review") {
+      lifetime.abort();
+      return;
+    }
 
     setLoaderText("Loading Product Review...");
     setLoaderProgress(null);
     const app = await initReviewPage({
       datasetNames: route.datasetNames,
+      signal: lifetime.signal,
+      registerScrollSettings(settings) {
+        ui.preferencesPanel.updateContext({ reviewScrollSettings: settings });
+        return () => ui.preferencesPanel.updateContext({ reviewScrollSettings: null });
+      },
     });
+
+    if (!app || lifetime.signal.aborted || getCurrentRoute().name !== "review") {
+      lifetime.abort();
+      return;
+    }
 
     initializeProductJobTracking({
       onRestoredTerminal: async () => {
         const currentRoute = getCurrentRoute();
-        await app.loadReviewDatasetNames(currentRoute.datasetNames, {
-          updateUrl: false,
-        });
+        if (currentRoute.name === "review") {
+          await app.loadReviewDatasetNames(currentRoute.datasetNames, {
+            updateUrl: false,
+          });
+        }
       },
     });
 
     initializeTheme();
-    ui.preferencesPanel.updateContext({ reviewScrollSettings: app.reviewScrollSettings });
     hideLoader();
     ui.onboarding.setRouteReady();
   } catch (error) {
+    if (lifetime.signal.aborted) return;
+    lifetime.abort();
     hideLoader();
     noticeError("Product Review failed to start", error.message);
     console.error(error);

@@ -37,8 +37,16 @@ internal sealed class SchedulerStartup(IServiceProvider services, IConfiguration
             RequireConnection("Connections:S128PublicationConnection");
 
         if (settings.PublicationEnabled) {
-            var publication = services.GetRequiredService<IOptionsMonitor<SendToIcEncOptions>>().CurrentValue;
-            ValidatePublicationConfiguration(publication, environment.IsDevelopment());
+            var profiles = services.GetRequiredService<IOptionsMonitor<SendToIcEncOptions>>();
+            var publication = profiles.CurrentValue;
+            var bathymetry = profiles.Get(SendToIcEncOptions.BathymetricSectionName);
+            if (publication.Mode != SendToIcEncMode.Disabled || bathymetry.Mode == SendToIcEncMode.Disabled)
+                ValidatePublicationConfiguration(publication, environment.IsDevelopment());
+            if (bathymetry.Mode != SendToIcEncMode.Disabled) {
+                PublicationExecutor.EnsureMode(bathymetry.Mode, bathymetry.Mode, environment.IsDevelopment());
+                if (bathymetry.Mode == SendToIcEncMode.Live)
+                    IcEncFtpsTransport.EnsureConfigured(bathymetry, bathymetric: true);
+            }
             _ = services.GetRequiredService<PublicationExecutor>();
             logger.LogInformation("Distributor configuration checked. Mode: {Mode}.", publication.Mode);
         }
@@ -52,7 +60,7 @@ internal sealed class SchedulerStartup(IServiceProvider services, IConfiguration
         }
 
         stoppingToken.ThrowIfCancellationRequested();
-        if (!settings.EncSourceEnabled && !settings.CataloguePublicationEnabled)
+        if (!settings.EncSourceEnabled && !settings.CataloguePublicationEnabled && !settings.BathymetricDetectionEnabled)
             return;
 
         using var startup = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);

@@ -451,8 +451,9 @@ test("Activity rows retain complete backend metadata while presenting a single c
     cell.children[2].textContent,
     "Source state: ReadyForDistribution · Edition: 3 · Owner: SYSTEM"
   );
-  assert.match(cell.title, /Ready for distribution/);
-  assert.match(cell.title, /Owner: SYSTEM/);
+  assert.equal(cell.children[0].textContent, "Ready for distribution");
+  assert.equal(cell.children[1].textContent, "The candidate has completed validation.");
+  assert.equal(cell.title, undefined);
 });
 
 test("Direct panel toggles retain one-click close while Links contains only navigation", async () => {

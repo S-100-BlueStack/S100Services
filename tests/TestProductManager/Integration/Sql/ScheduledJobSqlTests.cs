@@ -22,9 +22,9 @@ public sealed class ScheduledJobSqlTests
         var queue = db.CreateScheduledJobs();
         var workflow = CreateWorkflow(queue);
         var trigger = Guid.NewGuid();
-        var ids = await Task.WhenAll(Enumerable.Repeat(0, 6).Select(_ => queue.EnqueueDetectionAsync(trigger, default)));
+        var ids = await Task.WhenAll(Enumerable.Repeat(0, 6).Select(_ => queue.EnqueueDetectionAsync(ScheduledJobType.DetectENCChanges, trigger, default)));
         Assert.Single(ids.Distinct());
-        Assert.Equal(ids[0], await queue.EnqueueDetectionAsync(Guid.NewGuid(), default));
+        Assert.Equal(ids[0], await queue.EnqueueDetectionAsync(ScheduledJobType.DetectENCChanges, Guid.NewGuid(), default));
         Assert.Null(Assert.IsType<ScheduledJobStatus>(await queue.GetAsync(ids[0], default)).DatasetName);
         Assert.Null(Assert.Single(await queue.ListAsync(true, default)).DatasetName);
         var requests = Enumerable.Range(0, 6).Select(_ => Request()).ToArray();
@@ -45,7 +45,7 @@ public sealed class ScheduledJobSqlTests
         Assert.Equal(ScheduledJobState.Succeeded, receipt?.State);
         Assert.Equal(receipt, await workflow.AcceptScanAsync(claim.JobId, Sid, report, default));
         Assert.Equal(plan.ThroughUtc, await db.QueryAsync<DateTime>("SELECT last_successful_run_utc FROM dbo.JobRunState WHERE job_name = 'DetectENCChanges';"));
-        Assert.Equal(claim.JobId, await queue.EnqueueDetectionAsync(trigger, default));
+        Assert.Equal(claim.JobId, await queue.EnqueueDetectionAsync(ScheduledJobType.DetectENCChanges, trigger, default));
     }
 
     /// <summary>An expired or cancelled attempt cannot advance a scan checkpoint.</summary>
@@ -54,7 +54,7 @@ public sealed class ScheduledJobSqlTests
         await using var db = await DpcSqlDatabase.CreateAsync();
         var queue = db.CreateScheduledJobs();
         var workflow = CreateWorkflow(queue);
-        var id = await queue.EnqueueDetectionAsync(Guid.NewGuid(), default);
+        var id = await queue.EnqueueDetectionAsync(ScheduledJobType.DetectENCChanges, Guid.NewGuid(), default);
         var claim = Assert.IsType<ClaimedJob>(await queue.ClaimAsync(Request(), Sid, default));
         var plan = await workflow.PlanScanAsync(id, claim.Lease, Sid, default);
         await db.ExecuteAsync("""
@@ -84,7 +84,7 @@ public sealed class ScheduledJobSqlTests
         var track = await db.Workflows.GetOrCreateTrackAsync(datasetName, ProductSpecification.S101, ExportEngineKind.IsoIec8211, 0, 0);
         Assert.True(await db.Workflows.SetManualFreezeAsync(track.Id, "test", DateTime.UtcNow));
 
-        var firstId = await queue.EnqueueDetectionAsync(Guid.NewGuid(), default);
+        var firstId = await queue.EnqueueDetectionAsync(ScheduledJobType.DetectENCChanges, Guid.NewGuid(), default);
         var first = Assert.IsType<ClaimedJob>(await queue.ClaimAsync(Request(), Sid, default));
         var firstPlan = Assert.IsType<EncScanPlan>(await workflow.PlanScanAsync(firstId, first.Lease, Sid, default));
         var changed = new EncFeatureChange(Guid.NewGuid().ToString("D"), "DepthArea", firstPlan.ThroughUtc, false, true, ["depthRangeMinimumValue"]);
@@ -93,7 +93,7 @@ public sealed class ScheduledJobSqlTests
         Assert.DoesNotContain(await queue.ListAsync(true, default), job => job.JobType == ScheduledJobType.ExportDataset);
         Assert.True(await db.Workflows.ClearManualFreezeAsync(track.Id, "test", DateTime.UtcNow));
 
-        var secondId = await queue.EnqueueDetectionAsync(Guid.NewGuid(), default);
+        var secondId = await queue.EnqueueDetectionAsync(ScheduledJobType.DetectENCChanges, Guid.NewGuid(), default);
         var second = Assert.IsType<ClaimedJob>(await queue.ClaimAsync(Request(), Sid, default));
         var secondPlan = Assert.IsType<EncScanPlan>(await workflow.PlanScanAsync(secondId, second.Lease, Sid, default));
         Assert.Equal(firstPlan.AfterUtc, Assert.Single(secondPlan.Replay, window => window.DatasetName == datasetName).AfterUtc);

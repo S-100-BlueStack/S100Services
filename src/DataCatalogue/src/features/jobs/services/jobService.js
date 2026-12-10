@@ -19,12 +19,27 @@ export function createJobService({ adapter = createJobServiceAdapter() } = {}) {
       );
     },
 
-    updateJobStatus(jobId, status) {
-      return toApiResult(async () => adapter.updateJobStatus(jobId, status), {
+    updateJobStatus(job, status) {
+      return toApiResult(() => adapter.updateJobStatus(job, status), {
         source: adapter.source,
-        jobId,
+        jobId: job?.id ?? job,
       });
     },
+
+    ...(adapter.updateJobQc && {
+      updateJobQc(job, action, reason) {
+        return toApiResult(() => adapter.updateJobQc(job, action, reason), {
+          source: adapter.source,
+          jobId: job.id,
+        });
+      },
+    }),
+
+    ...(adapter.readWorkspaceJobs && {
+      readWorkspaceJobs(context, currentJobs, options) {
+        return toApiResult(() => adapter.readWorkspaceJobs(context, currentJobs, options));
+      },
+    }),
   };
 }
 

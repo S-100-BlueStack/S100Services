@@ -3,17 +3,15 @@ import { buildUrl } from "../../../shared/api/apiClient.js";
 export function normalizeProductArtifact(value) {
   if (!value || typeof value !== "object") return null;
   const read = (name) => value[name] ?? value[name[0].toUpperCase() + name.slice(1)];
-  const rawUrl = String(read("url") ?? "").trim();
-  // Only the public artifact route is downloadable. Rebase API-relative paths once.
-  const match = rawUrl.match(/(?:^|\/)electronicproducts\/[^/?#]+\/artifacts\/[0-9a-f-]{36}$/i);
-  if (!match || /^(?:[a-z][a-z0-9+.-]*:|\/\/)/i.test(rawUrl)) return null;
-  const path = match[0].replace(/^\//, "");
+  const id = read("id");
+  const url = getArtifactDownloadUrl(read("url"), id);
+  if (!url) return null;
   return {
-    id: read("id"),
+    id,
     fileName: read("fileName"),
     mediaType: read("mediaType"),
     createdAtUtc: read("createdAtUtc"),
-    url: buildUrl(path),
+    url,
   };
 }
 
@@ -39,4 +37,19 @@ export function normalizeArtifactHistory(payload) {
       };
     })
     .filter(Boolean);
+}
+
+// Credentialed reads are limited to the exact artifact and the configured API root.
+export function getArtifactDownloadUrl(value, id) {
+  if (
+    typeof value !== "string" ||
+    typeof id !== "string" ||
+    !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id) ||
+    id === "00000000-0000-0000-0000-000000000000"
+  )
+    return null;
+  const route = `artifact/${id}/download`;
+  const url = buildUrl(route);
+  const apiPath = new URL(url, "https://product-catalogue.invalid/").pathname;
+  return [route, `/${route}`, url, apiPath].includes(value) ? url : null;
 }

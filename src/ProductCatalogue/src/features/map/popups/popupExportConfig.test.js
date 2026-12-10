@@ -43,58 +43,22 @@ function createMockContext(sourceId) {
   return resolveProductContext({ graphic });
 }
 
-test("compatibility AOI renders only Edition and Update leaves", () => {
-  const actions = createPopupExportActions(createCompatibilityContext());
-
-  assert.deepEqual(
-    actions.map((action) => action.label),
-    [EXPORT_TYPE.EDITION, EXPORT_TYPE.UPDATE]
-  );
-  assert.equal(
-    actions.some((action) => ["All", "S57", "S100", "S101"].includes(action.label)),
-    false
-  );
-});
-
-test("compatibility Edition separates S-101 presentation from the S101 job specification", () => {
+test("compatibility AOI exposes one candidate command for the next version", () => {
   const context = createCompatibilityContext();
-  const [edition] = createPopupExportActions(context);
-
-  assert.equal(context.exportConfiguration.displayLabel, "S-101");
-  assert.equal(context.exportConfiguration.helpText, "Create S-101 export candidate.");
-  assert.equal(edition.label, "Edition");
-  assert.equal(edition.displayLabel, "S-101");
-  assert.equal(edition.presentationLabel, "S-101 Edition");
-  assert.equal(edition.helpText, "Create S-101 Edition export candidate.");
-  assert.equal(edition.backendTarget, EXPORT_TARGET.S101);
-  assert.equal(edition.operationKind, EXPORT_TYPE.EDITION);
-  assert.equal(edition.implemented, true);
-  assert.equal(edition.enabled, true);
-  assert.equal(typeof edition.handler, "function");
-  assert.equal(isSupportedExportAction({ ...edition, productContext: context }), true);
+  const [candidate, other] = createPopupExportActions(context);
+  assert.equal(other, undefined);
+  assert.equal(candidate.presentationLabel, "S-101 Candidate");
+  assert.equal(candidate.helpText, "Create the next S-101 export candidate.");
+  assert.equal(candidate.backendTarget, EXPORT_TARGET.S101);
+  assert.equal(candidate.operationKind, EXPORT_TYPE.CANDIDATE);
+  assert.equal(isSupportedExportAction({ ...candidate, productContext: context }), true);
 });
 
-test("compatibility Update uses the implemented backend contract", () => {
-  const [, update] = createPopupExportActions(createCompatibilityContext());
-
-  assert.equal(update.operationKind, EXPORT_TYPE.UPDATE);
-  assert.equal(update.presentationLabel, "S-101 Update");
-  assert.equal(update.helpText, "Create S-101 Update export candidate.");
-  assert.equal(update.implemented, true);
-  assert.equal(update.enabled, true);
-  assert.equal(update.backendTarget, EXPORT_TARGET.S101);
-  assert.equal(typeof update.handler, "function");
-  assert.equal(update.availabilityReason, null);
-});
-
-test("S-57 export help stays source-specific without exposing S-128 implementation details", () => {
+test("S-57 candidate export uses the selected source's specification and label", () => {
   const context = createMockContext("s57");
-  const [edition, update] = createPopupExportActions(context);
-
-  assert.equal(context.exportConfiguration.helpText, "Create S-57 export candidate.");
-  assert.equal(edition.helpText, "Create S-57 Edition export candidate.");
-  assert.equal(update.helpText, "Create S-57 Update export candidate.");
-  assert.equal(context.exportConfiguration.helpText.includes("S-128"), false);
+  const [candidate] = createPopupExportActions(context);
+  assert.equal(candidate.helpText, "Create the next S-57 export candidate.");
+  assert.equal(candidate.backendTarget, EXPORT_TARGET.S57);
 });
 
 test("Paper Charts keeps source-specific parent help and disabled Edition/Update placeholders", () => {

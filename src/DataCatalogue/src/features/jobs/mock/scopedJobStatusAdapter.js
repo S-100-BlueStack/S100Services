@@ -1,9 +1,5 @@
 import { JOB_STATUS, JOB_STATUS_OPTIONS } from "../domain/jobStatus.js";
-import { requiredId } from "../../../shared/api/catalogueService.js";
-
-export function scopedJobId({ packageId, pipelineId, workspaceId }) {
-  return JSON.stringify([requiredId(packageId), requiredId(pipelineId), requiredId(workspaceId)]);
-}
+import { scopedJobId } from "../domain/scopedJobId.js";
 
 export function createScopedJobStatusAdapter() {
   const values = new Map();

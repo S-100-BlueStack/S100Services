@@ -8,6 +8,7 @@ import { loadReviewHistories as loadOwnedReviewHistories } from "../services/rev
 import { createWorkspaceFreshnessMonitor } from "../../products/services/workspaceFreshnessMonitor.js";
 import { resolveReviewComposition } from "../services/reviewWorkUnitResolver.js";
 import { getReviewResolutionAliases } from "../domain/reviewWorkUnits.js";
+import { serializeProductIdentity } from "../../dataSources/domain/productIdentity.js";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { runInNewContext } from "node:vm";
@@ -41,6 +42,10 @@ async function harness({
     requestedDatasetName: name,
   }),
   fetchFreshness = null,
+  registerScrollSettings,
+  signal,
+  currentRoute = () => ({ datasetNames: ["D"] }),
+  connect = () => {},
 } = {}) {
   const listeners = new Map();
   const windows = new Map();
@@ -52,6 +57,25 @@ async function harness({
   let monitorOptions;
   let operationListener;
   let monitor;
+  let compareEnabled = false;
+  let freshnessStarted = 0;
+  let destroyedSettings = 0;
+  const settingsListeners = new Set();
+  const settings = {
+    getValue: () => compareEnabled,
+    setValue(value) {
+      compareEnabled = value;
+      for (const listener of settingsListeners) listener(value);
+    },
+    subscribe(listener) {
+      settingsListeners.add(listener);
+      return () => settingsListeners.delete(listener);
+    },
+    destroy() {
+      destroyedSettings += 1;
+      settingsListeners.clear();
+    },
+  };
   const context = {
     ...productList,
     getReviewResolutionAliases,
@@ -62,11 +86,7 @@ async function harness({
       }),
     createReviewProductSession,
     createReviewComparisonController,
-    createReviewScrollSettings: () => ({
-      getValue: () => false,
-      subscribe: () => () => {},
-      destroy() {},
-    }),
+    createReviewScrollSettings: () => settings,
     validateProductCatalogSelection,
     console,
     document: {
@@ -97,7 +117,9 @@ async function harness({
       return {
         prime: async (names) => primes.push([...names]),
         primeAdditional: async (names) => primes.push([...names]),
-        start() {},
+        start() {
+          freshnessStarted += 1;
+        },
         check() {},
         retain() {},
         destroy() {},
@@ -113,12 +135,16 @@ async function harness({
       return Promise.all(names.map((name) => load(name, options)));
     },
     createReviewDocumentTitle: (names) => names.join(","),
-    getCurrentReviewRoute: () => ({ datasetNames: ["D"] }),
+    getCurrentReviewRoute: currentRoute,
     setReviewRouteUrl: (names, options) => routes.push({ names: [...names], options }),
-    renderReviewPage: (state) => renders.push(state),
-    captureReviewProductListInteraction: () => ({
+    renderReviewPage: (state) => {
+      renders.push(state);
+      connect(state);
+    },
+    captureReviewProductListInteraction: ({ removedProductId = null } = {}) => ({
       type: "product-local",
       capture: ++interactionCapture,
+      removedProductId,
     }),
     captureReviewWorkspaceContentInteraction: () => ({
       type: "workspace-local",
@@ -126,8 +152,8 @@ async function harness({
     }),
   };
   const init = runInNewContext(`${source}\ninitReviewPage;`, context);
-  const startup = init({ datasetNames: initial });
-  await beforeReady({ listeners, windows });
+  const startup = init({ datasetNames: initial, registerScrollSettings, signal });
+  await beforeReady({ listeners, windows, calls, renders });
   const page = await startup;
   return {
     page,
@@ -136,6 +162,13 @@ async function harness({
     routes,
     primes,
     windows,
+    listeners,
+    get freshnessStarted() {
+      return freshnessStarted;
+    },
+    get destroyedSettings() {
+      return destroyedSettings;
+    },
     send: (name, detail) => listeners.get(`pc-review-${name}`)({ detail }),
     refreshChanged: (names) => monitorOptions.onChanged(names),
     notifyOperation: (datasetName) => operationListener({ datasetName }),
@@ -155,6 +188,159 @@ function result(datasetName) {
   };
 }
 
+function createHistoryScrollColumn(datasetName, height) {
+  const productContext = {
+    sourceId: "s101",
+    productKey: datasetName,
+    datasetName,
+    productType: "electronic-product",
+    data: { attributes: { productSpecification: "S101" } },
+  };
+  productContext.identityKey = serializeProductIdentity(productContext);
+  const card = {
+    dataset: { reviewContentType: "history" },
+    getBoundingClientRect: () => ({ top: -scroll.scrollTop, height }),
+  };
+  const scroll = Object.assign(new EventTarget(), {
+    scrollTop: 0,
+    clientTop: 0,
+    scrollHeight: 1000,
+    clientHeight: 100,
+    getBoundingClientRect: () => ({ top: 0 }),
+    querySelector: () => null,
+    querySelectorAll: (selector) => (selector === ".pc-review-content-card" ? [card] : []),
+  });
+  const column = {
+    reviewRenderProduct: { datasetName, productContext, loadState: "loaded" },
+    querySelector: () => scroll,
+  };
+  return { column, scroll };
+}
+
+test("a preference changed during the initial read applies to columns connected later", async () => {
+  const loadGate = deferred();
+  let registered;
+  let registrationCount = 0;
+  const a = createHistoryScrollColumn("A", 200);
+  const b = createHistoryScrollColumn("B", 400);
+  const h = await harness({
+    initial: ["A", "B"],
+    load: async (name) => {
+      await loadGate.promise;
+      return result(name);
+    },
+    registerScrollSettings(settings) {
+      registrationCount += 1;
+      registered = settings;
+      return () => {
+        registered = null;
+      };
+    },
+    async beforeReady({ calls }) {
+      await waitForReview(() => calls.length === 2);
+      assert.equal(registered?.getValue(), false);
+      registered.setValue(true);
+      loadGate.resolve();
+    },
+    connect({ products, comparison }) {
+      if (products.length === 2 && products.every((product) => product.loadState === "loaded")) {
+        comparison.connect({
+          querySelectorAll: () => [a.column, b.column],
+          contains: (element) => element === a.scroll || element === b.scroll,
+        });
+      }
+    },
+  });
+
+  assert.equal(registered, h.page.reviewScrollSettings);
+  assert.equal(registrationCount, 1);
+  assert.deepEqual(h.calls, ["A", "B"]);
+  assert.equal(b.scroll.scrollTop, 0);
+  a.scroll.scrollTop = 100;
+  a.scroll.dispatchEvent(new Event("scroll"));
+  assert.equal(b.scroll.scrollTop, 200);
+  h.page.destroy();
+  assert.equal(registered, null);
+  assert.equal(h.destroyedSettings, 1);
+  a.scroll.scrollTop = 150;
+  a.scroll.dispatchEvent(new Event("scroll"));
+  assert.equal(b.scroll.scrollTop, 200);
+});
+
+for (const navigation of ["document", "popstate"]) {
+  test(`leaving Review by ${navigation} during startup retires settings and later results`, async () => {
+    const loadGate = deferred();
+    const lifetime = new AbortController();
+    let route = { datasetNames: ["A"] };
+    let registered;
+    let cleanupCount = 0;
+    let renderCountAtExit;
+    const h = await harness({
+      signal: lifetime.signal,
+      currentRoute: () => route,
+      load: async (name) => {
+        await loadGate.promise;
+        return result(name);
+      },
+      registerScrollSettings(settings) {
+        registered = settings;
+        return () => {
+          registered = null;
+          cleanupCount += 1;
+        };
+      },
+      async beforeReady({ calls, renders, windows }) {
+        await waitForReview(() => calls.length === 1);
+        assert.ok(registered);
+        if (navigation === "popstate") {
+          route = null;
+          await windows.get("popstate")();
+        } else {
+          lifetime.abort();
+        }
+        assert.equal(registered, null);
+        renderCountAtExit = renders.length;
+        loadGate.resolve();
+      },
+    });
+
+    assert.equal(h.page, null);
+    assert.equal(h.renders.length, renderCountAtExit);
+    assert.equal(h.freshnessStarted, 0);
+    assert.equal(h.destroyedSettings, 1);
+    assert.equal(cleanupCount, 1);
+    assert.equal(h.windows.size, 0);
+    assert.equal(h.listeners.size, 0);
+    assert.deepEqual(h.calls, ["A"]);
+  });
+}
+
+for (const state of ["empty", "failed"]) {
+  test(`scroll settings stay registered while the ${state} Review is active`, async () => {
+    let registered;
+    const h = await harness({
+      initial: state === "empty" ? [] : ["A"],
+      load: async () => {
+        throw new Error("Initial Product unavailable");
+      },
+      registerScrollSettings(settings) {
+        registered = settings;
+        return () => {
+          registered = null;
+        };
+      },
+    });
+
+    assert.equal(registered, h.page.reviewScrollSettings);
+    assert.equal(h.page.products.length, state === "empty" ? 0 : 1);
+    if (state === "failed") assert.equal(h.page.products[0].loadState, "failed");
+    h.page.destroy();
+    h.page.destroy();
+    assert.equal(registered, null);
+    assert.equal(h.destroyedSettings, 1);
+  });
+}
+
 test("page events route adds, remove and visibility through one incremental owner", async () => {
   const h = await harness();
   await h.send("product-add", { datasetName: "B" });
@@ -169,6 +355,31 @@ test("page events route adds, remove and visibility through one incremental owne
     ["A", "C"]
   );
   assert.deepEqual(h.routes.at(-1).names, ["A", "C"]);
+  h.page.destroy();
+});
+
+test("page supplies removal focus intent only to its immediate composition render", async () => {
+  const h = await harness({ initial: ["A", "B", "C"] });
+  const before = h.renders.length;
+  const remove = h.send("product-remove", { id: "B" });
+  const immediate = h.renders[before];
+  assert.equal(immediate.productListInteraction.removedProductId, "B");
+  assert.deepEqual(
+    immediate.productItems.map((item) => item.id),
+    ["A", "C"]
+  );
+  await remove;
+
+  const publications = h.renders.slice(before + 1);
+  assert.ok(publications.length > 0);
+  assert.ok(
+    publications.every(
+      (state) =>
+        state.productListInteraction.removedProductId === null &&
+        state.productListInteraction.capture > immediate.productListInteraction.capture
+    )
+  );
+  assert.deepEqual(h.calls, ["A", "B", "C"]);
   h.page.destroy();
 });
 

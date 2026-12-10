@@ -50,8 +50,8 @@ import { createDataSourceProductStateCoordinator } from "../services/dataSourceP
 import { createDataSourceRefreshCoordinator } from "../services/dataSourceRefreshCoordinator.js";
 
 const env = { VITE_ENABLE_S102: "true" };
-const s102Path = "electronicproducts/aoi?layer=BathymetricSurface";
-const encPath = "electronicproducts/aoi?layer=ENC";
+const s102Path = "products/aoi?layer=BathymetricSurface";
+const encPath = "products/aoi?layer=ENC";
 const sharedName = "SameName.h5";
 const geometry = JSON.stringify({
   rings: [

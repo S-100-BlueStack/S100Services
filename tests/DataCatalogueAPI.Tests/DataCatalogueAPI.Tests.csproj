@@ -20,6 +20,11 @@
     <Using Include="Xunit" />
   </ItemGroup>
   <ItemGroup>
+    <Reference Include="ArcGIS.Core">
+      <HintPath>C:\Program Files\ArcGIS\Pro\bin\ArcGIS.Core.dll</HintPath>
+    </Reference>
+  </ItemGroup>
+  <ItemGroup>
     <Content Include="../../src/DataCatalogueAPI/s100ed17.zip" Link="s100ed17.zip" CopyToOutputDirectory="PreserveNewest" Condition="Exists('../../src/DataCatalogueAPI/s100ed17.zip')" />
     <Content Include="../../src/DataCatalogueAPI/Samples/ChartSubmissions/**/*.zip" Link="Samples/ChartSubmissions/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../../src/DataCatalogueAPI/Samples/Workspaces/*.json" Link="Samples/Workspaces/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />

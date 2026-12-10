@@ -36,7 +36,7 @@ public sealed class AcceptedDatasetSqlTests
         var fence = new EncCatalogueVersionFence(queue, catalogue);
         var mode = simulation ? SendToIcEncMode.Simulation : SendToIcEncMode.Live;
         var options = new DeliveryOptions(mode);
-        var publication = new ScheduledPublication(queue, options, fence, TimeProvider.System);
+        var publication = new ScheduledPublication(queue, options, fence, TimeProvider.System, catalogue);
         var decisions = new EncPackageAcknowledgementRepository(db.ConnectionFactory, queue);
         var apply = new AcceptedEncPublicationWorkflow(queue, catalogue, TimeProvider.System, options);
         await db.Workflows.GetOrCreateTrackAsync(Source, ProductSpecification.S101, ExportEngineKind.IsoIec8211, 3, 0);

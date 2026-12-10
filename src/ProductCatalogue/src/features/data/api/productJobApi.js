@@ -1,3 +1,4 @@
+import { PRODUCT_JOB_OPERATION } from "../../products/domain/productJob.js";
 import { apiRequest } from "../../../shared/api/apiClient.js";
 
 const JOB_REQUEST_TIMEOUT_MS = 0;
@@ -10,7 +11,7 @@ export function startProductJob(path) {
   });
 }
 
-export function getProductJobStatus(jobId) {
+export async function getProductJobStatus(jobId) {
   if (!jobId) {
     return Promise.resolve({
       success: false,
@@ -18,12 +19,13 @@ export function getProductJobStatus(jobId) {
     });
   }
 
-  return apiRequest(buildProductJobStatusPath(jobId), {
+  const result = await apiRequest(buildProductJobStatusPath(jobId), {
     timeoutMs: JOB_STATUS_TIMEOUT_MS,
   });
+  return result.success ? { ...result, data: normalizeScheduledJob(result.data) } : result;
 }
 
-export function getActiveProductJobs(datasetName) {
+export async function getActiveProductJobs(datasetName) {
   if (!datasetName) {
     return Promise.resolve({
       success: false,
@@ -31,9 +33,17 @@ export function getActiveProductJobs(datasetName) {
     });
   }
 
-  return apiRequest(buildActiveProductJobsPath(datasetName), {
+  const result = await apiRequest(buildActiveProductJobsPath(datasetName), {
     timeoutMs: JOB_STATUS_TIMEOUT_MS,
   });
+  return result.success && Array.isArray(result.data)
+    ? {
+        ...result,
+        data: result.data
+          .map(normalizeScheduledJob)
+          .filter((job) => !job?.jobType || job.operationType),
+      }
+    : result;
 }
 
 export function buildProductJobStatusPath(jobId) {
@@ -41,6 +51,28 @@ export function buildProductJobStatusPath(jobId) {
 }
 
 export function buildActiveProductJobsPath(datasetName) {
-  const query = new URLSearchParams({ datasetName });
-  return `jobs/active?${query.toString()}`;
+  const query = new URLSearchParams({ active: "true", datasetName });
+  return `jobs?${query.toString()}`;
+}
+
+// Normalize the shared queue right at the HTTP boundary so local activity tracking has one model.
+export function normalizeScheduledJob(job) {
+  if (!job || !(job.JobType ?? job.jobType)) return job;
+  const jobType = job.JobType ?? job.jobType;
+  const status = job.State ?? job.state;
+  const operationType = {
+    ExportDataset: PRODUCT_JOB_OPERATION.EXPORT,
+    ExportBathymetricSurface: PRODUCT_JOB_OPERATION.EXPORT,
+    PublishDataset: PRODUCT_JOB_OPERATION.SEND_TO_ICENC,
+    PublishBathymetricSurface: PRODUCT_JOB_OPERATION.SEND_TO_ICENC,
+  }[jobType];
+  return {
+    jobId: job.JobId ?? job.jobId,
+    datasetName: job.DatasetName ?? job.datasetName,
+    jobType,
+    operationType,
+    status: status === "Pending" ? "Queued" : status,
+    createdAt: job.CreatedAtUtc ?? job.createdAtUtc,
+    code: job.LastFailure ?? job.lastFailure,
+  };
 }

@@ -771,6 +771,7 @@ function createProductTableHead(columns) {
   const head = document.createElement("thead");
   const row = document.createElement("tr");
   const attributeHeader = createProductTableHeaderCell("");
+  attributeHeader.className = "popup-product-table__attribute";
   attributeHeader.setAttribute("aria-label", "Attribute");
   row.appendChild(attributeHeader);
 
@@ -830,16 +831,19 @@ function createValidationArtifactLinks(artifacts, datasetName) {
     const actions = document.createElement("div");
     actions.className = "popup-validation-file__actions";
     const viewAction = datasetName ? createValidationViewerAction(artifact, datasetName) : null;
+    // A single previewable report omits the filename from the visible row.
+    if (viewAction && vldCount === 1 && artifact.fileName) viewAction.title = fileName;
     const isZip = /\.zip$/i.test(fileName);
     const link = document.createElement("a");
     link.href = artifact.url;
     link.download = artifact.fileName || "";
+    link.className = "popup-validation-file__download";
     link.title = fileName;
     link.setAttribute("aria-label", `Download ${fileName}`);
     if (viewAction) {
       // The member name is already in the metadata table. Keep the two common
       // actions compact, while disambiguating multiple reports by filename.
-      link.className = "popup-validation-file__download-icon";
+      link.className += " popup-validation-file__download-icon";
       const icon = document.createElement("calcite-icon");
       icon.icon = "download";
       icon.scale = "s";

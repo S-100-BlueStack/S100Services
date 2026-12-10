@@ -22,7 +22,7 @@ import { normalizeInternalValidationReports } from "../domain/internalValidation
 import { selectPackageValidationArtifacts } from "../domain/packageValidationArtifacts.js";
 import { partitionValidationArtifacts } from "../../products/domain/validationArtifactKinds.js";
 
-const ANALYZE_PRODUCT_ENDPOINT = "electronicproducts";
+const ANALYZE_PRODUCT_ENDPOINT = "products";
 
 export async function resolveAnalyzeWorkUnits(
   datasetNames,
@@ -431,7 +431,7 @@ async function fetchElectronicAnalyzeProduct(productContext, get, detail = null,
     if (workUnit) {
       const current = metadata.value?.workUnitMetadata
         ? metadata.value
-        : normalizeElectronicProductResponse(metadata.value);
+        : normalizeElectronicProductResponse(metadata.value, datasetName);
       if (current.datasetName?.toUpperCase() !== datasetName.toUpperCase()) {
         throw new Error("Package member metadata has no matching Product identity.");
       }

@@ -48,7 +48,10 @@ export function createWorkspaceCoverageStatus({
     if (!alive) return;
     lastOverlayState = state;
     const overlayFailed = state.status === "error" || state.status === "partial";
-    reportError(renderError || (overlayFailed ? workspaceOverlayMessage(state) : ""));
+    // Loading is an attempt, so it cannot clear a previously reported failure.
+    if (renderError || state.status !== "loading") {
+      reportError(renderError || (overlayFailed ? workspaceOverlayMessage(state) : ""));
+    }
     updateStatus(state);
   }
 

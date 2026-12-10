@@ -71,7 +71,7 @@ public sealed class EncPackageAcknowledgementRepository(DbConnectionFactory conn
             (delivery.PackageId is null || delivery.Edition != delivery.RevisionEdition || delivery.Update != delivery.RevisionUpdate)) {
             return new IcEncAcknowledgementResult(delivery.DeliveryId, null, false, true);
         }
-        if (delivery.PackageId is null || delivery.S57Discarded || delivery.S101Discarded ||
+        if ((delivery.PackageId is null && acknowledgement.Specification != ProductSpecification.S102) || delivery.S57Discarded || delivery.S101Discarded ||
             delivery.Edition != delivery.RevisionEdition || delivery.Update != delivery.RevisionUpdate)
             return null;
 
@@ -132,7 +132,7 @@ public sealed class EncPackageAcknowledgementRepository(DbConnectionFactory conn
             applicationJob = await jobs.EnqueueWorkflowAsync(connection, transaction, ScheduledJobType.ApplyAcceptedDataset,
                 packageId.ToString("D"), new AcceptedEncWork(packageId, s101.RevisionId, s57?.RevisionId) { Mode = s101.Mode }, cancellationToken, packageId, s101.RevisionId, s57?.RevisionId);
         }
-        return new IcEncAcknowledgementResult(delivery.DeliveryId, delivery.PackageId.Value, applicationJob.HasValue, alreadyRecorded) {
+        return new IcEncAcknowledgementResult(delivery.DeliveryId, delivery.PackageId, applicationJob.HasValue, alreadyRecorded) {
             PackageName = delivery.PackageName,
             ApplicationJobId = applicationJob
         };

@@ -34,6 +34,10 @@ public sealed record EncPackageResponse(PackageLayer Layer, string SourceDataset
     public DateTime? BuiltAtUtc { get; init; }
 }
 
+/// <summary>Projects operator actions tied to the exact package observation and rejected deliveries.</summary>
+public sealed record EncPackageActionsResponse(Guid PackageId, bool Paused, long ControlVersion, bool CanPause, bool CanResume,
+    bool CanDiscard, bool CanSend, Guid[] RejectedDeliveryIds);
+
 /// <summary>Computes a package status from both tracks so send and acceptance changes are visible immediately.</summary>
 public static class EncPackageStatusResolver
 {
@@ -43,6 +47,7 @@ public static class EncPackageStatusResolver
     /// <param name="s101">The S-101 workflow track.</param>
     /// <returns>The aggregate status, independent of member edition and update numbers.</returns>
     public static EncPackageStatus Resolve(EncPackage? package, ProductExportTrackRecord? s57, ProductExportTrackRecord? s101) {
+        if (package?.IsPaused == true) return EncPackageStatus.Hold;
         if (!string.IsNullOrWhiteSpace(package?.ErrorMessage) || IsError(s57, package?.S57Discarded == true) || IsError(s101, package?.S101Discarded == true) ||
             IsUncertain(s57) || IsUncertain(s101))
             return EncPackageStatus.Error;

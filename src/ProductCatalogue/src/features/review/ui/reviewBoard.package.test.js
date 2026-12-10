@@ -188,7 +188,7 @@ test("board has one package column with two ordered member sections and one ordi
   );
   const links = nodes(sections[1]).filter((node) => node.href);
   assert.equal(links.length, 1);
-  assert.match(links[0].href, new RegExp(`${encodeURIComponent(packageNames[1])}/artifacts/`));
+  assert.match(links[0].href, /\/artifact\/[^/]+\/download$/);
 });
 
 test("outer content and bulk toggles apply identically to both members without child controls", async () => {
@@ -352,7 +352,7 @@ test("Review renders IC-ENC report downloads with exact member and revision meta
   const h = createReviewPackageFixture();
   h.records[0].Kind = "IcEncReport";
   h.records[0].Id = "10000000-0000-4000-8000-000000000001";
-  h.records[0].Url = `/electronicproducts/${encodeURIComponent(packageNames[0])}/artifacts/${h.records[0].Id}`;
+  h.records[0].Url = `/artifact/${h.records[0].Id}/download`;
   const products = await loadReviewHistories(packageNames, h.options);
   const items = list.createReviewProductItems([packageNames[0]]);
   const board = createBoard({
@@ -371,7 +371,7 @@ test("Review renders IC-ENC report downloads with exact member and revision meta
   assert.equal(icEncCards[1].dataset.reviewContentState, "empty");
   const links = nodes(icEncCards[0]).filter((node) => node.href);
   assert.equal(links.length, 1);
-  assert.match(links[0].href, /artifacts/);
+  assert.match(links[0].href, /artifact/);
   const actions = byClass(icEncCards[0], "pc-validation-viewer-action");
   assert.equal(actions.length, 1);
   assert.equal(actions[0].dataset.icEncReportKey, links[0].href);

@@ -1,25 +1,18 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { buildExportRequestPath } from "./exportApi.js";
+import { buildExportRequestPath, exportRollback } from "./exportApi.js";
 
-test("edition route lets the backend resolve the product specification", () => {
-  assert.equal(
-    buildExportRequestPath("101DK0040943E", "newedition"),
-    "export/101DK0040943E/newedition"
-  );
+test("queues the next version at the dataset resource with an encoded name", () => {
+  assert.equal(buildExportRequestPath("101DK0040943E"), "export/101DK0040943E");
+  assert.equal(buildExportRequestPath("101 DK/004?"), "export/101%20DK%2F004%3F");
 });
 
-test("datasetName is URL encoded before the export job is started", () => {
-  assert.equal(
-    buildExportRequestPath("101 DK/004?", "newedition"),
-    "export/101%20DK%2F004%3F/newedition"
-  );
-});
-
-test("Cancel Export uses the current asynchronous route", () => {
-  assert.equal(
-    buildExportRequestPath("101DK0040943E", "cancel-export"),
-    "export/101DK0040943E/cancel-export"
-  );
+test("Discard commits through the product resource", async (t) => {
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    assert.equal(url, "/products/101DK0040943E/discard");
+    assert.equal(options.method, "PUT");
+    return new Response(null, { status: 204 });
+  });
+  assert.equal((await exportRollback("101DK0040943E")).status, 204);
 });

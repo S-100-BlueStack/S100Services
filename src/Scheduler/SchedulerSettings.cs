@@ -15,6 +15,10 @@ internal sealed class SchedulerSettings
     public bool EncDetectionEnabled { get; set; } = true;
     /// <summary>Seconds between external ENC detection ticks.</summary>
     public int EncDetectionIntervalSeconds { get; set; } = 60;
+    /// <summary>Enables recurring comparison of historical bathymetric source footprints.</summary>
+    public bool BathymetricDetectionEnabled { get; set; }
+    /// <summary>Seconds between bathymetric scan ticks.</summary>
+    public int BathymetricDetectionIntervalSeconds { get; set; } = 300;
     /// <summary>Enables publication dispatch and provider transfer.</summary>
     public bool PublicationEnabled { get; set; }
     /// <summary>Enables separate bounded ENC compiler and validator execution slots.</summary>
@@ -36,7 +40,7 @@ internal sealed class SchedulerSettings
     /// <summary>Maximum connection failure backoff between claim cycles.</summary>
     public int ConnectionBackoffSeconds { get; set; } = 60;
 
-    internal bool HasCapabilities => EncSourceEnabled || PublicationEnabled || EncExecutionEnabled || CataloguePublicationEnabled;
+    internal bool HasCapabilities => EncSourceEnabled || PublicationEnabled || EncExecutionEnabled || CataloguePublicationEnabled || BathymetricDetectionEnabled;
 
     internal static SchedulerSettings Read(IConfiguration configuration, bool isDevelopment) {
         var settings = configuration.GetSection(Section).Get<SchedulerSettings>() ?? new();
@@ -44,7 +48,7 @@ internal sealed class SchedulerSettings
             settings.RequestTimeoutSeconds is < 1 or > 30 || settings.ConnectionBackoffSeconds is < 1 or > 3600 ||
             settings.ExecutionTimeoutSeconds is < 30 or > 21600 || settings.StopGraceSeconds is < 1 or > 25 ||
             settings.NativeStartupTimeoutSeconds is < 5 or > 300 ||
-            settings.EncDetectionIntervalSeconds is < 30 or > 86400)
+            settings.EncDetectionIntervalSeconds is < 30 or > 86400 || settings.BathymetricDetectionIntervalSeconds is < 30 or > 86400)
             throw new InvalidOperationException("Scheduler timing settings are outside the supported ranges.");
         if (settings.AllowInsecureLoopback && !isDevelopment)
             throw new InvalidOperationException("Insecure loopback is only available in the Development environment.");

@@ -15,7 +15,7 @@ test("normalizes downloadable validation diagnostics for failed exports", () => 
           FileName: "101DK001.vld",
           MediaType: "text/plain",
           CreatedAtUtc: "2026-08-14T10:00:00Z",
-          Url: "/electronicproducts/101DK001/artifacts/d2875e6d-e17e-4cd3-b4a3-23654cc1398a",
+          Url: "/artifact/d2875e6d-e17e-4cd3-b4a3-23654cc1398a/download",
         },
       ],
     },
@@ -28,7 +28,7 @@ test("normalizes downloadable validation diagnostics for failed exports", () => 
       fileName: "101DK001.vld",
       mediaType: "text/plain",
       createdAtUtc: "2026-08-14T10:00:00Z",
-      url: "/electronicproducts/101DK001/artifacts/d2875e6d-e17e-4cd3-b4a3-23654cc1398a",
+      url: "/artifact/d2875e6d-e17e-4cd3-b4a3-23654cc1398a/download",
     },
   ]);
 });

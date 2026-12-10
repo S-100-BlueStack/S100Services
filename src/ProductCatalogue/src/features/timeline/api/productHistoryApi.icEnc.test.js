@@ -11,7 +11,7 @@ const deliveryId = "10000000-0000-4000-8000-000000000001";
 const artifactId = "20000000-0000-4000-8000-000000000001";
 const secondId = "20000000-0000-4000-8000-000000000002";
 
-function report(id, url = `/electronicproducts/Exact%20name/artifacts/${id}`) {
+function report(id, url = `/artifact/${id}/download`) {
   return {
     ArtifactId: id,
     FileName: "Same name.DOC",
@@ -76,7 +76,7 @@ test("the opt-in retains legacy history and uses the specification from an exact
   });
   assert.equal(ordinary.icEncDeliveries.availability, "Available");
   assert.deepEqual(ordinary.events, legacy.events);
-  const base = `electronicproducts/${encodeURIComponent(h.names.s101)}/history`;
+  const base = `products/${encodeURIComponent(h.names.s101)}/history`;
   assert.deepEqual(calls, [
     base,
     base,
@@ -87,16 +87,13 @@ test("the opt-in retains legacy history and uses the specification from an exact
 
 test("rejects off-origin, wrong owner, wrong ID and malformed paths while keeping exact duplicate filenames", () => {
   const payload = section([
-    report(
-      artifactId,
-      `https://example.invalid/electronicproducts/Exact%20name/artifacts/${artifactId}`
-    ),
-    report(artifactId, `//electronicproducts/Exact%20name/artifacts/${artifactId}`),
-    report(artifactId, `/different/electronicproducts/Exact%20name/artifacts/${artifactId}`),
-    report(artifactId, `/electronicproducts/Sibling/artifacts/${artifactId}`),
-    report(artifactId, `/electronicproducts/Exact%20name/artifacts/${secondId}`),
-    report(artifactId, `/electronicproducts/Exact%XXname/artifacts/${artifactId}`),
-    report(artifactId, `/electronicproducts/Exact%2Fname/artifacts/${artifactId}`),
+    report(artifactId, `https://example.invalid/artifact/${artifactId}/download`),
+    report(artifactId, `//artifact/${artifactId}/download`),
+    report(artifactId, `/different/artifact/${artifactId}/download`),
+    report(artifactId, `/artifact/${artifactId}/download`),
+    report(artifactId, `/artifact/${secondId}/download`),
+    report(artifactId, `/artifact/${artifactId}/download`),
+    report(artifactId, `/artifact/${artifactId}/download`),
     report(artifactId),
     report(secondId),
   ]);

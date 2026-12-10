@@ -1,8 +1,10 @@
-using System.Globalization;
 using ArcGIS.Core.Data;
 using ArcGIS.Core.Geometry;
 using ArcGIS.Core.SystemCore;
+using S100FC;
 using S100FC.ProductCatalogue;
+using S100FC.S128.FeatureTypes;
+using System.Globalization;
 
 namespace ProductCatalogue.Scheduler.Jobs;
 
@@ -17,28 +19,23 @@ internal enum BathymetricSource
 
 /// <summary>A bathymetric AOI read from the S-128 feature service.</summary>
 /// <param name="Geometry">The feature geometry in the spatial reference returned by the service.</param>
-/// <param name="AttributeBindings">The full attributeBindings field as stored in the service.</param>
-internal sealed record BathymetricAoi(Geometry Geometry, string AttributeBindings);
+/// <param name="DatasetName">The exact S-102 dataset identity read from the attribute bindings.</param>
+internal sealed record BathymetricAoi(Geometry Geometry, string DatasetName);
 
-/// <summary>Opens the configured bathymetric feature services for direct ArcGIS access.</summary>
+/// <summary>A historical footprint grouped by survey identity or constraint depth.</summary>
+internal sealed record BathymetricFootprint(Geometry Geometry, string Value);
+
+/// <summary>Reads the bathymetric catalogue and historical source footprints on the CoreHost STA.</summary>
 internal interface IBathyDataManager
 {
-    /// <summary>Runs synchronous ArcGIS work on the STA thread that owns the source geodatabases.</summary>
-    /// <param name="work">Open, query and dispose the geodatabases and their datasets inside this callback. Use a synchronous delegate and keep live ArcGIS data objects inside it.</param>
-    /// <param name="token">Cancels queued work. Check it inside long-running reads.</param>
-    /// <returns>A task that completes when the callback and its Portal sign-in scope have finished.</returns>
+    /// <summary>Runs ArcGIS work on the source thread and clears its Portal handler on exit.</summary>
     Task RunOnStaAsync(Action work, CancellationToken token);
 
-    /// <summary>Opens the selected feature service inside a <see cref="RunOnStaAsync"/> callback.</summary>
-    /// <param name="source">Configured bathymetric feature service to open.</param>
-    /// <returns>An open geodatabase owned by the caller. Dispose it on the same STA thread.</returns>
-    /// <exception cref="InvalidOperationException">Called outside the STA callback, or the source could not be configured, authenticated or opened.</exception>
-    Geodatabase OpenFeatureService(BathymetricSource source);
-
-    /// <summary>Reads S-128 AOIs whose attribute bindings contain the S-102 marker. Runs on its own STA</summary>
-    /// <param name="token">Cancels queued work and stops the cursor scan between rows.</param>
-    /// <returns>Geometries and complete attribute bindings from the layer configured in S128AoiConnection.</returns>
+    /// <summary>Reads the S-128 features marked as S-102.</summary>
     Task<IReadOnlyList<BathymetricAoi>> ReadBathymetricAoisAsync(CancellationToken token);
+
+    /// <summary>Reads a source at the exact UTC boundary supplied by the API.</summary>
+    Task<IReadOnlyList<BathymetricFootprint>> ReadFootprintsAsync(BathymetricSource source, DateTime atUtc, CancellationToken token);
 }
 
 /// <summary>Opens federated feature services after the worker initializes CoreHost.</summary>
@@ -46,6 +43,8 @@ internal sealed class BathyDataManager : IBathyDataManager, IDisposable
 {
     private readonly SingleThreadTaskScheduler _scheduler = new("Bathymetric source feature services");
     private bool _signOnHandlerInstalled;
+
+
 
     /// <inheritdoc/>
     public Task RunOnStaAsync(Action work, CancellationToken token) =>
@@ -63,20 +62,50 @@ internal sealed class BathyDataManager : IBathyDataManager, IDisposable
         }, token, TaskCreationOptions.DenyChildAttach, _scheduler);
 
     /// <inheritdoc/>
-    public Geodatabase OpenFeatureService(BathymetricSource source) {
-        if (TaskScheduler.Current != _scheduler)
-            throw new InvalidOperationException("Open the bathymetric feature service inside RunOnStaAsync.");
-
-        var urlVariable = source switch {
-            BathymetricSource.Constraints => "S102ConstraintConnection",
-            BathymetricSource.DeconflictedSurveys => "S102DeconflictedSurveyConnection",
+    public async Task<IReadOnlyList<BathymetricFootprint>> ReadFootprintsAsync(BathymetricSource source, DateTime atUtc, CancellationToken token) {
+        var (variable, tableSuffix, valueField) = source switch {
+            BathymetricSource.Constraints => ("S102ConstraintConnection", "constraintarea", "depth"),
+            BathymetricSource.DeconflictedSurveys => ("S102DeconflictedSurveyConnection", "deconflictedsurvey", "surveyid"),
             _ => throw new ArgumentOutOfRangeException(nameof(source))
         };
-        var service = ReadUrl(source.ToString(), urlVariable);
-        if (!service.AbsolutePath.TrimEnd('/').EndsWith("/FeatureServer", StringComparison.OrdinalIgnoreCase))
-            throw new InvalidOperationException($"Bathymetric source {source} requires the FeatureServer root in '{urlVariable}'.");
+        var footprints = new List<BathymetricFootprint>();
+        await RunOnStaAsync(() => {
+            var service = ReadUrl(source.ToString(), variable);
+            if (!service.AbsolutePath.TrimEnd('/').EndsWith("/FeatureServer", StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException($"'{variable}' must point to a FeatureServer root.");
+            using var geodatabase = OpenFeatureService(source.ToString(), service);
+            var definitions = geodatabase.GetDefinitions<FeatureClassDefinition>();
+            string dataset;
+            try {
+                var syntax = geodatabase.GetSQLSyntax();
+                dataset = definitions.Single(definition => syntax.ParseTableName(definition.GetName()).Item3
+                    .EndsWith(tableSuffix, StringComparison.OrdinalIgnoreCase)).GetName();
+            }
+            finally {
+                foreach (var item in definitions)
+                    item.Dispose();
+            }
 
-        return OpenFeatureService(source.ToString(), service);
+            using var manager = geodatabase.GetVersionManager();
+            using var version = manager.GetHistoricalVersion(atUtc);
+            using var historical = version.Connect();
+            using var featureClass = historical.OpenDataset<FeatureClass>(dataset);
+            using var definition = featureClass.GetDefinition();
+            if (definition.FindField(valueField) < 0)
+                throw new InvalidOperationException($"{source} does not expose '{valueField}'.");
+            using var cursor = featureClass.Search(new QueryFilter {
+                SubFields = $"{definition.GetObjectIDField()}, {valueField}, {definition.GetShapeField()}"
+            }, true);
+            while (cursor.MoveNext()) {
+                token.ThrowIfCancellationRequested();
+                using var feature = (Feature)cursor.Current;
+                if (feature.GetShape() is not { IsEmpty: false } shape)
+                    continue;
+                var value = Convert.ToString(feature[valueField], CultureInfo.InvariantCulture);
+                footprints.Add(new BathymetricFootprint(shape.Clone(), value ?? string.Empty));
+            }
+        }, token);
+        return footprints;
     }
 
     /// <inheritdoc/>
@@ -113,8 +142,14 @@ internal sealed class BathyDataManager : IBathyDataManager, IDisposable
                     break;
 
                 using var feature = (Feature)cursor.Current;
-                if (feature[bindingsField] is string bindings && feature.GetShape() is { IsEmpty: false } shape)
-                    aois.Add(new BathymetricAoi(shape.Clone(), bindings));
+                if (feature[bindingsField] is not string bindings || feature.GetShape() is not { IsEmpty: false } shape)
+                    continue;
+                var product = AttributeFlattenExtensions.UnflattenFeatureType<ElectronicProduct>(bindings);
+                if (!string.Equals(product.productSpecification?.name?.Replace("-", "", StringComparison.Ordinal), "S102", StringComparison.OrdinalIgnoreCase))
+                    continue;
+                if (string.IsNullOrWhiteSpace(product.datasetName))
+                    throw new InvalidDataException("A bathymetric catalogue feature has no dataset name.");
+                aois.Add(new BathymetricAoi(shape.Clone(), product.datasetName.Trim()));
             }
         }, token);
 
@@ -174,6 +209,7 @@ internal sealed class BathyDataManager : IBathyDataManager, IDisposable
 
     /// <summary>Drains the manager's ArcGIS lane after the worker stops using it.</summary>
     public void Dispose() => _scheduler.Dispose();
+
 
     /// <summary>Answers CoreHost challenges only for the explicitly configured Portal.</summary>
     /// <param name="portal">Allowed Portal origin and path.</param>

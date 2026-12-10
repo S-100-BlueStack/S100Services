@@ -196,8 +196,7 @@ for (const input of [[names[0]], [names[1]], names, [...names].reverse()]) {
     assert.equal(h.detailCalls.filter((name) => name === names[0]).length, 1);
     assert.equal(h.getCalls.filter((path) => path.endsWith("/artifacts/history")).length, 2);
     assert.equal(
-      h.getCalls.filter((path) => path === `electronicproducts/${encodeURIComponent(names[0])}`)
-        .length,
+      h.getCalls.filter((path) => path === `products/${encodeURIComponent(names[0])}`).length,
       0
     );
   });
@@ -449,7 +448,7 @@ test("Analyze package indicator uses validated primary status, including Idle, w
   assert.deepEqual(canonical.detailCalls, [...names].reverse());
   assert.deepEqual(
     canonical.getCalls,
-    names.map((name) => `electronicproducts/${encodeURIComponent(name)}/artifacts/history`)
+    names.map((name) => `products/${encodeURIComponent(name)}/artifacts/history`)
   );
 
   const refresh = harness({ packageStatus: 2, secondaryPackageStatus: 5 });
@@ -459,7 +458,7 @@ test("Analyze package indicator uses validated primary status, including Idle, w
   assert.deepEqual(
     refresh.getCalls,
     names.flatMap((name) => {
-      const detail = `electronicproducts/${encodeURIComponent(name)}`;
+      const detail = `products/${encodeURIComponent(name)}`;
       return [detail, `${detail}/artifacts/history`];
     })
   );

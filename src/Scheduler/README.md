@@ -53,3 +53,52 @@ Set `SendToIcEnc:Mode` to `Simulation` in both hosts' `appsettings.Development.j
 Queue a normal export, wait for the candidate(s) to be ready, then send a bodyless `PUT /publication/{sourceDatasetName}`. Every required member must be ready for distribution, and either mapped dataset name can identify the package. Windows distribution and execution policies remain required. No operator key or FTPS settings are needed for simulation. The worker downloads and checks each reserved archive but never contacts the distributor. The API atomically records successful simulated deliveries and synthetic acceptances and queues `ApplyAcceptedDataset` after every required member is accepted. Monitor `GET /jobs` and product status until Idle. History identifies simulations (`IsSimulation`, decision source `Simulation`); real distribution counters exclude them. No database migration is needed. A failed/interrupted handoff remains protected; after the worker stops, use the existing transfer-resolution endpoint in simulation mode with `Received: false` to reset it to ready. Never switch modes mid-package.
 
 Normal publication is initiated through the API. Successful heartbeat renewals are logged at Debug; the lease renewal interval and expiry safeguards are unchanged. A partial delivery must be reconciled before normal publication can be considered again; the API does not automatically resend a subset. An uncertain transfer stays protected until an operator verifies provider intake and confirms that the original worker has stopped. If authoritative application succeeds and its SQL receipt is lost, the replacement attempt checks the exact S-128 version and attachment before completing the same revision.
+
+## Bathymetric work
+
+Set `Scheduler:BathymetricDetectionEnabled` to `true` to run S-102 detection on Scheduler.
+`Scheduler:BathymetricDetectionIntervalSeconds` defaults to 300. Configure the following on the
+Scheduler service account through the deployment's secret and configuration providers.
+
+| Setting | Required value |
+| --- | --- |
+| `S128AoiConnection` | HTTPS URL of the numeric S-128 Surface feature layer |
+| `S102ConstraintConnection` | HTTPS FeatureServer root exposing the historical `constraintarea` feature class and `depth` |
+| `S102DeconflictedSurveyConnection` | HTTPS FeatureServer root exposing the historical `deconflictedsurvey` feature class and `surveyid` |
+| `arcgis_portal_url` | HTTPS Portal URL for the federated services |
+| `arcgis_portal_user` | Portal credential in `username::password` format |
+
+The initial scan compares the current historical observation to an empty baseline. Subsequent
+scans compare both services at the exact persisted UTC bounds and match added or removed
+footprints to the current S-102 AOIs. The API commits each scan's producer reservations and
+checkpoint with the receipt. An active producer retains its fixed cutoff. If it already owns
+an affected dataset, the scan retries without advancing its checkpoint.
+
+### External S-102 producer
+
+The HDF5 producer and validator run outside the API. An authorized producer uses the existing
+`productmanager:execute` policy and job protocol. Operators can also use `POST /export/{datasetName}`
+to queue an S-102 export.
+
+1. Use `PUT /jobs/claim` with capability `ExportBathymetricSurface` and stable claim request
+   and instance IDs. Read the resulting lease.
+2. Use `PUT /jobs/{id}/verify` with `prepare: true` to read `BathymetricExport`. It includes
+   the exact dataset, published edition, reserved edition and UTC source cutoff. Renew the
+   lease with the existing verify heartbeat during production. Verify again before sending.
+3. Build and validate the exchange set for that plan. Submit `PUT /jobs/{id}/receipt` as
+   multipart with `instanceId`, `operationId`, `leaseId`, and `validationPassed`. A pass requires
+   an `exchangeSet` ZIP (up to 256 MiB). Either result can include one `validationReport` VLD
+   (up to 32 MiB). The API verifies the signed exchange-set layout and declared edition, then
+   stores the exact revision and artifacts. On execution failure, send the shared failure receipt.
+4. Queue transfer with `PUT /publication/{datasetName}` and the selected `revisionId`.
+   Inspect the current candidate at `GET /products/{datasetName}/status`, report history at
+   `GET /products/{datasetName}/artifacts/history`, and the transfer at `GET /jobs/{id}`.
+   The generic publication decision and transfer reconciliation routes accept the S-102
+   specification. Live approval requires the S-102 API operator key.
+
+Enable `Scheduler:PublicationEnabled` and configure `BathymetricSurfaceDelivery:Mode` on both
+hosts to claim S-102 transfer jobs. For Live mode, set `OperatorKey` on the API. Set `Host`, `Port`,
+`Username`, `Password`, `StagingRoot`, and `IntakeRoot` on Scheduler. Use an existing staging
+directory outside the intake. Simulation is restricted to Development and records a synthetic
+acceptance without FTPS. An accepted S-102 edition becomes current when the external S-128
+catalogue publishing process updates its record. The ENC catalogue writer owns ENC pairs.

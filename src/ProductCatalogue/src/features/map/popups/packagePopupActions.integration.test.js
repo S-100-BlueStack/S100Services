@@ -12,6 +12,7 @@ import { createPackagePopupPresentation } from "./packagePopupPresentation.js";
 import { resolveProductContext } from "../../products/domain/productContext.js";
 import { createActionButton, updateActionButton, disposeActionButton } from "./popupActionDom.js";
 import { createPopupProductMetadataColumns } from "./popupProductMetadata.js";
+import { closePopupActionDropdown, togglePopupActionDropdown } from "./popupActionDropdown.js";
 
 // A public DOM test double: no Calcite/ArcGIS internals or browser behavior is emulated.
 function mountConfirmDialog(document) {
@@ -31,7 +32,7 @@ function mountConfirmDialog(document) {
   card.append(title, message, cancelButton, confirmButton);
   popover.appendChild(card);
   document.body.appendChild(popover);
-  return { popover, title, message, cancelButton, confirmButton };
+  return { popover, card, title, message, cancelButton, confirmButton };
 }
 
 function createHarness({ diagnosticLookup = [] } = {}) {
@@ -161,6 +162,10 @@ function createHarness({ diagnosticLookup = [] } = {}) {
     getBoundingClientRect() {
       return { left: 20, top: 250, bottom: 282, width: 80 };
     }
+    matches(selector) {
+      // The fixture's focus() calls model keyboard focus unless a test opts out.
+      return selector === ":focus-visible" && doc.activeElement === this;
+    }
     focus() {
       doc.activeElement = this;
       this.emit("focus");
@@ -228,35 +233,50 @@ function createHarness({ diagnosticLookup = [] } = {}) {
       requests.push({ url, method: options.method ?? "GET" });
       if (url === "/lookup/productstates")
         return json([{ Id: 11, Name: "Ready" }, { Id: 15, Name: "Error" }, ...diagnosticLookup]);
-      if (url.startsWith("/electronicproducts/workspace/freshness?")) {
+      if (url.startsWith("/products/workspace/freshness?")) {
         return json([{ datasetName: "PRIMARY", available: true, revision }]);
       }
-      if (url === "/electronicproducts/packages/PRIMARY/actions" && actionsSnapshot) {
-        return json(actionsSnapshot);
+      if (url === "/products/PRIMARY/status" && actionsSnapshot) {
+        const read = (key) =>
+          actionsSnapshot[key] ?? actionsSnapshot[key[0].toLowerCase() + key.slice(1)];
+        const packageId = read("PackageId");
+        return json({
+          Data: {
+            Package: {
+              PackageId: packageId,
+              SourceDatasetName: read("SourceDatasetName"),
+              Status: read("Status"),
+              ErrorMessage: read("ErrorMessage"),
+              S101: { DatasetName: "PRIMARY" },
+              S57: { DatasetName: "SECONDARY" },
+            },
+            Actions: {
+              ...actionsSnapshot,
+              PackageId: packageId,
+              ControlVersion: 0,
+              RejectedDeliveryIds:
+                read("CanAcknowledge") === true ? ["71ccb411-30f7-4b58-bb85-4af5f6c9872f"] : [],
+            },
+          },
+        });
       }
-      if (url === "/electronicproducts/packages/PRIMARY/send" && options.method === "POST") {
+      if (url === "/publication/PRIMARY" && options.method === "PUT") {
         sendHandler(options);
         return json({ jobId: "send-test" });
       }
-      if (url === "/electronicproducts/packages/send-jobs/send-test") {
-        return json({ status: "Succeeded" });
+      if (url === "/jobs/send-test") {
+        return json({ State: "Succeeded", JobType: "PublishDataset", DatasetName: "PRIMARY" });
       }
-      if (url === "/electronicproducts/packages/PRIMARY/discard" && options.method === "POST") {
+      if (url === "/products/PRIMARY/discard" && options.method === "PUT") {
         discardHandler();
-        return json({ jobId: "discard-test" });
+        return new Response(null, { status: 204 });
       }
-      if (url === "/electronicproducts/packages/discard-jobs/discard-test") {
-        return json({ status: "Succeeded" });
-      }
-      if (url === "/electronicproducts/packages/PRIMARY/actions") {
-        return new Response(JSON.stringify({ code: "PACKAGE_ACTIONS_DISABLED" }), {
-          status: 503,
-          headers: { "content-type": "application/json" },
-        });
+      if (url === "/products/PRIMARY/status") {
+        return json({ Data: {} });
       }
       assert.equal(
         url,
-        "/electronicproducts/PRIMARY",
+        "/products/PRIMARY",
         "No old Product or invented package endpoint may be requested"
       );
       assert.equal(options.method, "GET");
@@ -307,6 +327,7 @@ function createHarness({ diagnosticLookup = [] } = {}) {
   };
   return {
     doc,
+    win,
     graphic,
     requests,
     intervals,
@@ -401,17 +422,30 @@ test("completed Discard updates current popup attributes without closing the pop
     const discardButton = popup.querySelectorAll(".popup-action-bar__action")[1];
     assert.equal(discardButton.getAttribute("aria-disabled"), "false");
     const confirmation = mountConfirmDialog(h.doc);
+    h.win.innerHeight = 330;
+    confirmation.card.getBoundingClientRect = () => ({ width: 296, height: 290 });
+    confirmation.message.scrollHeight = 350;
+    confirmation.message.clientHeight = 214;
     registerConfirmDialog();
     discardButton.click();
     await h.settle();
     assert.equal(confirmation.popover.hidden, false);
     assert.equal(confirmation.title.textContent, "Discard package?");
+    assert.equal(confirmation.card.style.top, "28px");
+    assert.equal(confirmation.card.dataset.placement, "floating");
+    assert.equal(confirmation.message.tabIndex, 0);
+    h.win.emit("scroll", { target: confirmation.message });
+    assert.equal(confirmation.popover.hidden, false, "reading the message keeps the prompt open");
+    h.win.emit("scroll", { target: popup });
+    await h.settle();
+    assert.equal(confirmation.popover.hidden, true, "scrolling outside the prompt still cancels");
     assert.equal(discarded, false);
-    assert.equal(
-      h.requests.filter((item) => item.url === "/electronicproducts/packages/PRIMARY/discard")
-        .length,
-      0
-    );
+    h.frames();
+    h.frames();
+    discardButton.click();
+    await h.settle();
+    assert.equal(discarded, false);
+    assert.equal(h.requests.filter((item) => item.url === "/products/PRIMARY/discard").length, 0);
     confirmation.cancelButton.click();
     await h.settle();
     h.frames();
@@ -450,15 +484,8 @@ test("completed Discard updates current popup attributes without closing the pop
     assert.equal(h.doc.body.contains(popup), true);
     assert.equal(popup.querySelector(".popup-section"), section);
     assert.equal(popup.querySelectorAll(".popup-action-bar__action")[1], discardButton);
-    assert.equal(
-      h.requests.filter((item) => item.url === "/electronicproducts/PRIMARY").length >= 2,
-      true
-    );
-    assert.equal(
-      h.requests.filter((item) => item.url === "/electronicproducts/packages/PRIMARY/discard")
-        .length,
-      1
-    );
+    assert.equal(h.requests.filter((item) => item.url === "/products/PRIMARY").length >= 2, true);
+    assert.equal(h.requests.filter((item) => item.url === "/products/PRIMARY/discard").length, 1);
   } finally {
     h.destroy();
   }
@@ -492,7 +519,7 @@ test("actual popup keeps table, error overlay, selection owner, focus and Tools 
     tools.emit("pointerenter");
     assert.equal(h.doc.body.querySelector(".popup-action-help").textContent, "More actions");
     tools.emit("pointerleave");
-    const count = h.requests.filter((request) => !request.url.endsWith("/actions")).length;
+    const count = h.requests.filter((request) => !request.url.endsWith("/status")).length;
     for (const action of controls.filter((control) => control !== tools)) {
       assert.equal(action.tagName, "button");
       assert.equal(action.disabled, false);
@@ -521,7 +548,7 @@ test("actual popup keeps table, error overlay, selection owner, focus and Tools 
       action.emit("keydown", { key: " " });
       assert.equal(action.dataset.busy, "false");
     }
-    assert.equal(h.requests.filter((request) => !request.url.endsWith("/actions")).length, count);
+    assert.equal(h.requests.filter((request) => !request.url.endsWith("/status")).length, count);
 
     // Install a real error trigger through a source-owned member observation.
     h.graphic.attributes.workUnitStatus.members[1].errorMessage = "Complete failure detail";
@@ -544,7 +571,7 @@ test("actual popup keeps table, error overlay, selection owner, focus and Tools 
     assert.equal(h.doc.body.querySelector(".popup-error-details"), overlay);
     assert.equal(h.doc.activeElement, overlay);
     assert.notEqual(table, retainedTable);
-    assert.equal(h.requests.filter((request) => !request.url.endsWith("/actions")).length, count);
+    assert.equal(h.requests.filter((request) => !request.url.endsWith("/status")).length, count);
 
     tools.emit("keydown", { key: "ArrowDown" });
     h.frames();
@@ -552,6 +579,9 @@ test("actual popup keeps table, error overlay, selection owner, focus and Tools 
     const dropdown = h.doc.body.querySelector(".popup-action-dropdown");
     const focused = h.doc.activeElement;
     assert.ok(dropdown);
+    assert.ok(["analyze", "review", "history"].includes(focused.dataset.dropdownActionId));
+    focused.emit("pointerenter");
+    assert.equal(h.doc.body.querySelector(".popup-action-help"), null);
     await refreshOpenProductPopup("PRIMARY");
     assert.equal(h.doc.body.querySelector(".popup-action-dropdown"), dropdown);
     assert.equal(h.doc.activeElement, focused);
@@ -561,6 +591,65 @@ test("actual popup keeps table, error overlay, selection owner, focus and Tools 
     await h.settle();
     assert.equal(h.doc.activeElement, tools);
   } finally {
+    h.destroy();
+  }
+});
+
+test("Tools keeps disabled reasons and consequential help while visible labels stay quiet", async () => {
+  const h = createHarness();
+  try {
+    const trigger = h.doc.createElement("button");
+    h.doc.body.appendChild(trigger);
+    let dispatches = 0;
+    togglePopupActionDropdown({
+      anchorElement: trigger,
+      focusFirstItem: true,
+      items: [
+        { id: "analyze", label: "Analyze" },
+        {
+          id: "rollback",
+          label: "Cancel Export",
+          disabled: true,
+          disabledReason: "Wait until the current job finishes.",
+          onClick: () => assert.fail("Disabled action dispatched"),
+        },
+        {
+          id: "edition",
+          label: "Edition",
+          helpText: "Create an S-101 Edition candidate.",
+          onClick: () => dispatches++,
+        },
+      ],
+    });
+    h.frames();
+    const [analyze, blocked, edition] = h.doc.body.querySelectorAll(".popup-action-dropdown__item");
+    assert.equal(h.doc.activeElement, analyze);
+    analyze.emit("pointerenter");
+    assert.equal(h.doc.body.querySelector(".popup-action-help"), null);
+    assert.equal(blocked.disabled, true);
+    assert.equal(blocked.getAttribute("aria-description"), "Wait for current action.");
+    blocked.parentElement.emit("pointerenter");
+    assert.equal(
+      h.doc.body.querySelector(".popup-action-help").textContent,
+      "Wait for current action"
+    );
+    blocked.parentElement.emit("pointerleave");
+    assert.equal(h.doc.body.querySelector(".popup-action-help"), null);
+    blocked.click();
+
+    h.doc.emit("keydown", { key: "ArrowDown", target: analyze });
+    assert.equal(h.doc.activeElement, edition);
+    assert.equal(
+      h.doc.body.querySelector(".popup-action-help").textContent,
+      "Create an S-101 Edition candidate"
+    );
+    h.doc.emit("keydown", { key: "Enter", target: edition });
+    assert.equal(dispatches, 1);
+    assert.equal(h.doc.body.querySelector(".popup-action-dropdown"), null);
+    assert.equal(h.doc.body.querySelector(".popup-action-help"), null);
+    await h.settle();
+  } finally {
+    closePopupActionDropdown();
     h.destroy();
   }
 });
@@ -594,7 +683,7 @@ test("actual popup requests source status revalidation after a newer external Pr
     assert.deepEqual(observations, [{ sourceId: "s101", datasetName: "PRIMARY" }]);
     assert.equal(h.graphic.attributes.workUnitStatus.members[0].status, 11);
     assert.equal(h.graphic.attributes.workUnitStatus.members[1].status, 15);
-    assert.equal(h.requests.filter(({ url }) => url === "/electronicproducts/PRIMARY").length, 1);
+    assert.equal(h.requests.filter(({ url }) => url === "/products/PRIMARY").length, 1);
   } finally {
     unregister();
     h.destroy();
@@ -722,7 +811,7 @@ for (const [name, invalidate] of [
     try {
       const popup = h.open();
       await h.settle();
-      const requestCount = h.requests.filter((request) => !request.url.endsWith("/actions")).length;
+      const requestCount = h.requests.filter((request) => !request.url.endsWith("/status")).length;
       const packageAction = popup.querySelectorAll(".popup-action-bar__action")[0];
       packageAction.focus();
       assert.ok(h.doc.body.querySelector(".popup-package-action-help"));
@@ -743,7 +832,7 @@ for (const [name, invalidate] of [
       assert.equal(h.intervals.size, 0);
       assert.deepEqual(await refreshOpenProductPopup("PRIMARY"), { matched: 0, refreshed: 0 });
       assert.equal(
-        h.requests.filter((request) => !request.url.endsWith("/actions")).length,
+        h.requests.filter((request) => !request.url.endsWith("/status")).length,
         requestCount
       );
     } finally {
@@ -857,7 +946,7 @@ test("actual popup preserves focused package icon and its tooltip during refresh
     const button = popup.querySelectorAll(".popup-action-bar__action")[2];
     button.focus();
     const help = h.doc.body.querySelector(".popup-package-action-help");
-    const requests = h.requests.filter((request) => !request.url.endsWith("/actions")).length;
+    const requests = h.requests.filter((request) => !request.url.endsWith("/status")).length;
     for (const action of popup.querySelectorAll(".popup-action-bar__action").slice(0, 3)) {
       action.setAttribute("title", "Obsolete tooltip before popup refresh");
     }
@@ -872,20 +961,14 @@ test("actual popup preserves focused package icon and its tooltip during refresh
       assert.equal(action.hasAttribute("title"), false);
       assert.equal(action.children[0].scale, "m");
     }
-    assert.equal(
-      h.requests.filter((request) => !request.url.endsWith("/actions")).length,
-      requests
-    );
+    assert.equal(h.requests.filter((request) => !request.url.endsWith("/status")).length, requests);
     h.close();
     assert.equal(h.doc.body.querySelector(".popup-package-action-help"), null);
     button.emit("pointerenter");
     button.click();
     assert.equal(h.doc.body.querySelector(".popup-package-action-help"), null);
     assert.equal(h.intervals.size, 0);
-    assert.equal(
-      h.requests.filter((request) => !request.url.endsWith("/actions")).length,
-      requests
-    );
+    assert.equal(h.requests.filter((request) => !request.url.endsWith("/status")).length, requests);
   } finally {
     h.destroy();
   }
@@ -939,6 +1022,35 @@ test("package sizing uses compact square surfaces and a non-wrapping row with lo
     css,
     /\.popup-action-bar__action\[data-popup-action-id="tools"\]\s*\{\s*margin-inline-start:\s*auto\s*;/
   );
+});
+
+test("Tools stays inside a short viewport and Escape restores the anchor without dispatching", async () => {
+  const h = createHarness();
+  try {
+    const popup = h.open();
+    await h.settle();
+    h.win.innerWidth = 240;
+    h.win.innerHeight = 330;
+    const tools = popup.querySelectorAll(".popup-action-bar__action").at(-1);
+    tools.getBoundingClientRect = () => ({ left: 200, top: 250, bottom: 290, width: 40 });
+    const requestCount = h.requests.length;
+
+    tools.emit("keydown", { key: "ArrowDown" });
+    h.frames();
+    const menu = h.doc.body.querySelector(".popup-action-dropdown");
+    const left = Number.parseFloat(menu.style.left);
+    const top = Number.parseFloat(menu.style.top);
+    assert.ok(left >= 8 && left + menu.offsetWidth <= h.win.innerWidth - 8);
+    assert.ok(top >= 8 && top + menu.offsetHeight < tools.getBoundingClientRect().top);
+    assert.equal(h.doc.activeElement.dataset.dropdownActionId, "analyze");
+    h.doc.emit("keydown", { key: "Escape", target: h.doc.activeElement });
+    await h.settle();
+    assert.equal(h.doc.body.querySelector(".popup-action-dropdown"), null);
+    assert.equal(h.doc.activeElement, tools);
+    assert.equal(h.requests.length, requestCount);
+  } finally {
+    h.destroy();
+  }
 });
 
 test("package controls remove obsolete native titles during unchanged and forced reconciliation without duplicating help", () => {
@@ -1027,7 +1139,7 @@ test("standalone Product with no active package does not probe package actions",
     const popup = h.open();
     await h.settle();
     assert.equal(
-      h.requests.some(({ url }) => url.endsWith("/actions")),
+      h.requests.some(({ url }) => url.endsWith("/status")),
       false
     );
   } finally {
@@ -1035,7 +1147,7 @@ test("standalone Product with no active package does not probe package actions",
   }
 });
 
-test("PascalCase CanSend from GetActions enables the actual popup Send button", async () => {
+test("PascalCase CanSend from product status enables the actual popup Send button", async () => {
   const h = createHarness();
   h.actions({
     PackageId: "f2fa2ec0-3fe9-4dae-b2d4-bc9c44d518bd",
@@ -1082,9 +1194,7 @@ test("PascalCase CanSend from GetActions enables the actual popup Send button", 
     await h.settle();
     assert.equal(sent, 1);
     assert.equal(button.getAttribute("aria-disabled"), "true");
-    assert.ok(
-      h.requests.some(({ url }) => url === "/electronicproducts/packages/send-jobs/send-test")
-    );
+    assert.ok(h.requests.some(({ url }) => url === "/jobs/send-test"));
   } finally {
     h.destroy();
   }
@@ -1164,10 +1274,10 @@ test("CanAcknowledge switches the same focused popup action between Send and Acc
     assert.equal(popup.querySelector(".popup-section"), section);
     assert.equal(popup.querySelectorAll(".popup-action-bar__action")[2], accept);
     assert.equal(accept.getAttribute("aria-disabled"), "true");
-    assert.equal(accept.getAttribute("aria-label"), "Send");
+    assert.equal(accept.getAttribute("aria-label"), "Send (2)");
     assert.equal(h.doc.activeElement, accept);
     assert.equal(
-      h.requests.some((request) => request.url.endsWith("/acknowledge")),
+      h.requests.some((request) => request.url.endsWith("/discard")),
       false
     );
   } finally {
@@ -1183,7 +1293,7 @@ test("current popup diagnostics can clear and return without granting Send or ch
   const report = {
     id: artifactId,
     fileName: "validation.txt",
-    url: `/electronicproducts/SECONDARY/artifacts/${artifactId}`,
+    url: `/artifact/${artifactId}/download`,
   };
   h.detail(async () => ({
     name: "PRIMARY",

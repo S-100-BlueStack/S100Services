@@ -1505,15 +1505,6 @@ function createActivityRow(activity, timeZone) {
 
   const activityCell = document.createElement("td");
   activityCell.className = `pc-dashboard-activity-table__activity tone-${getDashboardOperationTone(activity.type)}`;
-  activityCell.title = [
-    activity.title,
-    activity.description,
-    ...(activity.details ?? []).map((item) =>
-      item.label ? `${item.label}: ${item.value}` : item.value
-    ),
-  ]
-    .filter(Boolean)
-    .join(" | ");
   activityCell.append(
     createActivityTitle(activity),
     createActivityDescription(activity),
@@ -1699,12 +1690,14 @@ function createDashboardReportButton(activity, reportType) {
     "aria-pressed",
     String(isDashboardReportActivitySelected(activity, reportType))
   );
+  const unavailableReason = `${label} reports are not available for this activity`;
   button.setAttribute(
     "aria-label",
     canOpen
       ? `${isDashboardReportActivitySelected(activity, reportType) ? "Close" : "Open"} ${label} reports for ${activity.datasetName || "this activity"}`
-      : `${label} reports are not available for this activity`
+      : unavailableReason
   );
+  if (!canOpen) button.title = unavailableReason;
   if (canOpen) {
     button.addEventListener("click", () => {
       void openDashboardReports(activity, reportType);
@@ -2323,7 +2316,7 @@ function createDashboardReportLink(report, label) {
   link.target = "_blank";
   link.rel = "noopener noreferrer";
   link.textContent = label;
-  link.title = report.title || label;
+  if (report.title) link.setAttribute("aria-label", `${label} ${report.title}`);
   return link;
 }
 
@@ -2477,7 +2470,8 @@ function createDailyBarChart(rows, series) {
   const chart = document.createElement("div");
   chart.className = "pc-dashboard-daily-chart";
   const visible = rows.slice(-14);
-  chart.classList.toggle("is-sparse", visible.length > 0 && visible.length <= 3);
+  const isSparse = visible.length > 0 && visible.length <= 3;
+  chart.classList.toggle("is-sparse", isSparse);
   if (!visible.length) {
     chart.appendChild(createEmptyText("No activity for the selected range."));
     return chart;
@@ -2508,15 +2502,25 @@ function createDailyBarChart(rows, series) {
       bar.className = `pc-dashboard-daily-chart__bar is-${tone}`;
       const value = row[key] ?? 0;
       bar.style.height = value > 0 ? `${Math.max(3, (value / maximum) * 100)}%` : "0";
-      if (visible.length <= 3 && value > 0) {
-        bar.setAttribute("data-value", String(value));
-      }
       bars.appendChild(bar);
     }
     const label = document.createElement("span");
     label.className = "pc-dashboard-daily-chart__day-label";
     label.textContent = formatDashboardTrendDay(row.day);
     day.append(bars, label);
+    if (isSparse) {
+      // Below the plot, values have room to wrap without overlapping adjacent bars.
+      const values = document.createElement("div");
+      values.className = "pc-dashboard-daily-chart__values";
+      values.setAttribute("aria-hidden", "true");
+      for (const { key, tone } of series) {
+        const value = document.createElement("span");
+        value.className = `pc-dashboard-daily-chart__value is-${tone}`;
+        value.textContent = String(row[key] ?? "—");
+        values.appendChild(value);
+      }
+      day.appendChild(values);
+    }
     plot.appendChild(day);
   }
   chart.appendChild(plot);

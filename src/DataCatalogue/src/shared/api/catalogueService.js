@@ -1,4 +1,20 @@
 import {
+  jobQcRequest,
+  jobStatusRequest,
+  normalizeJobQcReceipt,
+  normalizeJobStatusEvidence,
+  normalizeJobStatusReceipt,
+} from "./jobStatusEvidence.js";
+import { normalizeBindingPreview, validateBindingPreviewIds } from "./bindingPreview.js";
+import {
+  normalizeGeometryEdit,
+  serializeGeometryEdit,
+  validateGeometryReceipt,
+} from "./packageGeometryEditor.js";
+import { normalizePackageEdit, validatePackageEditReceipt } from "./packageEditor.js";
+import { CatalogueApiError } from "./catalogueClient.js";
+import { normalizePackageSearchQuery, requirePackageSearchPage } from "./packageSearch.js";
+import {
   isPackageOperationId,
   normalizePackageCommentPage,
   normalizePackageOperation,
@@ -10,6 +26,7 @@ import { normalizePackageGeometry } from "./packageGeometry.js";
 import { normalizePackageAssignmentSummary } from "./packageAssignmentSummary.js";
 import { normalizePackageAoiItem } from "./packageAoiPage.js";
 import { normalizePackageHistoryPage, validateHistoryRequest } from "./packageHistory.js";
+import { createWorkspaceLockService } from "./workspaceLocks.js";
 import { normalizeActorProfile, validateProfileRequest } from "./actorProfile.js";
 import {
   BINDING_COMMENT_PAGE_SIZE,
@@ -33,6 +50,14 @@ export function normalizePackage(value) {
   const id = requiredId(value?.id);
   const metadata = value.metaData ?? {};
   const assignment = normalizePackageAssignmentSummary(value);
+  const descriptionEntries = Array.isArray(value.descriptions)
+    ? value.descriptions
+        .filter((entry) => typeof entry?.description === "string")
+        .map((entry) => ({
+          language: typeof entry.language === "string" ? entry.language : null,
+          description: entry.description,
+        }))
+    : [];
   return {
     id,
     packageId: id,
@@ -43,17 +68,20 @@ export function normalizePackage(value) {
     type: metadata.type ?? null,
     category: value.category ?? null,
     title: metadata.title ?? value.fileName ?? id,
+    metadataValues: {
+      title: metadata.title ?? null,
+      type: metadata.type ?? null,
+      source: metadata.source ?? null,
+      refId: metadata.refId ?? null,
+    },
     references: metadata.refId ?? null,
-    descriptionEntries: Array.isArray(value.descriptions)
-      ? value.descriptions.map((entry) => ({
-          language: entry.language ?? null,
-          description: entry.description ?? "",
-        }))
-      : [],
-    details:
-      value.descriptions
-        ?.map((item) => [item.language, item.description].filter(Boolean).join(": "))
-        .join("\n\n") ?? null,
+    descriptionEntries,
+    descriptionProjection: value.descriptions,
+    details: Array.isArray(value.descriptions)
+      ? descriptionEntries
+          .map((entry) => [entry.language, entry.description].filter(Boolean).join(": "))
+          .join("\n\n")
+      : null,
     nauticalCharts:
       value.charts
         ?.map((item) =>
@@ -135,10 +163,14 @@ function paging({ page = 0, pageSize = 25 } = {}) {
   return { page: page + 1, pageSize };
 }
 
-export async function collectPages(read, { signal, initialPage = null } = {}) {
+export async function collectPages(
+  read,
+  { signal, initialPage = null, consistentPageSize = false } = {}
+) {
   const items = [];
   const ids = new Set();
   let expectedTotal;
+  let expectedSize = initialPage?.pageSize;
   for (let page = 0; ; page++) {
     signal?.throwIfAborted();
     const result =
@@ -148,13 +180,15 @@ export async function collectPages(read, { signal, initialPage = null } = {}) {
     if (result.page !== page || (expectedTotal !== undefined && expectedTotal !== result.total)) {
       throw new Error("Catalogue changed during paging. Reload to obtain a complete list.");
     }
+    if (consistentPageSize) expectedSize ??= result.pageSize;
     if (
-      initialPage &&
-      (result.pageSize !== initialPage.pageSize ||
+      expectedSize !== undefined &&
+      (result.pageSize !== expectedSize ||
         result.items.length !== Math.min(result.pageSize, result.total - page * result.pageSize))
     ) {
       throw new Error("Workspace membership paging returned an incomplete or inconsistent page.");
     }
+    signal?.throwIfAborted();
     expectedTotal = result.total;
     for (const item of result.items) {
       const key = item.key ?? item.packageId ?? item.id;
@@ -168,11 +202,31 @@ export async function collectPages(read, { signal, initialPage = null } = {}) {
   }
 }
 
+function normalizeWorkspaceMember(member) {
+  return {
+    packageId: requiredId(member?.packageId),
+    shortId: member.shortId ?? null,
+    jobStatus: normalizeJobStatusEvidence(member.jobStatus),
+  };
+}
+
 export function createCatalogueService(client) {
   const segment = (id) => encodeURIComponent(requiredId(id));
   const workspacePath = (pipelineId, workspaceId) =>
     `/v1/pipelines/${segment(pipelineId)}/workspaces/${segment(workspaceId)}`;
+  function packageDetail(raw, id) {
+    const item = normalizePackage(raw);
+    if (item.id !== id) throw new Error("API returned a different Package identity.");
+    return item;
+  }
+
+  function editDetail(raw, id) {
+    const item = packageDetail(raw, id);
+    return { ...item, editContext: normalizePackageEdit(raw, item) };
+  }
+
   return {
+    workspaceLocks: createWorkspaceLockService(client),
     async packages({
       page,
       pageSize,
@@ -180,21 +234,52 @@ export function createCatalogueService(client) {
       hasPipeline,
       pipelineId,
       assignmentStatus,
+      q,
       signal,
     } = {}) {
-      return normalizePage(
-        await client.request("/v1/packages", {
-          query: {
-            ...paging({ page, pageSize }),
-            category,
-            hasPipeline,
-            pipelineId,
-            ...(assignmentStatus ? { assignmentStatus } : {}),
-          },
-          signal,
-        }),
-        normalizePackage
-      );
+      const expectedQuery = q === undefined ? undefined : normalizePackageSearchQuery(q);
+      const requestedPage = paging({ page, pageSize });
+      const response = await client.request("/v1/packages", {
+        query: {
+          ...requestedPage,
+          category,
+          hasPipeline,
+          pipelineId,
+          ...(assignmentStatus ? { assignmentStatus } : {}),
+          ...(q === undefined ? {} : { q }),
+        },
+        ...(q === undefined ? {} : { includeEmptyQuery: ["q"] }),
+        signal,
+      });
+      if (q === undefined) return normalizePage(response, normalizePackage);
+      requirePackageSearchPage(response, expectedQuery, requestedPage);
+
+      let previousId = null;
+      try {
+        return {
+          ...normalizePage(response, (raw) => {
+            const item = normalizePackage(raw);
+            // Both the repository ordinal sort and JS string comparison use UTF-16 code units.
+            if (
+              typeof item.assignmentStatus !== "string" ||
+              (previousId !== null && item.id <= previousId) ||
+              (category && item.category !== category) ||
+              (assignmentStatus && item.assignmentStatus !== assignmentStatus) ||
+              new Set(raw.pipelineBindings.map((binding) => binding.id)).size !==
+                raw.pipelineBindings.length
+            ) {
+              throw new Error("Inconsistent Package search row.");
+            }
+            previousId = item.id;
+            return item;
+          }),
+          appliedQuery: expectedQuery,
+        };
+      } catch {
+        throw new CatalogueApiError("The API returned invalid Package search results.", {
+          kind: "contract",
+        });
+      }
     },
     async packageGeometries({
       page,
@@ -220,11 +305,40 @@ export function createCatalogueService(client) {
     },
     async package(id, { signal, includeSource = false } = {}) {
       const raw = await client.request(`/v1/packages/${segment(id)}`, { signal });
-      const item = normalizePackage(raw);
-      if (item.id !== id) throw new Error("API returned a different Package identity.");
+      const item = packageDetail(raw, id);
       return includeSource
         ? { ...item, sourceReadback: raw.absoluteUri, title: raw.metaData?.title ?? null }
         : item;
+    },
+    async packageEditContext(id, { signal, forDisplay = false } = {}) {
+      const path = `/v1/packages/${segment(id)}`;
+      let raw;
+      try {
+        raw = await client.request(path, {
+          query: { includeEditContext: true, contractVersion: 2 },
+          editResponse: true,
+          signal,
+        });
+      } catch (error) {
+        const canFallback =
+          [400, 409, 501].includes(error.status) ||
+          (error.status === 200 && error.kind === "contract");
+        if (!forDisplay || signal?.aborted || !canFallback) throw error;
+        return { ...packageDetail(await client.request(path, { signal }), id), editContext: null };
+      }
+      const item = packageDetail(raw, id);
+      try {
+        return { ...item, editContext: normalizePackageEdit(raw, item) };
+      } catch (error) {
+        if (!forDisplay) throw error;
+        return { ...item, editContext: null };
+      }
+    },
+    async savePackageEdit(item, changes, { signal } = {}) {
+      const raw = await client.patchPackage(`/v1/packages/${segment(item.id)}`, item, changes, {
+        signal,
+      });
+      return validatePackageEditReceipt(item, editDetail(raw, item.id), changes);
     },
     async packageComments(id, { pageSize = 50, before = null, signal } = {}) {
       validateHistoryRequest(pageSize, before);
@@ -268,7 +382,9 @@ export function createCatalogueService(client) {
       validateHistoryRequest(pageSize, before);
       return normalizePackageHistoryPage(
         await client.request(`/v1/packages/${segment(id)}/history`, {
-          query: { pageSize, before },
+          query: { pageSize, before, contractVersion: 5 },
+          strictJsonTypes: true,
+          cache: "no-store",
           signal,
         }),
         id,
@@ -285,10 +401,47 @@ export function createCatalogueService(client) {
         actor
       );
     },
-    async packageGeometry(id, { signal } = {}) {
-      return normalizePackageGeometry(
-        await client.request(`/v1/packages/${segment(id)}/geometry`, { signal })
+    async packageGeometryEditContext(id, { original = false, signal } = {}) {
+      return normalizeGeometryEdit(
+        await client.request(`/v1/packages/${segment(id)}/geometry`, {
+          query: { includeEditContext: true, ...(original && { includeOriginal: true }) },
+          signal,
+        }),
+        id,
+        { original }
       );
+    },
+    async savePackageGeometryEdit(base, operations, { signal } = {}) {
+      const raw = await client.request(`/v1/packages/${segment(base.id)}/geometry`, {
+        method: "PATCH",
+        body: serializeGeometryEdit(base, operations),
+        signal,
+      });
+      return validateGeometryReceipt(base, normalizeGeometryEdit(raw, base.id), operations);
+    },
+    async packageGeometry(id, { signal, includeAoiEvidence = false } = {}) {
+      const raw = await client.request(`/v1/packages/${segment(id)}/geometry`, {
+        signal,
+        cache: "no-store",
+      });
+      const geometry = normalizePackageGeometry(raw);
+      return includeAoiEvidence ? { ...geometry, rawAoi: raw.aoi } : geometry;
+    },
+    async bindingPreview(packageId, pipelineId, { signal } = {}) {
+      validateBindingPreviewIds(packageId, pipelineId);
+      signal?.throwIfAborted();
+      const raw = await client.request("/v1/dispatcher/bindings/preview", {
+        query: { packageId, pipelineId },
+        signal,
+        cache: "no-store",
+      });
+      try {
+        return normalizeBindingPreview(raw, packageId, pipelineId);
+      } catch {
+        throw new CatalogueApiError("API returned invalid or unsupported Workspace preview data.", {
+          kind: "contract",
+        });
+      }
     },
     async pipelines({ signal } = {}) {
       const page = normalizePage(await client.request("/v1/pipelines", { signal }), (item) => ({
@@ -324,6 +477,8 @@ export function createCatalogueService(client) {
       return normalizePage(
         await client.request(`/v1/pipelines/${segment(pipelineId)}/workspaces/overview`, {
           query: paging({ page, pageSize }),
+          cache: "no-store",
+          strictJsonTypes: true,
           signal,
         }),
         (item) => {
@@ -333,12 +488,7 @@ export function createCatalogueService(client) {
           if (item.packages !== null && (!item.packages || typeof item.packages !== "object"))
             throw new Error("API returned an invalid Workspace overview membership page.");
           const packages =
-            item.packages === null
-              ? null
-              : normalizePage(item.packages, (member) => ({
-                  packageId: requiredId(member?.packageId),
-                  shortId: member.shortId ?? null,
-                }));
+            item.packages === null ? null : normalizePage(item.packages, normalizeWorkspaceMember);
           if (packages && (packages.page !== 0 || packages.pageSize !== 200))
             throw new Error("API returned an invalid first Workspace membership page.");
           return { workspace, esriJSON: item.esriJSON, packages };
@@ -353,13 +503,38 @@ export function createCatalogueService(client) {
       return { workspace, esriJSON: value.esriJSON };
     },
     async workspacePackages(pipelineId, workspaceId, { page, pageSize, signal } = {}) {
-      return normalizePage(
+      const query = paging({ page, pageSize });
+      const result = normalizePage(
         await client.request(`${workspacePath(pipelineId, workspaceId)}/packages`, {
-          query: paging({ page, pageSize }),
+          query,
+          cache: "no-store",
+          strictJsonTypes: true,
           signal,
         }),
-        (item) => ({ packageId: requiredId(item.packageId), shortId: item.shortId ?? null })
+        normalizeWorkspaceMember
       );
+      if (result.page !== query.page - 1 || result.pageSize !== query.pageSize) {
+        throw new Error("API returned a different Workspace membership page.");
+      }
+      return result;
+    },
+    async updateJobStatus(context, status, expectedRevision, { signal } = {}) {
+      const { packageId, pipelineId, workspaceId } = context;
+      const body = jobStatusRequest(status, expectedRevision);
+      const response = await client.request(
+        `${workspacePath(pipelineId, workspaceId)}/packages/${segment(packageId)}/status`,
+        { method: "PUT", body, signal, strictJsonTypes: true }
+      );
+      return normalizeJobStatusReceipt(response, body);
+    },
+    async updateJobQc(context, action, reason, { signal } = {}) {
+      const { packageId, pipelineId, workspaceId, jobStatus } = context;
+      const body = jobQcRequest(action, jobStatus?.revision, reason);
+      const response = await client.request(
+        `${workspacePath(pipelineId, workspaceId)}/packages/${segment(packageId)}/qc`,
+        { method: "POST", body, signal, strictJsonTypes: true }
+      );
+      return normalizeJobQcReceipt(response, body, jobStatus);
     },
     async bindings(packageId, { signal } = {}) {
       const values = await client.request("/v1/dispatcher/bindings", {

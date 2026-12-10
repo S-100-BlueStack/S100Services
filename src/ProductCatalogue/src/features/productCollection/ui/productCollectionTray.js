@@ -158,7 +158,7 @@ function createHeader(snapshot) {
   const header = document.createElement("div");
   header.className = "pc-product-collection-tray__header";
 
-  const title = document.createElement("div");
+  const title = document.createElement("h2");
   title.className = "pc-product-collection-tray__title";
   title.textContent = "Collection";
 
@@ -166,21 +166,19 @@ function createHeader(snapshot) {
   count.className = "pc-product-collection-tray__count";
   count.textContent = `${snapshot.count} product${snapshot.count === 1 ? "" : "s"}`;
 
-  const titleGroup = document.createElement("div");
-  titleGroup.className = "pc-product-collection-tray__title-group";
-  titleGroup.append(title, count);
+  title.appendChild(count);
 
   const clearButton = document.createElement("button");
   clearButton.type = "button";
   clearButton.className = "pc-product-collection-tray__clear-button";
-  clearButton.title = "Clear collection";
+  clearButton.textContent = "Clear";
   clearButton.dataset.collectionClear = "";
   clearButton.setAttribute("aria-label", "Clear collection");
   clearButton.addEventListener("click", () => {
     clearProductCollection();
   });
 
-  header.append(titleGroup, clearButton);
+  header.append(title, clearButton);
 
   return header;
 }
@@ -220,7 +218,12 @@ function createProductItem(item, index, { onLocate, showSource }) {
   locateButton.setAttribute("aria-label", locateButton.title);
   locateButton.dataset.collectionLocateId = item.id;
   locateButton.dataset.collectionItemIndex = String(index);
-  locateButton.appendChild(name);
+  const locateIcon = document.createElement("calcite-icon");
+  locateIcon.icon = "pin-tear";
+  locateIcon.scale = "s";
+  locateIcon.className = "pc-product-collection-tray__locate-icon";
+  locateIcon.setAttribute("aria-hidden", "true");
+  locateButton.append(locateIcon, name);
   if (showSource) {
     const source = document.createElement("span");
     source.className = "pc-product-collection-tray__item-source";
@@ -276,7 +279,7 @@ function createActionButton({ label, destination, title, disabled, onClick }) {
   button.className = "pc-product-collection-tray__action";
   button.textContent = label;
   button.dataset.collectionAction = destination;
-  button.title = title;
+  if (disabled) button.title = title;
   button.disabled = disabled;
   button.setAttribute("aria-label", title);
   button.addEventListener("click", onClick);
