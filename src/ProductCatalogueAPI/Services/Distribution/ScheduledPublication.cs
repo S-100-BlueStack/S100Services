@@ -118,34 +118,15 @@ public sealed class ScheduledPublication(ScheduledJobRepository jobs, IOptionsMo
 
         var deliveries = new List<PublicationInput>(2);
         foreach (var member in members.OrderBy(m => m.Specification)) {
-            var settledMode = await db.QuerySingleOrDefaultAsync<int?>(new CommandDefinition("""
-                SELECT COALESCE(TRY_CONVERT(int, JSON_VALUE(deliveryJob.payload, '$.Mode')), 2)
-                    FROM dbo.ProductDelivery d WITH (UPDLOCK, HOLDLOCK)
-                    JOIN dbo.ProductExportTrack t WITH (UPDLOCK, HOLDLOCK) ON t.product_export_track_id = d.product_export_track_id
-                    JOIN dbo.Product p ON p.product_id = t.product_id
-                    JOIN dbo.ProductRevision r ON r.product_revision_id = d.product_revision_id
-                    JOIN dbo.Job deliveryJob ON deliveryJob.job_id = d.job_id
-                    WHERE p.dataset_name = @DatasetName AND t.product_specification = @Specification
-                      AND d.product_revision_id = @RevisionId
-                      AND (d.status = 'Accepted' AND t.state = @Accepted OR d.status = 'Delivered' AND t.state = @InTransit)
-                      AND t.candidate_edition = r.edition_number AND t.candidate_update = r.update_number AND
-                      r.product_revision_id = (SELECT TOP (1) newer.product_revision_id FROM dbo.ProductRevision newer
-                          WHERE newer.product_export_track_id = t.product_export_track_id ORDER BY created_at_utc DESC, product_revision_id DESC)
-                """, new { member.DatasetName, Specification = member.Specification.ToString(), member.RevisionId,
-                    Accepted = ProductState.AcceptedForDistribution, InTransit = ProductState.InTransit }, tx, cancellationToken: token));
-            if (settledMode.HasValue) {
-                // Never combine a real delivery with a simulated acceptance in the same package.
-                if (settledMode.Value != (int)work.Mode)
-                    return null;
-                continue;
-            }
+            // ReserveScheduledAsync requires ReadyForDistribution and the exact latest revision.
+            // Returning null rolls back the entire lease transaction, including earlier members.
             var delivery = await IcEncDeliveryRepository.ReserveScheduledAsync(db, tx, member.DatasetName, member.Specification, member.Edition,
                 member.Update, jobKey, clock.GetUtcNow().UtcDateTime, token, packageId, member.RevisionId, work.Mode);
             if (delivery is null)
                 return null;
             deliveries.Add(delivery);
         }
-        return deliveries.Count > 0 ? deliveries.ToArray() : null;
+        return deliveries.Count == members.Length ? deliveries.ToArray() : null;
     }
 
     private bool ModeMatches(PublicationWork work) =>

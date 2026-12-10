@@ -57,25 +57,46 @@ namespace ProductCatalogueAPI.Contracts
             public string? ErrorMessage { get; set; }
         }
 
-        public class ProductResponse
+        /// <summary>One product or ENC package with each current member and candidate represented once.</summary>
+        public sealed class ProductResponse
         {
-            /// <summary>The aggregate ENC package and its independently versioned members, when applicable.</summary>
-            [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-            public EncPackageResponse? Package { get; set; }
-            /// <summary>Gets the current S-57 product, even when no export candidate exists.</summary>
-            public CurrentElectronicProductResponse? S57 { get; set; }
-            /// <summary>Gets the current S-101 product, even when no export candidate exists.</summary>
-            public CurrentElectronicProductResponse? S101 { get; set; }
-            public string? Name { get; set; }
-            public ProductStatus? Status { get; set; }
-            public int? UsageBand { get; set; }
-            public DateOnly? IssueDate { get; set; }
-            public List<ProductExport>? Exports { get; set; }
-            public string? ErrorMessage { get; set; }
+            /// <summary>Canonical source dataset name, or the standalone dataset name.</summary>
+            public required string Name { get; init; }
+            /// <summary>Aggregate package status, or the standalone workflow status.</summary>
+            public ProductStatus? Status { get; init; }
+            /// <summary>Public diagnostic explaining an aggregate failure, if any.</summary>
+            public string? ErrorMessage { get; init; }
+            /// <summary>Catalogue usage band for the source.</summary>
+            public int? UsageBand { get; init; }
+            /// <summary>Catalogue optimum display scale for the source.</summary>
+            public int? DisplayScale { get; init; }
+            /// <summary>Current package identity, if one exists; required only for exact rejection acknowledgement.</summary>
+            public Guid? PackageId { get; init; }
+            /// <summary>UTC cutoff of the current source snapshot.</summary>
+            public DateTime? DetectedAtUtc { get; init; }
+            /// <summary>UTC construction time of the current source snapshot.</summary>
+            public DateTime? BuiltAtUtc { get; init; }
+            /// <summary>Independently versioned members, with current candidate artifacts attached to their owner.</summary>
+            public required IReadOnlyList<ProductDetailMemberResponse> Members { get; init; }
         }
 
-        /// <summary>Describes the current product version read from the S-128 catalogue.</summary>
-        public sealed record CurrentElectronicProductResponse(string Name, int? Edition, int? Update, DateOnly? IssueDate);
+        /// <summary>Published catalogue version and independent current workflow state for one dataset.</summary>
+        /// <param name="DatasetName">Canonical member name.</param>
+        /// <param name="ProductSpecification">Normalized catalogue specification identifier.</param>
+        /// <param name="CurrentEdition">Edition in the S-128 catalogue.</param>
+        /// <param name="CurrentUpdate">Update in the S-128 catalogue.</param>
+        /// <param name="IssueDate">Published issue date.</param>
+        /// <param name="CandidateEdition">Reserved candidate edition, or null when no candidate exists.</param>
+        /// <param name="CandidateUpdate">Reserved candidate update, or null when no candidate exists.</param>
+        /// <param name="Status">Current member workflow state, independent of the aggregate package.</param>
+        /// <param name="Held">Whether an operator hold prevents execution.</param>
+        /// <param name="Discarded">Whether this package member was discarded.</param>
+        /// <param name="ErrorMessage">Public member diagnostic.</param>
+        /// <param name="UpdatedAtUtc">Last member workflow transition.</param>
+        /// <param name="ValidationArtifacts">Links belonging only to the current candidate revision.</param>
+        public sealed record ProductDetailMemberResponse(string DatasetName, string ProductSpecification, int? CurrentEdition, int? CurrentUpdate,
+            DateOnly? IssueDate, int? CandidateEdition, int? CandidateUpdate, ProductCatalogueAPI.Data.Models.ProductState Status, bool Held,
+            bool Discarded, string? ErrorMessage, DateTime? UpdatedAtUtc, IReadOnlyList<ProductArtifactLinkResponse> ValidationArtifacts);
 
         public class ProductHistoryResponse
         {
@@ -308,18 +329,6 @@ namespace ProductCatalogueAPI.Contracts
             string DatasetName,
             string? Revision,
             bool Available);
-
-        /// <summary>Describes a candidate export for a specific electronic product.</summary>
-        /// <param name="Type">Product specification identifier, either S57 or S101.</param>
-        public sealed record ProductExport(
-            string Type,
-            string Name,
-            int Edition,
-            int? Update,
-            ProductStatus Status,
-            DateTime Date,
-            string? ErrorMessage = default,
-            IReadOnlyList<ProductArtifactLinkResponse>? ValidationArtifacts = default);
 
         public enum ProductStatus : int
         {

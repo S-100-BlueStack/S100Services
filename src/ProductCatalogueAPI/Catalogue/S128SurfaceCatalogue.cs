@@ -13,7 +13,7 @@ namespace ProductCatalogueAPI.Catalogue;
 /// <summary>Maintains a read-only managed snapshot of S-128 surface rows. The connection account requires SELECT access only.</summary>
 internal sealed class S128SurfaceCatalogue : IS128Catalogue, IDisposable
 {
-    internal static readonly TimeSpan MaximumSnapshotAge = TimeSpan.FromMinutes(2);
+    internal static readonly TimeSpan MaximumSnapshotAge = TimeSpan.FromMinutes(65);
     private readonly SingleThreadTaskScheduler _lane;
     private readonly Func<Geodatabase> _connect;
     private readonly S128CatalogueCache _cache = new(TimeProvider.System, MaximumSnapshotAge);
@@ -140,7 +140,7 @@ internal sealed class S128SurfaceCatalogue : IS128Catalogue, IDisposable
                 return new S128CatalogueSnapshot(entries, geometries);
             }
             finally {
-                Serilog.Log.ForContext<S128SurfaceCatalogue>().Information("S-128 surface refresh ended. Stage: {Stage}. QueueMs: {QueueMs:F1}. ConnectionMs: {ConnectionMs:F1}. OpenSurfaceMs: {OpenSurfaceMs:F1}. TotalMs: {TotalMs:F1}. RequestCancelled: {RequestCancelled}.",
+                Serilog.Log.ForContext<S128SurfaceCatalogue>().Debug("S-128 surface refresh ended. Stage: {Stage}. QueueMs: {QueueMs:F1}. ConnectionMs: {ConnectionMs:F1}. OpenSurfaceMs: {OpenSurfaceMs:F1}. TotalMs: {TotalMs:F1}. RequestCancelled: {RequestCancelled}.",
                     stage, queueMs, connectionMs, openSurfaceMs, Stopwatch.GetElapsedTime(queued).TotalMilliseconds, token.IsCancellationRequested);
             }
         }, token);

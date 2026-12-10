@@ -39,7 +39,7 @@ Leave Scheduler stopped for the first call if you want to observe the initial `P
 $api = 'https://your-iis-host/your-api-app/'
 $s101 = 'REPLACE_WITH_EXACT_S101_DATASET'
 $name = [Uri]::EscapeDataString($s101)
-$export = "${api}export/$name/newexport"
+$export = "${api}export/$name"
 $response = Invoke-WebRequest -Method Post -Uri $export -UseDefaultCredentials
 if ($response.StatusCode -ne 202) { throw "Expected 202, received $($response.StatusCode)" }
 $snapshot = ($response.Content | ConvertFrom-Json).jobId
@@ -54,7 +54,7 @@ Start Scheduler. Poll `GET /jobs/{snapshot}` and `GET /jobs?packageId={snapshot}
 | Source build | `BuildEncSnapshot` runs and succeeds. Two `ExportEncMember` jobs exist. Each compiler plan has its own revision, expected published edition/update and target edition with update 0. Both receive the same persisted source YAML. | Pending with no claim suggests disabled source slot or Scheduler API connection. Look in Scheduler startup logs for CoreHost, S-128 and source connection issues. A source attempt failure points first to archive history, source access, or required prior membership attachments. |
 | S-57 compiler | The job succeeds and stores one `ExchangeSet` for the S-57 revision. The member reaches `ReadyForDistribution`. No `ValidateEncMember` is queued for S-57. | Mapper/compiler launch, mapping rules, executable permissions and version in S-57 DSID. The edition can differ from S-101. |
 | S-101 compiler | The job succeeds. The exact S-101 revision receives `ExchangeSet`, `CompilerIndex` and `CatalogueSignature`. The same SQL commit puts S-101 in `Validating` and creates the validation job. | Compiler feature catalogue, index/signature and XML edition/update. HTTP `400` suggests malformed or mismatched output. HTTP `413` or IIS `404.13` suggests request limits. A server failure rolls the transaction back, including the artifact inserts. |
-| SevenCs | The validator claims `ValidateEncMember`, downloads the compiler's exact stored exchange set, restores the exact S-101 base cell and uploads its outcome. Both zero and nonzero critical counts finish the job as `Succeeded`. S-101 becomes `ReadyForDistribution` for zero and `Error` for nonzero. A critical result has downloadable diagnostics, with the summary as a fallback if the provider files are unavailable. | Check the validation claim and exchange-set ID, the network/entitlement under the Windows Service account, and the Scheduler provider and HTTP status logs. `Pending` with `ExecutionFailed` and a later `AvailableAtUtc` means backoff. `Failed` after the attempt budget leaves the exact candidate in `Error`. |
+| SevenCs | The validator claims `ValidateEncMember`, downloads the compiler's exact stored exchange set, restores the exact S-101 base cell and uploads its outcome. Both zero and nonzero critical counts finish the job as `Succeeded`. S-101 becomes `ReadyForDistribution` for zero and `Error` for nonzero. A critical result has downloadable diagnostics, with the summary as a fallback if the provider files are unavailable. | Check the validation claim and exchange-set ID, the network/entitlement under the Windows Service account, and the Scheduler provider and HTTP status logs. A failed execution leaves the exact candidate in `Error`; an explicit validation request creates a new job. |
 | Artifact download | `GET /artifact?revisionId={revisionId}` shows the exact revision's files. `GET /artifact/{artifactId}/download` returns the bytes. Hash the output with `Get-FileHash -Algorithm SHA256` and compare with the artifact metadata. | Check the manage SID, requested revision/artifact GUID and API System SQL access. For validation files, `GET /products/{S101}/artifacts/history` also provides revision and artifact IDs. |
 
 Use `GET /products/{S101}/status` to inspect `Data.Package.S101.Status` and `Data.Package.S57.Status`. The package aggregate can remain Idle while a member is exporting or validating. For an artifact lookup without diagnostic history, the exact revision is present on the worker claim's `EncMember.RevisionId`. In the disposable database, it can also be found by the compiler job ID with `SELECT revision_id FROM dbo.ScheduledJob WHERE job_id = @CompilerJobId AND job_type = 2`.
@@ -66,33 +66,13 @@ dotnet test tests/TestProductManager/ProductCatalogue.API.Tests.csproj -c Debug 
 dotnet test tests/Scheduler.Tests/Scheduler.Tests.csproj -c Debug -p:Platform=x64 --filter 'FullyQualifiedName~SevenCsExportValidationTests|FullyQualifiedName~S57ExchangeSetOutputTests|FullyQualifiedName~SchedulerSettingsTests'
 ```
 
-Set `PRODUCTCATALOGUE_DPC_SQL_TEST_CONNECTION` for the first command. The first suite tests successful and critical outcomes, validation enqueue rollback, a failed attempt followed by retry, stale leases and artifact downloads. With native tools, use a known clean S-101 fixture and a known critical fixture. To rehearse provider unavailability, temporarily disrupt SevenCs access in the isolated Scheduler host and restore it before the attempts are exhausted. The validation job ID and exchange-set identity should remain stable across attempts.
+Set `PRODUCTCATALOGUE_DPC_SQL_TEST_CONNECTION` for the first command. The first suite tests successful and critical outcomes, validation enqueue rollback, a failed attempt followed by a new job, stale leases and artifact downloads. With native tools, use a known clean S-101 fixture and a known critical fixture. To rehearse provider unavailability, temporarily disrupt SevenCs access in the isolated Scheduler host and restore it after the job fails, then send a bodyless `PUT /validation/{datasetName}`. The new job ID must differ while the exchange-set identity remains unchanged.
 
 To check the fence manually in a disposable environment, stop the Scheduler validator before claiming one pending validation through `POST /jobs/claim` using the Scheduler identity, with `{instanceId,requestId,capability:"ValidateEncMember"}`. Keep the returned lease. Use the operator identity to cancel that job with `POST /jobs/{id}/cancel`. As the Scheduler identity, submit a valid multipart validation result with the original `instanceId`, `operationId`, `leaseId`, `validationPassed` and a `ValidationDiagnostic` file to `POST /jobs/{id}/enc/result`. Expect `409` and the same artifact list, with no transition to `ReadyForDistribution`. Allow the next poll after lease expiry to settle cancellation. A replay of an already accepted exact receipt can return `200` without any state change or file writes.
 
 ## External DPC contract
 
-For each retained event, issue a Windows-authenticated `POST /export/{packageName}/newexport` with an empty body and `Idempotency-Key: <non-empty GUID>`. The URL segment is the canonical S-101 dataset name. Keep the key stable in the DPC's durable pending record. Only one effective API trigger for a source can be active at a time. The request asks the API for a new snapshot of the source. It carries no candidate version, artifact or DPC cursor.
-
-```powershell
-# For a one-off rehearsal, generate a key once and reuse it for both requests.
-$key = [Guid]::NewGuid().ToString('D')
-$headers = @{ 'Idempotency-Key' = $key }
-$first = Invoke-RestMethod -Method Post -Uri $export -UseDefaultCredentials -Headers $headers
-$retry = Invoke-RestMethod -Method Post -Uri $export -UseDefaultCredentials -Headers $headers
-if ($first.jobId -ne $retry.jobId) { throw 'The retry returned a different job' }
-```
-
-Repeat after the snapshot is terminal. The same key for the same dataset returns the original job even if a new request would now be ineligible. A fresh key while a snapshot or compiler work blocks admission returns `409`; it can enqueue after the package becomes eligible. Keep the request and its key pending across that response. The key is retained with the snapshot job row.
-
-| Response | DPC behavior |
-| --- | --- |
-| `202` | Persist the returned snapshot job ID against the pending event. If the DPC tracks completion, inspect `GET /jobs/{id}` and retain the accepted record until the handoff is settled. |
-| `409` | Retain the event and retry with the same key after backoff or after resolving the hold, mapping, version or workflow conflict. Distinct changes must retain distinct pending keys, or the DPC can consolidate them before the first send. |
-| Timeout, reset, `408`, `429`, transient `5xx` | Treat the outcome as unknown. Use backoff, honor `Retry-After` when present, and retry the exact request with its original key. |
-| `400`, `401`, `403`, `404` | Keep the event and alert on the request name, key, identity or catalogue configuration. Resume after repair. |
-
-Commit the external DPC scan checkpoint and its pending changes in the DPC's own durable transaction before sending. If it has no durable pending store, retain the previous checkpoint until all affected datasets in the window have received durable admission receipts. A terminal failed snapshot can be reconciled via its job ID. After resolving the blocker, intentionally submit a new key for a new attempt and retain the linkage to the failed job. The API's enqueue transaction records only the requested snapshot and owns all subsequent reservations, versions and artifact writes.
+The Scheduler owns recurring detection. For an explicit external trigger, send an authenticated bodyless `POST /export/{datasetName}`. The API resolves the S-128 identity and mapping. An existing active snapshot may be returned; otherwise an eligible request creates a new job. No caller-supplied idempotency key is required. Keep the returned job ID and inspect its status before issuing another request after an uncertain HTTP outcome. A terminal failed job is not replayed; after correcting the cause, a new eligible request creates a new job ID. A conflict indicates the current package or mapping cannot admit the work.
 
 ## Overlapping routes and existing callers
 
@@ -101,4 +81,4 @@ Commit the external DPC scan checkpoint and its pending changes in the DPC's own
 | `GET /jobs/{id}`, `GET /export/operations/{id}`, `GET /validation/{id}` | The GUI's `productJobApi.js` uses the general status route. The other routes filter by operation type. No repository client uses either filtered route. The new-export Location points to the general route. |
 | `GET /artifact/{id}/download`, `GET /products/{name}/artifacts/{id}` | The general route serves exact artifact bytes by ID and is used by SQL/HTTP tests. The product route serves product-scoped validation/IC-ENC artifacts and is emitted by `ProductController` in details and history. The GUI's validation viewer expects the old `electronicproducts` URL prefix. |
 | `POST /export/{name}/discard`, `POST /export/packages/{sourceName}/discard` | The first resolves the member or owning pair. The second requires an exact package ID and package actions. No attached client calls either current discard route. The GUI's `packageActionSession.js` uses the former `electronicproducts/packages/{sourceName}/discard` path and old discard-job status route. The member actions in `exportApi.js` still construct `cancel-export`, `newedition` and `newupdate` paths. Those paths have no matching export action in this baseline. |
-| `POST /validation/{datasetName}` and automatic validation enqueue | The route is for operator revalidation. Initial validation is queued by the S-101 compiler result transaction. Scheduler claims it through `/jobs/claim` and posts an execution result to `/jobs/{id}/enc/result`. |
+| `PUT /validation/{datasetName}` and automatic validation enqueue | The route is for operator revalidation. Initial validation is queued by the S-101 compiler result transaction. Scheduler claims it through `/jobs/claim` and posts an execution result to `/jobs/{id}/enc/result`. |

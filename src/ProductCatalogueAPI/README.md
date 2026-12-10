@@ -10,11 +10,11 @@ With the `Development` host environment, the API writes its bootstrap and runtim
 
 Before listening for HTTP requests, the API loads the read-only S-128 surface into a single managed snapshot. It indexes exact dataset/specification identities, independent published editions and updates, S-101/S-57 ProductMapping bindings, AOI rectangles and S-101 footprints. No ArcGIS rows or geometry handles are retained. The API does not write S-128.
 
-A hosted service waits 30 seconds between refresh attempts. A successful complete scan atomically replaces the previous generation. A failed or cancelled scan leaves the last complete generation untouched. Normal lookups do not queue native calls or wait for an in-progress refresh. The maximum usable observation age is two minutes, measured from the start of the scan. After this age, new job claims return HTTP 503 rather than consuming attempts; catalogue-dependent operations fail closed instead of treating unavailable data as missing products. Existing lease renewal and failure reporting remain SQL-only.
+A hosted service refreshes the snapshot once an hour, retrying after 30 seconds if a scan fails. A successful complete scan atomically replaces the previous generation. A failed or cancelled scan leaves the last complete generation untouched. Normal lookups do not queue native calls or wait for an in-progress refresh. The maximum usable observation age is 65 minutes, measured from the start of the scan. After this age, new job claims return HTTP 503 rather than consuming attempts; catalogue-dependent operations fail closed instead of treating unavailable data as missing products. Existing lease renewal and failure reporting remain SQL-only.
 
 The snapshot is bounded-age, not a transactional replica: independent external edits can remain invisible until the next successful refresh. Normal export admission, verification, input and artifact receipt checks use the cached mapping and versions alongside SQL-owned leases and revisions. Publication verifies a newly read S-128 observation before reserving one-time distributor deliveries, and again before each irreversible handoff. Completion of `ApplyAcceptedDataset` also forces a fresh read to confirm the exact versions written by Scheduler before finalizing SQL. Neither operation treats the cache as evidence that the S-128 write or distributor transfer succeeded. The existing AOI response geometry cache can retain its prior geometry list for up to two minutes; the shared snapshot removes its native read cost.
 
-Startup and refresh logs include product and ENC pair counts, connection/open/read durations and total refresh time. Job verification logs separately report SQL lease and cached catalogue check time. Export admission logs SQL preparation and total duration. Cache and refresh ownership are local to each API process; no additional SQL tables or services are required.
+Startup and refresh logs include product and ENC pair counts and total refresh time. Detailed refresh stages, successful heartbeats and fast empty claim polls are logged at Debug; failures and slow requests remain visible. Job verification logs separately report SQL lease and cached catalogue check time. Export admission logs SQL preparation and total duration. Cache and refresh ownership are local to each API process; no additional SQL tables or services are required.
 
 ## Job flow
 
@@ -29,13 +29,17 @@ ENC source preparation uses the export job type. One preparation receipt freezes
 
 | Operation | Request |
 | --- | --- |
-| Export | `POST /export/{datasetName}`. Optional `productSpecification` query, default S-101, and `Idempotency-Key` GUID header. A mapped S-57 request resolves to its S-101 source. |
-| Validation | `PUT /validation/{datasetName}` with `productSpecification` and optional `revisionId`. |
-| Publication | `PUT /publication/{datasetName}` with `packageId` from the source product's current package. |
+| Export | `POST /export/{datasetName}`. No body, specification query or idempotency header. A mapped S-57 request resolves to its S-101 source. |
+| Validation | `PUT /validation/{datasetName}`. No body; selects the current S-101 candidate, including through its mapped S-57 name. |
+| Publication | `PUT /publication/{datasetName}`. No body; selects the unique current package and requires every member to be ready for distribution. |
 | Distributor decision | `PUT /publication/{datasetName}/decision` with `deliveryId`, `productSpecification`, `edition`, `update`, `decision`, `noticeReference` and optional `reason`. |
 | Uncertain transfer resolution | `PUT /publication/{datasetName}/transfer` with `jobId`, `deliveryId`, `revisionId`, `received`, `workerStopped` and `evidenceReference`. |
 | Hold or release | `PUT /products/{name}/hold` or `DELETE /products/{name}/hold`. |
 | Discard | `PUT /products/{name}/discard`. The optional body pins `packageId`. Supply `rejectedDeliveryIds` with the exact package ID when retiring a distributor rejection. |
+
+New export preparation, compilation, validation and publication jobs have one execution attempt. A failed export is not reused by a new manual request; active duplicate snapshot requests share the active job, and other ineligible work returns a conflict. The API still pins exact revisions and leases internally. Decision and uncertain-transfer resolution requests retain exact identifiers and evidence. A partially delivered package cannot be resent as a subset through normal publication; reconcile the original deliveries first.
+
+`GET /products/{name}` now returns package-level status and a single `members` collection with each dataset's published and candidate edition/update, status and current validation artifact links. Consumers must migrate from the previous duplicated `s101`, `s57`, `package` and `exports` detail fields. The separate status and history routes are unchanged.
 
 Use the returned `jobId` with `GET /jobs/{id}` for asynchronous operations. The publication routes require the distribution role and the configured operator key. Artifact links use `GET /artifact/{id}/download`.
 

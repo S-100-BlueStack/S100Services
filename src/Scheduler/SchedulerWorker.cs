@@ -301,7 +301,7 @@ internal sealed class SchedulerWorker(ProductCatalogueClient client, IServicePro
                 }
                 lifetime.CancelAfter(renewal.LeaseLifetime);
                 delay = Min(heartbeat, renewal.LeaseLifetime / 3);
-                logger.LogInformation("Job heartbeat renewed. JobId: {JobId}. JobType: {JobType}. Attempt: {Attempt}. Elapsed: {Elapsed}. LeaseLifetime: {LeaseLifetime}.",
+                logger.LogDebug("Job heartbeat renewed. JobId: {JobId}. JobType: {JobType}. Attempt: {Attempt}. Elapsed: {Elapsed}. LeaseLifetime: {LeaseLifetime}.",
                     job.JobId, job.JobType, job.Attempt, Stopwatch.GetElapsedTime(started), renewal.LeaseLifetime);
             }
             catch (OperationCanceledException) when (stopToken.IsCancellationRequested) {

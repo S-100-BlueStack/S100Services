@@ -169,7 +169,7 @@ namespace ProductCatalogueAPI
 
             // Development request timings are needed for the polling, verification and receipt routes too.
             if (app.Environment.IsDevelopment())
-                app.UseSerilogRequestLogging();
+                app.UseSerilogRequestLogging(options => options.GetLevel = RequestLoggingPolicy.GetLevel);
             app.UseExceptionHandler();
             // Configure the HTTP request pipeline.
             app.UseHttpsRedirection();

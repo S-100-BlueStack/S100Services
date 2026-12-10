@@ -1,7 +1,6 @@
 using System.Text.Json;
 using Dapper;
 using Microsoft.Data.SqlClient;
-using Microsoft.Extensions.Options;
 using ProductCatalogue.Contracts;
 using ProductCatalogueAPI.Data.Models;
 using ProductCatalogueAPI.Data.Repositories;
@@ -12,7 +11,7 @@ using S100FC.ProductCatalogue;
 namespace ProductCatalogueAPI.Services.Detection;
 
 /// <summary>Decides which source observations warrant a versioned ENC reservation. All source reads run in Scheduler.</summary>
-public sealed class ScheduledEncWorkflow(ScheduledJobRepository jobs, IS128Catalogue products, IOptions<ScheduledJobOptions> options, IConfiguration configuration, TimeProvider clock)
+public sealed class ScheduledEncWorkflow(ScheduledJobRepository jobs, IS128Catalogue products, IConfiguration configuration, TimeProvider clock)
 {
     internal const string Checkpoint = nameof(ScheduledJobType.DetectENCChanges);
     private IS128Catalogue Catalogue => products;
@@ -20,10 +19,9 @@ public sealed class ScheduledEncWorkflow(ScheduledJobRepository jobs, IS128Catal
     /// <summary>Queues a source snapshot without consuming the ENC detector checkpoint.</summary>
     /// <param name="name">Canonical source dataset name.</param>
     /// <param name="token">Cancels admission before commit.</param>
-    /// <param name="requestId">Durable identity of a retried trigger for this dataset, if supplied.</param>
     /// <param name="requestedS57">Exact S-57 member requested by the caller, when resolving a mapped export.</param>
     /// <returns>The admitted job ID, or null when new work is ineligible.</returns>
-    internal Task<Guid?> QueueManualAsync(string name, CancellationToken token, Guid? requestId = null, string? requestedS57 = null) =>
+    internal Task<Guid?> QueueManualAsync(string name, CancellationToken token, string? requestedS57 = null) =>
         jobs.QueueEncSnapshotAsync(name, token, async (db, tx) => {
             var through = clock.GetUtcNow().UtcDateTime;
             var baseline = DpcArchiveBaseline.ReadConfigured(configuration, through);
@@ -35,7 +33,7 @@ public sealed class ScheduledEncWorkflow(ScheduledJobRepository jobs, IS128Catal
             var work = await PrepareAsync(db, tx, name, after, through, [], [], true, token);
             // A new catalogue generation may replace a mapping after the HTTP route resolved it.
             return requestedS57 is null || string.Equals(work?.Mapped, requestedS57, StringComparison.OrdinalIgnoreCase) ? work : null;
-        }, requestId);
+        });
 
     internal async Task<EncScanPlan?> PlanScanAsync(Guid id, JobLease lease, string sid, CancellationToken token) {
         var status = await jobs.GetAsync(id, token);
@@ -190,7 +188,7 @@ public sealed class ScheduledEncWorkflow(ScheduledJobRepository jobs, IS128Catal
                 SummaryYaml = EncChangeSummary.SerializeManual(work.Source, work.AfterUtc, work.ThroughUtc, changes)
             };
             var reservation = new EncQueueReservation(new(work.Published101, work.Update101, work.Edition101),
-                new(work.Published57, work.Update57, work.Edition57), options.Value.MaxAttempts);
+                new(work.Published57, work.Update57, work.Edition57), 1);
             if (work.Repair is { } repaired) {
                 await db.ExecuteAsync(new CommandDefinition("""
                     UPDATE dbo.EncPackage SET dataset_yaml = @DatasetYaml, summary_yaml = @SummaryYaml,

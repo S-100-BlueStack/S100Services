@@ -67,13 +67,16 @@ public sealed class ProductArtifactHistoryControllerTests
         }
         Assert.Null(Assert.Single(history, item => item.FileName == "legacy.xml").RevisionId);
         var detail = await ReadDetailAsync(controller, requestedName);
-        Assert.Empty(detail.Exports!);
-        Assert.NotNull(detail.Package);
-        Assert.False(detail.Package!.HasActivePackage);
-        Assert.Equal(ProductState.Published, detail.Package.S101.Status);
-        Assert.Equal(ProductState.Idle, detail.Package.S57.Status);
-        Assert.Null(detail.Package.S101.CandidateEdition);
-        Assert.Null(detail.Package.S57.CandidateEdition);
+        Assert.Null(detail.PackageId);
+        Assert.Equal(2, detail.Members.Count);
+        var s101 = Assert.Single(detail.Members, member => member.ProductSpecification == "S101");
+        var s57 = Assert.Single(detail.Members, member => member.ProductSpecification == "S57");
+        Assert.Equal(ProductState.Published, s101.Status);
+        Assert.Equal(ProductState.Idle, s57.Status);
+        Assert.All(detail.Members, member => {
+            Assert.Null(member.CandidateEdition);
+            Assert.Empty(member.ValidationArtifacts);
+        });
     }
 
     [Fact]
@@ -89,14 +92,17 @@ public sealed class ProductArtifactHistoryControllerTests
         var controller = CreateController(cache, repository);
 
         var first = Assert.Single(await ReadHistoryAsync(controller, S101Name));
-        var firstExport = Assert.Single((await ReadDetailAsync(controller, S101Name)).Exports!);
-        Assert.Equal(ProductStatus.ReadyForDistribution, firstExport.Status);
-        Assert.Equal(5, firstExport.Edition);
+        var firstExport = Assert.Single((await ReadDetailAsync(controller, S101Name)).Members, member => member.ProductSpecification == "S101");
+        Assert.Equal(ProductState.ReadyForDistribution, firstExport.Status);
+        Assert.Equal(5, firstExport.CandidateEdition);
         Assert.Equal(first.Id, Assert.Single(firstExport.ValidationArtifacts!).Id);
 
         await repository.DiscardCandidateAsync(track.Id, null, CreatedAt.AddMinutes(2));
         Assert.Equal(first, Assert.Single(await ReadHistoryAsync(controller, S101Name)));
-        Assert.Empty((await ReadDetailAsync(controller, S101Name)).Exports!);
+        Assert.All((await ReadDetailAsync(controller, S101Name)).Members, member => {
+            Assert.Null(member.CandidateEdition);
+            Assert.Empty(member.ValidationArtifacts);
+        });
 
         // Rebuilding the same edition/update must not conflate distinct revision identities.
         await repository.BeginExportAsync(track.Id, 5, 0, null, CreatedAt.AddMinutes(3));
@@ -109,16 +115,16 @@ public sealed class ProductArtifactHistoryControllerTests
         Assert.Equal(first, history[1]);
         Assert.Equal(replacementRevision, history[0].RevisionId);
         Assert.NotEqual(first.Id, history[0].Id);
-        var replacementExport = Assert.Single((await ReadDetailAsync(controller, S101Name)).Exports!);
-        Assert.Equal(ProductStatus.ReadyForDistribution, replacementExport.Status);
-        Assert.Equal(5, replacementExport.Edition);
+        var replacementExport = Assert.Single((await ReadDetailAsync(controller, S101Name)).Members, member => member.ProductSpecification == "S101");
+        Assert.Equal(ProductState.ReadyForDistribution, replacementExport.Status);
+        Assert.Equal(5, replacementExport.CandidateEdition);
         Assert.Equal(history[0].Id, Assert.Single(replacementExport.ValidationArtifacts!).Id);
     }
 
     [Theory]
-    [InlineData(ProductState.Error, ProductStatus.Error)]
-    [InlineData(ProductState.Rejected, ProductStatus.Rejected)]
-    public async Task CandidateLessFailuresRemainInCurrentExportsWithoutHistoricalLinks(ProductState state, ProductStatus status)
+    [InlineData(ProductState.Error)]
+    [InlineData(ProductState.Rejected)]
+    public async Task CandidateLessFailuresRemainOnCurrentMemberWithoutHistoricalLinks(ProductState state)
     {
         var repository = new InMemoryProductRepository();
         var track = await CreateTrackAsync(repository, S101Name, ProductSpecification.S101);
@@ -129,9 +135,10 @@ public sealed class ProductArtifactHistoryControllerTests
         using var cache = new MemoryCache(new MemoryCacheOptions());
         var controller = CreateController(cache, repository);
         Assert.Single(await ReadHistoryAsync(controller, S101Name));
-        var export = Assert.Single((await ReadDetailAsync(controller, S101Name)).Exports!);
-        Assert.Equal(status, export.Status);
-        Assert.Equal(4, export.Edition);
+        var export = Assert.Single((await ReadDetailAsync(controller, S101Name)).Members, member => member.ProductSpecification == "S101");
+        Assert.Equal(state, export.Status);
+        Assert.Equal(4, export.CurrentEdition);
+        Assert.Null(export.CandidateEdition);
         Assert.Empty(export.ValidationArtifacts!);
     }
 

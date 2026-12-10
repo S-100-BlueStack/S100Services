@@ -2,6 +2,9 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using ProductCatalogue.Contracts;
 using ProductCatalogueAPI.Data.Models;
+using ProductCatalogueAPI.Catalogue;
+using ProductCatalogueAPI.Services.Detection;
+using ProductCatalogueAPI.Services.Export;
 using ProductCatalogueAPI.Data.Repositories;
 using ProductCatalogueAPI.Services.Scheduling;
 
@@ -11,27 +14,42 @@ namespace ProductCatalogueAPI.Controllers;
 [ApiController]
 [Route("validation")]
 [Authorize("productmanager:access")]
-public sealed class ValidationController(ScheduledJobRepository jobs, EncCatalogueVersionFence versions, IProductWorkflowRepository workflows) : ControllerBase
+public sealed class ValidationController(ScheduledJobRepository jobs, EncCatalogueVersionFence versions, IProductWorkflowRepository workflows, IS128Catalogue catalogue) : ControllerBase
 {
-    /// <summary>Queues validation of the selected S-101 candidate or the latest exact revision when none is specified.</summary>
+    /// <summary>Queues validation of the current S-101 candidate for either ENC member.</summary>
+    /// <param name="datasetName">Name of the source or its uniquely mapped S-57 member.</param>
+    /// <param name="token">Cancels admission before commit.</param>
+    /// <returns>HTTP 202 with the job, or HTTP 409 if the exact current candidate cannot be validated.</returns>
     [HttpPut("{datasetName}")]
     [Authorize("productmanager:manage")]
-    public async Task<IActionResult> QueueAsync(string datasetName, ValidationRequest request, CancellationToken token) {
-        if (!string.Equals(request.ProductSpecification, "S101", StringComparison.OrdinalIgnoreCase))
-            return BadRequest("Technical validation is supported for S-101 candidates.");
-        var track = await workflows.GetTrackAsync(datasetName, ProductSpecification.S101, token);
-        var revision = request.RevisionId ?? (track is null ? null : await workflows.GetLatestRevisionIdAsync(track.Id, token));
-        if (track is null || revision is not Guid revisionId || await jobs.FindEncExportAsync(revisionId, token) is not Guid export ||
-            await jobs.ReadEncPlanAsync(export, token) is not { } plan)
+    public async Task<IActionResult> QueueAsync(string datasetName, CancellationToken token) {
+        if (!ScheduledEncWorkflow.ValidName(datasetName))
+            return BadRequest("Provide a valid dataset name.");
+        var product = ExportProductResolver.Resolve(catalogue, datasetName);
+        if (product is null)
             return NotFound();
+        if (product.ProductSpecification is not (ProductSpecification.S101 or ProductSpecification.S57))
+            return BadRequest("Technical validation is supported for S-101 candidates.");
+        var source = ExportProductResolver.ResolveEncSource(catalogue, product);
+        if (source is null)
+            return Conflict("The selected S-57 product requires one exact S-101 source mapping.");
+        var track = await workflows.GetTrackAsync(source, ProductSpecification.S101, token);
+        if (track is null || !track.CandidateEdition.HasValue || !track.CandidateUpdate.HasValue ||
+            await workflows.GetLatestRevisionIdAsync(track.Id, token) is not Guid revisionId ||
+            await jobs.FindEncExportAsync(revisionId, token) is not Guid export ||
+            await jobs.ReadEncPlanAsync(export, token) is not { } plan)
+            return Conflict("No current S-101 candidate is available for validation.");
+        if (product.ProductSpecification == ProductSpecification.S57) {
+            var pair = await jobs.ReadEncPairAsync(export, token);
+            if (!pair.Any(member => member.Specification == "S57" && string.Equals(member.DatasetName, product.DatasetName, StringComparison.OrdinalIgnoreCase)))
+                return Conflict("The current candidate does not belong to the requested mapped member.");
+        }
         if (!await versions.IsCurrentAsync(export, plan, token))
             return Conflict("The selected candidate no longer matches S-128.");
 
         var id = await jobs.QueueValidationAsync(export, track.DatasetName, revisionId, token);
-        return id is Guid job ? Accepted($"jobs/{job:D}", new { jobId = job }) : Conflict("The exact candidate cannot be validated.");
+        return id is Guid job ? AcceptedAtRoute(JobsController.StatusRoute, new { id = job }, new { jobId = job }) : Conflict("The exact candidate cannot be validated.");
     }
 
 }
 
-/// <summary>Identifies the specification and optional immutable candidate revision to validate.</summary>
-public sealed record ValidationRequest(string ProductSpecification, Guid? RevisionId);

@@ -36,6 +36,20 @@ public static class ExportProductResolver
         return new(product.datasetName.Trim(), ParseProductSpecification(product.productSpecification?.name, datasetName));
     }
 
+    /// <summary>Resolves the canonical S-101 source of an ENC request without inferring a mapping from its name.</summary>
+    /// <param name="catalogue">The current S-128 catalogue.</param>
+    /// <param name="product">The uniquely resolved requested dataset.</param>
+    /// <returns>The source name, or null when the S-57 mapping is missing or ambiguous.</returns>
+    public static string? ResolveEncSource(IS128Catalogue catalogue, ExportProductIdentity product) {
+        if (product.ProductSpecification == ProductSpecification.S101)
+            return product.DatasetName;
+        if (product.ProductSpecification != ProductSpecification.S57)
+            return null;
+        var sources = catalogue.GetMappedElectronicProducts(product.DatasetName, "S101");
+        return sources is [var source] && !string.IsNullOrWhiteSpace(source.datasetName)
+            ? source.datasetName.Trim() : null;
+    }
+
     /// <summary>
     /// Converts the product-specification value stored in an S-128 feature binding into the API enum.
     /// </summary>

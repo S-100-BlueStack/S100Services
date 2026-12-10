@@ -92,6 +92,23 @@ public sealed class S128CatalogueCacheTests
         Assert.Equal(4, cache.Read().EncVersions(Source).S101!.Edition);
     }
 
+    /// <summary>The hourly refresh interval leaves a bounded grace period for transient scan failures.</summary>
+    [Fact]
+    public async Task HourlyRefreshAllowsFiveMinuteRecoveryWindow() {
+        var clock = new TestClock();
+        Assert.Equal(TimeSpan.FromHours(1), S128CatalogueRefreshService.RefreshInterval);
+        Assert.Equal(TimeSpan.FromSeconds(30), S128CatalogueRefreshService.RetryInterval);
+        Assert.Equal(TimeSpan.FromMinutes(65), S128SurfaceCatalogue.MaximumSnapshotAge);
+        using var cache = new S128CatalogueCache(clock, S128SurfaceCatalogue.MaximumSnapshotAge);
+        var snapshot = Snapshot(3, Target, 6);
+        await cache.RefreshAsync(_ => Task.FromResult(snapshot), default);
+        clock.Advance(S128CatalogueRefreshService.RefreshInterval);
+        await Assert.ThrowsAsync<IOException>(() => cache.RefreshAsync(_ => Task.FromException<S128CatalogueSnapshot>(new IOException()), default));
+        Assert.Same(snapshot, cache.Read());
+        clock.Advance(TimeSpan.FromMinutes(5));
+        Assert.False(cache.IsAvailable);
+    }
+
     /// <summary>A cancellation or excessively slow read cannot publish a misleadingly fresh observation.</summary>
     [Fact]
     public async Task CancelledAndExpiredReadsDoNotPublish() {

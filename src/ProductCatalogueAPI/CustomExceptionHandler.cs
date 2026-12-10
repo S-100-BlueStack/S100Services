@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Diagnostics;
 using Microsoft.AspNetCore.Mvc;
 using ProductCatalogueAPI.Services.Locking;
 using ProductCatalogueAPI.Catalogue;
+using S100FC.ProductCatalogue;
 
 namespace ProductCatalogueAPI
 {
@@ -14,18 +15,24 @@ namespace ProductCatalogueAPI
             var statusCode = exception switch {
                 BadHttpRequestException => StatusCodes.Status400BadRequest,
                 UnauthorizedAccessException => StatusCodes.Status401Unauthorized,
-                DatasetLockedException => StatusCodes.Status409Conflict,
+                DatasetLockedException or ProductMappingIntegrityException => StatusCodes.Status409Conflict,
                 CatalogueUnavailableException => StatusCodes.Status503ServiceUnavailable,
 
                 _ => StatusCodes.Status500InternalServerError
             };
             if (exception is CatalogueUnavailableException)
                 _logger.LogWarning("S-128 catalogue is temporarily unavailable.");
+            else if (exception is ProductMappingIntegrityException)
+                _logger.LogWarning("S-128 dataset identity or mapping is ambiguous or invalid.");
             else
                 this._logger.LogError(exception, "An exception occurred. Message: {Message}", exception.Message);
 
             var problemDetails = new ProblemDetails {
-                Title = exception is CatalogueUnavailableException ? "The S-128 catalogue snapshot is temporarily unavailable." : "An error occurred while processing your request.",
+                Title = exception switch {
+                    CatalogueUnavailableException => "The S-128 catalogue snapshot is temporarily unavailable.",
+                    ProductMappingIntegrityException => "The dataset identity or mapping is ambiguous or invalid.",
+                    _ => "An error occurred while processing your request."
+                },
                 Status = statusCode,
                 Instance = httpContext.Request.Path,
             };

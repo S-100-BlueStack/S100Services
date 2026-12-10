@@ -1,11 +1,13 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using ProductCatalogueAPI.Services.Detection;
+using ProductCatalogueAPI.Services.Export;
 using ProductCatalogueAPI.Catalogue;
+using ProductCatalogueAPI.Data.Models;
 
 namespace ProductCatalogueAPI.Controllers;
 
-/// <summary>Starts exact API-owned export and candidate discard workflows.</summary>
+/// <summary>Starts API-owned export workflows using the current S-128 mapping.</summary>
 /// <param name="products">Authoritative catalogue used to resolve the requested source.</param>
 /// <param name="exports">API-owned export admission workflow.</param>
 /// <param name="logger">Reports accepted export requests with their queue identifier.</param>
@@ -14,34 +16,26 @@ namespace ProductCatalogueAPI.Controllers;
 [Route("export")]
 public sealed class ExportController(IS128Catalogue products, ScheduledEncWorkflow exports, ILogger<ExportController> logger) : ControllerBase
 {
-    /// <summary>Reserves source snapshot construction for both currently mapped ENC members.</summary>
-    /// <param name="datasetName">Canonical S-101 dataset name for the mapped pair.</param>
+    /// <summary>Queues a new ENC source snapshot, or returns an already active snapshot job.</summary>
+    /// <param name="datasetName">Name of the S-101 source or its uniquely mapped S-57 member.</param>
     /// <param name="token">Cancels admission before it commits.</param>
-    /// <param name="productSpecification">Exact format, defaulting to S-101.</param>
-    /// <param name="idempotencyKey">Optional durable request GUID. Retry the same source event with the same key.</param>
-    /// <returns>HTTP 202 with the snapshot job, or HTTP 409 when a new request cannot be reserved.</returns>
+    /// <returns>HTTP 202 with the job, or HTTP 409 when the current package cannot be reserved.</returns>
     [HttpPost("{datasetName}")]
-    public async Task<IActionResult> NewExport(string datasetName, CancellationToken token, [FromHeader(Name = "Idempotency-Key")] Guid? idempotencyKey = null, [FromQuery] string? productSpecification = null) {
+    public async Task<IActionResult> NewExport(string datasetName, CancellationToken token) {
         if (!ScheduledEncWorkflow.ValidName(datasetName))
-            return BadRequest("Provide the S-101 package name.");
-        if (idempotencyKey == Guid.Empty)
-            return BadRequest("Idempotency-Key must be a non-empty GUID.");
-        var specification = productSpecification?.Replace("-", "", StringComparison.Ordinal).ToUpperInvariant() ?? "S101";
-        if (specification is not ("S101" or "S57"))
-            return BadRequest("Export execution is available for S-101 and its mapped S-57 products.");
-
-        var product = products.ElectronicProduct(datasetName, specification);
-        if (product?.datasetName is not { } name)
+            return BadRequest("Provide a valid dataset name.");
+        var product = ExportProductResolver.Resolve(products, datasetName);
+        if (product is null)
             return NotFound();
-        var source = specification == "S101" ? product :
-            products.GetMappedElectronicProducts(name, "S101") is [var mapped] ? mapped : null;
-        if (source?.datasetName is not { } sourceName)
+        if (product.ProductSpecification is not (ProductSpecification.S101 or ProductSpecification.S57))
+            return BadRequest("Export execution is available for S-101 and its mapped S-57 products.");
+        var source = ExportProductResolver.ResolveEncSource(products, product);
+        if (source is null)
             return Conflict("The selected S-57 product requires one exact S-101 source mapping.");
-        var job = await exports.QueueManualAsync(sourceName.Trim(), token, idempotencyKey, specification == "S57" ? name.Trim() : null);
+        var job = await exports.QueueManualAsync(source, token, product.ProductSpecification == ProductSpecification.S57 ? product.DatasetName : null);
         if (job is not Guid id)
             return Conflict("The package or its mapped member is unavailable.");
-        logger.LogInformation("API accepted export request. JobId: {JobId}. DatasetName: {DatasetName}. Specification: {Specification}.", id, sourceName.Trim(), specification);
+        logger.LogInformation("API accepted export request. JobId: {JobId}. DatasetName: {DatasetName}.", id, source);
         return AcceptedAtRoute(JobsController.StatusRoute, new { id }, new { jobId = id });
     }
-
 }

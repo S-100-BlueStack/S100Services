@@ -36,7 +36,7 @@ public sealed partial class ScheduledJobRepository
             return null;
         var now = await UtcNowAsync(db, tx, token);
         await SetEncStateAsync(db, tx, member, ProductState.Validating, null, token);
-        var id = await CreateValidationAsync(db, tx, member, artifact.Value, now, options.Value.MaxAttempts, token);
+        var id = await CreateValidationAsync(db, tx, member, artifact.Value, now, 1, token);
         await tx.CommitAsync(CancellationToken.None);
         return id;
     }

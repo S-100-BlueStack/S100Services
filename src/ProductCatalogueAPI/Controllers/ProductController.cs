@@ -345,87 +345,79 @@ namespace ProductCatalogueAPI.Controllers
             });
         }
 
-        /// <summary>
-        /// Gets the requested electronic product and the current versions of both mapped ENC products.
-        /// </summary>
-        /// <param name="name">The name of either mapped ENC member.</param>
-        /// <param name="cancellationToken">Cancels candidate and package status reads.</param>
-        /// <returns>The independently versioned products, exports, and aggregate package status.</returns>
+        /// <summary>Gets one detail representation with each mapped product and its candidate shown once.</summary>
+        /// <param name="name">The name of either mapped ENC member or a standalone product.</param>
+        /// <param name="cancellationToken">Cancels candidate, package and artifact reads.</param>
+        /// <returns>Current catalogue versions, member states and current candidate artifact links.</returns>
         [ProducesResponseType(typeof(ApiResponse<ProductResponse>), StatusCodes.Status200OK, "application/json")]
-        [ProducesResponseType(typeof(ApiResponse), StatusCodes.Status500InternalServerError, "application/json")]
+        [ProducesResponseType(typeof(ApiResponse), StatusCodes.Status404NotFound, "application/json")]
         [HttpGet("{name}", Name = "GetElectronicProduct")]
-        public async Task<IActionResult> GetElectronicProduct(string name, CancellationToken cancellationToken = default)
-        {
+        public async Task<IActionResult> GetElectronicProduct(string name, CancellationToken cancellationToken = default) {
             var sw = Stopwatch.StartNew();
-            var response = new ApiResponse<ProductResponse>();
-            var electronicProduct = this._electronicProductManager.ElectronicProduct(name);
+            var electronicProduct = _electronicProductManager.ElectronicProduct(name);
+            if (string.IsNullOrWhiteSpace(electronicProduct?.datasetName))
+                return NotFound(new ApiResponse { Success = false, Message = $"No electronic product with name '{name}' was found.", DurationMs = sw.ElapsedMilliseconds });
 
-            if (electronicProduct == null)
-            {
-                response.Success = false;
-                response.Message = $"No electronic product with name '{name}' was found.";
-                response.DurationMs = sw.ElapsedMilliseconds;
-                return NotFound(response);
+            var pair = await ReadPackageAttributesAsync(electronicProduct, cancellationToken);
+            ProductResponse detail;
+            if (pair is { } mapped && mapped.Attributes.Package is { } package) {
+                var members = new List<ProductDetailMemberResponse>(2) {
+                    await CreateDetailMemberAsync(package.S101, mapped.S101, cancellationToken)
+                };
+                if (package.S57 is { } s57)
+                    members.Add(await CreateDetailMemberAsync(s57, mapped.S57, cancellationToken));
+                detail = new ProductResponse {
+                    Name = package.SourceDatasetName, Status = mapped.Attributes.Status, ErrorMessage = package.ErrorMessage,
+                    UsageBand = package.UsageBand, DisplayScale = package.DisplayScale, PackageId = package.PackageId,
+                    DetectedAtUtc = package.DetectedAtUtc, BuiltAtUtc = package.BuiltAtUtc, Members = members
+                };
+            }
+            else {
+                // Non-ENC products and ambiguous mappings must not inherit another member's version or artifacts.
+                var canonicalName = electronicProduct.datasetName.Trim();
+                var specification = electronicProduct.productSpecification?.name?.Replace("-", string.Empty, StringComparison.Ordinal).Trim().ToUpperInvariant() ?? string.Empty;
+                var supported = Enum.TryParse<ProductSpecification>(specification, out var parsed) && Enum.IsDefined(parsed);
+                var track = supported ? await _workflowRepository.GetTrackAsync(canonicalName, parsed, cancellationToken) : null;
+                var current = supported ? null : await _repository.GetCurrentByNameAsync(canonicalName);
+                var state = track?.State ?? current?.State ?? ProductState.Idle;
+                var error = track is null ? PublicExportError.For(current) : PublicExportError.For(track);
+                var isEnc = specification is "S101" or "S57";
+                detail = new ProductResponse {
+                    Name = canonicalName, UsageBand = electronicProduct.specificUsage, DisplayScale = electronicProduct.optimumDisplayScale,
+                    Status = isEnc ? ProductStatus.Error : (ProductStatus)state,
+                    ErrorMessage = isEnc ? error ?? "The ENC package mapping is unavailable." : error,
+                    Members = [new(canonicalName, specification, electronicProduct.editionNumber, electronicProduct.updateNumber,
+                        electronicProduct.issueDate, track?.CandidateEdition, track?.CandidateUpdate, state,
+                        track?.IsManuallyFrozen == true || current?.IsManuallyFrozen == true, false, error, track?.UpdatedAtUtc,
+                        await ReadCurrentArtifactLinksAsync(track, false, cancellationToken))]
+                };
             }
 
-            var current = await _repository.GetCurrentByNameAsync(electronicProduct.datasetName!);
-            var s128Status = Enum.Parse<ProductStatus>((current?.State ?? ProductState.Idle).ToString());
+            return Ok(new ApiResponse<ProductResponse> { Data = detail, TotalHits = 1, DurationMs = sw.ElapsedMilliseconds });
+        }
 
-            var tracks = await GetRelatedExportTracksAsync(electronicProduct, cancellationToken);
-            var exports = new List<ProductExport>();
-            foreach (var track in tracks)
-            {
-                // Published versions remain on the track after discard; only current candidates
-                // and failures awaiting acknowledgement belong in the exports list.
-                var hasActiveCandidate = track.CandidateEdition.HasValue && track.CandidateUpdate.HasValue;
-                var latestRevisionId = hasActiveCandidate
-                    ? await _workflowRepository.GetLatestRevisionIdAsync(track.Id)
-                    : null;
-                var artifacts = latestRevisionId is Guid revisionId
-                    ? await _workflowRepository.GetValidationArtifactsAsync(revisionId)
-                    : [];
-                var artifactLinks = artifacts.Select(artifact => new ProductArtifactLinkResponse(
-                    artifact.Id,
-                    artifact.FileName,
-                    artifact.MediaType,
-                    artifact.CreatedAtUtc,
-                    Url.RouteUrl(ArtifactController.DownloadRoute, new { id = artifact.Id }) ?? $"/artifact/{artifact.Id:D}/download"))
-                    .ToArray();
+        /// <summary>Projects the existing package status without repeating either member's current or candidate version.</summary>
+        /// <param name="member">The member of the same package observation.</param>
+        /// <param name="track">The SQL track used to compute that member's state.</param>
+        /// <param name="token">Cancels the artifact lookup.</param>
+        /// <returns>One independently versioned member with current artifact links.</returns>
+        private async Task<ProductDetailMemberResponse> CreateDetailMemberAsync(EncPackageProductResponse member, ProductExportTrackRecord? track, CancellationToken token) => new(
+            member.DatasetName, member.ProductSpecification.ToString(), member.CurrentEdition, member.CurrentUpdate, member.IssueDate,
+            member.CandidateEdition, member.CandidateUpdate, member.Status, member.Held, member.Discarded, member.ErrorMessage,
+            track?.UpdatedAtUtc, await ReadCurrentArtifactLinksAsync(track, member.Discarded, token));
 
-                exports.Add(new ProductExport(
-                    track.ProductSpecification.ToString(),
-                    track.DatasetName,
-                    track.CandidateEdition ?? track.PublishedEdition,
-                    track.CandidateUpdate ?? track.PublishedUpdate,
-                    Enum.Parse<ProductStatus>(track.State.ToString()),
-                    track.UpdatedAtUtc,
-                    PublicExportError.For(track),
-                    artifactLinks));
-            }
-
-            var packageAttributes = await ReadPackageAttributesAsync(electronicProduct, cancellationToken);
-            var isEncProduct = MatchesProductSpecification(electronicProduct, ProductSpecification.S101) || MatchesProductSpecification(electronicProduct, ProductSpecification.S57);
-            var product = new ProductResponse
-            {
-                S57 = GetCurrentProduct(electronicProduct, ProductSpecification.S57),
-                S101 = GetCurrentProduct(electronicProduct, ProductSpecification.S101),
-                IssueDate = electronicProduct.issueDate,
-                Name = electronicProduct.datasetName,
-                Package = packageAttributes?.Package,
-                UsageBand = electronicProduct.specificUsage,
-                Status = packageAttributes?.Status ?? (isEncProduct ? ProductStatus.Error : s128Status),
-                ErrorMessage = packageAttributes is not null ? packageAttributes.ErrorMessage : isEncProduct
-                    ? EncPackageStatusResolver.GetErrorMessage(null, tracks.FirstOrDefault(track => track.ProductSpecification == ProductSpecification.S57), tracks.FirstOrDefault(track => track.ProductSpecification == ProductSpecification.S101))
-                        ?? "The ENC package mapping is unavailable."
-                    : PublicExportError.For(current),
-                Exports = exports
-            };
-
-            response.Data = product;
-            response.TotalHits = 1;
-            response.DurationMs = sw.ElapsedMilliseconds;
-
-            return this.Ok(response);
+        /// <summary>Returns only artifacts for the current candidate, never artifacts belonging to a discarded or published version.</summary>
+        /// <param name="track">Current member workflow track, if any.</param>
+        /// <param name="discarded">Whether the package marks the member discarded.</param>
+        /// <param name="token">Cancels revision and artifact reads.</param>
+        /// <returns>Download links for the current revision, or an empty list.</returns>
+        private async Task<IReadOnlyList<ProductArtifactLinkResponse>> ReadCurrentArtifactLinksAsync(ProductExportTrackRecord? track, bool discarded, CancellationToken token) {
+            if (discarded || track is not { CandidateEdition: not null, CandidateUpdate: not null } ||
+                await _workflowRepository.GetLatestRevisionIdAsync(track.Id, token) is not Guid revisionId)
+                return [];
+            var artifacts = await _workflowRepository.GetValidationArtifactsAsync(revisionId, token);
+            return artifacts.Select(artifact => new ProductArtifactLinkResponse(artifact.Id, artifact.FileName, artifact.MediaType, artifact.CreatedAtUtc,
+                Url.RouteUrl(ArtifactController.DownloadRoute, new { id = artifact.Id }) ?? $"/artifact/{artifact.Id:D}/download")).ToArray();
         }
 
         /// <summary>Gets every validation artifact created for the product's S-57 and S-101 export tracks.</summary>
@@ -884,28 +876,11 @@ namespace ProductCatalogueAPI.Controllers
             return Enum.TryParse(normalized, out productSpecification) && productSpecification is ProductSpecification.S57 or ProductSpecification.S101;
         }
 
-        /// <summary>Finds the current product by specification without relying on a candidate track.</summary>
-        private CurrentElectronicProductResponse? GetCurrentProduct(ElectronicProduct source, ProductSpecification specification)
-        {
-            ElectronicProduct? product = source;
-            if (!MatchesProductSpecification(source, specification))
-            {
-                if (string.IsNullOrWhiteSpace(source.datasetName))
-                    return null;
-                var mapped = _electronicProductManager.GetMappedElectronicProducts(source.datasetName, specification.ToString());
-                product = mapped.Count == 1 && MatchesProductSpecification(mapped[0], specification) ? mapped[0] : null;
-            }
-
-            return string.IsNullOrWhiteSpace(product?.datasetName)
-                ? null
-                : new CurrentElectronicProductResponse(product.datasetName.Trim(), product.editionNumber, product.updateNumber, product.issueDate);
-        }
-
         /// <summary>Reads the same paired status used by AOI and targeted status responses for a detail request naming either member.</summary>
         /// <param name="requestedProduct">The requested S-128 product.</param>
         /// <param name="cancellationToken">Cancels system-database reads.</param>
-        /// <returns>The package projection, or null when the product has no unambiguous ENC pair.</returns>
-        private async Task<Attributes?> ReadPackageAttributesAsync(ElectronicProduct requestedProduct, CancellationToken cancellationToken) {
+        /// <returns>The package projection and the tracks used to compute it, or null when the mapping is ambiguous.</returns>
+        private async Task<(Attributes Attributes, ProductExportTrackRecord? S101, ProductExportTrackRecord? S57)?> ReadPackageAttributesAsync(ElectronicProduct requestedProduct, CancellationToken cancellationToken) {
             var source = requestedProduct;
             if (!MatchesProductSpecification(source, ProductSpecification.S101)) {
                 if (!MatchesProductSpecification(source, ProductSpecification.S57) || string.IsNullOrWhiteSpace(source.datasetName)) return null;
@@ -919,11 +894,14 @@ namespace ProductCatalogueAPI.Controllers
             if (mapped.Count > 1 || mapped.Count == 1 && (!MatchesProductSpecification(mapped[0], ProductSpecification.S57) ||
                 string.IsNullOrWhiteSpace(mapped[0].datasetName))) return null;
             var s57 = mapped.SingleOrDefault();
+            if (MatchesProductSpecification(requestedProduct, ProductSpecification.S57) &&
+                !string.Equals(s57?.datasetName?.Trim(), requestedProduct.datasetName?.Trim(), StringComparison.OrdinalIgnoreCase))
+                return null;
             var tracks = await _workflowRepository.GetTracksByNamesAsync(s57 is null ? [sourceName] : [sourceName, s57.datasetName!], cancellationToken);
             var s101Track = tracks.FirstOrDefault(track => track.ProductSpecification == ProductSpecification.S101 && string.Equals(track.DatasetName, sourceName, StringComparison.OrdinalIgnoreCase));
             var s57Track = tracks.FirstOrDefault(track => track.ProductSpecification == ProductSpecification.S57 && string.Equals(track.DatasetName, s57?.datasetName, StringComparison.OrdinalIgnoreCase));
             var active = _packageRepository is null ? null : (await _packageRepository.GetActiveAsync([sourceName], cancellationToken, includeSourceYaml: false)).GetValueOrDefault(sourceName);
-            return CreateEncPackageAttributes(PackageLayer.ENC, source, s57, s101Track, s57Track, active);
+            return (CreateEncPackageAttributes(PackageLayer.ENC, source, s57, s101Track, s57Track, active), s101Track, s57Track);
         }
 
         private ElectronicProduct? ResolveMappedS57(string sourceName) {
@@ -998,13 +976,6 @@ namespace ProductCatalogueAPI.Controllers
             discarded,
             discarded ? null : PublicExportError.For(track));
 
-        private async Task<IReadOnlyList<ProductExportTrackRecord>> GetRelatedExportTracksAsync(ElectronicProduct electronicProduct, CancellationToken cancellationToken = default)
-        {
-            var tracks = await GetRelatedEncTracksAsync(electronicProduct, cancellationToken);
-            return [.. tracks.Where(track => (track.CandidateEdition.HasValue && track.CandidateUpdate.HasValue)
-                || track.State is ProductState.Error or ProductState.Rejected)];
-        }
-
         private async Task<IReadOnlyList<ProductExportTrackRecord>> GetRelatedEncTracksAsync(ElectronicProduct electronicProduct, CancellationToken cancellationToken)
         {
             var tracks = new List<ProductExportTrackRecord>();
@@ -1012,7 +983,6 @@ namespace ProductCatalogueAPI.Controllers
                 tracks.AddRange(await _workflowRepository.GetTracksAsync(relatedDatasetName, cancellationToken));
 
             // Report history must retain stored files even after a candidate is cleared.
-            // Only the current export projection applies candidate/state eligibility.
             return [.. tracks
                 .DistinctBy(track => track.Id)
                 .Where(track => track.ProductSpecification is ProductSpecification.S57 or ProductSpecification.S101)

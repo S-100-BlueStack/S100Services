@@ -79,7 +79,7 @@ public sealed class ScheduledJobSqlTests
         const string datasetName = "101DK005ESBJG";
         await using var db = await DpcSqlDatabase.CreateAsync();
         var queue = db.CreateScheduledJobs();
-        var workflow = new ScheduledEncWorkflow(queue, new EmptyCatalogue(datasetName), Options.Create(new ScheduledJobOptions()),
+        var workflow = new ScheduledEncWorkflow(queue, new EmptyCatalogue(datasetName),
             new ConfigurationBuilder().Build(), TimeProvider.System);
         var track = await db.Workflows.GetOrCreateTrackAsync(datasetName, ProductSpecification.S101, ExportEngineKind.IsoIec8211, 0, 0);
         Assert.True(await db.Workflows.SetManualFreezeAsync(track.Id, "test", DateTime.UtcNow));
@@ -104,7 +104,7 @@ public sealed class ScheduledJobSqlTests
     private static ClaimJobRequest Request() => new(Guid.NewGuid(), Guid.NewGuid(), ScheduledJobType.DetectENCChanges);
 
     private static ScheduledEncWorkflow CreateWorkflow(ScheduledJobRepository queue) =>
-        new(queue, new EmptyCatalogue(), Options.Create(new ScheduledJobOptions()), new ConfigurationBuilder().Build(), TimeProvider.System);
+        new(queue, new EmptyCatalogue(), new ConfigurationBuilder().Build(), TimeProvider.System);
 
     private sealed class EmptyCatalogue(string? sourceName = null) : IS128Catalogue
     {

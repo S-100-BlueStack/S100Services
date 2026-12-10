@@ -88,19 +88,18 @@ public sealed partial class ScheduledJobRepository
                 scan_through_utc, attempt, max_attempts, work_key, payload, enqueue_request_id, package_id, revision_id, related_revision_id)
             VALUES (@Id, @Operation, @Type, 0, @Now, @Now, @Now, 0, @Attempts, @Key, @Payload, @RequestId, @PackageId, @RevisionId, @RelatedRevisionId);
             """, new { Id = id, Operation = Guid.NewGuid(), Type = (int)type, Key = key, Payload = payload is null ? null : JsonSerializer.Serialize(payload), RequestId = requestId, PackageId = packageId, RevisionId = revisionId, RelatedRevisionId = relatedRevisionId,
-                Attempts = type == ScheduledJobType.PublishDataset ? 1 : options.Value.MaxAttempts },
+                Attempts = type is ScheduledJobType.PublishDataset or ScheduledJobType.ExportDataset ? 1 : options.Value.MaxAttempts },
             tx, cancellationToken: token));
         return id;
     }
 
-    /// <summary>Resolves a previous trigger or reserves one snapshot after checking the exact pair's eligibility.</summary>
+    /// <summary>Reserves one new snapshot after checking eligibility, without replaying terminal requests.</summary>
     /// <param name="source">Canonical S-101 dataset name.</param>
     /// <param name="token">Cancels the SQL read or admission before commit.</param>
     /// <param name="prepare">Checks catalogue and workflow state and sets the source window in the admission transaction.</param>
-    /// <param name="requestId">Optional durable event identity scoped to the source dataset.</param>
     /// <returns>The exact job ID, or null if the package is unavailable or another trigger is active.</returns>
     internal async Task<Guid?> QueueEncSnapshotAsync(string source, CancellationToken token,
-        Func<SqlConnection, SqlTransaction, Task<ScheduledEncWorkflow.SnapshotWork?>> prepare, Guid? requestId = null) {
+        Func<SqlConnection, SqlTransaction, Task<ScheduledEncWorkflow.SnapshotWork?>> prepare) {
         var started = Stopwatch.GetTimestamp();
         var stage = "OpenSystemDatabase";
         try {
@@ -108,16 +107,6 @@ public sealed partial class ScheduledJobRepository
             await db.OpenAsync(token);
             await using var tx = (SqlTransaction)await db.BeginTransactionAsync(token);
             const ScheduledJobType type = ScheduledJobType.ExportDataset;
-            stage = "CheckIdempotency";
-            if (requestId.HasValue) {
-                var previous = await db.QuerySingleOrDefaultAsync<Guid?>(new CommandDefinition("""
-                    SELECT job_id FROM dbo.Job WITH (UPDLOCK, HOLDLOCK)
-                    WHERE job_type = @Type AND work_key = @Source AND enqueue_request_id = @RequestId;
-                    """, new { Type = (int)type, Source = source, RequestId = requestId.Value }, tx, cancellationToken: token));
-                if (previous.HasValue)
-                    return previous.Value;
-            }
-
             stage = "PrepareCatalogueAndWorkflow";
             var prepareStarted = Stopwatch.GetTimestamp();
             var work = await prepare(db, tx);
@@ -126,11 +115,11 @@ public sealed partial class ScheduledJobRepository
                 return null;
             stage = "CheckActiveWork";
             var active = await FindActiveWorkflowAsync(db, tx, type, source, token);
-            // A distinct source event may be newer than the active snapshot's fixed archive cutoff.
+            // Coalesce concurrent clicks without reusing a terminal job or its receipt.
             if (active.HasValue)
-                return requestId.HasValue ? null : active.Value;
+                return active.Value;
             stage = "InsertJob";
-            var id = await InsertWorkflowAsync(db, tx, type, source, work, requestId, token);
+            var id = await InsertWorkflowAsync(db, tx, type, source, work, null, token);
             stage = "Commit";
             await tx.CommitAsync(CancellationToken.None);
             stage = "Committed";

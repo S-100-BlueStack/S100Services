@@ -55,23 +55,26 @@ namespace TestProductCatalogueAPI.Unit.Api
             };
 
             var detail = Assert.IsType<ApiResponse<ProductResponse>>(Assert.IsType<OkObjectResult>(await detailController.GetElectronicProduct(s101Name)).Value).Data!;
-            Assert.Empty(detail.Exports!);
-            Assert.NotNull(detail.Package);
+            Assert.Equal(2, detail.Members.Count);
+            Assert.All(detail.Members, member => Assert.Null(member.CandidateEdition));
             var serialized = System.Text.Json.JsonSerializer.SerializeToElement(detail, new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web));
             Assert.False(serialized.TryGetProperty("edition", out _));
             Assert.False(serialized.TryGetProperty("update", out _));
-            Assert.False(serialized.GetProperty("package").TryGetProperty("edition", out _));
-            Assert.False(serialized.GetProperty("package").TryGetProperty("update", out _));
-            Assert.Equal(3, serialized.GetProperty("s101").GetProperty("edition").GetInt32());
-            Assert.Equal(4, serialized.GetProperty("s57").GetProperty("edition").GetInt32());
-            Assert.Equal(s57Name, detail.S57?.Name);
-            Assert.Equal(4, detail.S57?.Edition);
-            Assert.Equal(1, detail.S57?.Update);
-            Assert.Equal(new DateOnly(2026, 8, 15), detail.S57?.IssueDate);
-            Assert.Equal(s101Name, detail.S101?.Name);
-            Assert.Equal(3, detail.S101?.Edition);
-            Assert.Equal(2, detail.S101?.Update);
-            Assert.Equal(new DateOnly(2026, 9, 20), detail.S101?.IssueDate);
+            Assert.False(serialized.TryGetProperty("package", out _));
+            Assert.False(serialized.TryGetProperty("exports", out _));
+            Assert.False(serialized.TryGetProperty("s101", out _));
+            Assert.False(serialized.TryGetProperty("s57", out _));
+            Assert.Equal(2, serialized.GetProperty("members").GetArrayLength());
+            var s57Detail = Assert.Single(detail.Members, member => member.ProductSpecification == "S57");
+            var s101Detail = Assert.Single(detail.Members, member => member.ProductSpecification == "S101");
+            Assert.Equal(s57Name, s57Detail.DatasetName);
+            Assert.Equal(4, s57Detail.CurrentEdition);
+            Assert.Equal(1, s57Detail.CurrentUpdate);
+            Assert.Equal(new DateOnly(2026, 8, 15), s57Detail.IssueDate);
+            Assert.Equal(s101Name, s101Detail.DatasetName);
+            Assert.Equal(3, s101Detail.CurrentEdition);
+            Assert.Equal(2, s101Detail.CurrentUpdate);
+            Assert.Equal(new DateOnly(2026, 9, 20), s101Detail.IssueDate);
 
             var aoi = Assert.Single(Assert.IsType<List<AOIResponse>>(Assert.IsType<OkObjectResult>(await controller.GetAllElectronicProductsAOI()).Value));
             Assert.Equal(4, aoi.Attributes?.Package?.S57.CurrentEdition);
@@ -112,7 +115,8 @@ namespace TestProductCatalogueAPI.Unit.Api
             Assert.Equal(global.Attributes?.Package?.S101.Status, result.Data?.Package?.S101.Status);
             Assert.Equal(global.Attributes?.Package?.S57.Status, result.Data?.Package?.S57.Status);
             var detailResult = Assert.IsType<ApiResponse<ProductResponse>>(Assert.IsType<OkObjectResult>(await controller.GetElectronicProduct(sourceName)).Value);
-            Assert.Equal(result.Data?.Package?.Status, detailResult.Data?.Package?.Status);
+            Assert.Equal(result.Data?.Package?.S101.Status, Assert.Single(detailResult.Data!.Members, member => member.ProductSpecification == "S101").Status);
+            Assert.Equal(result.Data?.Package?.S57?.Status, Assert.Single(detailResult.Data!.Members, member => member.ProductSpecification == "S57").Status);
             Assert.Equal(result.Data?.Status, detailResult.Data?.Status);
             Assert.Equal(result.Data?.ErrorMessage, detailResult.Data?.ErrorMessage);
             Assert.False(result.Data!.Package!.HasActivePackage);
@@ -137,20 +141,20 @@ namespace TestProductCatalogueAPI.Unit.Api
 
             var withoutCandidate = await controller.GetElectronicProduct(sourceName);
             var initial = Assert.IsType<ApiResponse<ProductResponse>>(Assert.IsType<OkObjectResult>(withoutCandidate).Value);
-            Assert.Empty(initial.Data!.Exports);
+            Assert.All(initial.Data!.Members, member => Assert.Null(member.CandidateEdition));
 
             await workflows.BeginExportAsync(s57.Id, 5, 0, "operator", DateTime.UtcNow);
             var withCandidate = await controller.GetElectronicProduct(sourceName);
             var active = Assert.IsType<ApiResponse<ProductResponse>>(Assert.IsType<OkObjectResult>(withCandidate).Value);
-            var s57Export = Assert.Single(active.Data!.Exports);
-            Assert.Equal("S57", s57Export.Type);
-            Assert.Equal(5, s57Export.Edition);
+            var s57Export = Assert.Single(active.Data!.Members, member => member.CandidateEdition.HasValue);
+            Assert.Equal("S57", s57Export.ProductSpecification);
+            Assert.Equal(5, s57Export.CandidateEdition);
 
             await workflows.SetStateAsync(s57.Id, ProductState.ReadyForDistribution, "operator", DateTime.UtcNow);
             await workflows.DiscardCandidateAsync(s57.Id, "operator", DateTime.UtcNow);
             var afterDiscard = await controller.GetElectronicProduct(sourceName);
             var discarded = Assert.IsType<ApiResponse<ProductResponse>>(Assert.IsType<OkObjectResult>(afterDiscard).Value);
-            Assert.Empty(discarded.Data!.Exports);
+            Assert.All(discarded.Data!.Members, member => Assert.Null(member.CandidateEdition));
         }
 
         [Fact]
@@ -171,7 +175,7 @@ namespace TestProductCatalogueAPI.Unit.Api
             var result = await controller.GetElectronicProduct(sourceName);
             var response = Assert.IsType<ApiResponse<ProductResponse>>(Assert.IsType<OkObjectResult>(result).Value);
 
-            Assert.Equal("S101", Assert.Single(response.Data!.Exports).Type);
+            Assert.Equal("S101", Assert.Single(response.Data!.Members, member => member.CandidateEdition.HasValue).ProductSpecification);
         }
 
         [Fact]

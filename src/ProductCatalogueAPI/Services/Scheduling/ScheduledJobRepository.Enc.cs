@@ -137,7 +137,7 @@ public sealed partial class ScheduledJobRepository
         var stateHistory = await SetEncStateAsync(db, tx, member, next, validationPassed == false ? "SEVENCS_VALIDATION_FAILED" : null, token);
         await WriteEncHistoryAsync(db, tx, job, member, stateHistory, validationPassed == false, token);
         if (needsValidation && exchangeSet is Guid artifactId)
-            await CreateValidationAsync(db, tx, member, artifactId, now, job.MaxAttempts, token);
+            await CreateValidationAsync(db, tx, member, artifactId, now, 1, token);
 
         now = await UtcNowAsync(db, tx, token);
         if (!job.CanUse(lease, now))

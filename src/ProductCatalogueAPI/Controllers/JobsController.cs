@@ -10,6 +10,7 @@ using Microsoft.AspNetCore.Mvc;
 using ProductCatalogue.Contracts;
 using ProductCatalogueAPI.Services.Scheduling;
 using ProductCatalogueAPI.Services.Distribution;
+using ProductCatalogueAPI.Hosting;
 
 namespace ProductCatalogueAPI.Controllers;
 
@@ -129,8 +130,10 @@ public sealed class JobsController(ScheduledJobRepository jobs, EncCatalogueVers
             if (checkedLease is null)
                 return Conflict();
             var status = checkedLease.Status;
-            if (renew)
+            if (renew) {
+                HttpContext.Items[RequestLoggingPolicy.Heartbeat] = true;
                 return Verified(status);
+            }
 
             logger.LogInformation("API job SQL lease verified. JobId: {JobId}. JobType: {JobType}. ElapsedMs: {ElapsedMs:F1}.", id, checkedLease.JobType, Stopwatch.GetElapsedTime(started).TotalMilliseconds);
             if (checkedLease.EncMember is { } plan) {

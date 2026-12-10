@@ -5,6 +5,8 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Options;
 using ProductCatalogue.Contracts;
 using ProductCatalogueAPI.Data.Models;
+using ProductCatalogueAPI.Catalogue;
+using ProductCatalogueAPI.Services.Export;
 using ProductCatalogueAPI.Data.Repositories;
 using ProductCatalogueAPI.Options;
 using ProductCatalogueAPI.Services.Detection;
@@ -17,25 +19,31 @@ namespace ProductCatalogueAPI.Controllers;
 [ApiController]
 [Authorize("productmanager:distribute")]
 [Route("publication")]
-public sealed class PublicationController(ScheduledPublication publication, IEncPackageRepository packages,
+public sealed class PublicationController(ScheduledPublication publication, IS128Catalogue catalogue, IEncPackageRepository packages,
     IProductWorkflowRepository products, IcEncAcknowledgementService decisions, IcEncDeliveryRepository deliveries,
     ScheduledJobRepository jobs, IOptionsMonitor<SendToIcEncOptions> options) : ControllerBase
 {
-    /// <summary>Queues shipment of the exact source package and its currently eligible members.</summary>
+    /// <summary>Queues the current package only when every required member is ready for distribution.</summary>
+    /// <param name="datasetName">Name of either member of the current ENC package.</param>
+    /// <param name="token">Cancels package and candidate reads before queue admission.</param>
+    /// <returns>HTTP 202 with the publication job, or HTTP 409 when any member is unavailable.</returns>
     [HttpPut("{datasetName}")]
-    public async Task<IActionResult> PublishAsync(string datasetName, PublishRequest request, CancellationToken token) {
+    public async Task<IActionResult> PublishAsync(string datasetName, CancellationToken token) {
         var settings = options.CurrentValue;
         if (AccessFailure(settings) is { } failure)
             return failure;
-        if (!ScheduledEncWorkflow.ValidName(datasetName) || request.PackageId == Guid.Empty)
-            return BadRequest();
-        var package = await packages.GetByIdAsync(request.PackageId, token);
-        if (package is null || !string.Equals(package.SourceDatasetName, datasetName, StringComparison.OrdinalIgnoreCase) ||
-            package.S101Discarded || package.S57Discarded || !string.IsNullOrWhiteSpace(package.ErrorMessage))
-            return Conflict("The selected source package is unavailable.");
+        if (!ScheduledEncWorkflow.ValidName(datasetName))
+            return BadRequest("Provide a valid dataset name.");
+        var product = ExportProductResolver.Resolve(catalogue, datasetName);
+        if (product is null)
+            return NotFound();
+        if (product.ProductSpecification is not (ProductSpecification.S101 or ProductSpecification.S57))
+            return BadRequest("Publication is supported for ENC products.");
+        var package = await packages.GetCurrentForDatasetAsync(product.DatasetName, product.ProductSpecification, token);
+        if (package is null || package.S101Discarded || package.S57Discarded || !string.IsNullOrWhiteSpace(package.ErrorMessage))
+            return Conflict("The current source package is unavailable.");
 
         var members = new List<EncPackageSendMember>(2);
-        var ready = false;
         foreach (var (name, specification) in new[] {
             (package.SourceDatasetName, ProductSpecification.S101), (package.S57DatasetName, ProductSpecification.S57)
         }) {
@@ -43,14 +51,12 @@ public sealed class PublicationController(ScheduledPublication publication, IEnc
                 continue;
             var track = await products.GetTrackAsync(name, specification, token);
             if (track is not { IsManuallyFrozen: false, CandidateEdition: > 0, CandidateUpdate: >= 0 and <= 999,
-                State: ProductState.ReadyForDistribution or ProductState.InTransit or ProductState.AcceptedForDistribution } ||
+                State: ProductState.ReadyForDistribution } ||
                 await products.GetLatestRevisionIdAsync(track.Id, token) is not Guid revisionId)
-                return Conflict("A current package member is unavailable for delivery.");
-            ready |= track.State == ProductState.ReadyForDistribution;
+                return Conflict("Every required package member must be ready for distribution.");
             members.Add(new(name, specification, track.CandidateEdition.Value, track.CandidateUpdate.Value, revisionId));
         }
-        if (!ready)
-            return Conflict("The package has no ready candidate to send.");
+        // The worker reservation repeats these checks under SQL locks before creating any delivery.
         var jobId = await publication.QueuePairAsync(package.SourceDatasetName, package.Id, members.ToArray(), token, settings.Mode);
         return AcceptedAtRoute(JobsController.StatusRoute, new { id = jobId }, new { jobId });
     }
@@ -113,9 +119,6 @@ public sealed class PublicationController(ScheduledPublication publication, IEnc
                 SHA256.HashData(Encoding.UTF8.GetBytes(provided))) ? null : Forbid();
     }
 }
-
-/// <summary>Identifies the current shared package to deliver.</summary>
-public sealed record PublishRequest(Guid PackageId);
 
 /// <summary>Identifies a decision and its exact delivery and candidate version.</summary>
 public sealed record DeliveryDecisionRequest(Guid DeliveryId, string ProductSpecification, int Edition, int Update,
