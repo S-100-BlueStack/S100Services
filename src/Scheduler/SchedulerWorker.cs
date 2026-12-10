@@ -1,7 +1,6 @@
 using System.Diagnostics;
 using System.Net.Sockets;
 using ProductCatalogue.Contracts;
-using ArcGisHost = ArcGIS.Core.Hosting.Host;
 using ProductCatalogue.Scheduler.Jobs;
 
 namespace ProductCatalogue.Scheduler;
@@ -11,8 +10,9 @@ namespace ProductCatalogue.Scheduler;
 /// <param name="services">Resolves only executors needed by the enabled capabilities.</param>
 /// <param name="settings">Polling, heartbeat and connectivity policy.</param>
 /// <param name="logger">Reports execution IDs and sanitized outcomes.</param>
+/// <param name="startup">Initializes and validates every enabled capability before any claim or recurring tick.</param>
 internal sealed class SchedulerWorker(ProductCatalogueClient client, IServiceProvider services,
-    SchedulerSettings settings, ILogger<SchedulerWorker> logger) : BackgroundService
+    SchedulerSettings settings, ILogger<SchedulerWorker> logger, ISchedulerStartup startup) : BackgroundService
 {
     private readonly Guid _instanceId = Guid.NewGuid();
 
@@ -22,16 +22,28 @@ internal sealed class SchedulerWorker(ProductCatalogueClient client, IServicePro
             _instanceId, settings.GetApiBaseUri(), settings.PollSeconds, settings.HeartbeatSeconds, settings.RequestTimeoutSeconds, settings.ExecutionTimeoutSeconds);
         using var slotsLifetime = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
         var slots = new List<Task>();
-        if (settings.EncSourceEnabled || settings.CataloguePublicationEnabled)
-            slots.Add(InitializeAndPollArcGisAsync(slotsLifetime.Token));
-        if (settings.PublicationEnabled)
-            slots.Add(PollAsync(ScheduledJobType.PublishDataset, slotsLifetime.Token));
-        if (settings.EncExecutionEnabled)
-            slots.Add(PollAsync(ScheduledJobType.ValidateDataset, slotsLifetime.Token));
         try {
-            if (slots.Count == 0)
+            // No slot may reserve work until all enabled capabilities have passed startup.
+            // A missing writer must not interrupt a distributor handoff in another slot.
+            await startup.InitializeAsync(slotsLifetime.Token);
+            slotsLifetime.Token.ThrowIfCancellationRequested();
+            logger.LogInformation("Scheduler ready. All enabled capabilities initialized; starting job polling. InstanceId: {InstanceId}.", _instanceId);
+
+            if (settings.EncSourceEnabled && settings.EncDetectionEnabled)
+                slots.Add(PollAsync(ScheduledJobType.DetectENCChanges, slotsLifetime.Token, settings.EncDetectionIntervalSeconds));
+            if (settings.EncSourceEnabled && settings.EncExecutionEnabled)
+                slots.Add(PollAsync(ScheduledJobType.ExportDataset, slotsLifetime.Token));
+            if (settings.CataloguePublicationEnabled)
+                slots.Add(PollAsync(ScheduledJobType.ApplyAcceptedDataset, slotsLifetime.Token));
+            if (settings.PublicationEnabled)
+                slots.Add(PollAsync(ScheduledJobType.PublishDataset, slotsLifetime.Token));
+            if (settings.EncExecutionEnabled)
+                slots.Add(PollAsync(ScheduledJobType.ValidateDataset, slotsLifetime.Token));
+            if (slots.Count == 0) {
+                await Task.Delay(Timeout.InfiniteTimeSpan, slotsLifetime.Token);
                 return;
-            // A startup failure must not be hidden by another slot that polls indefinitely.
+            }
+            // A failed slot must not be hidden by another slot that polls indefinitely.
             var first = await Task.WhenAny(slots);
             await first;
             if (!stoppingToken.IsCancellationRequested)
@@ -39,7 +51,8 @@ internal sealed class SchedulerWorker(ProductCatalogueClient client, IServicePro
         }
         catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { }
         catch (Exception exception) {
-            logger.LogCritical("Scheduler execution slot stopped unexpectedly. Diagnostic: {Diagnostic}. StackTrace: {StackTrace}.", DescribeFailure(exception), exception.StackTrace);
+            logger.LogCritical("Scheduler stopped unexpectedly. Phase: {Phase}. Diagnostic: {Diagnostic}. StackTrace: {StackTrace}.",
+                slots.Count == 0 ? "Startup (no jobs claimed)" : "Execution", DescribeFailure(exception), exception.StackTrace);
             throw;
         }
         finally {
@@ -48,40 +61,6 @@ internal sealed class SchedulerWorker(ProductCatalogueClient client, IServicePro
             catch (OperationCanceledException) when (slotsLifetime.IsCancellationRequested) { }
             finally { logger.LogInformation("Scheduler stopped. InstanceId: {InstanceId}.", _instanceId); }
         }
-    }
-
-    private async Task InitializeAndPollArcGisAsync(CancellationToken stoppingToken) {
-        using var startup = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
-        startup.CancelAfter(TimeSpan.FromSeconds(settings.NativeStartupTimeoutSeconds));
-        var manager = services.GetRequiredService<IBathyDataManager>();
-        logger.LogInformation("Initializing ArcGIS CoreHost.");
-        var initialization = manager.RunOnStaAsync(() => ArcGisHost.Initialize(ArcGisHost.LicenseProductCode.ArcGISPro), startup.Token);
-        await AwaitOrTerminateAsync(initialization, null, startup.Token);
-        logger.LogInformation("ArcGIS CoreHost initialized.");
-        var slots = new List<Task>();
-        if (settings.EncSourceEnabled) {
-            var source = services.GetRequiredService<EncSourceExecutor>();
-            logger.LogInformation("Initializing ENC source reader.");
-            await AwaitOrTerminateAsync(source.InitializeAsync(), null, startup.Token);
-            logger.LogInformation("ENC source reader initialized.");
-        }
-        if (settings.CataloguePublicationEnabled) {
-            var writer = services.GetRequiredService<EncPublicationWriter>();
-            logger.LogInformation("Initializing S-128 publication writer.");
-            await AwaitOrTerminateAsync(writer.InitializeAsync(), null, startup.Token);
-            logger.LogInformation("S-128 publication writer initialized.");
-        }
-        if (settings.EncSourceEnabled && settings.EncDetectionEnabled)
-            slots.Add(PollAsync(ScheduledJobType.DetectENCChanges, stoppingToken, settings.EncDetectionIntervalSeconds));
-        if (settings.EncSourceEnabled && settings.EncExecutionEnabled)
-            slots.Add(PollAsync(ScheduledJobType.ExportDataset, stoppingToken));
-        if (settings.CataloguePublicationEnabled)
-            slots.Add(PollAsync(ScheduledJobType.ApplyAcceptedDataset, stoppingToken));
-        if (slots.Count == 0) {
-            await Task.Delay(Timeout.InfiniteTimeSpan, stoppingToken);
-            return;
-        }
-        await Task.WhenAll(slots);
     }
 
     private async Task PollAsync(ScheduledJobType capability, CancellationToken stoppingToken, int? detectionInterval = null) {
@@ -254,20 +233,6 @@ internal sealed class SchedulerWorker(ProductCatalogueClient client, IServicePro
             logger.LogError("Job failure receipt could not be confirmed. JobId: {JobId}. API lease recovery required. Diagnostic: {Diagnostic}.", job.JobId, DescribeFailure(exception));
         }
         return false;
-    }
-
-    private async Task AwaitOrTerminateAsync(Task execution, Guid? jobId, CancellationToken token) {
-        try {
-            await execution.WaitAsync(token);
-        }
-        catch (OperationCanceledException) when (token.IsCancellationRequested) {
-            if (await Task.WhenAny(execution, Task.Delay(TimeSpan.FromSeconds(settings.StopGraceSeconds))) != execution) {
-                logger.LogCritical("A cancelled operation did not stop within the configured grace period. JobId: {JobId}.", jobId);
-                Environment.Exit(1);
-            }
-            await execution;
-            token.ThrowIfCancellationRequested();
-        }
     }
 
     private async Task<JobExecutionResult?> ExecuteAsync(ClaimedJob job, JobLeaseStatus plan, CancellationToken token) => job.JobType switch {

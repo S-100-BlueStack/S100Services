@@ -19,7 +19,7 @@ public sealed class SchedulerConnectivityLoggingTests
         var log = new ConnectivityLogger();
         using var http = new HttpClient(new UnavailableApiHandler(connectionRefused, log.Warning.Task)) { BaseAddress = new Uri("https://test.invalid/") };
         using var worker = new SchedulerWorker(new ProductCatalogueClient(http), services,
-            new SchedulerSettings { ApiBaseUrl = "https://test.invalid/", PublicationEnabled = true, PollSeconds = 1 }, log);
+            new SchedulerSettings { ApiBaseUrl = "https://test.invalid/", PublicationEnabled = true, PollSeconds = 1 }, log, ReadySchedulerStartup.Instance);
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
         await worker.StartAsync(timeout.Token);
         try {

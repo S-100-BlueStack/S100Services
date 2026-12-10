@@ -84,6 +84,26 @@ namespace TestProductCatalogueAPI.Unit.Export
             Assert.Equal(0, engine.ProcessStartCalls);
         }
 
+        /// <summary>Checks every local export prerequisite before the Scheduler advertises its export capability.</summary>
+        [Fact]
+        public void ExportStartupRequiresBothToolsAndPipelineFiles() {
+            var compiler = Path.Combine(_temporaryRoot, "s100compiler.exe");
+            var mapper = Path.Combine(_temporaryRoot, "s100mapper.exe");
+            var s57Compiler = Path.Combine(_temporaryRoot, "s57compiler.exe");
+            File.WriteAllText(compiler, "compiler fixture");
+            var engine = new IsoIec8211ExportEngine(NullLogger<IsoIec8211ExportEngine>.Instance, _temporaryRoot, compiler, mapper, s57Compiler);
+
+            Assert.Contains("S100Mapper:ExecutablePath", Assert.Throws<InvalidOperationException>(engine.EnsureExportToolsAvailable).Message);
+            File.WriteAllText(mapper, "mapper fixture");
+            Assert.Contains("S57Compiler:ExecutablePath", Assert.Throws<InvalidOperationException>(engine.EnsureExportToolsAvailable).Message);
+            File.WriteAllText(s57Compiler, "compiler fixture");
+            Assert.Contains("ArtifactsPath", Assert.Throws<InvalidOperationException>(engine.EnsureExportToolsAvailable).Message);
+            File.WriteAllText(Path.Combine(_temporaryRoot, "101_FC_2.0.0.xml"), "catalogue fixture");
+            File.WriteAllText(Path.Combine(_temporaryRoot, "pipeline-S101-S57.yaml"), "pipeline fixture");
+            // File presence is sufficient for readiness; startup must not launch or parse these fixtures.
+            engine.EnsureExportToolsAvailable();
+        }
+
         [Fact]
         public void S100CompilerConfiguration_EnvironmentOverrideWins() {
             File.WriteAllText(

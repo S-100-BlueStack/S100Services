@@ -64,6 +64,7 @@ internal static class Program
                     BaseAddress = baseAddress,
                     Timeout = Timeout.InfiniteTimeSpan
                 }));
+                builder.Services.AddSingleton<ISchedulerStartup, SchedulerStartup>();
                 builder.Services.AddHostedService<SchedulerWorker>();
             }
 

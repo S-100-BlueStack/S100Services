@@ -14,8 +14,10 @@ internal sealed class EncPublicationWriter(ProductCatalogueClient client, IConfi
     /// <summary>Connects the writer only on Scheduler instances that explicitly enable finalization.</summary>
     internal async Task InitializeAsync() {
         var path = configuration["Connections:S128PublicationConnection"];
-        if (string.IsNullOrWhiteSpace(path) || !Path.IsPathFullyQualified(path))
-            throw new InvalidOperationException("Configure the Scheduler's dedicated S-128 publication connection.");
+        if (string.IsNullOrWhiteSpace(path))
+            throw new InvalidOperationException("Connections:S128PublicationConnection is missing or empty. Configure the Scheduler's publication connection explicitly.");
+        if (!Path.IsPathFullyQualified(path))
+            throw new InvalidOperationException("Connections:S128PublicationConnection must be a fully qualified geodatabase connection path.");
         var uri = new Uri(path);
         _manager = await ProductManagerGDB.CreateInstanceAsync(() =>
             string.Equals(Path.GetExtension(path), ".gdb", StringComparison.OrdinalIgnoreCase)

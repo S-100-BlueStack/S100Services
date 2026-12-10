@@ -28,6 +28,19 @@ public class IsoIec8211ExportEngine(ILogger<IsoIec8211ExportEngine> logger, stri
     /// <exception cref="S100CompilerPrerequisiteException">The configured path is blank, invalid, missing, or not an executable path.</exception>
     public void EnsureS100CompilerAvailable() => _ = GetValidatedS100CompilerExecutablePath();
 
+    /// <summary>Checks local prerequisites for both ENC export specifications without starting a compiler.</summary>
+    /// <exception cref="InvalidOperationException">A required executable or pipeline input is unavailable.</exception>
+    internal void EnsureExportToolsAvailable() {
+        EnsureS100CompilerAvailable();
+        if (!File.Exists(_s100MapperExecutablePath))
+            throw new InvalidOperationException("Configure an available S100Mapper:ExecutablePath before enabling ENC export.");
+        if (!File.Exists(_s57CompilerExecutablePath))
+            throw new InvalidOperationException("Configure an available S57Compiler:ExecutablePath before enabling ENC export.");
+        if (!File.Exists(Path.Combine(_artifactsPath, "101_FC_2.0.0.xml")) ||
+            !File.Exists(Path.Combine(_artifactsPath, "pipeline-S101-S57.yaml")))
+            throw new InvalidOperationException("ArtifactsPath must contain the S-101 feature catalogue and the S-57 mapping pipeline before enabling ENC export.");
+    }
+
     /// <inheritdoc/>
     public ExportEngineKind Kind => ExportEngineKind.IsoIec8211;
 

@@ -15,6 +15,8 @@ internal sealed class IcEncFtpsTransport(IOptionsMonitor<SendToIcEncOptions> opt
         if (settings.Mode != SendToIcEncMode.Live || delivery.Mode != SendToIcEncMode.Live)
             throw new InvalidOperationException("Live IC-ENC delivery is no longer configured.");
 
+        EnsureConnectionConfigured(settings);
+
         // Extract only the exchange-set root. The S-57 build ZIP also contains working YAML.
         var root = delivery.Specification switch {
             "S57" => "ENC_ROOT/",
@@ -23,11 +25,7 @@ internal sealed class IcEncFtpsTransport(IOptionsMonitor<SendToIcEncOptions> opt
         };
         var remoteRoot = delivery.Specification == "S57" ? settings.S57RemoteRoot : settings.S101RemoteRoot;
         var stagingRoot = settings.StagingRoot;
-        if (!IsRemoteRoot(remoteRoot) || !IsRemoteRoot(stagingRoot) ||
-            string.Equals(remoteRoot, stagingRoot, StringComparison.OrdinalIgnoreCase) ||
-            stagingRoot!.StartsWith(remoteRoot + "/", StringComparison.OrdinalIgnoreCase) ||
-            remoteRoot!.StartsWith(stagingRoot + "/", StringComparison.OrdinalIgnoreCase))
-            throw new InvalidOperationException("Set disjoint IC-ENC staging and intake directories on Scheduler.");
+        EnsureRemoteRoots(remoteRoot, stagingRoot);
         if (delivery.DatasetName.Length is < 1 or > 100 || delivery.DatasetName.Any(ch => !char.IsAsciiLetterOrDigit(ch) && ch is not '_' and not '-'))
             throw new InvalidOperationException("The dataset name cannot be used as an IC-ENC remote path.");
 
@@ -45,8 +43,8 @@ internal sealed class IcEncFtpsTransport(IOptionsMonitor<SendToIcEncOptions> opt
         // FluentFTP/.NET's normal certificate validation remains enabled.
         await client.Connect(cancellationToken);
         try {
-            if (!await client.DirectoryExists(remoteRoot, cancellationToken) ||
-                !await client.DirectoryExists(stagingRoot, cancellationToken) ||
+            if (!await client.DirectoryExists(remoteRoot!, cancellationToken) ||
+                !await client.DirectoryExists(stagingRoot!, cancellationToken) ||
                 await client.DirectoryExists(target, cancellationToken) || await client.DirectoryExists(staging, cancellationToken) ||
                 !await client.CreateDirectory(staging, false, cancellationToken))
                 throw new IOException("The IC-ENC staging or intake directory is unavailable.");
@@ -74,6 +72,29 @@ internal sealed class IcEncFtpsTransport(IOptionsMonitor<SendToIcEncOptions> opt
         finally {
             await client.Disconnect(CancellationToken.None);
         }
+    }
+
+    /// <summary>Checks the local configuration for both live ENC transfer capabilities, without contacting IC-ENC.</summary>
+    /// <param name="settings">The current live transport settings.</param>
+    /// <exception cref="InvalidOperationException">Required credentials or valid, disjoint directories are missing.</exception>
+    internal static void EnsureConfigured(SendToIcEncOptions settings) {
+        EnsureConnectionConfigured(settings);
+        EnsureRemoteRoots(settings.S57RemoteRoot, settings.StagingRoot);
+        EnsureRemoteRoots(settings.S101RemoteRoot, settings.StagingRoot);
+    }
+
+    private static void EnsureConnectionConfigured(SendToIcEncOptions settings) {
+        if (string.IsNullOrWhiteSpace(settings.Host) || settings.Port is < 1 or > 65535 ||
+            string.IsNullOrWhiteSpace(settings.Username) || string.IsNullOrWhiteSpace(settings.Password))
+            throw new InvalidOperationException("Configure SendToIcEnc host, port and credentials on Scheduler for live delivery.");
+    }
+
+    private static void EnsureRemoteRoots(string? remoteRoot, string? stagingRoot) {
+        if (!IsRemoteRoot(remoteRoot) || !IsRemoteRoot(stagingRoot) ||
+            string.Equals(remoteRoot, stagingRoot, StringComparison.OrdinalIgnoreCase) ||
+            stagingRoot!.StartsWith(remoteRoot + "/", StringComparison.OrdinalIgnoreCase) ||
+            remoteRoot!.StartsWith(stagingRoot + "/", StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("Set disjoint IC-ENC staging and intake directories on Scheduler.");
     }
 
     private static bool IsRemoteRoot(string? path) =>

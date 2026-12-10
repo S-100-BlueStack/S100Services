@@ -41,7 +41,7 @@ public sealed class SchedulerReceiptTests
         // No executor is registered, deliberately making the verified execution fail during resolution.
         using var services = new ServiceCollection().BuildServiceProvider();
         using var worker = new SchedulerWorker(new ProductCatalogueClient(http), services,
-            new SchedulerSettings { ApiBaseUrl = "https://test.invalid/", PublicationEnabled = true, PollSeconds = 1 }, NullLogger<SchedulerWorker>.Instance);
+            new SchedulerSettings { ApiBaseUrl = "https://test.invalid/", PublicationEnabled = true, PollSeconds = 1 }, NullLogger<SchedulerWorker>.Instance, ReadySchedulerStartup.Instance);
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         await worker.StartAsync(timeout.Token);
         try {
@@ -78,7 +78,7 @@ public sealed class SchedulerReceiptTests
         });
         using var services = new ServiceCollection().BuildServiceProvider();
         using var worker = new SchedulerWorker(new ProductCatalogueClient(http), services,
-            new SchedulerSettings { ApiBaseUrl = "https://test.invalid/", PublicationEnabled = true }, NullLogger<SchedulerWorker>.Instance);
+            new SchedulerSettings { ApiBaseUrl = "https://test.invalid/", PublicationEnabled = true }, NullLogger<SchedulerWorker>.Instance, ReadySchedulerStartup.Instance);
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         await worker.StartAsync(timeout.Token);
         try { await verifying.Task.WaitAsync(timeout.Token); }
@@ -163,7 +163,7 @@ public sealed class SchedulerReceiptTests
             new IsoIec8211ExportEngine(NullLogger<IsoIec8211ExportEngine>.Instance, "unused"), new SuccessfulValidator(),
             NullLogger<EncMemberExecutor>.Instance)).BuildServiceProvider();
         using var worker = new SchedulerWorker(client, services,
-            new SchedulerSettings { ApiBaseUrl = "https://test.invalid/", EncExecutionEnabled = true, HeartbeatSeconds = 1, PollSeconds = 1 }, log);
+            new SchedulerSettings { ApiBaseUrl = "https://test.invalid/", EncExecutionEnabled = true, HeartbeatSeconds = 1, PollSeconds = 1 }, log, ReadySchedulerStartup.Instance);
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
         await worker.StartAsync(timeout.Token);
         try {
