@@ -1,10 +1,14 @@
 using System.Net;
 using System.Net.Http.Json;
+using DataCatalague.Api.Mcp;
+using DataCatalague.Api.Models;
 using DataCatalague.Api.Models.V1;
 using DataCatalague.Api.Services;
 using DataCatalogue.Api.Tests.Infrastructure;
+using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace DataCatalogue.Api.Tests.Integration;
 
@@ -18,7 +22,7 @@ public sealed class ActorProfileEndpointTests(CatalogueFixture runtime)
         public int Calls => Volatile.Read(ref this._calls);
         public ActorProfileResponse? Find(string actor) {
             Interlocked.Increment(ref this._calls);
-            return new ActorProfileResponse(actor, "Example user", null, null);
+            return actor == @"PROD\unavailable" ? null : new ActorProfileResponse(actor, "Example user", null, null);
         }
     }
 
@@ -59,6 +63,141 @@ public sealed class ActorProfileEndpointTests(CatalogueFixture runtime)
         Assert.Equal("Example user", profile.DisplayName);
         Assert.Equal(actor, (await client.GetFromJsonAsync<ActorProfileResponse>($"/v1/packages/{package.Id}/history/{severity.Id}/profile"))!.Actor);
         Assert.Equal(1, directory.Calls);
+    }
+
+    [Fact]
+    public async Task Compilation_references_resolve_profiles_directly_without_loading_history() {
+        var directory = new DirectoryStub();
+        await using var app = await CatalogueApplication.CreateAsync(runtime, configureServices: services => {
+            services.RemoveAll<IActorProfileDirectory>();
+            services.AddSingleton<IActorProfileDirectory>(directory);
+        });
+        var client = app.Client;
+        await app.CreateAsync<CategoryResponse>("/v1/dispatcher/categories", new { id = "test", displayName = "Test", description = "Test fixtures", prefix = "TT" });
+        var pipeline = await app.CreateAsync<PipelineResponse>("/v1/pipelines", new { displayName = "Pipeline", description = "Test" });
+        var withWorkspace = await app.CreateAsync<PipelineResponse>($"/v1/pipelines/{pipeline.Id}/workspaces", new {
+            displayName = "Workspace", displayScale = new { maximumDisplayScale = 1, minimumDisplayScale = 20000000 }, esriJSON = CatalogueTest.Geometry,
+        });
+        var workspace = Assert.Single(withWorkspace.Workspaces);
+        var package = await app.CreateAsync<PackageResponse>("/v1/packages", new {
+            category = "test", absoluteUri = "https://example.org/input.zip", esriJSON = CatalogueTest.Geometry,
+        });
+        var other = await app.CreateAsync<PackageResponse>("/v1/packages", new {
+            category = "test", absoluteUri = "https://example.org/other.zip", esriJSON = CatalogueTest.DistantGeometry,
+        });
+        await app.CreateAsync<BindingResponse>("/v1/dispatcher/bindings", new { packageId = package.Id, pipelineId = pipeline.Id });
+        var packages = $"/v1/pipelines/{pipeline.Id}/workspaces/{workspace.Id}/packages";
+        var history = $"/v1/packages/{package.Id}/history";
+        await app.EventuallyAsync(async () => (await ReadMembers()).TotalCount == 1);
+
+        const string compiler = @"PROD\B123456";
+        const string reviewer = @"PROD\B123457";
+        UseAccount(compiler);
+        var initial = Assert.Single((await ReadMembers()).Items).JobStatus;
+        var completed = await Compile("noUpdate", initial.Revision);
+        UseAccount(reviewer);
+        var approved = await Review("approve", completed.Revision);
+        var undone = await Review("undoApproval", approved.Revision);
+        Assert.Equal(completed.CompilationEventId, approved.CompilationEventId);
+        Assert.Equal(completed.CompilationEventId, undone.CompilationEventId);
+        Assert.Equal(reviewer, undone.Qc.UpdatedBy);
+
+        var member = Assert.Single((await ReadMembers()).Items);
+        var overview = (await client.GetFromJsonAsync<PagedResponse<WorkspaceOverviewResponse>>($"/v1/pipelines/{pipeline.Id}/workspaces/overview"))!;
+        var overviewMember = Assert.Single(Assert.Single(overview.Items).Packages!.Items);
+        var mcp = new CatalogueReadTools(app.Services.GetRequiredService<IDataCatalogueReadService>(),
+            new HttpContextAccessor(), NullLogger<CatalogueReadTools>.Instance);
+        var toolMember = Assert.Single((await mcp.ListWorkspacePackages(pipeline.Id, workspace.Id, default)).Items);
+        Assert.Equal(member.JobStatus, overviewMember.JobStatus);
+        Assert.Equal(member.JobStatus, toolMember.JobStatus);
+        Assert.Equal(package.Id, member.PackageId);
+        Assert.Equal(compiler, member.JobStatus.UpdatedBy);
+        Assert.Equal(undone.CompilationEventId, member.JobStatus.CompilationEventId);
+        Assert.NotNull(member.JobStatus.CompilationEventId);
+        var compilationId = member.JobStatus.CompilationEventId.Value;
+        Assert.NotEqual(Guid.Empty, compilationId);
+        Assert.Equal(0, directory.Calls);
+
+        var profilePath = $"{history}/{compilationId}/profile";
+        client.DefaultRequestHeaders.Remove(TestAuthentication.UserHeader);
+        using var unauthorized = await client.GetAsync(profilePath);
+        Assert.Equal(HttpStatusCode.Unauthorized, unauthorized.StatusCode);
+        UseAccount(@"PROD\reader");
+        client.DefaultRequestHeaders.Add("X-Test-DenyAccess", "true");
+        using var forbidden = await client.GetAsync(profilePath);
+        Assert.Equal(HttpStatusCode.Forbidden, forbidden.StatusCode);
+        client.DefaultRequestHeaders.Remove("X-Test-DenyAccess");
+
+        using var wrongPackage = await client.GetAsync($"/v1/packages/{other.Id}/history/{compilationId}/profile");
+        Assert.Equal(HttpStatusCode.NotFound, wrongPackage.StatusCode);
+        using var unknownEvent = await client.GetAsync($"{history}/{Guid.NewGuid()}/profile");
+        Assert.Equal(HttpStatusCode.NotFound, unknownEvent.StatusCode);
+        Assert.Equal(0, directory.Calls);
+        using var profile = await client.GetAsync(profilePath + "?actor=spoofed");
+        Assert.Equal(HttpStatusCode.OK, profile.StatusCode);
+        Assert.True(profile.Headers.CacheControl?.NoStore == true);
+        Assert.Equal(compiler, (await profile.Content.ReadFromJsonAsync<ActorProfileResponse>())!.Actor);
+        Assert.Equal(1, directory.Calls);
+
+        UseAccount(reviewer);
+        var rejected = await Review("reject", undone.Revision, "Verify geometry");
+        Assert.Equal(rejected.Qc.Rejection!.EventId, rejected.CompilationEventId);
+        UseAccount(compiler);
+        var recompiled = await Compile("done", rejected.Revision);
+        UseAccount(reviewer);
+        var reapproved = await Review("approve", recompiled.Revision);
+        UseAccount(compiler);
+        var invalidated = await Compile("noUpdate", reapproved.Revision);
+        Assert.NotEqual(recompiled.CompilationEventId, invalidated.CompilationEventId);
+        Assert.Equal(1, directory.Calls);
+
+        UseAccount(@"PROD\reader");
+        Assert.Equal(reviewer, (await client.GetFromJsonAsync<ActorProfileResponse>($"{history}/{rejected.CompilationEventId}/profile"))!.Actor);
+        Assert.Equal(compiler, (await client.GetFromJsonAsync<ActorProfileResponse>($"{history}/{invalidated.CompilationEventId}/profile"))!.Actor);
+        Assert.Equal(2, directory.Calls);
+
+        UseAccount(@"PROD\unavailable");
+        var unavailable = await Compile("done", invalidated.Revision);
+        Assert.Equal(2, directory.Calls);
+        using var missingProfile = await client.GetAsync($"{history}/{unavailable.CompilationEventId}/profile");
+        Assert.Equal(HttpStatusCode.NoContent, missingProfile.StatusCode);
+        Assert.Equal(3, directory.Calls);
+
+        var timeline = (await client.GetFromJsonAsync<PackageHistoryResponse>(history + "?contractVersion=5"))!;
+        Assert.Equal(5, timeline.ContractVersion);
+        AssertHistory(completed, "jobStatusChanged");
+        AssertHistory(rejected, "jobQcChanged", "reject");
+        AssertHistory(invalidated, "jobQcChanged", "compilationChanged");
+        AssertHistory(unavailable, "jobStatusChanged");
+        Assert.Equal(3, directory.Calls);
+
+        void UseAccount(string account) {
+            client.DefaultRequestHeaders.Remove(TestAuthentication.UserHeader);
+            client.DefaultRequestHeaders.Add(TestAuthentication.UserHeader, account);
+        }
+
+        async Task<PagedResponse<WorkspacePackageResponse>> ReadMembers() =>
+            (await client.GetFromJsonAsync<PagedResponse<WorkspacePackageResponse>>(packages))!;
+
+        async Task<JobStatusMutationResponse> Compile(string status, string expectedRevision) {
+            using var response = await client.PutAsJsonAsync($"{packages}/{package.Id}/status", new { status, expectedRevision });
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            return (await response.Content.ReadFromJsonAsync<JobStatusMutationResponse>())!;
+        }
+
+        async Task<JobStatusMutationResponse> Review(string action, string expectedRevision, string? reason = null) {
+            using var response = await client.PostAsJsonAsync($"{packages}/{package.Id}/qc", new { action, expectedRevision, reason });
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            return (await response.Content.ReadFromJsonAsync<JobStatusMutationResponse>())!;
+        }
+
+        void AssertHistory(JobStatusMutationResponse receipt, string eventType, string? action = null) {
+            var entry = Assert.Single(timeline.Items, item => item.Id == receipt.CompilationEventId);
+            Assert.Equal(eventType, entry.EventType);
+            Assert.Equal(action, entry.JobQcChange?.Action);
+            Assert.Equal(receipt.UpdatedBy, entry.Actor);
+            Assert.Equal(receipt.UpdatedAtUtc, entry.OccurredAtUtc);
+        }
     }
 
     [Fact]
