@@ -173,12 +173,13 @@ integration details.
 - DC-PACKAGE-QC-01-BE-01 was accepted at
   `3adb2ba92e764571e46b0eb29efde2b714fb23e0`. The user reported local backend
   and frontend tests passed. Deployment is unverified.
-- DC-PACKAGE-QC-01-FE-01 is a candidate awaiting local acceptance. Main Map uses
+- The user accepted DC-PACKAGE-QC-01-FE-01 and committed it at
+  `748b019f412cf36c6a28130d93ad75b76ba5b7f1`. Main Map uses
   Compilation and QC as Work Scope projections of the same catalogue. QC uses
   contextual conditional writes, Pending QC counts, and reason-required rejection
   to Open. Both History views and Discard/Reopen verification request v5.
-  Use isolated data until compatible deployment. QC role separation and STORE-01
-  remain separate.
+  Verify coordinated History v5 rollout across all consumers. QC role separation
+  and STORE-01 remain separate.
 - DC-PACKAGE-QC-01-FE-01-CORRECTION-01 v2 followed
   user testing of v1 and adds explicit list-only Status choices, aligned QC
   actions, recorded Compilation attribution and contextual QC feedback.
@@ -187,15 +188,28 @@ integration details.
   of the v2 button alignment and colors. The candidate shares Status between
   the list and Main Map Package AOI overview, pages the list at 25 Package
   groups, enriches active QC feedback through its recorded event, and displays
-  browser-local times. Local acceptance and compatible deployment remain open.
-  PAGE-02 and the compiler profile reference are separate follow-ups.
+  browser-local times.
+- DC-QC-ACTOR-01 follows the user's deployed observation that QC list rows
+  show the compiler B-number while Details and History show name and photo.
+  BE-01 was committed as `c27639ee` and merged into `a9da629d`. The 13 accepted
+  replacement files were verified at their canonical paths in the source intake.
+  Windows x64/CoreHost checks after corrected installation are unconfirmed.
+  The accepted FE-01 uses the optional `compilationEventId` and shared Main Map
+  profile coordinator for visible QC rows. Automated request evidence used 51
+  pending Package groups and measured two initial profile calls, two after
+  expanding a group with two uncached accounts, one on each subsequent page
+  and zero new calls on a cached page or refresh. No History page was requested
+  before Details. The user locally accepted the QC list attribution and
+  committed it at `58cfd5605fd5304ba5eccd8533796c36577b52a7`. The distinct
+  compiler/reviewer account scenario remains unconfirmed. Deployment is
+  pending and coordinated History v5 rollout remains unverified.
 - DC-QC-REWORK-PACKAGE-01 is deferred. A future design must settle copied
   content, references, assignment, original Package lifecycle, atomicity
   and retry safety before rejection can create a related rework Package.
 - Dated candidate and demo entries retain the state at delivery. Read newer
   acceptance records above those entries for current status.
 
-### Current functional priorities (2026-12-09)
+### Current functional priorities (2026-12-10)
 
 | Priority | Task                                     | Current planning status                                                                                                           |
 | -------- | ---------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
@@ -207,11 +221,70 @@ integration details.
 | 3b       | DC-ASSIGN-MATCH-PREVIEW-FE-01            | Accepted at `425170a1` (user-reported). Compatible deployment remains unverified.                                                 |
 | 4a       | JOB-01-BE-01                             | Accepted at `9505e014` (user-reported Windows x64/CoreHost acceptance). Deployment unverified.                                    |
 | 4b       | JOB-01-FE-01                             | Accepted at `0e7c7c7e`. History reader superseded by FE-01 v5.                                                                    |
-| 5        | DC-PACKAGE-QC-01                         | BE-01 accepted at `3adb2ba9`. FE-01 candidate awaits local acceptance and coordinated v5 rollout.                                 |
-| 6        | Archive import and external integrations | Verify deferred contracts for WorkZone, Notices to Mariners and other integrations.                                               |
+| 5        | DC-PACKAGE-QC-01                         | BE-01 accepted at `3adb2ba9`. FE-01 accepted at `748b019f` per the user.                                                          |
+| 6a       | DC-QC-ACTOR-01                           | Locally accepted and committed at `58cfd560`. Deployment and distinct-account verification remain pending.                        |
+| 6b       | PAGE-02A                                 | BE-01 locally accepted and committed. FE-01 batch integration candidate awaits local acceptance.                                  |
+| 7        | Archive import and external integrations | Verify deferred contracts for WorkZone, Notices to Mariners and other integrations.                                               |
 
-Parallel backend work covers STORE-01, Source URI and BIND-02. PAGE-02 remains measurement-driven after acceptance of Main Map
-PERF-01 and SYNC-01. Creator UI/UX review remains deferred.
+Parallel backend work covers STORE-01, Source URI and BIND-02. Creator UI/UX
+review remains deferred.
+
+### PAGE-02 discovery and approved direction (2026-12-10)
+
+The 25-group page bounds rendered DOM. Membership still loads through the
+Workspace overview and continuation. At discovery, large catalogues used one
+authoritative metadata request per Package. Discovery used the frontend
+loader with simulated transport across 2 Workstreams, 33 Workspaces and 20%
+extra Pipeline-bound nonmembers.
+
+| Unique member Packages               | 25      | 250     | 2,500    |
+| ------------------------------------ | ------- | ------- | -------- |
+| Total requests                       | 7       | 257     | 2,552    |
+| Individual metadata requests         | 0       | 250     | 2,500    |
+| Contextual memberships               | 58      | 563     | 5,625    |
+| Uncompressed synthetic payload       | 75 KB   | 610 KB  | 6.04 MB  |
+| Discarded membership AOIs            | 8 KB    | 79 KB   | 791 KB   |
+| Loader median                        | 5.6 ms  | 42.8 ms | 276.4 ms |
+| Local filter, group and count median | 0.09 ms | 0.41 ms | 4.01 ms  |
+| Store snapshot median                | 0.41 ms | 1.90 ms | 19.81 ms |
+
+Individual metadata reads account for about 98% of requests in the two large
+fixtures. These prior synthetic results have no native IIS, SSO, CoreHost, AD
+or browser timing. They exclude profile, History, lock and comment requests.
+
+- **A.** The user reported local BE-01 acceptance and committed
+  `8faeebd054163c97a768d28513b754a15d51ecee` with the test namespace import.
+  Exact native build, test, body-limit and timing logs are unavailable.
+  The FE-01 candidate calls `POST /v1/packages/metadata/batch` for
+  authoritative multi-ID loading, with at most 200 IDs per request and two
+  concurrent requests per load. It retains the bounded list shortcut,
+  guarded detail checks and single-ID read. A required missing ID fails
+  verification and preserves last-good state. Deploy BE-01 before FE-01.
+  Local FE acceptance and native measurements remain pending.
+- **B** evaluates opt-in membership AOI omission and avoided native hydration
+  after A measurement. Existing REST/MCP defaults remain compatible.
+- **C** considers server-side filtering and complete-group pagination if
+  measurements justify it. Define consistent snapshot semantics, full map
+  eligibility and independent Workspace counts before selecting an approach.
+
+#### PAGE-02A-FE-01 controlled comparison (2026-12-11)
+
+The reconstructed fixtures used the same transport and topology for the
+baseline and candidate. The client, Main Map adapter, Workspace Overview,
+metadata loader and Package AOI loader ran in Node. Context rows, grouped
+pages, map eligibility and Workspace counts matched across both variants.
+
+| Unique members | Baseline metadata | Candidate metadata | Baseline total | Candidate total |
+| -------------- | ----------------- | ------------------ | -------------- | --------------- |
+| 25             | 2 list            | 2 list             | 7              | 7               |
+| 250            | 250 detail        | 2 batch            | 257            | 9               |
+| 2,500          | 2,500 detail      | 13 batch           | 2,552          | 65              |
+
+At 25 members, an uneconomical projected list used one probe and one
+batch, replacing one probe and 25 detail reads. An active mutation guard
+on the successful 25-member list required one guarded GET on both versions.
+No additional event reads were inferred. The native backend time and load
+remain to be measured with local browser acceptance.
 
 The 2026-11-23 first-look proposal for a separate historical entry is superseded.
 PAGE-01 searches retained Packages and reuses individual History. Durable

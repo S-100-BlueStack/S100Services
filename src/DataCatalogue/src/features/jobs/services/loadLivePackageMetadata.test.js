@@ -2,10 +2,12 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { loadLivePackageMetadata } from "./loadLivePackageMetadata.js";
 import { createLiveJobServiceAdapter } from "./liveJobServiceAdapter.js";
+import { createPackageMetadataGuard } from "../../../shared/domain/packageMetadataProjection.js";
 import { createCatalogueService } from "../../../shared/api/catalogueService.js";
 
 const ids = (length) => Array.from({ length }, (_, index) => `pkg-${index}`);
 const packageItem = (id) => ({ id, severity: "18446744073709551614", title: `Title ${id}` });
+const batchResponse = (batch) => ({ items: batch.map(packageItem), missingPackageIds: [] });
 const page = (items, total, pageSize) => ({ items, total, page: 0, pageSize });
 const OPEN_STATUS = {
   status: "todo",
@@ -33,6 +35,10 @@ function catalogueFixture({ assignedIds, allIds = assignedIds } = {}) {
         options.pageSize
       );
     },
+    async packageMetadataBatch(packageIds) {
+      calls.push({ kind: "batch", packageIds });
+      return { items: packageIds.map(packageItem), missingPackageIds: [] };
+    },
     async package(id, options) {
       calls.push({ kind: "detail", id, signal: options.signal });
       return packageItem(id);
@@ -47,12 +53,12 @@ test("empty membership does not call the API", async () => {
   assert.deepEqual(catalogue.calls, []);
 });
 
-test("small membership keeps targeted reads without a catalogue probe", async () => {
+test("small membership uses one exact batch without a catalogue probe", async () => {
   const selected = ids(11);
   const catalogue = catalogueFixture({ assignedIds: selected });
   const result = await loadLivePackageMetadata(catalogue, [...selected, selected[0]]);
   assert.equal(result.size, 11);
-  assert.equal(catalogue.calls.filter((call) => call.kind === "detail").length, 11);
+  assert.deepEqual(catalogue.calls, [{ kind: "batch", packageIds: selected }]);
   assert.equal(catalogue.calls.filter((call) => call.kind === "list").length, 0);
 });
 
@@ -80,7 +86,10 @@ test("large assigned catalogue does not download 200 unrelated descriptions", as
     catalogue.calls.filter((call) => call.kind === "list").map((c) => c.pageSize),
     [1]
   );
-  assert.equal(catalogue.calls.filter((call) => call.kind === "detail").length, selected.length);
+  assert.deepEqual(
+    catalogue.calls.filter(({ kind }) => kind !== "list"),
+    [{ kind: "batch", packageIds: selected }]
+  );
 });
 
 test("more than one bulk page of member IDs skips the summary probe entirely", async () => {
@@ -89,25 +98,37 @@ test("more than one bulk page of member IDs skips the summary probe entirely", a
   const result = await loadLivePackageMetadata(catalogue, selected);
   assert.equal(result.size, 201);
   assert.equal(catalogue.calls.filter((call) => call.kind === "list").length, 0);
-  assert.equal(catalogue.calls.filter((call) => call.kind === "detail").length, 201);
+  assert.deepEqual(catalogue.calls, [
+    { kind: "batch", packageIds: selected.slice(0, 200) },
+    { kind: "batch", packageIds: selected.slice(200) },
+  ]);
 });
 
-test("targeted fallback never exceeds six concurrent metadata reads", async () => {
-  const selected = ids(90);
-  let active = 0;
-  let peak = 0;
-  const catalogue = {
-    async package(id) {
-      active++;
-      peak = Math.max(peak, active);
-      await Promise.resolve();
-      active--;
-      return packageItem(id);
-    },
-  };
-  assert.equal((await loadLivePackageMetadata(catalogue, selected)).size, 90);
-  assert.equal(peak, 6);
-});
+for (const count of [2, 12, 200, 250, 2500]) {
+  test(`exact-ID hydration covers ${count} members with bounded concurrency`, async () => {
+    const selected = ids(count);
+    let active = 0;
+    let peak = 0;
+    const batches = [];
+    const catalogue = {
+      async packageMetadataBatch(batch) {
+        batches.push(batch);
+        active++;
+        peak = Math.max(peak, active);
+        // Resolve the second request ahead of the first.
+        if (batches.length === 1) await new Promise((resolve) => setImmediate(resolve));
+        active--;
+        return batchResponse(batch);
+      },
+    };
+    const result = await loadLivePackageMetadata(catalogue, [...selected, ...selected]);
+    assert.deepEqual(result, new Map(selected.map((id) => [id, packageItem(id)])));
+    assert.equal(batches.length, Math.ceil(count / 200));
+    assert.deepEqual(batches.flat(), selected);
+    assert.ok(batches.every((batch) => batch.length <= 200));
+    assert.equal(peak, Math.min(2, batches.length));
+  });
+}
 
 test("a repeated read always uses fresh metadata without a cross-refresh cache", async () => {
   const selected = ids(20);
@@ -122,7 +143,10 @@ test("an undercounted subscription projection falls back to exact Package reads"
   const catalogue = catalogueFixture({ assignedIds: selected, allIds: ids(10) });
   const result = await loadLivePackageMetadata(catalogue, selected);
   assert.equal(result.size, 15);
-  assert.equal(catalogue.calls.filter((call) => call.kind === "detail").length, 15);
+  assert.deepEqual(
+    catalogue.calls.filter(({ kind }) => kind !== "list"),
+    [{ kind: "batch", packageIds: selected }]
+  );
 });
 
 test("missing membership in a complete summary falls back without mixing metadata sources", async () => {
@@ -131,7 +155,10 @@ test("missing membership in a complete summary falls back without mixing metadat
   const result = await loadLivePackageMetadata(catalogue, selected);
   assert.equal(result.size, 12);
   assert.equal(catalogue.calls.filter((call) => call.kind === "list").length, 2);
-  assert.equal(catalogue.calls.filter((call) => call.kind === "detail").length, 12);
+  assert.deepEqual(
+    catalogue.calls.filter(({ kind }) => kind !== "list"),
+    [{ kind: "batch", packageIds: selected }]
+  );
 });
 
 test("a changing summary count reuses only targeted metadata, never a mixed page", async () => {
@@ -150,7 +177,10 @@ test("a changing summary count reuses only targeted metadata, never a mixed page
   };
   const result = await loadLivePackageMetadata(catalogue, selected);
   assert.equal(result.size, 16);
-  assert.equal(catalogue.calls.filter((call) => call.kind === "detail").length, 16);
+  assert.deepEqual(
+    catalogue.calls.filter(({ kind }) => kind !== "list"),
+    [{ kind: "batch", packageIds: selected }]
+  );
 });
 
 test("invalid duplicate or missing list identities fail closed", async () => {
@@ -324,8 +354,6 @@ test("Bulk and targeted metadata preserve the fields required by Package informa
 });
 
 test("Metadata protection matches only authoritative details and retires when the bulk projection catches up", async (t) => {
-  const { createPackageMetadataGuard } =
-    await import("../../../shared/domain/packageMetadataProjection.js");
   const guard = createPackageMetadataGuard();
   const members = Array.from({ length: 12 }, (_, index) => `pkg-${index}`);
   const timestamp = "2026-12-01T10:00:00.1234567Z";
@@ -401,7 +429,7 @@ test("Metadata protection matches only authoritative details and retires when th
 });
 
 test("Bulk and targeted reads protect ordered descriptions with equal scalars and timestamps", async (t) => {
-  const { createPackageMetadataGuard, mergeJobPackageMetadata } =
+  const { mergeJobPackageMetadata } =
     await import("../../../shared/domain/packageMetadataProjection.js");
   const guard = createPackageMetadataGuard();
   const members = ids(12);
@@ -485,8 +513,6 @@ test("Bulk and targeted reads protect ordered descriptions with equal scalars an
 });
 
 test("Existing targeted metadata loads reuse their single detail and skip Packages outside scope", async () => {
-  const { createPackageMetadataGuard } =
-    await import("../../../shared/domain/packageMetadataProjection.js");
   const guard = createPackageMetadataGuard();
   guard.confirm({ id: "A", title: "Receipt" });
   const calls = [];
@@ -503,8 +529,6 @@ test("Existing targeted metadata loads reuse their single detail and skip Packag
 });
 
 test("A second receipt retires older detail publication while a projection check is in flight", async () => {
-  const { createPackageMetadataGuard } =
-    await import("../../../shared/domain/packageMetadataProjection.js");
   const guard = createPackageMetadataGuard();
   guard.confirm({ id: "A", title: "First receipt" });
   let complete;
@@ -521,4 +545,131 @@ test("A second receipt retires older detail publication while a projection check
   complete({ id: "A", title: "Late older detail" });
   assert.equal((await older).item.title, "Second receipt");
   assert.equal(guard.pending("A"), true);
+});
+
+test("a late batch cannot supersede a receipt after guard retirement", async () => {
+  const members = ["A", "B"];
+  const guard = createPackageMetadataGuard();
+  const older = {
+    ...packageItem("A"),
+    lastUpdatedUtc: "2026-12-11T08:00:00Z",
+    descriptionEntries: [
+      { language: "en", description: "One" },
+      { language: null, description: "Two" },
+    ],
+  };
+  const receipt = { ...older, descriptionEntries: [...older.descriptionEntries].reverse() };
+  guard.confirm(older);
+  const transport = Promise.withResolvers();
+  const catalogue = { packageMetadataBatch: () => transport.promise };
+  const pending = loadLivePackageMetadata(catalogue, members, { metadataGuard: guard });
+  guard.confirm(receipt);
+  const firstB = { ...packageItem("B"), title: "Newly guarded" };
+  guard.confirm(firstB);
+  await guard.reconcile(receipt, { read: async () => receipt });
+  await guard.reconcile(firstB, { read: async () => firstB });
+  assert.equal(guard.pending("A"), false);
+  assert.equal(guard.pending("B"), false);
+  transport.resolve({ items: [older, packageItem("B")], missingPackageIds: [] });
+  const result = await pending;
+  assert.deepEqual(result.get("A").descriptionEntries, receipt.descriptionEntries);
+  assert.equal(result.get("B").title, firstB.title);
+  assert.equal(guard.pending("A"), false);
+  assert.equal(guard.pending("B"), false);
+});
+
+test("older batches preserve later accepted metadata and the active guard", async () => {
+  const guard = createPackageMetadataGuard();
+  guard.confirm({ id: "A", title: "Receipt" });
+  const transport = Promise.withResolvers();
+  const members = ["A", "B"];
+  const options = { metadataGuard: guard };
+  const pending = loadLivePackageMetadata(
+    { packageMetadataBatch: () => transport.promise },
+    members,
+    options
+  );
+  const catalogue = { packageMetadataBatch: async (batch) => batchResponse(batch) };
+  await loadLivePackageMetadata(catalogue, members, options);
+  assert.equal(guard.pending("A"), true);
+  transport.resolve({
+    items: [{ id: "A", title: "Older" }, packageItem("B")],
+    missingPackageIds: [],
+  });
+  assert.equal((await pending).get("A").title, packageItem("A").title);
+  await guard.reconcile(packageItem("A"), { read: async () => packageItem("A") });
+  assert.equal(guard.pending("A"), false);
+});
+
+for (const outcome of ["missing", "transport failure", "abort"]) {
+  test(`a terminal ${outcome} prevents partial guard evidence and stops more batches`, async () => {
+    const guard = createPackageMetadataGuard();
+    const members = ids(601);
+    const saved = { id: members[0], title: "Saved" };
+    guard.confirm(saved);
+    const controller = new AbortController();
+    const sibling = Promise.withResolvers();
+    const requests = [];
+    const options = { metadataGuard: guard, signal: controller.signal };
+    const error = new Error("Transport failed");
+    const result = loadLivePackageMetadata(
+      {
+        async packageMetadataBatch(batch, { signal }) {
+          requests.push({ batch, signal });
+          if (batch[0] !== members[0]) return sibling.promise;
+          if (outcome === "missing") return { items: [], missingPackageIds: batch };
+          if (outcome === "transport failure") throw error;
+          controller.abort();
+          return batchResponse(batch);
+        },
+      },
+      members,
+      options
+    );
+    const expected =
+      outcome === "missing"
+        ? /all Workspace Packages/
+        : outcome === "abort"
+          ? { name: "AbortError" }
+          : error;
+    await assert.rejects(result, expected);
+    assert.ok(requests.length <= 2);
+    assert.ok(requests.every(({ signal }) => signal.aborted));
+    sibling.resolve(batchResponse(requests[1]?.batch ?? []));
+    await new Promise((resolve) => setImmediate(resolve));
+    const { item } = await guard.reconcile(saved, { reuse: true });
+    assert.equal(item.title, saved.title);
+    const retry = await loadLivePackageMetadata(
+      { packageMetadataBatch: async (batch) => batchResponse(batch) },
+      members,
+      { metadataGuard: guard }
+    );
+    assert.equal(retry.size, members.length);
+  });
+}
+
+test("a successful sibling is withheld if a later batch fails", async () => {
+  const members = ids(201);
+  const guard = createPackageMetadataGuard();
+  const saved = { id: members[0], title: "Confirmed" };
+  guard.confirm(saved);
+  const last = Promise.withResolvers();
+  const catalogue = {
+    async packageMetadataBatch(batch) {
+      return batch.length === 200 ? batchResponse(batch) : last.promise;
+    },
+  };
+  const pending = loadLivePackageMetadata(catalogue, members, { metadataGuard: guard });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal((await guard.reconcile(saved, { reuse: true })).item.title, saved.title);
+  last.resolve({ items: [], missingPackageIds: [members.at(-1)] });
+  await assert.rejects(pending, /all Workspace Packages/);
+  assert.equal((await guard.reconcile(saved, { reuse: true })).item.title, saved.title);
+});
+
+test("lack of batch capability fails without any individual fallback", async () => {
+  await assert.rejects(
+    loadLivePackageMetadata({ package: () => assert.fail("Unexpected detail read") }, ["A", "B"]),
+    /packageMetadataBatch/
+  );
 });

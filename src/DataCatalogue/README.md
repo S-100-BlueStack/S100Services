@@ -98,9 +98,10 @@ Approve preserves that outcome, Undo approval returns the context to Pending
 QC, and Reject requires a reason and returns the affected context to Open.
 The contextual QC feedback disclosure opens immediately with the recorded
 reason, account and time. It can enrich the rejector's identity using the
-recorded History event. Compiler names and photos use matching profile
-evidence already loaded for the Package. Displayed timestamps use the
-browser's local time.
+recorded History event. In the open live QC list, expanded Package groups on
+the current page can resolve the recorded compiler's name and photo from the
+committed Compilation event. The account and local timestamp appear immediately
+and remain usable when the event or profile is unavailable.
 
 See [DC-UX-03D validation](docs/DC_UX_03D_VALIDATION.md) for browser acceptance.
 

@@ -147,12 +147,12 @@ FI-031 was manually accepted in the browser on 2026-09-17 at `c1ed794374e56383a7
 
 ## S-102 deployment and Main Map behavior
 
-The default build exposes ENC-package as the default Main Map source. For an authorized isolated
-local test, set `VITE_ENABLE_S102=true` in the Vite process environment or in the local, uncommitted
-configuration for the target mode. Restart Vite for development or rebuild and deploy the frontend
-for a built deployment. The flag is a public build setting. Use the existing API base URL and
-Windows access policy. Open Data sources and enable **S-102**. Reset to defaults returns to the
-configured ENC-package default. Remove the opt-in and rebuild to remove the source from deployment.
+The default build exposes ENC-package as the default Main Map source. To test live S-102 locally,
+set `VITE_ENABLE_S102=true` and `VITE_API_BASE_URL` to the test API URL, then run `npm run build`
+without enabling mock data sources. Vite development mode serves the S-102 fixture. For a deployed
+build, use the existing API base URL and Windows access policy. Open Data sources and enable
+**S-102**. Reset to defaults returns to the configured ENC-package default. Remove the opt-in and
+rebuild to remove the live source from deployment.
 
 Each initial selection, reactivation or existing active-source refresh uses one bulk
 `BathymetricSurface` AOI GET. The geometry is the backend's WGS84 rectangular footprint for
@@ -166,6 +166,14 @@ The same eight status labels drive the source's filter facets with no default ex
 or unsupported status is **Unknown**. **Submitted** describes the backend export projection.
 Candidate edition is the export revision's edition. Product Collection is session-only and uses
 the exact source-qualified identity. S-102 has no workspace, report or workflow capabilities.
+
+The popup header uses shared status tones through the registry's optional `readStatusHeaderColor`
+projection. Idle, Exporting, Error and Ready for distribution reuse their ProductStatus header
+colors. Sending and Submitted reuse the InTransit tone, while Delivery needs review uses the
+amber Hold tone. These are visual references only: the external status, label, filters and
+permissions remain unchanged, and Submitted does not imply acceptance or publication. Unknown
+keeps the existing neutral header fallback. The neutral footprint, overlap marker and sorting
+are unaffected.
 
 Keep the production build disabled until owners verify a sanitized nonempty AOI response,
 canonical identities and geometry, and effective isolation of delivery mode provenance. The

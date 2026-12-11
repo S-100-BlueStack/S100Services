@@ -15,6 +15,8 @@ const PAPER = "Paper";
 const EAST = "f1b6ab79-f52e-4105-af8d-4ed261b86a46";
 const UTC = "2026-12-09T10:00:00.1234567+00:00";
 const ACTOR = "PROD\\B123456";
+const REVIEWER = "PROD\\B654321";
+const eventId = (id) => `70d275eb-bd00-4b88-81d1-${String(id).padStart(12, "0")}`;
 
 function deferred() {
   let resolve;
@@ -43,6 +45,7 @@ function fixture(ids = [PKG, "sibling"]) {
     revision: (++revision).toString(16).padStart(64, "0").toUpperCase(),
     updatedAtUtc: recorded ? UTC : null,
     updatedBy: recorded ? ACTOR : null,
+    compilationEventId: recorded ? eventId(revision) : null,
     qc: {
       status: status === "open" ? "notReady" : "pending",
       updatedAtUtc: null,
@@ -101,7 +104,13 @@ function fixture(ids = [PKG, "sibling"]) {
         }
         if (kind === "metadata") {
           if (!id) return Response.json(page([], number, size));
-          return Response.json({ id, severity: "9007199254740993", metaData: { title: id } });
+          const detail = (id) => ({ id, severity: "9007199254740993", metaData: { title: id } });
+          if (id === "metadata") {
+            assert.equal(options.method, "POST");
+            const { packageIds } = JSON.parse(options.body);
+            return Response.json({ items: packageIds.map(detail), missingPackageIds: [] });
+          }
+          return Response.json(detail(id));
         }
         assert.equal(resource, "packages");
         const members = scopes.get(key(id, workspace));
@@ -127,12 +136,19 @@ function fixture(ids = [PKG, "sibling"]) {
           if (before.qc.status === target) return Response.json({ ...before, changed: false });
           const rejected = request.action === "reject";
           const next = evidence(rejected ? "open" : before.status, true);
+          if (rejected) next.updatedBy = REVIEWER;
+          else next.compilationEventId = before.compilationEventId;
           next.qc = {
             status: target,
             updatedAtUtc: UTC,
-            updatedBy: ACTOR,
+            updatedBy: REVIEWER,
             rejection: rejected
-              ? { eventId: EAST, reason: request.reason.trim(), occurredAtUtc: UTC, actor: ACTOR }
+              ? {
+                  eventId: next.compilationEventId,
+                  reason: request.reason.trim(),
+                  occurredAtUtc: UTC,
+                  actor: REVIEWER,
+                }
               : null,
           };
           row.jobStatus = next;
@@ -187,7 +203,6 @@ test("Contextual status uses one explicit PUT per action and survives reload in 
   assert.equal((await f.store.loadJobs()).ok, true);
   assert.deepEqual(f.calls.map(({ kind }) => kind).sort(), [
     "metadata",
-    "metadata",
     "overview",
     "overview",
     "pipelines",
@@ -208,6 +223,8 @@ test("Contextual status uses one explicit PUT per action and survives reload in 
     });
     assert.equal(f.find().jobStatus.updatedAtUtc, UTC);
     assert.equal(f.find().jobStatus.updatedBy, ACTOR);
+    assert.ok(f.find().jobStatus.compilationEventId);
+    assert.notEqual(f.find().jobStatus.compilationEventId, job.jobStatus.compilationEventId);
     assert.equal(f.find().status, status);
     assert.equal(f.find(PAPER).status, "todo");
   }
@@ -241,7 +258,7 @@ test("Contextual status uses one explicit PUT per action and survives reload in 
   assert.equal((await f.write(done.data.job, "noUpdate")).stale, true);
   assert.equal(countOpenJobsByWorkspace(f.store.getSnapshot().jobs).get(key(ENC)), 2);
   t.diagnostic(
-    "Startup: 1 Pipeline GET, 2 Overview GETs, 2 deduplicated metadata GETs. Five status actions: 5 PUTs, 0 membership, geometry, coverage or catalogue GETs."
+    "Startup: 1 Pipeline GET, 2 Overview GETs, 1 deduplicated two-ID metadata POST. Five status actions: 5 PUTs, 0 membership, geometry, coverage or catalogue GETs."
   );
 });
 
@@ -301,6 +318,7 @@ test("Revision conflict reconciles only the affected scope and the next click se
   assert.equal(result.error.reason, "jobStatusRevisionConflict");
   assert.match(result.error.message, /latest status has been loaded/);
   assert.equal(f.find().jobStatus.revision, external.revision);
+  assert.equal(f.find().jobStatus.compilationEventId, external.compilationEventId);
   assert.equal(f.find(PAPER).status, "todo");
   assert.equal(f.store.getSnapshot().lastSuccessfulLoadAt, time);
   assert.deepEqual(
@@ -523,6 +541,9 @@ test("QC and Compilation share revision, isolate contextual rows and require no 
   assert.equal((await approving).ok, true);
   assert.equal(f.find().status, "noUpdate");
   assert.equal(f.find().jobStatus.qc.status, "approved");
+  assert.equal(f.find().jobStatus.qc.updatedBy, REVIEWER);
+  assert.equal(f.find().jobStatus.updatedBy, ACTOR);
+  assert.equal(f.find().jobStatus.compilationEventId, start.jobStatus.compilationEventId);
   const noOp = await review(f.find(), "approve");
   assert.equal(noOp.data.changed, false);
   assert.deepEqual(f.invalidated, [PKG]);
@@ -531,11 +552,15 @@ test("QC and Compilation share revision, isolate contextual rows and require no 
   assert.equal((await review(start, "reject", "Stale draft")).stale, true);
   assert.equal((await review(f.find(), "undoApproval")).ok, true);
   assert.equal(f.find().jobStatus.qc.status, "pending");
+  assert.equal(f.find().jobStatus.compilationEventId, start.jobStatus.compilationEventId);
   const reason = " Review <source>\nCheck chart. ";
   const rejectionRevision = f.find().jobStatus.revision;
   assert.equal((await review(f.find(), "reject", reason)).ok, true);
   assert.equal(f.find().status, "todo");
   assert.equal(f.find().jobStatus.qc.rejection.reason, reason.trim());
+  const rejectionId = f.find().jobStatus.qc.rejection.eventId;
+  assert.equal(f.find().jobStatus.compilationEventId, rejectionId);
+  assert.notEqual(rejectionId, start.jobStatus.compilationEventId);
   assert.deepEqual(f.find(PAPER).jobStatus, other.jobStatus);
   assert.deepEqual(
     f.calls.map(({ kind }) => kind),
@@ -549,6 +574,7 @@ test("QC and Compilation share revision, isolate contextual rows and require no 
   assert.equal(f.invalidated.length, 3);
   assert.equal((await f.write(f.find(), "done")).ok, true);
   assert.equal(f.find().jobStatus.qc.rejection, null);
+  assert.notEqual(f.find().jobStatus.compilationEventId, rejectionId);
   assert.equal(f.find().jobStatus.qc.status, "pending");
   assert.equal((await review(f.find(), "approve")).ok, true);
   assert.equal((await f.write(f.find(), "noUpdate")).ok, true);
@@ -597,4 +623,127 @@ test("QC conflict and uncertain receipt reconcile together with one complete aff
   t.diagnostic(
     "Two distinct writes shared one Workspace membership read after both wire results settled."
   );
+});
+
+test("Contradictory Compilation and QC receipts reconcile the server event without replay", async () => {
+  for (const variant of ["noop", "reuse", "approve", "reject"]) {
+    const f = fixture();
+    const member = f.scopes.get(key(ENC))[0];
+    member.jobStatus = f.evidence("done");
+    await f.store.loadJobs();
+    const before = f.find();
+    const priorEvent = before.jobStatus.compilationEventId;
+    f.intercept(({ kind }) => {
+      if (kind !== "write" && kind !== "qc") return null;
+      const actual = variant === "noop" ? member.jobStatus : f.evidence("noUpdate");
+      if (variant === "approve") {
+        actual.status = "done";
+        actual.compilationEventId = priorEvent;
+        actual.qc = { ...actual.qc, status: "approved", updatedBy: REVIEWER, updatedAtUtc: UTC };
+      } else if (variant === "reject") {
+        actual.status = "open";
+        actual.updatedBy = REVIEWER;
+        actual.qc = {
+          status: "notReady",
+          updatedBy: REVIEWER,
+          updatedAtUtc: UTC,
+          rejection: {
+            eventId: actual.compilationEventId,
+            reason: "Review",
+            actor: REVIEWER,
+            occurredAtUtc: UTC,
+          },
+        };
+      }
+      member.jobStatus = actual;
+      return Response.json({
+        ...actual,
+        changed: variant !== "noop",
+        compilationEventId: ["reject", "reuse"].includes(variant) ? priorEvent : eventId(999),
+      });
+    });
+    f.calls.length = 0;
+    const result =
+      variant === "approve" || variant === "reject"
+        ? await f.store.updateJobQc(
+            before.id,
+            variant,
+            before.jobStatus.revision,
+            variant === "reject" ? "Review" : undefined
+          )
+        : await f.write(before, variant === "reuse" ? "noUpdate" : "done");
+    assert.equal(result.ok, false, variant);
+    assert.match(result.error.message, /current Workspace status has been loaded/);
+    assert.equal(f.find().jobStatus.compilationEventId, member.jobStatus.compilationEventId);
+    assert.equal(f.find().jobStatus.revision, member.jobStatus.revision);
+    assert.deepEqual(
+      f.calls.map(({ kind }) => kind),
+      [["approve", "reject"].includes(variant) ? "qc" : "write", "membership"]
+    );
+    f.store.destroy();
+  }
+});
+
+test("An optional event can arrive on a no-op receipt or be absent after a real change", async () => {
+  const f = fixture();
+  const member = f.scopes.get(key(ENC))[0];
+  const recorded = f.evidence("done");
+  const { compilationEventId, ...legacy } = recorded;
+  member.jobStatus = legacy;
+  await f.store.loadJobs();
+  assert.equal(f.find().jobStatus.compilationEventId, undefined);
+
+  member.jobStatus = { ...recorded, compilationEventId: compilationEventId.toUpperCase() };
+  const noOp = await f.write(f.find(), "done");
+  assert.equal(noOp.data.changed, false);
+  assert.equal(f.find().jobStatus.compilationEventId, compilationEventId);
+  assert.deepEqual(f.invalidated, []);
+
+  f.intercept(({ kind }) => {
+    if (kind !== "write") return null;
+    member.jobStatus = { ...f.evidence("noUpdate"), compilationEventId: null };
+    return Response.json({ ...member.jobStatus, changed: true });
+  });
+  assert.equal((await f.write(f.find(), "noUpdate")).ok, true);
+  assert.equal(f.find().jobStatus.updatedBy, ACTOR);
+  assert.equal(f.find().jobStatus.compilationEventId, undefined);
+  f.store.destroy();
+});
+
+test("targeted reconciliation leaves status unverified if new metadata is missing", async () => {
+  const f = fixture();
+  assert.equal((await f.store.loadJobs()).ok, true);
+  const members = f.scopes.get(key(ENC));
+  const evidence = members[0].jobStatus;
+  members.push({ packageId: "new-A", shortId: "New A", jobStatus: evidence });
+  members.push({ packageId: "new-B", shortId: "New B", jobStatus: evidence });
+  f.calls.length = 0;
+
+  f.intercept(({ kind }) => {
+    if (kind === "write") return conflict("jobStatusRevisionConflict");
+    if (kind === "metadata") {
+      return Response.json({ items: [{ id: "new-A" }], missingPackageIds: ["new-B"] });
+    }
+    return null;
+  });
+  const result = await f.write(f.find(), "done");
+  assert.match(result.error.message, /could not be saved or verified/);
+  const [write, membership, metadata] = f.calls;
+  assert.deepEqual(
+    f.calls.map(({ kind }) => kind),
+    ["write", "membership", "metadata"]
+  );
+  assert.equal(write.method, "PUT");
+  assert.equal(membership.workspace, EAST);
+  assert.equal(metadata.method, "POST");
+  assert.deepEqual(JSON.parse(metadata.body), { packageIds: ["new-A", "new-B"] });
+  assert.equal(f.store.statusBlocked(f.find()), true);
+  assert.equal(f.store.statusBlocked(f.find(PAPER)), false);
+  assert.equal(f.store.getSnapshot().jobs.length, 3);
+
+  f.intercept(() => null);
+  const retried = await f.store.loadJobs({ source: "manual" });
+  assert.equal(retried.ok, true);
+  assert.equal(retried.data.jobs.length, 5);
+  assert.equal(f.store.statusBlocked(f.find()), false);
 });

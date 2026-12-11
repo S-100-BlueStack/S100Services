@@ -568,7 +568,7 @@ Existing count, geometry, label and selection owners are unchanged. The preview
 is live Main Map list-only; no mock data or Assignment changes are introduced.
 The user accepted and committed the design preview (`d038defa009814f60e6c25c660f232a2dce6a722`),
 subsequently merged at `d91b54b2a0cbe1ff00a60f483a5f0f39f5d3a3fc`.
-The FE-01 candidate below supersedes the preview behavior.
+The accepted QC frontend below supersedes the preview behavior.
 
 ### Accepted contextual QC backend
 
@@ -583,12 +583,16 @@ revision. Each returned membership row performs a bounded projection lookup.
 The binding stream's `JobQcChanged` event updates the same per-Workspace
 projection as `JobStatusChanged`. An event captures both outcomes so
 rejection and approval invalidation have a single commit boundary. QC-only
-decisions retain the Compilation actor and timestamp. Package History v5
-reads both events through the existing retained binding stream index.
+decisions retain the Compilation actor and timestamp. The accepted actor backend
+projects the corresponding committed event ID alongside them, using the
+original envelopes on replay. The latest shared workflow event still drives
+the revision. Package History v5 reads both event types through the existing
+retained binding stream index. The optional profile route stays separate from
+the projection, membership and mutation paths.
 The user reported local backend and frontend tests passed at
 `3adb2ba92e764571e46b0eb29efde2b714fb23e0`. Deployment is unverified.
 
-### Functional QC frontend candidate
+### Accepted functional QC frontend
 
 Work Scope owns the mode alongside Workstream, Workspace and Show empty.
 The existing Jobs snapshot drives list eligibility, counts, AOI union and
@@ -605,14 +609,47 @@ projected rows at 25 unique Packages and keeps the Status and paging controls
 mounted. The full projection drives Package AOIs and their QC popup contexts.
 Workspace counts still come from the authoritative membership snapshot.
 Explicit Details uses the existing selected context and geometry owner.
-See PAGE-02 in the [gap register](DC_API_BACKEND_GAPS.md) for retrieval and
-representative-volume measurement.
+The Main Map metadata loader retains the complete assigned-list shortcut
+for economical catalogues and a single Package GET for one authoritative
+ID. Otherwise it reads exact canonical IDs from the PAGE-02A batch
+endpoint, up to 200 per request with two concurrent requests per load.
+The service validates the full response partition. The loader reconciles
+metadata guards only after every batch succeeds. Dispatch order fences
+receipts and later accepted reads. Guard retirement still requires exact
+list agreement with a subsequent authoritative detail read. The store
+owns refresh, cancellation and publication. Required missing metadata
+fails the dependent load, preserving the last verified state.
 
-QC feedback uses the current contextual rejection and reads the optional
-profile by that Package and its recorded event. The disclosure cancels
-superseded lookups and retains a bounded, expiring in-memory cache for
-authorized results and short-lived failures. Compilation attribution uses
-the recorded Compilation actor and can use existing matching profile evidence.
+The batch endpoint reads ordinary Package event state independently of the
+list projection and Workspace membership. See PAGE-02 in the
+[gap register](DC_API_BACKEND_GAPS.md) for remaining native measurements.
+
+The live Main Map overlay owns one actor profile coordinator. The QC list
+supplies only its rendered Compilation attributions while the panel is open
+and Main Map is active. The current page, status, Work Scope, Details/List
+mode and native Package group visibility govern automatic reads. The
+coordinator uses canonical Package and Compilation event IDs with the
+recorded Compilation account. It updates only the mounted attribution text
+and avatar, with zero History pages, store or map publications for enrichment.
+
+Main Map History, binding comments and QC feedback share the same validated
+reader, in-flight work and positive cache. History and comments still own
+selection-scoped display evidence for stable reading and explicit refresh.
+The QC feedback disclosure uses the current rejection event and the shared
+cache in place of its 24-entry cache. The existing Assignment History
+lifecycle stays separate. Shared profile reuse keys on the full qualified
+account, ignoring case for cache identity and retaining the recorded account
+for route response validation. Cache entries live only in the current app
+access context. This reuse follows the current catalogue access policy.
+
+The coordinator allows four concurrent transports across Main Map profile
+consumers. It queues up to 16 on-demand subscriptions and selects automatic
+work from the current rendered rows. It retains up to 256 positive profiles
+for 30 minutes and 256 failed Package/event/account references for two
+minutes. A failed event leaves other references for that account eligible.
+History and comment refresh can retry a failed reference. Cancellation has
+subscriber scope, keeps the transport slot reserved until settlement and
+never caches abort as an unavailable profile. There is no timer polling.
 Shared timestamp presentation formats local labels while retaining the
 original wire values for ordering, correlation and machine-readable times.
 

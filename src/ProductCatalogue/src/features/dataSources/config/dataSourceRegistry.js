@@ -1,4 +1,7 @@
-import { BATHYMETRIC_SURFACE_STATUS_OPTIONS } from "../domain/bathymetricSurfaceStatus.js";
+import {
+  BATHYMETRIC_SURFACE_STATUS_OPTIONS,
+  readBathymetricSurfaceStatusHeaderColor,
+} from "../domain/bathymetricSurfaceStatus.js";
 import { readEncPackageStatusFilterValues } from "../domain/encPackageStatus.js";
 import { ATTRIBUTE_FILTER_CONFIG } from "../../map/filters/attributeFilterConfig.js";
 import { WORK_UNIT_PACKAGE_STATUS_SYMBOLIZATION } from "../../map/symbology/correctionSymbolResolver.js";
@@ -393,6 +396,8 @@ function createBathymetricSurfaceSource(optedIn, configuredIds) {
       ],
     },
     statusLabelField: "bathymetricSurfaceStatusLabel",
+    readStatusHeaderColor: (attributes) =>
+      readBathymetricSurfaceStatusHeaderColor(attributes?.bathymetricSurfaceStatus),
     filtering: {
       supported: true,
       definitions: [

@@ -121,7 +121,8 @@ internal sealed class BindingJobProjection(Binded bind, Guid round, int revision
     internal void Record(StreamEvent item, JobStatusChanged change) {
         if (change.AssignmentRoundId != this.Round || !this.Matches(change.BindingId, change.PackageId, change.PipelineId)) { return; }
         var context = new JobContext(change.PackageId, change.PipelineId, change.WorkspaceId);
-        this._latest[change.WorkspaceId] = JobStatusSnapshot.Create(context, this.Round, item.Id, change.After, change.UTC, change.Actor);
+        this._latest[change.WorkspaceId] = JobStatusSnapshot.Create(context, this.Round, item.Id,
+            change.After, change.UTC, change.Actor, compilationEventId: item.Id);
     }
 
     internal void Record(StreamEvent item, JobQcChanged change) {
@@ -137,6 +138,7 @@ internal sealed class BindingJobProjection(Binded bind, Guid round, int revision
 
         // A QC-only event owns the next revision but leaves the Compilation evidence intact.
         this._latest[change.WorkspaceId] = JobStatusSnapshot.Create(context, this.Round, item.Id, change.CompilationAfter,
-            compilationChanged ? utc : previous.UpdatedAtUtc, compilationChanged ? change.Actor : previous.UpdatedBy, qc);
+            compilationChanged ? utc : previous.UpdatedAtUtc, compilationChanged ? change.Actor : previous.UpdatedBy, qc,
+            compilationChanged ? item.Id : previous.CompilationEventId);
     }
 }

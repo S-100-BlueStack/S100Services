@@ -394,7 +394,10 @@ async function runConfirmedExportOperation({
 
     const result = await request(datasetName);
     if (result.success) {
-      noticeApiSuccess(`Export completed for ${datasetName}`, result.data?.message ?? exportLabel);
+      noticeApiSuccess(
+        `Export snapshot prepared for ${datasetName}`,
+        "Follow the candidate status for compilation and validation results."
+      );
     } else {
       noticeApiFailure(result, {
         networkTitle: `Network error while exporting ${exportLabel} for ${datasetName}`,

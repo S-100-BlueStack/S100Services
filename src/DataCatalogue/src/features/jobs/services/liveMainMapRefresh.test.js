@@ -216,6 +216,7 @@ function fixture(pipelines, packages = ["shared"], { coordinateLiveRefresh = fal
         } else {
           assert.equal(path, "packages");
           if (!id) kind = "metadataList";
+          else if (id === "metadata" && subresource === "batch") kind = "metadataBatch";
           else kind = id === "geometry" ? "geometry" : "metadataDetail";
         }
         const call = { kind, pipelineId: id, workspaceId, number, size, signal };
@@ -266,6 +267,11 @@ function fixture(pipelines, packages = ["shared"], { coordinateLiveRefresh = fal
           return Response.json(
             page(state.packages.slice(0, size).map(detail), number, size, state.packages.length)
           );
+        }
+        if (kind === "metadataBatch") {
+          assert.equal(method, "POST");
+          const { packageIds } = JSON.parse(body);
+          return Response.json({ items: packageIds.map(detail), missingPackageIds: [] });
         }
         assert.equal(kind, "metadataDetail");
         return Response.json(detail(id));
@@ -318,6 +324,7 @@ function summarize(calls) {
       "workspaceDetail",
       "metadataList",
       "metadataDetail",
+      "metadataBatch",
       "geometry",
     ].map((kind) => [kind, calls.filter((call) => call.kind === kind).length])
   );
@@ -368,6 +375,7 @@ for (const [distribution, expectedPages] of [
       workspaceDetail: 0,
       metadataList: 2,
       metadataDetail: 0,
+      metadataBatch: 0,
       geometry: distribution.length,
     });
     assert.ok(f.calls.filter(({ kind }) => kind === "overview").every(({ size }) => size === 20));
@@ -437,7 +445,8 @@ test("Overview continues overflow and retries only null membership", async (t) =
       ["unavailable", 1, 200],
     ]
   );
-  assert.equal(summarize(f.calls).metadataDetail, 201);
+  assert.equal(summarize(f.calls).metadataDetail, 0);
+  assert.equal(summarize(f.calls).metadataBatch, 2);
   t.diagnostic(JSON.stringify(summarize(f.calls)));
 });
 
@@ -640,6 +649,7 @@ test("Binding and unbinding reconcile real wire clients through one bounded Over
     workspaceDetail: 0,
     metadataList: 0,
     metadataDetail: 1,
+    metadataBatch: 0,
     geometry: 1,
   });
   t.diagnostic(`Changed return with first bindings: ${JSON.stringify(addedCounts)}`);
@@ -665,6 +675,7 @@ test("Binding and unbinding reconcile real wire clients through one bounded Over
     workspaceDetail: 0,
     metadataList: 0,
     metadataDetail: 0,
+    metadataBatch: 0,
     geometry: 1,
   });
   t.diagnostic(`Changed return after last unbind: ${JSON.stringify(removedCounts)}`);
@@ -996,6 +1007,7 @@ test("bound creation on direct Creator entry yields one Overview generation on r
     workspaceDetail: 0,
     metadataList: 0,
     metadataDetail: 1,
+    metadataBatch: 0,
     geometry: 0,
   });
   t.diagnostic(`Bound create return: ${JSON.stringify(counts)}`);
@@ -1096,6 +1108,7 @@ test("A due automatic read shares one Overview chain with manual refresh through
     workspaceDetail: 0,
     metadataList: 0,
     metadataDetail: 1,
+    metadataBatch: 0,
     geometry: 2,
   });
   assert.equal(f.calls.length, 6);
@@ -1105,3 +1118,67 @@ test("A due automatic read shares one Overview chain with manual refresh through
     `Hidden/inactive: zero requests. One automatic + manual cycle, including AOI consumers: ${JSON.stringify(counts)}`
   );
 });
+
+test("required missing batch metadata preserves the last verified Workspace snapshot", async () => {
+  const f = fixture({ enc: [workspace("west", ["shared"])] });
+  assert.equal((await f.store.loadJobs()).ok, true);
+  const known = f.store.getSnapshot().jobs;
+  f.state.pipelines = { enc: [workspace("west", ["shared", "new"])] };
+  f.calls.length = 0;
+  f.state.intercept = ({ kind }) =>
+    kind === "metadataBatch"
+      ? Response.json({ items: [{ id: "shared" }], missingPackageIds: ["new"] })
+      : null;
+
+  const failed = await f.store.loadJobs();
+  assert.equal(failed.ok, false);
+  assert.match(failed.error.message, /all Workspace Packages/);
+  assert.deepEqual(f.store.getSnapshot().jobs, known);
+  assert.equal(f.published.length, 0);
+  assert.equal(summarize(f.calls).metadataDetail, 0);
+  assert.equal(summarize(f.calls).membership, 0);
+  assert.equal(summarize(f.calls).metadataBatch, 1);
+
+  f.state.intercept = null;
+  assert.equal((await f.store.loadJobs()).ok, true);
+  assert.deepEqual(
+    f.store
+      .getSnapshot()
+      .jobs.map((job) => job.packageId)
+      .sort(),
+    ["new", "shared"]
+  );
+});
+
+for (const action of ["supersede", "navigate", "dispose"]) {
+  test(`${action} retires late batch hydration even when transport ignores abort`, async () => {
+    const f = fixture({ enc: [workspace("west", ["shared"])] });
+    assert.equal((await f.store.loadJobs()).ok, true);
+    const ready = Promise.withResolvers();
+    const late = Promise.withResolvers();
+    f.state.pipelines = { enc: [workspace("west", ["shared", "old"])] };
+    f.state.intercept = ({ kind, signal }) => {
+      if (kind !== "metadataBatch") return null;
+      ready.resolve(signal);
+      return late.promise;
+    };
+    const pending = f.store.loadJobs({ cancelOnLeave: true });
+    const signal = await ready.promise;
+    f.state.intercept = null;
+    f.state.pipelines = { enc: [workspace("east", ["current"])] };
+
+    if (action === "supersede") assert.equal((await f.store.loadJobs()).ok, true);
+    if (action === "navigate") f.store.cancelNavigationLoad();
+    if (action === "dispose") f.store.destroy();
+
+    assert.equal(signal.aborted, true);
+    late.resolve(
+      Response.json({ items: [{ id: "shared" }, { id: "old" }], missingPackageIds: [] })
+    );
+    assert.equal((await pending).stale, true);
+    assert.deepEqual(
+      f.published.map(({ jobs }) => jobs[0].packageId),
+      action === "supersede" ? ["current"] : []
+    );
+  });
+}

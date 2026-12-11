@@ -39,13 +39,14 @@ public sealed class JobStatusEndpointTests(CatalogueFixture runtime) : Catalogue
         var secondPage = await this.ReadPage(members + "?pageSize=1&page=2");
         Assert.Equal(2, firstPage.TotalCount);
         Assert.Equal(2, secondPage.TotalCount);
-        var row = Assert.Single(firstPage.Items);
-        Assert.NotEqual(row.PackageId, Assert.Single(secondPage.Items).PackageId);
-        using var wire = JsonDocument.Parse(await this.Client.GetStringAsync(members + "?pageSize=1"));
+        var row = Assert.Single(secondPage.Items);
+        Assert.NotEqual(row.PackageId, Assert.Single(firstPage.Items).PackageId);
+        using var wire = JsonDocument.Parse(await this.Client.GetStringAsync(members + "?pageSize=1&page=2"));
         var initial = wire.RootElement.GetProperty("items")[0].GetProperty("jobStatus");
         Assert.Equal("open", initial.GetProperty("status").GetString());
         Assert.Equal(JsonValueKind.Null, initial.GetProperty("updatedAtUtc").ValueKind);
         Assert.Equal(JsonValueKind.Null, initial.GetProperty("updatedBy").ValueKind);
+        Assert.Equal(JsonValueKind.Null, initial.GetProperty("compilationEventId").ValueKind);
         Assert.False(string.IsNullOrEmpty(row.JobStatus.Revision));
         var siblingBefore = (await this.ReadPage(Members(pipeline.Id, sibling.Id))).Items.Single(item => item.PackageId == row.PackageId).JobStatus;
         Assert.NotEqual(row.JobStatus.Revision, siblingBefore.Revision);
@@ -55,6 +56,9 @@ public sealed class JobStatusEndpointTests(CatalogueFixture runtime) : Catalogue
         Assert.Equal(HttpStatusCode.OK, claim.StatusCode);
         this.User(Actor);
         var path = Status(members, row.PackageId);
+        var untouched = await this.Write(path, "open", row.JobStatus.Revision);
+        Assert.False(untouched.Changed);
+        Assert.Equal(row.JobStatus, ToReadStatus(untouched));
         var written = await this.Write(path, "done", row.JobStatus.Revision);
         Assert.True(written.Changed);
         Assert.Equal(Actor, written.UpdatedBy);
@@ -63,13 +67,15 @@ public sealed class JobStatusEndpointTests(CatalogueFixture runtime) : Catalogue
         await this.ExpectConflict(path, "done", row.JobStatus.Revision, "jobStatusRevisionConflict");
         Assert.Equal(siblingBefore, (await this.ReadPage(Members(pipeline.Id, sibling.Id))).Items.Single(item => item.PackageId == row.PackageId).JobStatus);
 
-        var latest = Assert.Single((await this.ReadPage(members + "?pageSize=1")).Items);
-        Assert.Equal(new JobStatusResponse(written.Status, written.Revision, written.UpdatedAtUtc, written.UpdatedBy, written.Qc), latest.JobStatus);
+        var latest = Assert.Single((await this.ReadPage(members + "?pageSize=1&page=2")).Items);
+        Assert.Equal(ToReadStatus(written), latest.JobStatus);
         var overview = (await this.Client.GetFromJsonAsync<PagedResponse<WorkspaceOverviewResponse>>($"/v1/pipelines/{pipeline.Id}/workspaces/overview"))!;
         var overviewMember = overview.Items.Single(item => item.Workspace.Id == workspace.Id).Packages!.Items.Single(item => item.PackageId == row.PackageId);
         var mcp = new CatalogueReadTools(this.App.Services.GetRequiredService<IDataCatalogueReadService>(),
             new HttpContextAccessor(), NullLogger<CatalogueReadTools>.Instance);
-        var toolMember = Assert.Single((await mcp.ListWorkspacePackages(pipeline.Id, workspace.Id, default, pageSize: 1)).Items);
+        var toolMember = Assert.Single((await mcp.ListWorkspacePackages(pipeline.Id, workspace.Id, default, page: 2, pageSize: 1)).Items);
+        Assert.Equal((row.PackageId, row.ShortId), (overviewMember.PackageId, overviewMember.ShortId));
+        Assert.Equal((row.PackageId, row.ShortId), (toolMember.PackageId, toolMember.ShortId));
         Assert.Equal(latest.JobStatus, overviewMember.JobStatus);
         Assert.Equal(latest.JobStatus, toolMember.JobStatus);
         Assert.Equal(latest.Aoi.GetRawText(), overviewMember.Aoi.GetRawText());
@@ -85,6 +91,7 @@ public sealed class JobStatusEndpointTests(CatalogueFixture runtime) : Catalogue
         Assert.Equal(workspace.Id, change.JobStatusChange!.WorkspaceId);
         Assert.Equal("open", change.JobStatusChange.Before);
         Assert.Equal("done", change.JobStatusChange.After);
+        Assert.Equal(change.Id, written.CompilationEventId);
         Assert.Equal(written.UpdatedAtUtc, change.OccurredAtUtc);
         Assert.Equal(Actor, change.Actor);
         Assert.Contains(v4.Items, item => item.Id == change.JobStatusChange.AssignmentRoundId && item.EventType == "pipelineAssigned");
@@ -174,8 +181,7 @@ public sealed class JobStatusEndpointTests(CatalogueFixture runtime) : Catalogue
         Assert.Equal(HttpStatusCode.OK, details.StatusCode);
         Assert.Equal(current, (await this.PackageStateAsync(package.Id)).GeometryRef);
         var member = Assert.Single((await this.ReadPage(membership)).Items).JobStatus;
-        Assert.Equal(approved.Revision, member.Revision);
-        Assert.Equal(approved.Qc, member.Qc);
+        Assert.Equal(ToReadStatus(approved), member);
         var history = (await this.Client.GetFromJsonAsync<PackageHistoryResponse>(path + "/history?contractVersion=5"))!;
         Assert.Single(history.Items, item => item.EventType == "jobQcChanged");
         Assert.Single(history.Items, item => item.EventType == "jobStatusChanged");
@@ -239,8 +245,7 @@ public sealed class JobStatusEndpointTests(CatalogueFixture runtime) : Catalogue
         Assert.Equal(HttpStatusCode.OK, back.StatusCode);
         await this.WaitForCount(membership, 1);
         var rematched = Assert.Single((await this.ReadPage(membership)).Items).JobStatus;
-        Assert.Equal(approved.Revision, rematched.Revision);
-        Assert.Equal(approved.Qc, rematched.Qc);
+        Assert.Equal(ToReadStatus(approved), rematched);
 
         var decision = $"/v1/packages/{package.Id}/discarded";
         using var blockedDiscard = await this.Client.PutAsJsonAsync(decision, new { operationId = Guid.NewGuid(), discarded = true, reason = "Still assigned" });
@@ -258,6 +263,7 @@ public sealed class JobStatusEndpointTests(CatalogueFixture runtime) : Catalogue
         var current = Assert.Single((await this.ReadPage(membership)).Items).JobStatus;
         Assert.Equal("open", current.Status);
         Assert.Equal("notReady", current.Qc.Status);
+        Assert.Null(current.CompilationEventId);
         Assert.Null(current.UpdatedBy);
         await this.ExpectConflict(path, "open", done.Revision, "jobStatusRevisionConflict");
         await this.ExpectQcConflict(qcPath, "approve", approved.Revision, "jobStatusRevisionConflict");
@@ -400,11 +406,14 @@ public sealed class JobStatusEndpointTests(CatalogueFixture runtime) : Catalogue
         Assert.Equal(HttpStatusCode.OK, claim.StatusCode);
         this.User(Actor);
         var completed = await this.Write(statusPath, "noUpdate", initial.Revision);
+        this.User(@"PROD\B100003");
         var approved = await this.Review(qcPath, "approve", completed.Revision);
         Assert.True(approved.Changed);
         Assert.Equal("noUpdate", approved.Status);
         Assert.Equal("approved", approved.Qc.Status);
-        Assert.Equal(Actor, approved.Qc.UpdatedBy);
+        Assert.Equal(@"PROD\B100003", approved.Qc.UpdatedBy);
+        Assert.Equal(Actor, approved.UpdatedBy);
+        Assert.Equal(completed.CompilationEventId, approved.CompilationEventId);
         Assert.Equal(completed.UpdatedAtUtc, approved.UpdatedAtUtc);
         Assert.Equal(approved with { Changed = false }, await this.Review(qcPath, "approve", approved.Revision));
         await this.ExpectConflict(statusPath, "noUpdate", completed.Revision, "jobStatusRevisionConflict");
@@ -412,8 +421,8 @@ public sealed class JobStatusEndpointTests(CatalogueFixture runtime) : Catalogue
 
         var undone = await this.Review(qcPath, "undoApproval", approved.Revision);
         Assert.Equal("pending", undone.Qc.Status);
+        Assert.Equal(completed.CompilationEventId, undone.CompilationEventId);
         const string reason = "Ret geometri.\nPrøv igen.";
-        this.User(@"PROD\B100003");
         var rejected = await this.Review(qcPath, "reject", undone.Revision, $"  {reason}  ");
         Assert.Equal("open", rejected.Status);
         Assert.Equal("notReady", rejected.Qc.Status);
@@ -422,7 +431,8 @@ public sealed class JobStatusEndpointTests(CatalogueFixture runtime) : Catalogue
         Assert.Equal(@"PROD\B100003", rejected.UpdatedBy);
         Assert.Equal(rejected.UpdatedBy, rejected.Qc.Rejection.Actor);
         await this.ExpectQcConflict(qcPath, "reject", undone.Revision, "jobStatusRevisionConflict", reason);
-        var expected = new JobStatusResponse(rejected.Status, rejected.Revision, rejected.UpdatedAtUtc, rejected.UpdatedBy, rejected.Qc);
+        Assert.Equal(rejected.Qc.Rejection.EventId, rejected.CompilationEventId);
+        var expected = ToReadStatus(rejected);
         var pageMember = Assert.Single((await this.ReadPage(members + "?pageSize=1")).Items);
         var overview = (await this.Client.GetFromJsonAsync<PagedResponse<WorkspaceOverviewResponse>>($"/v1/pipelines/{pipeline.Id}/workspaces/overview"))!;
         var overviewWorkspace = Assert.Single(overview.Items, item => item.Workspace.Id == workspace.Id);
@@ -430,6 +440,9 @@ public sealed class JobStatusEndpointTests(CatalogueFixture runtime) : Catalogue
         var mcp = new CatalogueReadTools(this.App.Services.GetRequiredService<IDataCatalogueReadService>(),
             new HttpContextAccessor(), NullLogger<CatalogueReadTools>.Instance);
         var toolMember = Assert.Single((await mcp.ListWorkspacePackages(pipeline.Id, workspace.Id, default, pageSize: 1)).Items);
+        Assert.Equal(package.Id, pageMember.PackageId);
+        Assert.Equal((pageMember.PackageId, pageMember.ShortId), (overviewMember.PackageId, overviewMember.ShortId));
+        Assert.Equal((pageMember.PackageId, pageMember.ShortId), (toolMember.PackageId, toolMember.ShortId));
         Assert.Equal(expected, pageMember.JobStatus);
         Assert.Equal(expected, overviewMember.JobStatus);
         Assert.Equal(expected, toolMember.JobStatus);
@@ -449,6 +462,9 @@ public sealed class JobStatusEndpointTests(CatalogueFixture runtime) : Catalogue
         var timeline = (await this.Client.GetFromJsonAsync<PackageHistoryResponse>(history + "?contractVersion=5"))!;
         Assert.Equal(5, timeline.ContractVersion);
         Assert.Equal(3, timeline.Items.Count(item => item.EventType == "jobQcChanged"));
+        var completion = Assert.Single(timeline.Items, item => item.EventType == "jobStatusChanged");
+        Assert.Equal((completed.CompilationEventId!.Value, completed.UpdatedBy, completed.UpdatedAtUtc!.Value),
+            (completion.Id, completion.Actor, completion.OccurredAtUtc));
         var entry = Assert.Single(timeline.Items, item => item.Id == rejected.Qc.Rejection.EventId);
         Assert.Equal("jobQcChanged", entry.EventType);
         Assert.Equal(rejected.Qc.Rejection.Actor, entry.Actor);
@@ -457,6 +473,7 @@ public sealed class JobStatusEndpointTests(CatalogueFixture runtime) : Catalogue
         Assert.Equal(pipeline.DisplayName, entry.PipelineName);
         Assert.Equal(reason, entry.JobQcChange.Reason);
 
+        this.User(Actor);
         var recompiled = await this.Write(statusPath, "done", rejected.Revision);
         Assert.Null(recompiled.Qc.Rejection);
         var reapproved = await this.Review(qcPath, "approve", recompiled.Revision);
@@ -464,6 +481,7 @@ public sealed class JobStatusEndpointTests(CatalogueFixture runtime) : Catalogue
         Assert.Equal(new JobQcResponse("notReady", null, null, null), reopened.Qc);
         var refreshed = (await this.Client.GetFromJsonAsync<PackageHistoryResponse>(history + "?contractVersion=5"))!;
         var invalidation = Assert.Single(refreshed.Items, item => item.JobQcChange?.Action == "compilationChanged");
+        Assert.Equal(invalidation.Id, reopened.CompilationEventId);
         Assert.Equal(reopened.UpdatedBy, invalidation.Actor);
         Assert.Equal(reopened.UpdatedAtUtc, invalidation.OccurredAtUtc);
         Assert.Equal(("done", "open", "approved", "notReady"), (invalidation.JobQcChange!.CompilationBefore,
@@ -528,7 +546,7 @@ public sealed class JobStatusEndpointTests(CatalogueFixture runtime) : Catalogue
         using var response = await this.Client.PostAsJsonAsync(path, new { action, expectedRevision, reason });
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.True(response.Headers.CacheControl?.NoStore == true);
-        return (await response.Content.ReadFromJsonAsync<JobStatusMutationResponse>())!;
+        return await ReadReceipt(response);
     }
 
     private async Task ExpectQcConflict(string path, string action, string revision, string conflict, string? reason = null) {
@@ -555,8 +573,21 @@ public sealed class JobStatusEndpointTests(CatalogueFixture runtime) : Catalogue
         using var response = await this.Client.PutAsJsonAsync(path, new { status, expectedRevision });
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.True(response.Headers.CacheControl?.NoStore == true);
-        return (await response.Content.ReadFromJsonAsync<JobStatusMutationResponse>())!;
+        return await ReadReceipt(response);
     }
+
+    private static async Task<JobStatusMutationResponse> ReadReceipt(HttpResponseMessage response) {
+        using var wire = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        var id = wire.RootElement.GetProperty("compilationEventId");
+        var receipt = wire.RootElement.Deserialize<JobStatusMutationResponse>(JsonSerializerOptions.Web)!;
+        Assert.Equal(id.ValueKind == JsonValueKind.Null ? (Guid?)null : id.GetGuid(), receipt.CompilationEventId);
+        return receipt;
+    }
+
+    private static JobStatusResponse ToReadStatus(JobStatusMutationResponse receipt) =>
+        new(receipt.Status, receipt.Revision, receipt.UpdatedAtUtc, receipt.UpdatedBy, receipt.Qc) {
+            CompilationEventId = receipt.CompilationEventId,
+        };
 
     private async Task ExpectConflict(string path, string status, string expectedRevision, string reason) {
         using var response = await this.Client.PutAsJsonAsync(path, new { status, expectedRevision });

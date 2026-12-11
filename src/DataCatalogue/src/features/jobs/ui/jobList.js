@@ -28,6 +28,7 @@ import { getJobsForAoiFromJobs } from "../../relations/services/relationService.
 import { createJobStore } from "../state/jobStore.js";
 import { getLiveJobPresentation } from "./liveJobPresentation.js";
 import { createPackageHistory } from "./createPackageHistory.js";
+import { createMainMapActorProfiles } from "../services/createMainMapActorProfiles.js";
 import { createPackageHistoryLoader } from "../services/createPackageHistoryLoader.js";
 import { createJobsFocusRecovery } from "./createJobsFocusRecovery.js";
 import { createJobActorAvatar } from "./createJobActorAvatar.js";
@@ -71,6 +72,7 @@ export function createJobList({
   scrollContainer,
   readPackageHistory,
   readPackageHistoryProfile,
+  actorProfiles,
   onStatusChange = () => {},
 } = {}) {
   const rootElement = document.createElement("div");
@@ -121,11 +123,34 @@ export function createJobList({
   const collapsedPackageIds = new Set();
   let historyView = null;
   let mainMapActive = true;
+  let panelOpen = false;
+  let compilerRows = [];
+  const ownActorProfiles =
+    live && !actorProfiles && readPackageHistoryProfile
+      ? createMainMapActorProfiles(readPackageHistoryProfile)
+      : null;
+  const profiles = actorProfiles ?? ownActorProfiles;
+
+  function syncCompilerVisibility() {
+    profiles?.setVisibleCompilers(panelOpen && mainMapActive ? compilerRows : []);
+  }
+
+  function registerCompiler({ packageId, jobStatus }, { element, showProfile }) {
+    compilerRows.push({
+      packageId,
+      eventId: jobStatus.compilationEventId,
+      actor: jobStatus.updatedBy,
+      showProfile,
+      isVisible: () => content.contains(element) && !element.closest("details:not([open])"),
+    });
+  }
   let commentViewer = null;
   let currentRefresh = null;
   const history = createPackageHistoryLoader({
     read: readPackageHistory,
-    readProfile: readPackageHistoryProfile,
+    readProfile:
+      profiles &&
+      ((id, eventId, options) => profiles.read(id, eventId, { ...options, retry: true })),
     onChange(snapshot) {
       if (!historyView || historyView.packageId !== snapshot.packageId) return;
       const scrollTop = scrollContainer?.scrollTop;
@@ -134,16 +159,12 @@ export function createJobList({
     },
   });
 
-  function getHistoryProfile(packageId, actor, snapshot = history.getSnapshot()) {
-    if (snapshot.packageId !== packageId) return undefined;
-    return snapshot.entries.find((entry) => entry.actorIdentity === actor && entry.profile)
-      ?.profile;
-  }
-
-  function getKnownProfile(packageId, actor, snapshot) {
+  function getKnownProfile(packageId, actor, snapshot = history.getSnapshot()) {
     return (
-      getHistoryProfile(packageId, actor, snapshot) ??
-      feedbackViewer?.getCachedProfile(packageId, actor)
+      profiles?.getProfile(actor) ??
+      (snapshot.packageId === packageId
+        ? snapshot.entries.find((entry) => entry.actorIdentity === actor && entry.profile)?.profile
+        : undefined)
     );
   }
 
@@ -152,8 +173,8 @@ export function createJobList({
         list: rootElement,
         host: scrollContainer ?? rootElement,
         getJob: (id) => !isQcMode(packageScope) && getJobById(currentState.jobs, id),
-        readProfile: readPackageHistoryProfile,
-        getHistoryProfile,
+        readProfile: profiles?.read,
+        getKnownProfile,
         onOpen: () => commentViewer?.close(),
         restoreFocus(id) {
           if (id) focusRecovery.restore({ jobId: id, action: "qc:feedback" });
@@ -402,6 +423,7 @@ export function createJobList({
         : undefined;
     historyView = null;
     history.select(packageId || null);
+    compilerRows = [];
     historyView = renderJobList({
       rootElement: content,
       liveStatusToolbar,
@@ -417,7 +439,15 @@ export function createJobList({
       jobFilters,
       aoiFilter,
       packageScope,
-      qcActions: isQcMode(packageScope) ? { updateQc, openQcRejection, getKnownProfile } : null,
+      qcActions: isQcMode(packageScope)
+        ? {
+            updateQc,
+            openQcRejection,
+            getKnownProfile,
+            ...(profiles &&
+              viewMode === JOB_LIST_VIEW_MODE.LIST && { registerCompiler, syncCompilerVisibility }),
+          }
+        : null,
       selectedJobId,
       viewMode,
       expandedJobIds,
@@ -434,6 +464,7 @@ export function createJobList({
       clearJobMapFocus,
     });
 
+    syncCompilerVisibility();
     historyView?.restoreScroll(historyPosition);
     if (sourceMode === "live" && Number.isFinite(scrollTop)) {
       scrollContainer.scrollTop = scrollTop;
@@ -505,9 +536,14 @@ export function createJobList({
 
   return {
     element: rootElement,
+    setPanelOpen(open) {
+      panelOpen = open;
+      syncCompilerVisibility();
+    },
     setMainMapActive(active) {
       if (mainMapActive === active) return;
       mainMapActive = active;
+      syncCompilerVisibility();
       if (!active) {
         retireQcView();
         mainMapVisit++;
@@ -637,6 +673,9 @@ export function createJobList({
       rejectionDialog?.destroy();
       feedbackViewer?.destroy();
       history.destroy();
+      compilerRows = [];
+      profiles?.setVisibleCompilers([]);
+      ownActorProfiles?.destroy();
       historyView = null;
       focusRecovery.destroy();
       unsubscribeJobs();
@@ -1539,6 +1578,7 @@ function createPackageGroup({ group, collapsedPackageIds, cardOptions }) {
     else collapsedPackageIds.add(group.key);
     cardOptions.commentViewer?.syncList();
     cardOptions.feedbackViewer?.sync();
+    cardOptions.qcActions?.syncCompilerVisibility?.();
   });
   return container;
 }
@@ -1886,15 +1926,17 @@ function createCompilationAttribution(job, getKnownProfile) {
   time.textContent = updatedAtUtc ? ` · ${historyTimeLabel(updatedAtUtc)}` : "";
   const avatar = createJobActorAvatar();
   element.append(avatar.element, actor, time);
-  function update(snapshot) {
-    const profile = getKnownProfile(job.packageId, updatedBy, snapshot);
+  function showProfile(profile) {
     const displayName = profile?.displayName;
     const account = historyActorLabel(updatedBy);
     actor.textContent = `${label} ${displayName ? `${displayName} (${account})` : account}`;
     avatar.update(profile);
   }
+  function update(snapshot) {
+    showProfile(getKnownProfile(job.packageId, updatedBy, snapshot));
+  }
   update();
-  return { element, update };
+  return { element, update, showProfile };
 }
 
 function createQcWorkflow({
@@ -1914,6 +1956,7 @@ function createQcWorkflow({
   evidence.className = "job-qc-status";
   evidence.textContent = `${getJobStatusLabel(job.status)} · ${approved ? "Approved" : "Pending QC"}`;
   workflow.append(evidence, compiler.element, actions);
+  qcActions.registerCompiler?.(job, compiler);
   const options = approved
     ? [["undoApproval", "Undo approval"]]
     : [

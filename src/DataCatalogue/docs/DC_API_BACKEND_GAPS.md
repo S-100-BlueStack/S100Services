@@ -2,7 +2,7 @@
 
 Use the [tracker](PROJECT_TRACKER.md) for current priorities and acceptance,
 and [backend contracts](BACKEND_CONTRACTS.md) for source-verified resources.
-Current follow-ups include local acceptance of the QC frontend candidate,
+Current follow-ups include Compilation actor deployment, verification of
 coordinated History v5 rollout, archived Package
 discovery, deployed search verification, broader binding concurrency and
 Workspace lock deployment verification. The tracker records local acceptance of COMMENT-01.
@@ -25,10 +25,10 @@ unverified. History v5 supersedes the earlier v4 deployment target.
 
 The contextual QC backend was accepted at
 `3adb2ba92e764571e46b0eb29efde2b714fb23e0` with local backend and frontend
-tests passing as reported by the user. FE-01 supplies contextual QC and shared
-History v5 readers. Local acceptance and compatible deployment are pending.
-Use isolated data until the backend and all v5 readers, including Discard/Reopen
-verification, are deployed together. Whole-Package completion and archival remain
+tests passing as reported by the user. The user accepted the QC frontend and
+committed it at `748b019f412cf36c6a28130d93ad75b76ba5b7f1`, including shared
+History v5 readers and Discard/Reopen verification. Verify compatible rollout
+across the backend and all v5 readers before shared use. Whole-Package completion and archival remain
 separate. QC role separation is deferred. `DC-QC-REWORK-PACKAGE-01` tracks
 future related-Package creation on rejection, including decisions on copied
 content, references, assignment, source lifecycle and atomic retry safety.
@@ -41,23 +41,24 @@ remains independent.
 
 ## Main Map presentation follow-ups
 
-- **PAGE-02.** The 25-Package UI page bounds rendered DOM. The live adapter
-  still reads the complete membership snapshot using the Workspace overview
-  and `collectPages` for fallback and continuation. `loadLivePackageMetadata`
-  can issue targeted reads for large catalogues. Measure requests, payload,
-  latency and refresh at representative volumes before proposing server-side
-  Main Map filtering, pagination or summary counts. Coordinate that design
-  with map eligibility and outstanding counts.
-- **Compiler profile evidence.** `JobStatusResponse` carries the recorded
-  Compilation account and time but no Compilation event ID. The shared
-  revision is opaque. Reliable name/photo coverage for every QC row would
-  require separate approval of an additive reference such as
-  `compilationEventId`. Preserve the reference across QC-only writes, update
-  it on actual Compilation changes, and reset it with the assignment round.
-  The frontend could then reuse the existing event-scoped profile read with
-  bounded visible-page enrichment. Current UI falls back to the recorded
-  account and can use matching authorized profile evidence already loaded
-  for that Package. QC rejection already supplies its actual event reference.
+- **DC-QC-ACTOR-01.** The user locally accepted Compilation attribution in
+  the QC list and committed FE-01 at `58cfd5605fd5304ba5eccd8533796c36577b52a7`.
+  The accepted BE-01 files were verified at their canonical paths in
+  `a9da629d`. Deployment is pending. Corrected backend Windows checks and
+  the distinct compiler/reviewer account scenario remain unconfirmed.
+- **PAGE-02.** Discovery is complete and the A/B/C direction is approved.
+  The user locally accepted and committed BE-01 at
+  `8faeebd054163c97a768d28513b754a15d51ecee`. The FE-01 candidate uses the
+  [exact-ID metadata contract](BACKEND_CONTRACTS.md#page-02a-be-01---exact-id-package-metadata)
+  for authoritative multi-ID reads, preserving the bounded list shortcut
+  and independent full Workspace membership. In controlled transport
+  fixtures, 250 and 2,500 metadata requests became 2 and 13 batches,
+  respectively. Native browser, IIS and CoreHost performance remains
+  unmeasured. Local FE acceptance is pending and deployment order is
+  backend first. B evaluates membership geometry omission. C considers
+  server-side filtering and complete-group pagination if measurements
+  justify it. Preserve all matching map contexts and independent Workspace
+  counts. See the [tracker](PROJECT_TRACKER.md) for fixture evidence.
 
 ## PAGE-01 - Retained search and historical lifecycle (2026-12-01)
 
@@ -386,7 +387,9 @@ Source verified at backend commit `313ea65a4fc07276da587a3f0acb038b72190e66`. Th
 
 - **PAGE-01 assignment summary:** `GET /v1/packages` now returns direct `hasPipeline` and `pipelineBindings`, without per-row binding fan-out. Full-text search and historical Job status discovery are still unsupported.
 - **GEO-01 bulk Package AOI:** `GET /v1/packages/geometry` now supplies paged stored Esri AOIs. The candidate's opt-in overview is not a Feature Service and does not alter selected Package geometry.
-- **PAGE-02 remains open:** the main-map contextual Jobs loader still reads per-Workspace Package membership plus individual Package metadata. The new geometry page supplies no Workspace membership, so it cannot replace those reads.
+- **PAGE-02 follow-up:** the Main Map still loads full Workspace membership.
+  PAGE-02A batches authoritative multi-ID metadata reads. The geometry
+  page supplies no membership and remains a separate read.
 
 Manual Workspace overrides, persistent comments and real Job workflow status remain independent backend gaps. Do not mark either newly available endpoint as deployed/accepted without live testing. Earlier statements below reflect the contracts available at their recorded dates. See [DC_BE_FE_01_VALIDATION.md](DC_BE_FE_01_VALIDATION.md).
 

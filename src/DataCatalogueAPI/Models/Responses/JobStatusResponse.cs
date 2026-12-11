@@ -4,8 +4,13 @@ namespace DataCatalague.Api.Models.V1;
 
 public record JobStatusResponse(string Status, string Revision, DateTimeOffset? UpdatedAtUtc, string? UpdatedBy, JobQcResponse Qc)
 {
+    /// <summary>The committed event for the current Compilation attribution, if available.</summary>
+    public Guid? CompilationEventId { get; init; }
+
     internal static JobStatusResponse FromSnapshot(JobStatusSnapshot status) =>
-        new(status.Status, status.Revision, status.UpdatedAtUtc, status.UpdatedBy, JobQcResponse.FromSnapshot(status.Qc));
+        new(status.Status, status.Revision, status.UpdatedAtUtc, status.UpdatedBy, JobQcResponse.FromSnapshot(status.Qc)) {
+            CompilationEventId = status.CompilationEventId,
+        };
 }
 
 public sealed record JobStatusMutationResponse(
@@ -15,7 +20,9 @@ public sealed record JobStatusMutationResponse(
     internal static JobStatusMutationResponse FromResult((JobStatusSnapshot Status, bool Changed) result) {
         var current = result.Status;
         return new(current.Status, current.Revision, current.UpdatedAtUtc, current.UpdatedBy,
-            JobQcResponse.FromSnapshot(current.Qc), result.Changed);
+            JobQcResponse.FromSnapshot(current.Qc), result.Changed) {
+            CompilationEventId = current.CompilationEventId,
+        };
     }
 }
 

@@ -3,10 +3,6 @@ import { createJobActorAvatar } from "./createJobActorAvatar.js";
 import { historyActorLabel, historyTimeLabel } from "../../../shared/domain/historyPresentation.js";
 import { getLiveJobPresentation } from "./liveJobPresentation.js";
 
-const PROFILE_LIMIT = 24;
-const PROFILE_TTL = 5 * 60_000;
-const FAILURE_TTL = 60_000;
-
 export function createQcFeedbackViewer({
   list,
   host,
@@ -14,7 +10,7 @@ export function createQcFeedbackViewer({
   onOpen,
   restoreFocus,
   readProfile,
-  getHistoryProfile,
+  getKnownProfile,
 }) {
   const view = document.defaultView ?? window;
   const element = document.createElement("section");
@@ -63,21 +59,6 @@ export function createQcFeedbackViewer({
   host.append(element);
 
   let selection = null;
-  const profiles = new Map();
-
-  function cachedProfile(packageId, account, eventId) {
-    let unavailable;
-    for (const [key, entry] of profiles) {
-      if (entry.expires <= Date.now()) {
-        profiles.delete(key);
-        continue;
-      }
-      if (entry.packageId !== packageId || entry.account !== account) continue;
-      if (entry.profile) return entry.profile;
-      if (entry.eventId === eventId) unavailable = null;
-    }
-    return unavailable;
-  }
 
   function showActor(account, profile) {
     const label = historyActorLabel(account);
@@ -111,15 +92,6 @@ export function createQcFeedbackViewer({
     ) {
       return;
     }
-    const key = JSON.stringify([packageId, eventId, account]);
-    if (profiles.size >= PROFILE_LIMIT) profiles.delete(profiles.keys().next().value);
-    profiles.set(key, {
-      packageId,
-      eventId,
-      account,
-      profile,
-      expires: Date.now() + (profile ? PROFILE_TTL : FAILURE_TTL),
-    });
     current.profile = profile;
     showActor(account, profile);
   }
@@ -262,8 +234,7 @@ export function createQcFeedbackViewer({
       onOpen();
       const { packageId } = currentJob;
       const account = rejection.actor;
-      const profile =
-        getHistoryProfile?.(packageId, account) ?? cachedProfile(packageId, account, eventId);
+      const profile = getKnownProfile?.(packageId, account);
       selection = {
         id: job.id,
         packageId,
@@ -301,12 +272,10 @@ export function createQcFeedbackViewer({
 
   return {
     createButton,
-    getCachedProfile: cachedProfile,
     sync,
     close,
     destroy() {
       close();
-      profiles.clear();
       list.removeEventListener("keydown", onEscape);
       element.remove();
     },

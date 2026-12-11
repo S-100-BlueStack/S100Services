@@ -33,6 +33,20 @@ public static class OpenApiConfiguration
 
                 options.AddDocumentTransformer<ApiVersionDocumentTransformer>();
                 options.AddSchemaTransformer((schema, context, _) => {
+                    if (context.JsonTypeInfo.Type == typeof(PackageMetadataBatchRequest) && schema.Properties is { } batch) {
+                        batch["packageIds"] = new OpenApiSchema {
+                            Type = JsonSchemaType.Array,
+                            MinItems = 1,
+                            MaxItems = PackageMetadataBatchRequest.MaximumIds,
+                            UniqueItems = true,
+                            Items = new OpenApiSchema {
+                                Type = JsonSchemaType.String,
+                                MinLength = 1,
+                                MaxLength = PackageMetadataBatchRequest.MaximumIdLength,
+                                Description = "A nonblank exact canonical ID of at most 200 decoded UTF-16 code units.",
+                            },
+                        };
+                    }
                     if (context.JsonTypeInfo.Type == typeof(PackageDescriptionEditEntryRequest) && schema.Properties is { } entries) {
                         schema.AdditionalPropertiesAllowed = false;
                         // The formatter keeps the original number token to distinguish integers

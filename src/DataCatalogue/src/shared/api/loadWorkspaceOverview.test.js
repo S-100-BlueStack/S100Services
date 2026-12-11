@@ -31,8 +31,8 @@ const overviewRow = (pipeline, index, members = []) => ({
 test("two overview requests hydrate 33 Workspace polygons and initial scoped Jobs without legacy reads", async () => {
   const calls = [];
   const service = createCatalogueService({
-    async request(path, { query } = {}) {
-      calls.push({ path, query });
+    async request(path, { query, method, body } = {}) {
+      calls.push({ path, query, method, body });
       if (path === "/v1/pipelines")
         return response(
           [
@@ -76,9 +76,12 @@ test("two overview requests hydrate 33 Workspace polygons and initial scoped Job
           query.pageSize
         );
       }
-      if (path.startsWith("/v1/packages/")) {
-        const id = decodeURIComponent(path.slice("/v1/packages/".length));
-        return { id, metaData: { shortId: id }, severity: "0" };
+      if (path === "/v1/packages/metadata/batch") {
+        assert.equal(method, "POST");
+        return {
+          items: body.packageIds.map((id) => ({ id, metaData: { shortId: id }, severity: "0" })),
+          missingPackageIds: [],
+        };
       }
       throw new Error(`Unexpected legacy route: ${path}`);
     },
@@ -102,6 +105,10 @@ test("two overview requests hydrate 33 Workspace polygons and initial scoped Job
   const { jobs } = await adapter.loadJobs();
   assert.equal(jobs.length, 2);
   assert.deepEqual(new Set(jobs.map((job) => job.pipelineId)), new Set(["enc", "paper"]));
+  assert.deepEqual(
+    calls.filter(({ path }) => path.startsWith("/v1/packages")).map(({ body }) => body),
+    [{ packageIds: ["pkg-enc", "pkg-paper"] }]
+  );
   assert.equal(calls.filter(({ path }) => path.endsWith("/workspaces/overview")).length, 2);
   assert.equal(calls.filter(({ path }) => path === "/v1/workspaces").length, 0);
   assert.equal(

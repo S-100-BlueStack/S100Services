@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { createCatalogueService } from "../../../shared/api/catalogueService.js";
 import { bindingCommentKey } from "../../../shared/api/bindingComments.js";
 import { createJobList } from "./jobList.js";
 import { createPackageHistoryList } from "./createPackageHistory.js";
@@ -1552,22 +1553,25 @@ test("History paging and profile enrichment preserve expanded evidence and the f
 
       const action = findByClass(history, "package-history__more")[0];
       action.dispatchEvent({ type: "click" });
-      await Promise.resolve();
+      await new Promise(setImmediate);
       assertReadingPosition();
       assert.equal(action.hidden, true);
       assert.deepEqual(calls, [
         [job.packageId, null],
         [job.packageId, "descriptions"],
       ]);
-      assert.equal(profileCalls.length, 2);
+      assert.equal(profileCalls.length, 1, "The cancelled transport still owns the request slot");
       assert.equal(profileCalls[0].signal.aborted, true);
+      profileCalls[0].resolve({ displayName: "Retired" });
+      await new Promise(setImmediate);
+      assert.equal(profileCalls.length, 2);
       assert.deepEqual(
         [profileCalls[1].id, profileCalls[1].eventId],
         [job.packageId, "descriptions"]
       );
 
       profileCalls[1].resolve({ displayName: "Example user", photoSrc: null });
-      await Promise.resolve();
+      await new Promise(setImmediate);
       assertReadingPosition();
       assert.match(elementText(history), /Example user/);
       assert.equal(calls.length, 2);
@@ -1860,7 +1864,7 @@ test("Profile enrichment updates only History and preserves the mounted scroll a
       scroll.scrollTop = 32;
       scroll.focus();
       resolveProfile({ displayName: "Example user", photoSrc: null });
-      await Promise.resolve();
+      await new Promise(setImmediate);
       assert.equal(findByClass(overlay.element, "job-details")[0], details);
       assert.equal(findByClass(history, "package-history__scroll")[0], scroll);
       assert.equal(scroll.scrollTop, 32);
@@ -3177,6 +3181,7 @@ test("QC feedback profile requests use the recorded event and ignore late respon
     const photo = findByTag(feedback, "img")[0];
     try {
       click(trigger());
+      await new Promise(setImmediate);
       assert.match(elementText(feedback), /B123456/);
       assert.match(elementText(feedback), /Rejection reason/);
       assert.match(elementText(feedback), /Recorded before directory lookup/);
@@ -3215,6 +3220,7 @@ test("QC feedback profile requests use the recorded event and ignore late respon
       current = rejected(firstEvent, firstActor);
       await store.loadJobs();
       click(trigger());
+      await new Promise(setImmediate);
       assert.equal(reads.length, 3);
       reads[2].reject(new Error("Directory unavailable"));
       await new Promise(setImmediate);
@@ -3222,6 +3228,7 @@ test("QC feedback profile requests use the recorded event and ignore late respon
       assert.equal(photo.getAttribute("src"), null);
       click(dismiss);
       click(trigger());
+      await new Promise(setImmediate);
       assert.equal(reads.length, 3, "A recent failed profile lookup does not immediately retry");
       list.setPackageScope({ mode: "qc", pipelineIds: ["enc"] });
       assert.equal(feedback.hidden, true);
@@ -3229,5 +3236,318 @@ test("QC feedback profile requests use the recorded event and ignore late respon
       list.destroy();
       store.destroy();
     }
+  });
+});
+
+const compilationEvent = (number) => `00000000-0000-4000-8000-${String(number).padStart(12, "0")}`;
+const compilerAccount = (number) => `GST\\B${number}`;
+const compilationUtc = "2026-12-10T09:00:00.1234567Z";
+
+function compilerJob(base, number, compiler, options = {}) {
+  const {
+    workspaceId = "east",
+    pipelineId = "enc",
+    event = number,
+    status = "done",
+    qcStatus = "pending",
+  } = options;
+  return {
+    ...base,
+    id: `${number}:${pipelineId}:${workspaceId}`,
+    packageId: `opaque/package ${number}`,
+    severity: String(number),
+    pipelineId,
+    workspaceId,
+    status,
+    jobStatus: {
+      status,
+      revision: "A".repeat(64),
+      updatedBy: compiler,
+      updatedAtUtc: compilationUtc,
+      compilationEventId: compilationEvent(event),
+      qc: {
+        status: qcStatus,
+        updatedBy: qcStatus === "approved" ? compilerAccount(900) : null,
+        updatedAtUtc: qcStatus === "approved" ? compilationUtc : null,
+        rejection: null,
+      },
+    },
+  };
+}
+
+test("Live QC list uses only current-page compiler events and patches mounted attribution", async (t) => {
+  await withAsyncDocument(async () => {
+    const { job } = fixture("live");
+    const rows = Array.from({ length: 51 }, (_, index) => {
+      const number = index + 1;
+      const actor = number <= 25 ? (number % 2 ? 100 : 200) : number <= 50 ? 500 : 600;
+      return compilerJob(job, number, compilerAccount(number === 2 ? 300 : actor), {
+        status: number === 1 ? "noUpdate" : "done",
+      });
+    });
+    rows.push(
+      compilerJob(job, 2, compilerAccount(400), { workspaceId: "west", event: 102 }),
+      compilerJob(job, 52, compilerAccount(700), { qcStatus: "approved" }),
+      compilerJob(job, 53, compilerAccount(800), { pipelineId: "paper" })
+    );
+    delete rows[4].jobStatus.compilationEventId;
+    let loads = 0;
+    let emissions = 0;
+    let historyPages = 0;
+    let scopeChanges = 0;
+    const store = createJobStore({
+      service: {
+        async loadJobs() {
+          loads++;
+          return { ok: true, data: { jobs: rows } };
+        },
+      },
+    });
+    await store.loadJobs();
+    const unsubscribe = store.subscribe(() => emissions++);
+    const calls = [];
+    let releaseFirst;
+    const catalogue = createCatalogueService({
+      async request(path, { signal }) {
+        calls.push({ path, signal });
+        const [, , , id, route, eventId, resource] = path.split("/");
+        assert.equal(route, "history");
+        assert.equal(resource, "profile");
+        const item = rows.find(
+          (entry) =>
+            entry.packageId === decodeURIComponent(id) &&
+            entry.jobStatus.compilationEventId === eventId
+        );
+        assert.ok(item, "The canonical Package/event pair identifies the Compilation change");
+        if (item === rows[0]) {
+          await new Promise((resolve) => {
+            releaseFirst = resolve;
+          });
+        }
+        return {
+          actor: item.jobStatus.updatedBy,
+          displayName: `<Compiler ${item.jobStatus.updatedBy.split("B").at(-1)}>`,
+          photoMediaType: "image/jpeg",
+          photoBase64: "/9j/AA==",
+        };
+      },
+    });
+    const overlay = createJobsOverlay({
+      jobStore: store,
+      sourceMode: "live",
+      onScopeChange() {
+        scopeChanges++;
+      },
+      async readPackageHistory() {
+        historyPages++;
+        return { items: [], nextBefore: null };
+      },
+      readPackageHistoryProfile: catalogue.packageHistoryProfile,
+    });
+    overlay.setPipelineCatalogue([
+      {
+        id: "enc",
+        name: "ENC",
+        workspaces: [
+          { pipelineId: "enc", workspaceId: "east", name: "East" },
+          { pipelineId: "enc", workspaceId: "west", name: "West" },
+        ],
+      },
+    ]);
+    const { element } = overlay;
+    const click = (node) => node.dispatchEvent(new Event("click"));
+    const next = findByTag(element, "button").find(({ title }) => title === "Next page");
+    const previous = findByTag(element, "button").find(({ title }) => title === "Previous page");
+    const [compilationMode, qcMode] = findByTag(element, "input").filter(
+      (node) => node.name === "dc-package-work-mode"
+    );
+    const mode = (radio) => {
+      compilationMode.checked = radio === compilationMode;
+      qcMode.checked = radio === qcMode;
+      radio.dispatchEvent(new Event("change"));
+    };
+    const status = (value) => {
+      const select = findByTag(element, "select")[0];
+      select.value = value;
+      select.dispatchEvent(new Event("change"));
+    };
+    const group = () => findByClass(element, "job-list__package-group")[0];
+    const toggle = (open) => {
+      const current = group();
+      current.open = open;
+      current.isConnected = true;
+      current.dispatchEvent(new Event("toggle"));
+    };
+    const firstAttribution = () => findByClass(element, "job-qc-compiler")[0];
+    try {
+      mode(qcMode);
+      toggle(false);
+      await new Promise(setImmediate);
+      assert.equal(calls.length, 0, "The panel starts closed");
+
+      overlay.setPanelOpen(true);
+      const compiler = firstAttribution();
+      const action = findByClass(element, "job-status-button")[0];
+      action.focus();
+      element.scrollTop = 137;
+      const before = { emissions, scopeChanges };
+      assert.match(elementText(compiler), /No update by B100/);
+      await new Promise(setImmediate);
+      assert.equal(calls.length, 2, "Only the two visible uncached accounts on page 1");
+      assert.equal(
+        calls[0].path,
+        `/v1/packages/opaque%2Fpackage%201/history/${compilationEvent(1)}/profile`
+      );
+      releaseFirst();
+      await new Promise(setImmediate);
+      assert.equal(firstAttribution(), compiler);
+      assert.equal(document.activeElement, action);
+      assert.equal(element.scrollTop, 137);
+      assert.deepEqual({ emissions, scopeChanges }, before);
+      assert.match(elementText(compiler), /No update by <Compiler 100> \(B100\)/);
+      assert.equal(findByTag(compiler, "b").length, 0);
+      assert.equal(findByTag(compiler, "time")[0].dateTime, compilationUtc);
+      assert.equal(
+        findByTag(compiler, "img")[0].getAttribute("src"),
+        "data:image/jpeg;base64,/9j/AA=="
+      );
+      assert.equal(historyPages, 0);
+
+      toggle(true);
+      await new Promise(setImmediate);
+      assert.equal(calls.length, 4, "Expanding one group adds its two distinct accounts");
+      click(next);
+      await new Promise(setImmediate);
+      assert.equal(calls.length, 5);
+      assert.ok(calls[4].path.includes("package%2026/"));
+      click(next);
+      await new Promise(setImmediate);
+      assert.equal(calls.length, 6);
+      assert.ok(calls[5].path.includes("package%2051/"));
+      click(previous);
+      click(previous);
+      await overlay.refreshJobs({ automatic: true });
+      await new Promise(setImmediate);
+      assert.equal(loads, 2);
+      assert.equal(calls.length, 6, "Cached current-page profiles survive refresh and paging");
+      assert.equal(historyPages, 0);
+
+      status("approved");
+      await new Promise(setImmediate);
+      assert.equal(calls.length, 7);
+      assert.ok(calls[6].path.includes("package%2052/"));
+      assert.match(elementText(firstAttribution()), /Compiled by <Compiler 700> \(B700\)/);
+      assert.doesNotMatch(elementText(firstAttribution()), /B900/);
+      mode(compilationMode);
+      await new Promise(setImmediate);
+      assert.equal(calls.length, 7, "Compilation does not enrich list rows");
+      mode(qcMode);
+      await overlay.showJobDetails({ jobId: rows.at(-2).id });
+      await new Promise(setImmediate);
+      assert.equal(historyPages, 1, "Only opening Details reads a History page");
+      assert.equal(calls.length, 7);
+      click(findByClass(element, "data-catalogue-overlay-panel__back")[0]);
+      assert.match(elementText(firstAttribution()), /<Compiler 700>/);
+      t.diagnostic(
+        "51 pending Package groups: 2 initial profile reads; 2 on expansion; 1 per next page; 0 on cache hits, refresh, or Compilation. Zero History page reads until Details."
+      );
+    } finally {
+      overlay.destroy();
+      unsubscribe();
+      store.destroy();
+    }
+  });
+});
+
+test("QC compiler work retires on reference, scope, panel, navigation and view changes", async () => {
+  await withAsyncDocument(async () => {
+    const { job } = fixture("live");
+    let row = compilerJob(job, 1, compilerAccount(100));
+    const store = createJobStore({
+      service: {
+        async loadJobs() {
+          return { ok: true, data: { jobs: [row] } };
+        },
+      },
+    });
+    await store.loadJobs();
+    const reads = [];
+    const list = createJobList({
+      store,
+      sourceMode: "live",
+      async readPackageHistory() {
+        return { items: [], nextBefore: null };
+      },
+      readPackageHistoryProfile(packageId, event, { actor, signal }) {
+        return new Promise((resolve) => reads.push({ packageId, event, actor, signal, resolve }));
+      },
+    });
+    const scope = (workspaceId) =>
+      list.setPackageScope({
+        mode: "qc",
+        pipelineIds: ["enc"],
+        workspaceKeys: [JSON.stringify(["enc", workspaceId])],
+      });
+    const compiler = () => findByClass(list.element, "job-qc-compiler")[0];
+    let lastAttribution;
+    try {
+      scope("east");
+      list.setPanelOpen(true);
+      await new Promise(setImmediate);
+      const original = compiler();
+      assert.equal(reads.length, 1);
+
+      row = compilerJob(job, 1, compilerAccount(100), { event: 2 });
+      await store.loadJobs();
+      assert.equal(reads[0].signal.aborted, true);
+      assert.equal(reads.length, 1, "A new event waits for the old transport to settle");
+      reads[0].resolve({ displayName: "Retired" });
+      await new Promise(setImmediate);
+      assert.equal(reads[1].event, compilationEvent(2));
+      assert.doesNotMatch(elementText(original), /Retired/);
+      assert.doesNotMatch(elementText(compiler()), /Retired/);
+
+      list.setPanelOpen(false);
+      await new Promise(setImmediate);
+      assert.equal(reads[1].signal.aborted, true);
+      reads[1].resolve(null);
+      scope("west");
+      list.setPanelOpen(true);
+      await new Promise(setImmediate);
+      assert.equal(reads.length, 2);
+      assert.equal(compiler(), undefined);
+
+      scope("east");
+      await new Promise(setImmediate);
+      assert.equal(reads.length, 3);
+      await list.showJobDetails({ jobId: row.id });
+      await new Promise(setImmediate);
+      assert.equal(reads[2].signal.aborted, true);
+      reads[2].resolve(null);
+      list.showJobListFromDetails();
+      await new Promise(setImmediate);
+      assert.equal(reads.length, 4);
+
+      list.setMainMapActive(false);
+      await new Promise(setImmediate);
+      assert.equal(reads[3].signal.aborted, true);
+      reads[3].resolve(null);
+      row = compilerJob(job, 1, compilerAccount(200), { event: 3 });
+      await store.loadJobs();
+      assert.equal(reads.length, 4, "Inactive Main Map does not start a lookup after refresh");
+      list.setMainMapActive(true);
+      await new Promise(setImmediate);
+      assert.equal(reads.length, 5);
+      assert.equal(reads[4].actor, compilerAccount(200));
+      assert.equal(reads[4].event, compilationEvent(3));
+      lastAttribution = compiler();
+    } finally {
+      list.destroy();
+      store.destroy();
+    }
+    assert.equal(reads[4].signal.aborted, true);
+    reads[4].resolve({ displayName: "After disposal" });
+    await new Promise(setImmediate);
+    assert.doesNotMatch(elementText(lastAttribution), /After disposal/);
   });
 });

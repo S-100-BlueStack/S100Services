@@ -30,6 +30,7 @@ membership rows. `packageId`, `shortId`, `aoi`, ordering and paging are unchange
   "revision": "opaque-context-revision",
   "updatedAtUtc": null,
   "updatedBy": null,
+  "compilationEventId": null,
   "qc": {
     "status": "notReady",
     "updatedAtUtc": null,
@@ -56,15 +57,15 @@ named authenticated principal. Workspace locks are advisory. Unexpected body
 properties, including an actor, are invalid. The operation returns
 `Cache-Control: no-store`.
 
-| HTTP      | Result                                                                                                                                                                |
-| --------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 200       | Authoritative `status`, `revision`, `updatedAtUtc`, `updatedBy`, `qc` and `changed`. A valid same-status request returns `changed: false` with the original evidence. |
-| 400       | Invalid identifiers, status, revision or body.                                                                                                                        |
-| 401 / 403 | Existing authorization policy or missing named principal.                                                                                                             |
-| 404       | Unknown Package, Pipeline or Workspace within that Pipeline.                                                                                                          |
-| 409       | `reason: jobStatusRevisionConflict` for a stale token on a valid member, including a same-status request.                                                             |
-| 409       | `reason: jobMembershipChanged` when the Package is discarded, unassigned or no longer intersects.                                                                     |
-| 500       | Native geometry or event-store evidence could not be verified, or persistence failed.                                                                                 |
+| HTTP      | Result                                                                                                                                                                                      |
+| --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 200       | Authoritative `status`, `revision`, `updatedAtUtc`, `updatedBy`, `compilationEventId`, `qc` and `changed`. A valid same-status request returns `changed: false` with the original evidence. |
+| 400       | Invalid identifiers, status, revision or body.                                                                                                                                              |
+| 401 / 403 | Existing authorization policy or missing named principal.                                                                                                                                   |
+| 404       | Unknown Package, Pipeline or Workspace within that Pipeline.                                                                                                                                |
+| 409       | `reason: jobStatusRevisionConflict` for a stale token on a valid member, including a same-status request.                                                                                   |
+| 409       | `reason: jobMembershipChanged` when the Package is discarded, unassigned or no longer intersects.                                                                                           |
+| 500       | Native geometry or event-store evidence could not be verified, or persistence failed.                                                                                                       |
 
 **JOB-01-FE-01 reconciliation.** The client captures the full row identity and
 revision and reserves both actions until its write and any required verification
@@ -151,12 +152,36 @@ round preserve QC and the token. Actual unbind/rebind starts fresh. The
 existing overview, Workspace Packages pages and MCP read expose the same
 evidence. The QC operation is REST-only.
 
-The active rejection carries its committed event ID. The frontend can use it
-with the canonical Package ID and recorded actor for optional enrichment via
-the existing History profile route. Compilation status carries a recorded
-actor and time and no Compilation event ID. The shared revision is an opaque
-concurrency token. A standalone compiler lookup for every visible QC context
-requires a separately approved contract extension. See the [gap register](DC_API_BACKEND_GAPS.md).
+### DC-QC-ACTOR-01-BE-01 - Compilation event reference
+
+The backend provides nullable `compilationEventId` in the shared status
+and both mutation receipts. A nonempty GUID identifies the committed event for
+the current Compilation actor and UTC timestamp. Initial Open in an untouched
+context or new assignment round has null, as does unavailable Compilation event
+identity. A real Compilation change uses its `JobStatusChanged` or
+`JobQcChanged` envelope ID. On rejection it matches `qc.rejection.eventId`.
+Approval, undo, no-ops, content edits and same-round overlap changes preserve
+Compilation evidence. Replay uses original event IDs. Missing assignment-round
+evidence still fails the read or write. The existing revision digest still
+uses the latest shared workflow change and advances on real QC-only decisions.
+
+Use the canonical Package ID and a nonnull reference at
+`GET /v1/packages/{id}/history/{eventId}/profile`. The existing authorized,
+non-cacheable profile route uses the recorded event actor. It can be called
+directly without a History page or contract version. A missing event in the
+selected Package returns 404. A valid event with no available profile can
+return 204. The ID is independent of directory availability. Ordinary status
+reads and writes perform no History scans or directory work. History v5 and
+event records retain their existing contract.
+
+FE-01 normalizes a recorded nonempty GUID with case-insensitive identity.
+An absent, null, malformed or all-zero reference skips direct enrichment.
+Initial Open never uses a Compilation event reference. Valid references
+must agree across QC-only or no-op receipts, change on a real Compilation
+transition and match the rejection event on a reject receipt. Contradictions
+follow the existing targeted Workspace reconciliation. Optional absence
+preserves the ordinary status contract, and changed attribution never inherits
+the previous reference.
 
 ### Package History v5
 
@@ -320,6 +345,45 @@ before publishing. An older API that omits acknowledgment is unavailable for
 search. Legacy no-`q` calls retain their contract. Individual Package History
 in Assignment uses the same canonical paths as Main Map History.
 Dated page-local search notes below describe their original deliveries.
+
+## PAGE-02A-BE-01 - Exact-ID Package metadata
+
+The accepted backend provides `POST /v1/packages/metadata/batch` at the
+configured API base. The application-relative v1 route uses JSON, the
+existing catalogue access policy and `Cache-Control: no-store`. The body is
+`{"packageIds":["canonical-id"]}`, limited to 256 KiB and 1–200 distinct
+canonical IDs. IDs use exact ordinal identity and are limited to 200 decoded
+UTF-16 code units each. Blank or padded IDs, control characters, invalid
+Unicode and `::` are rejected. Validation precedes all Package state reads.
+
+A 200 response has non-null `items` and `missingPackageIds` arrays. Each
+preserves relative input order, and together they account for every input ID
+exactly once. Items use ordinary single-GET event-state metadata, including
+public source references, all active bindings and exact uint64 Severity.
+Edit context is omitted. Retained Packages are eligible regardless of
+assignment, discard state or membership. Case variants and Short IDs only
+match if they are themselves exact canonical IDs. Only genuine stream
+absence is reported as missing. Technical failure aborts the request.
+The batch supplies no shared snapshot; membership is independently
+authoritative.
+
+Invalid input returns 400, access failures return 401/403, an oversized
+request at the application host returns 413 and an unsupported media type
+returns 415. The backend reads sequentially inside each batch. BE-01 was
+locally accepted and committed at `8faeebd054163c97a768d28513b754a15d51ecee`
+as reported by the user. Exact native body-limit probe and timing logs are
+unavailable.
+
+The FE-01 candidate validates the full partition and normalizes found
+Packages through the ordinary precision-safe Package reader. Main Map
+deduplicates member IDs, retains its bounded assigned-list shortcut and
+uses a single GET when only one authoritative ID is needed. Other
+authoritative reads use batches of up to 200 IDs and at most two concurrent
+requests per load. Required missing metadata fails the affected live load
+or reconciliation. The client preserves verified membership and uses the
+existing explicit refresh and error paths. A failed or unsupported batch
+has no individual or mock fallback. Deploy the backend before the
+frontend.
 
 ## DC-PACKAGE-EDITOR-BE-01 - Edit Package metadata and Severity
 

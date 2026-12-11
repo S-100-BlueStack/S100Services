@@ -28,6 +28,7 @@ import { resolveProductContext } from "../../products/domain/productContext.js";
 import { createWorkspaceProductService } from "../../products/services/workspaceProductService.js";
 import { createWorkspaceWorkUnitService } from "../../products/services/workspaceWorkUnitService.js";
 import { loadReviewHistories } from "../../review/services/reviewHistoryLoader.js";
+import { statusColorConfig } from "../../../shared/config/colorsConfig.js";
 import { fetchProductHistory } from "../../timeline/api/productHistoryApi.js";
 import {
   createDataSourceRegistry,
@@ -244,7 +245,7 @@ test("committed map, overlap, search, popup and Collection preserve same-name so
     isPackage: false,
     status: null,
     label: "Ready for distribution",
-    colors: null,
+    colors: { header: statusColorConfig[11].header },
   });
   const layer = s102.graphic.layer;
   const otherLayer = enc.graphic.layer;

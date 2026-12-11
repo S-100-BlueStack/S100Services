@@ -303,3 +303,9 @@ The read-only integration is part of the accepted frontend baseline. The documen
 deployment opt-in, source-qualified map/search/Collection identity, the external status filter
 and a single bulk AOI GET per source load or refresh. Production activation awaits owner
 verification of nonempty AOI data, identity and geometry integrity, and delivery mode isolation. Keep S-102 default-off; D1/D8 and production activation remain parked.
+
+**PC-S102-POPUP-01:** The owner observed that the live S-102 Idle popup header used the neutral
+fallback instead of the shared Idle tone. The focused correction provides source-owned header
+tones through the existing presentation resolver; external status semantics, neutral footprint,
+filters, overlap picker and read-only capabilities are unchanged. Local acceptance in both themes
+is required; this correction does not authorize production activation.

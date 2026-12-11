@@ -196,7 +196,7 @@ export function createProductJobCompletionTitle(record, statusResponse) {
         ? `${specificationLabel(record?.exportTarget) ? `${specificationLabel(record.exportTarget)} ` : ""}Edition export`
         : record?.operationType === PRODUCT_JOB_OPERATION.EXPORT_UPDATE
           ? `${specificationLabel(record.exportTarget)} Update export`.trim()
-          : "Export";
+          : "Export job";
   const status = normalizeText(statusResponse?.status);
 
   if (status.toLowerCase() === PRODUCT_JOB_STATUS.SUCCEEDED.toLowerCase()) {

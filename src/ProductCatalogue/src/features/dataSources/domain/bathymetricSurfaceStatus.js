@@ -1,3 +1,20 @@
+import {
+  packageStatusColorConfig,
+  statusColorConfig,
+} from "../../../shared/config/colorsConfig.js";
+
+// These are presentation references, not conversions to ProductState or EncPackageStatus.
+// Submitted does not establish acceptance or publication.
+const STATUS_HEADER_COLORS = new Map([
+  ["Idle", statusColorConfig[1].header],
+  ["Exporting", statusColorConfig[9].header],
+  ["Error", statusColorConfig[15].header],
+  ["ReadyForDistribution", statusColorConfig[11].header],
+  ["Sending", statusColorConfig[6].header],
+  ["Submitted", statusColorConfig[6].header],
+  ["DeliveryNeedsReview", packageStatusColorConfig[5].header],
+]);
+
 const STATUS_LABELS = Object.freeze({
   Idle: "Idle",
   Exporting: "Exporting",
@@ -17,4 +34,8 @@ export function readBathymetricSurfaceStatus(value) {
   const status =
     typeof value === "string" && Object.hasOwn(STATUS_LABELS, value) ? value : "Unknown";
   return { status, label: STATUS_LABELS[status] };
+}
+
+export function readBathymetricSurfaceStatusHeaderColor(value) {
+  return STATUS_HEADER_COLORS.get(value) ?? null;
 }

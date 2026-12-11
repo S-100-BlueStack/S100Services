@@ -1,3 +1,4 @@
+import { createMainMapActorProfiles } from "../../features/jobs/services/createMainMapActorProfiles.js";
 import { createPackageCommentAvailability } from "../../features/jobs/services/createPackageCommentAvailability.js";
 import { createPackageCommentViewer } from "../../features/jobs/ui/createPackageCommentViewer.js";
 import { createJobList } from "../../features/jobs/ui/jobList.js";
@@ -19,13 +20,17 @@ export function createJobsOverlay({
   now = () => Date.now(),
 } = {}) {
   const panelElement = document.createElement("aside");
+  const actorProfiles =
+    sourceMode === "live" && readPackageHistoryProfile
+      ? createMainMapActorProfiles(readPackageHistoryProfile)
+      : null;
   const jobList = createJobList({
     jobFilterStore,
     store: jobStore,
     sourceMode,
     scrollContainer: panelElement,
     readPackageHistory,
-    readPackageHistoryProfile,
+    actorProfiles,
     onStatusChange(status) {
       onScopeChange({ ...scopeControls.getScope(), status }, { statusOnly: true });
     },
@@ -140,7 +145,9 @@ export function createJobsOverlay({
         headerElement,
         availability: commentAvailability,
         read: readBindingComments,
-        readProfile: readPackageHistoryProfile,
+        readProfile:
+          actorProfiles &&
+          ((id, eventId, options) => actorProfiles.read(id, eventId, { ...options, retry: true })),
       })
     : null;
   if (commentViewer) {
@@ -246,13 +253,15 @@ export function createJobsOverlay({
     setPanelOpen(open) {
       panelOpen = open;
       waitingForPanelOpen = false;
+      jobList.setPanelOpen(open);
       if (!open) jobList.closeQcConfirmation();
       syncComments();
     },
     setMainMapActive(active, { openJobs = false } = {}) {
       mainMapActive = active;
-      if (sourceMode === "live") jobList.setMainMapActive(active);
       waitingForPanelOpen = active && openJobs;
+      jobList.setPanelOpen(panelOpen && !waitingForPanelOpen);
+      if (sourceMode === "live") jobList.setMainMapActive(active);
       syncComments();
     },
     invalidatePackageHistory(id) {
@@ -318,6 +327,7 @@ export function createJobsOverlay({
       commentAvailability?.destroy();
       commentViewer?.destroy();
       jobList.destroy();
+      actorProfiles?.destroy();
     },
   };
 }

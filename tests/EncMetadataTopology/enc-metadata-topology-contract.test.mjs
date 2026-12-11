@@ -8,7 +8,9 @@ const read = (name) => readFileSync(resolve(repo, name), 'utf8');
 const normalizer = read('src/ProductManagerCore/EncMetadataCoverageNormalizer.cs');
 const manager = read('src/ProductManagerCore/ProductManagerGDB.cs');
 const interfaceFile = read('src/ProductManagerCore/IProductManager.cs');
-const executor = read('src/Scheduler/Jobs/EncSourceExecutor.cs');
+const snapshotBuilder = read('src/Scheduler/Execution/ENC/EncSnapshotBuilder.cs');
+const exportJob = read('src/Scheduler/Jobs/ExportJob.cs');
+const executionResult = read('src/Scheduler/JobExecutionResult.cs');
 const cleanup = read('src/ProductManagerCore/EncMetadataSurfaceYamlCleanup.cs');
 
 test('suppression plan carries exact geometry references from removed metadata features', () => {
@@ -21,10 +23,12 @@ test('verified Scheduler snapshot applies the suppression plan before submission
   assert.match(manager, /suppressedMetadataSurfaces:\s*suppressedSurfaces/);
   assert.match(manager, /SuppressedMetadataSurfaces\s*=\s*suppressedSurfaces\.ToArray\(\)/);
   assert.match(interfaceFile, /public IReadOnlyList<string> SuppressedMetadataSurfaces/);
-  const serialize = executor.indexOf('var yaml = snapshot.Dataset.Serialize();');
-  const prune = executor.indexOf('yaml = EncMetadataSurfaceYamlCleanup.RemoveSuppressedSurfaces(yaml, snapshot.SuppressedMetadataSurfaces)', serialize);
-  const submit = executor.indexOf('client.CompleteSnapshotAsync(job, new(job.Lease, yaml,', prune);
-  assert.ok(serialize !== -1 && prune > serialize && submit > prune);
+  assert.match(exportJob, /return await snapshots\.BuildAsync\(job, snapshotPlan, token\)/);
+  const serialize = snapshotBuilder.indexOf('var yaml = snapshot.Dataset.Serialize();');
+  const prune = snapshotBuilder.indexOf('yaml = EncMetadataSurfaceYamlCleanup.RemoveSuppressedSurfaces(yaml, snapshot.SuppressedMetadataSurfaces)', serialize);
+  const receipt = snapshotBuilder.indexOf('Snapshot: new(job.Lease, yaml,', prune);
+  assert.ok(serialize !== -1 && prune > serialize && receipt > prune);
+  assert.match(executionResult, /client\.CompleteAsync\(job, Request, token\)/);
 });
 
 test('serialization cleanup fails closed on shared or missing identities', () => {

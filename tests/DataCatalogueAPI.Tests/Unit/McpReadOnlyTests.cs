@@ -79,6 +79,37 @@ public sealed class McpReadOnlyTests
         Assert.Equal(ToolNames.Length, host.Reads.Calls);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Workspace_packages_serializes_the_shared_compilation_reference(bool hasChange) {
+        await using var host = await TestHost.CreateAsync();
+        await using var client = await host.ConnectAsync();
+        var context = new JobContext("package", "pipeline", Guid.NewGuid().ToString("D"));
+        var round = Guid.NewGuid();
+        var eventId = Guid.NewGuid();
+        var snapshot = hasChange
+            ? JobStatusSnapshot.Create(context, round, eventId, JobStatus.Done, DateTimeOffset.UnixEpoch,
+                @"PROD\B100001", compilationEventId: eventId)
+            : JobStatusSnapshot.Create(context, round);
+        var status = JobStatusResponse.FromSnapshot(snapshot);
+        var aoi = JsonSerializer.SerializeToElement(new { rings = Array.Empty<double[][]>(), spatialReference = new { wkid = 4326 } });
+        host.Reads.WorkspacePackage = new(context.PackageId, "WZ-001-26", aoi, status);
+
+        var result = await client.CallToolAsync("list_workspace_packages", new Dictionary<string, object?> {
+            ["pipelineId"] = context.PipelineId, ["workspaceId"] = context.WorkspaceId,
+        });
+        Assert.NotEqual(true, result.IsError);
+        using var wire = JsonDocument.Parse(JsonSerializer.Serialize(result.StructuredContent));
+        var member = wire.RootElement.GetProperty("items")[0];
+        Assert.Equal(context.PackageId, member.GetProperty("packageId").GetString());
+        var jobStatus = member.GetProperty("jobStatus");
+        var reference = jobStatus.GetProperty("compilationEventId");
+        if (hasChange) { Assert.Equal(eventId, reference.GetGuid()); }
+        else { Assert.Equal(JsonValueKind.Null, reference.ValueKind); }
+        Assert.Equal(status, jobStatus.Deserialize<JobStatusResponse>(JsonSerializerOptions.Web));
+    }
+
     [Fact]
     public async Task Geometry_page_forwards_filters_and_details_and_preserves_Esri_JSON() {
         await using var host = await TestHost.CreateAsync();
@@ -213,6 +244,7 @@ public sealed class McpReadOnlyTests
     {
         public int Calls { get; private set; }
         public Exception? Failure { get; set; }
+        public WorkspacePackageResponse? WorkspacePackage { get; set; }
         public CancellationToken Token { get; private set; }
         public string? CurrentUser { get; private set; }
         public (string? Category, string? Geometry, int Page, int PageSize, bool? HasPipeline, string? PipelineId, bool Details) Filters { get; private set; }
@@ -233,7 +265,12 @@ public sealed class McpReadOnlyTests
             return Result(Page<WorkspaceListResponse>(page, pageSize), cancellationToken);
         }
         public Task<WorkspaceDetailResponse> GetWorkspaceAsync(string pipelineId, string workspaceId, CancellationToken cancellationToken) => Result(new WorkspaceDetailResponse(new(workspaceId, "Workspace", new DisplayScale(), null, null), "{\"rings\":[],\"spatialReference\":{\"wkid\":4326}}"), cancellationToken);
-        public Task<PagedResponse<WorkspacePackageResponse>> GetWorkspacePackagesAsync(string pipelineId, string workspaceId, int page, int pageSize, CancellationToken cancellationToken) => Result(Page<WorkspacePackageResponse>(page, pageSize), cancellationToken);
+        public Task<PagedResponse<WorkspacePackageResponse>> GetWorkspacePackagesAsync(string pipelineId, string workspaceId, int page, int pageSize, CancellationToken cancellationToken) {
+            var result = this.WorkspacePackage is { } member
+                ? new PagedResponse<WorkspacePackageResponse> { Items = [member], Page = page, PageSize = pageSize, TotalCount = 1 }
+                : Page<WorkspacePackageResponse>(page, pageSize);
+            return Result(result, cancellationToken);
+        }
         public Task<PackageGeometryResponse> GetPackageGeometryAsync(string packageId, CancellationToken cancellationToken) => Result(new PackageGeometryResponse(null, null), cancellationToken);
         public Task<PagedResponse<PackageGeometryItemResponse>> GetPackageGeometriesAsync(string? category, string? geometry, int page, int pageSize, bool? hasPipeline, string? pipelineId, bool includeDetails, CancellationToken cancellationToken) {
             this.Filters = (category, geometry, page, pageSize, hasPipeline, pipelineId, includeDetails);

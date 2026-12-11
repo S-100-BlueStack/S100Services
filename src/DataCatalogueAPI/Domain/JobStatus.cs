@@ -23,13 +23,18 @@ internal static class JobStatus
 internal sealed record JobStatusSnapshot(
     string Status, string Revision, DateTimeOffset? UpdatedAtUtc, string? UpdatedBy, JobQcSnapshot Qc)
 {
+    internal Guid? CompilationEventId { get; init; }
+
     internal static JobStatusSnapshot Create(JobContext context, Guid round, Guid? changeId = null,
-        string status = JobStatus.Open, DateTimeOffset? utc = null, string? actor = null, JobQcSnapshot? qc = null) {
+        string status = JobStatus.Open, DateTimeOffset? utc = null, string? actor = null, JobQcSnapshot? qc = null,
+        Guid? compilationEventId = null) {
         // Hash an unambiguous tuple, including the committed bind and last change identities.
         // Stream versions advance for comments and other Workspaces, so they cannot be used here.
         var revision = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(
             new { context.PackageId, context.PipelineId, context.WorkspaceId, round, changeId })));
-        return new(status, revision, utc?.ToUniversalTime(), actor, qc ?? new(JobQc.FromCompilation(status)));
+        return new(status, revision, utc?.ToUniversalTime(), actor, qc ?? new(JobQc.FromCompilation(status))) {
+            CompilationEventId = compilationEventId == Guid.Empty ? null : compilationEventId,
+        };
     }
 }
 
