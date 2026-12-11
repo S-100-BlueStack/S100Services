@@ -194,14 +194,15 @@ integration details.
   BE-01 was committed as `c27639ee` and merged into `a9da629d`. The 13 accepted
   replacement files were verified at their canonical paths in the source intake.
   Windows x64/CoreHost checks after corrected installation are unconfirmed.
-  The FE-01 candidate uses the optional `compilationEventId` and shared Main Map
+  The accepted FE-01 uses the optional `compilationEventId` and shared Main Map
   profile coordinator for visible QC rows. Automated request evidence used 51
   pending Package groups and measured two initial profile calls, two after
   expanding a group with two uncached accounts, one on each subsequent page
   and zero new calls on a cached page or refresh. No History page was requested
-  before Details. Final acceptance uses distinct compiler and reviewer accounts,
-  with compiler name and photo visible before Details or History is opened.
-  Exact deployed versions and coordinated rollout remain unverified.
+  before Details. The user locally accepted the QC list attribution and
+  committed it at `58cfd5605fd5304ba5eccd8533796c36577b52a7`. The distinct
+  compiler/reviewer account scenario remains unconfirmed. Deployment is
+  pending and coordinated History v5 rollout remains unverified.
 - DC-QC-REWORK-PACKAGE-01 is deferred. A future design must settle copied
   content, references, assignment, original Package lifecycle, atomicity
   and retry safety before rejection can create a related rework Package.
@@ -221,8 +222,8 @@ integration details.
 | 4a       | JOB-01-BE-01                             | Accepted at `9505e014` (user-reported Windows x64/CoreHost acceptance). Deployment unverified.                                    |
 | 4b       | JOB-01-FE-01                             | Accepted at `0e7c7c7e`. History reader superseded by FE-01 v5.                                                                    |
 | 5        | DC-PACKAGE-QC-01                         | BE-01 accepted at `3adb2ba9`. FE-01 accepted at `748b019f` per the user.                                                          |
-| 6a       | DC-QC-ACTOR-01                           | Backend committed and source-verified. FE-01 candidate awaits integrated Windows and browser acceptance.                          |
-| 6b       | PAGE-02A                                 | Discovery complete. Resume bounded Package metadata reads after actor BE/FE acceptance.                                           |
+| 6a       | DC-QC-ACTOR-01                           | Locally accepted and committed at `58cfd560`. Deployment and distinct-account verification remain pending.                          |
+| 6b       | PAGE-02A                                 | BE-01 candidate adds bounded Package metadata reads. Windows acceptance and FE-01 integration are pending.                                           |
 | 7        | Archive import and external integrations | Verify deferred contracts for WorkZone, Notices to Mariners and other integrations.                                               |
 
 Parallel backend work covers STORE-01, Source URI and BIND-02. Creator UI/UX
@@ -251,11 +252,12 @@ Individual metadata reads account for about 98% of requests in the two large
 fixtures. These prior synthetic results have no native IIS, SSO, CoreHost, AD
 or browser timing. They exclude profile, History, lock and comment requests.
 
-- **A** starts after actor BE/FE acceptance. Design bounded authoritative
-  exact-ID metadata reads and retain the small-catalogue shortcut. A proposed
-  limit of 200 IDs gives an estimated 7, 9 and 65 total requests for the
-  fixtures. Route, contract and native performance still require approval
-  and measurement. Reuse discovery and check concrete source deltas.
+- **A** has an approved exact-ID contract. The BE-01 candidate adds
+  `POST /v1/packages/metadata/batch` with a 200-ID limit and authoritative
+  event-state mapping. Windows/CoreHost acceptance and native measurements
+  are pending. FE-01 follows the accepted backend and retains the
+  small-catalogue shortcut. Estimated combined totals after FE-01 remain
+  7, 9 and 65 for the discovery fixtures.
 - **B** evaluates opt-in membership AOI omission and avoided native hydration
   after A measurement. Existing REST/MCP defaults remain compatible.
 - **C** considers server-side filtering and complete-group pagination if

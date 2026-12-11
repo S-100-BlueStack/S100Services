@@ -1,3 +1,5 @@
+using System.Buffers;
+using System.Text;
 using Asp.Versioning;
 using DataCatalague.Api.Configuration;
 using DataCatalague.Api.Domain;
@@ -167,12 +169,13 @@ namespace DataCatalague.Api.Controllers
                 }
             }
 
-            if (!await this._eventStore.StreamExists(this._streamNameMap.GetStreamName(new PackageId(id)), cancellationToken)) {
+            var packageId = new PackageId(id);
+            if (!await this.PackageStreamExistsAsync(packageId, cancellationToken)) {
                 return this.Problem(title: "Package not found.", detail: $"No package exists with identifier {id}.", statusCode: StatusCodes.Status404NotFound);
             }
             try {
-                var stream = await this._eventStore.LoadState<PackageState, PackageId>(this._streamNameMap, new(id), true, cancellationToken);
-                return this.Ok(Map(stream.State));
+                var state = await this.LoadPackageStateAsync(packageId, cancellationToken);
+                return this.Ok(Map(state));
             }
             catch (StreamNotFound) {
                 this._logger.LogInformation("Package {id} was not found.", id);
@@ -182,6 +185,108 @@ namespace DataCatalague.Api.Controllers
                     detail: $"No package exists with identifier {id}.",
                     statusCode: StatusCodes.Status404NotFound);
             }
+        }
+
+        /// <summary>Reads ordinary authoritative Package metadata for distinct exact canonical IDs.</summary>
+        /// <param name="request">Between 1 and 200 distinct IDs, each at most 200 decoded UTF-16 code units.</param>
+        /// <param name="cancellationToken">Cancels validation and event-state reads.</param>
+        /// <returns>Found Packages and genuinely missing IDs, each in relative request order.</returns>
+        /// <remarks>
+        /// Read-only JSON POST, maximum 256 KiB. Requires the catalogue access policy (Windows SSO).
+        /// Responses use Cache-Control: no-store. IDs use ordinal equality without normalization or alias lookup.
+        /// Edit context is omitted. Each Package is read independently; the batch has no shared snapshot.
+        /// </remarks>
+        [HttpPost("metadata/batch")]
+        [Consumes("application/json")]
+        [RequestSizeLimit(PackageMetadataBatchBodyLimitAttribute.MaximumBytes)]
+        [PackageMetadataBatchBodyLimit]
+        [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None, Order = -3000)]
+        [ProducesResponseType<PackageMetadataBatchResponse>(StatusCodes.Status200OK)]
+        [ProducesResponseType<ValidationProblemDetails>(StatusCodes.Status400BadRequest)]
+        [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+        [ProducesResponseType(StatusCodes.Status403Forbidden)]
+        [ProducesResponseType(StatusCodes.Status413PayloadTooLarge)]
+        [ProducesResponseType(StatusCodes.Status415UnsupportedMediaType)]
+        [ProducesResponseType<ProblemDetails>(StatusCodes.Status500InternalServerError)]
+        public async Task<ActionResult<PackageMetadataBatchResponse>> ReadPackageMetadataBatch(
+            [FromBody] PackageMetadataBatchRequest request, CancellationToken cancellationToken) {
+            cancellationToken.ThrowIfCancellationRequested();
+            var unique = new HashSet<string>(StringComparer.Ordinal);
+            var ids = new List<string>(request.PackageIds.Length);
+            foreach (var id in request.PackageIds) {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (id is null || !IsValidMetadataBatchId(id) || !unique.Add(id)) {
+                    this.ModelState.AddModelError("packageIds",
+                        "Supply distinct canonical IDs of at most 200 UTF-16 code units, without outer whitespace, control characters, invalid Unicode or '::'.");
+                    return this.ValidationProblem(this.ModelState);
+                }
+                ids.Add(id);
+            }
+
+            var items = new List<PackageResponse>(ids.Count);
+            var missing = new List<string>();
+            try {
+                // Event reads copy in-memory snapshots under the store's lock. Read sequentially.
+                foreach (var id in ids) {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    var state = await this.ReadMetadataBatchStateAsync(new PackageId(id), cancellationToken);
+                    if (state is null) {
+                        missing.Add(id);
+                        continue;
+                    }
+                    if (!string.Equals(state.Id?.Value, id, StringComparison.Ordinal)) {
+                        throw new InvalidDataException("Package event state does not match the requested identity.");
+                    }
+                    items.Add(this.Map(state));
+                }
+
+                cancellationToken.ThrowIfCancellationRequested();
+                this._logger.LogDebug("Read Package metadata batch. Requested: {RequestedCount}, Found: {FoundCount}, Missing: {MissingCount}.",
+                    ids.Count, items.Count, missing.Count);
+                return this.Ok(new PackageMetadataBatchResponse(items, missing));
+            }
+            catch (Exception exception) when (exception is not OperationCanceledException) {
+                cancellationToken.ThrowIfCancellationRequested();
+                this._logger.LogError("Package metadata batch failed. Requested: {RequestedCount}, ErrorType: {ErrorType}.",
+                    ids.Count, exception.GetType().Name);
+                return this.Problem(title: "Could not read the Package metadata batch.", statusCode: StatusCodes.Status500InternalServerError);
+            }
+        }
+
+        private Task<bool> PackageStreamExistsAsync(PackageId id, CancellationToken cancellationToken)
+            => this._eventStore.StreamExists(this._streamNameMap.GetStreamName(id), cancellationToken);
+
+        private async Task<PackageState> LoadPackageStateAsync(PackageId id, CancellationToken cancellationToken)
+            => (await this._eventStore.LoadState<PackageState, PackageId>(this._streamNameMap, id, true, cancellationToken)).State;
+
+        private async Task<PackageState?> ReadMetadataBatchStateAsync(PackageId id, CancellationToken cancellationToken) {
+            if (!await this.PackageStreamExistsAsync(id, cancellationToken)) {
+                return null;
+            }
+
+            try {
+                return await this.LoadPackageStateAsync(id, cancellationToken);
+            }
+            catch (StreamNotFound) {
+                // The same Package stream can disappear after the existence check.
+                return null;
+            }
+        }
+
+        private static bool IsValidMetadataBatchId(string id) {
+            if (string.IsNullOrWhiteSpace(id) || id.Length > PackageMetadataBatchRequest.MaximumIdLength || id != id.Trim()
+                || id.Contains("::", StringComparison.Ordinal)) {
+                return false;
+            }
+
+            var remaining = id.AsSpan();
+            while (!remaining.IsEmpty) {
+                if (Rune.DecodeFromUtf16(remaining, out var rune, out var consumed) != OperationStatus.Done || Rune.IsControl(rune)) {
+                    return false;
+                }
+                remaining = remaining[consumed..];
+            }
+            return true;
         }
 
         /// <summary>Conditionally edits current Package metadata, Severity and opt-in descriptions in one event-store append.</summary>

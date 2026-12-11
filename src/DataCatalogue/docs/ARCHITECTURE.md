@@ -583,7 +583,7 @@ revision. Each returned membership row performs a bounded projection lookup.
 The binding stream's `JobQcChanged` event updates the same per-Workspace
 projection as `JobStatusChanged`. An event captures both outcomes so
 rejection and approval invalidation have a single commit boundary. QC-only
-decisions retain the Compilation actor and timestamp. The actor BE-01 candidate
+decisions retain the Compilation actor and timestamp. The accepted actor backend
 projects the corresponding committed event ID alongside them, using the
 original envelopes on replay. The latest shared workflow event still drives
 the revision. Package History v5 reads both event types through the existing
@@ -609,8 +609,10 @@ projected rows at 25 unique Packages and keeps the Status and paging controls
 mounted. The full projection drives Package AOIs and their QC popup contexts.
 Workspace counts still come from the authoritative membership snapshot.
 Explicit Details uses the existing selected context and geometry owner.
-See PAGE-02 in the [gap register](DC_API_BACKEND_GAPS.md) for retrieval and
-representative-volume measurement.
+The PAGE-02A backend candidate adds a bounded exact-ID metadata route. It
+reads ordinary Package event state independently of the listing projection.
+Main Map integration follows backend acceptance. See PAGE-02 in the
+[gap register](DC_API_BACKEND_GAPS.md) for representative-volume measurement.
 
 The live Main Map overlay owns one actor profile coordinator. The QC list
 supplies only its rendered Compilation attributions while the panel is open

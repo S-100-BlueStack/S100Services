@@ -2,7 +2,7 @@
 
 Use the [tracker](PROJECT_TRACKER.md) for current priorities and acceptance,
 and [backend contracts](BACKEND_CONTRACTS.md) for source-verified resources.
-Current follow-ups include Compilation actor enrichment, verification of
+Current follow-ups include Compilation actor deployment, verification of
 coordinated History v5 rollout, archived Package
 discovery, deployed search verification, broader binding concurrency and
 Workspace lock deployment verification. The tracker records local acceptance of COMMENT-01.
@@ -41,22 +41,19 @@ remains independent.
 
 ## Main Map presentation follow-ups
 
-- **DC-QC-ACTOR-01.** The user reported that the deployed QC list shows the
-  Compilation actor's B-number while Details and History show name and photo.
-  BE-01 supplies an additive committed event reference for the existing profile
-  route. The accepted BE-01 candidate bytes were verified at their canonical
-  paths in `a9da629d`. Windows checks after corrected installation are
-  unconfirmed. The FE-01 candidate adds bounded, visible-page enrichment.
-  Integrated acceptance requires distinct compiler and reviewer accounts and
-  the compiler's name and photo directly in the QC list before opening Details
-  or History.
+- **DC-QC-ACTOR-01.** The user locally accepted Compilation attribution in
+  the QC list and committed FE-01 at `58cfd5605fd5304ba5eccd8533796c36577b52a7`.
+  The accepted BE-01 files were verified at their canonical paths in
+  `a9da629d`. Deployment is pending. Corrected backend Windows checks and
+  the distinct compiler/reviewer account scenario remain unconfirmed.
 - **PAGE-02.** Discovery is complete and the A/B/C direction is approved.
   The 25-Package UI page bounds rendered DOM. The live adapter reads the full
   Workspace membership snapshot and can issue one authoritative metadata read
   per unique Package. In the prior synthetic fixtures, 250 and 2,500 members
   triggered 250 and 2,500 individual metadata reads, about 98% of requests.
-  After actor BE/FE acceptance, A targets bounded exact-ID metadata reads.
-  The detailed contract remains pending. B evaluates membership geometry
+  The BE-01 candidate adds the approved bounded
+  [exact-ID metadata contract](BACKEND_CONTRACTS.md#page-02a-be-01---exact-id-package-metadata).
+  Windows acceptance and FE-01 integration are pending. B evaluates membership geometry
   omission. C considers server-side filtering and complete-group pagination
   if measurements justify it. Native backend and browser measurements are
   pending. Preserve all matching map contexts and independent Workspace counts.

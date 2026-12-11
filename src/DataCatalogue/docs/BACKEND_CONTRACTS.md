@@ -346,6 +346,33 @@ search. Legacy no-`q` calls retain their contract. Individual Package History
 in Assignment uses the same canonical paths as Main Map History.
 Dated page-local search notes below describe their original deliveries.
 
+## PAGE-02A-BE-01 - Exact-ID Package metadata
+
+The backend candidate adds `POST /v1/packages/metadata/batch` at the
+configured API base. The application-relative v1 route uses JSON, the
+existing catalogue access policy and `Cache-Control: no-store`. The body is
+`{"packageIds":["canonical-id"]}`, limited to 256 KiB and 1–200 distinct
+canonical IDs. IDs use exact ordinal identity and are limited to 200 decoded
+UTF-16 code units each. Blank or padded IDs, control characters, invalid
+Unicode and `::` are rejected. Validation precedes all Package state reads.
+
+A 200 response has non-null `items` and `missingPackageIds` arrays. Each
+preserves relative input order, and together they account for every input ID
+exactly once. Items use ordinary single-GET event-state metadata, including
+public source references, all active bindings and exact uint64 Severity.
+Edit context is omitted. Retained Packages are eligible regardless of
+assignment, discard state or membership. Case variants and Short IDs only
+match if they are themselves exact canonical IDs. Only genuine stream
+absence is reported as missing. Technical failure aborts the request.
+The batch supplies no shared snapshot; membership is independently
+authoritative.
+
+Invalid input returns 400, access failures return 401/403, an oversized
+request at the application host returns 413 and an unsupported media type
+returns 415. The backend reads sequentially inside each batch. Native host
+verification and FE-01 integration follow backend acceptance. Existing
+consumers still use their current metadata routes.
+
 ## DC-PACKAGE-EDITOR-BE-01 - Edit Package metadata and Severity
 
 This section defines version 1 (the default) of the edit representation.

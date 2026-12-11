@@ -54,7 +54,7 @@ policy supports self-review independently of advisory Workspace locks.
 Actual Compilation changes clear QC evidence. The current rejection remains
 available until the next real Compilation change or new assignment round.
 
-The actor BE-01 candidate adds nullable `compilationEventId` to Workspace
+The accepted actor backend adds nullable `compilationEventId` to Workspace
 membership, overview, MCP and both mutation receipts. The reference identifies
 the committed event for the current Compilation actor and timestamp. QC-only
 decisions preserve it, while rejection and approved-state Compilation changes
@@ -66,9 +66,11 @@ existing authorized `GET /api/v1/packages/{id}/history/{eventId}/profile`
 route. Directory lookup is optional and ordinary status reads and writes
 perform none. See the [wire contract](../DataCatalogue/docs/BACKEND_CONTRACTS.md#dc-package-qc-01-be-01---contextual-quality-control)
 for actions, errors and History compatibility. The user accepted QC through
-frontend commit `748b019f412cf36c6a28130d93ad75b76ba5b7f1`. The actor
-backend candidate awaits Windows x64/CoreHost acceptance, followed by
-frontend enrichment. Verify all History consumers support version 5 before
+frontend commit `748b019f412cf36c6a28130d93ad75b76ba5b7f1`. The user locally
+accepted Compilation attribution in the QC list and committed it at
+`58cfd5605fd5304ba5eccd8533796c36577b52a7`. Deployment is pending. Corrected
+backend Windows checks and the distinct compiler/reviewer account scenario
+remain unconfirmed. Verify all History consumers support version 5 before
 shared rollout. The event store is process-local for current development.
 Related rework-Package creation, role separation and STORE-01 are deferred.
 
@@ -116,6 +118,49 @@ each Discard with its fresh required reason. Active bindings prevent Discard.
 A discarded Package must be reopened before bind/restore. List
 `assignmentStatus` composes with legacy `hasPipeline`.
 See the [wire contract](../DataCatalogue/docs/BACKEND_CONTRACTS.md#comment-03---package-discard-decisions-and-reasons).
+
+## Read authoritative Package metadata in a batch
+
+`POST /api/v1/packages/metadata/batch` reads current metadata for exact
+canonical IDs under the existing `datacatalogue:access` policy and Windows SSO.
+The application-relative path is `/v1/packages/metadata/batch`.
+The JSON body has a 256 KiB (262,144-byte) limit.
+
+```json
+{"packageIds":["package-1","package-2"]}
+```
+
+Supply 1–200 distinct IDs, each at most 200 decoded UTF-16 code units.
+Blank IDs, outer whitespace, control characters, invalid Unicode and `::`
+are invalid. IDs use ordinal case-sensitive comparison without normalization.
+The endpoint validates the entire request before reading the event store.
+
+A successful response has `items` (ordinary `PackageResponse` values without
+edit context) and `missingPackageIds` (genuinely absent IDs). Both arrays are
+always present and preserve relative request order. Together they account for
+every requested ID exactly once. Clients match by ID. Short IDs and case
+variants have no alias lookup. Existing retained and discarded Packages are
+included regardless of membership. Severity keeps the ordinary exact uint64
+JSON number and source references use the ordinary public URI mapping.
+
+The action is read-only and sets `Cache-Control: no-store`. Each Package
+reads its event state independently and uses the ordinary assignment mapping.
+The batch provides no cross-Package snapshot. Technical failures abort the
+batch and cancellation propagates. The route returns 400 for invalid input,
+401 or 403 under the existing access policy, 413 for an oversized body at the
+application host, 415 for an unsupported media type, and 5xx for technical
+failures. A proxy or IIS request filtering rule can reject a request before
+the application receives it.
+
+Run the focused checks from the repository root with Windows x64, licensed
+ArcGIS Pro/CoreHost and the original local fixtures. TestHost covers the
+contract and comparable in-process reads. Exercise both fixed-length and
+chunked oversized JSON against the local native host to verify transport
+enforcement.
+
+```powershell
+dotnet test tests/DataCatalogueAPI.Tests/DataCatalogueAPI.Tests.csproj -p:Platform=x64 --filter "FullyQualifiedName~PackageMetadataBatch"
+```
 
 ## Edit Package metadata and Severity
 
