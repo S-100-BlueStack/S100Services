@@ -980,6 +980,7 @@ namespace ProductCatalogueAPI.Controllers
                     EncPackageStatus.InTransit => ProductStatus.InTransit,
                     EncPackageStatus.Ready => ProductStatus.ReadyForDistribution,
                     EncPackageStatus.Hold => ProductStatus.Frozen,
+                    EncPackageStatus.ChangesDetected => ProductStatus.ChangesDetected,
                     _ => ProductStatus.Idle
                 },
                 DisplayScale = product.optimumDisplayScale,

@@ -102,7 +102,14 @@ public sealed class ScheduledEncWorkflow(ScheduledJobRepository jobs, IS128Catal
         }, token);
     }
 
-    internal Task<JobReceipt?> AcceptScanAsync(Guid id, string sid, EncScanResult result, CancellationToken token) =>
+    /// <summary>Commits the source observations, eligible member states and export jobs with the scan receipt.</summary>
+    /// <param name="id">Prepared ENC detector job.</param>
+    /// <param name="sid">Authenticated detector identity.</param>
+    /// <param name="result">Exact lease and source observations.</param>
+    /// <param name="token">Cancels admission before commit.</param>
+    /// <param name="requireChanges">Requires each named source to contain evidence in its applicable scan window.</param>
+    /// <returns>The committed receipt, or null when the scan or its evidence is invalid.</returns>
+    internal Task<JobReceipt?> AcceptScanAsync(Guid id, string sid, EncScanResult result, CancellationToken token, bool requireChanges = false) =>
         jobs.CompleteWorkflowAsync(id, result.Lease, sid, ScheduledJobType.DetectENCChanges, async (db, tx, payload) => {
             var plan = payload is null ? null : JsonSerializer.Deserialize<EncScanPlan>(payload);
             if (plan is null || result.Sources is not { Length: <= 10_000 } ||
@@ -113,8 +120,11 @@ public sealed class ScheduledEncWorkflow(ScheduledJobRepository jobs, IS128Catal
             var activeWindows = plan.Replay.ToDictionary(w => w.DatasetName, StringComparer.OrdinalIgnoreCase);
             foreach (var source in result.Sources.OrderBy(s => s.DatasetName, StringComparer.OrdinalIgnoreCase)) {
                 var existing = activeWindows.GetValueOrDefault(source.DatasetName)?.SnapshotUtc;
-                if (existing.HasValue ? source.SinceSnapshot.Length == 0 : source.Changes.Length == 0)
+                if (existing.HasValue ? source.SinceSnapshot.Length == 0 : source.Changes.Length == 0) {
+                    if (requireChanges)
+                        return false;
                     continue;
+                }
                 await EncPackageRepository.UpsertReplayAsync(db, tx, source.DatasetName, source.AfterUtc, token);
                 var newest = source.Changes.Concat(source.SinceSnapshot).Max(c => c.EditedAtUtc);
                 await db.ExecuteAsync(new CommandDefinition("""

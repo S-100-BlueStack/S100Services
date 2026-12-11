@@ -15,7 +15,9 @@ public enum EncPackageStatus
     /// <summary>Both required candidates are ready for distribution.</summary>
     Ready = 2,
     /// <summary>Delivery or acceptance finalization remains outstanding for at least one member.</summary>
-    InTransit = 3
+    InTransit = 3,
+    /// <summary>A member has detected changes awaiting export reservation.</summary>
+    ChangesDetected = 8
 }
 
 /// <summary>Exposes public and candidate versions separately for one mapped product.</summary>
@@ -51,16 +53,19 @@ public static class EncPackageStatusResolver
         if (!string.IsNullOrWhiteSpace(package?.ErrorMessage) || IsError(s57, package?.S57Discarded == true) || IsError(s101, package?.S101Discarded == true) ||
             IsUncertain(s57) || IsUncertain(s101))
             return EncPackageStatus.Error;
-        if (package is null)
-            return IsHeld(s57) || IsHeld(s101) ? EncPackageStatus.Hold : EncPackageStatus.Idle;
-        if (s101 is null || package.S57DatasetName is not null && s57 is null || package.S57Discarded || package.S101Discarded)
+        if (package is not null && (s101 is null || package.S57DatasetName is not null && s57 is null || package.S57Discarded || package.S101Discarded))
             return EncPackageStatus.Error;
         if (IsHeld(s57) || IsHeld(s101))
             return EncPackageStatus.Hold;
+        var changesDetected = s101?.State == ProductState.ChangesDetected || s57?.State == ProductState.ChangesDetected;
+        if (package is null || s101 is null)
+            return changesDetected ? EncPackageStatus.ChangesDetected : EncPackageStatus.Idle;
         if ((s57 is null || s57.State == ProductState.ReadyForDistribution) && s101.State == ProductState.ReadyForDistribution)
             return EncPackageStatus.Ready;
         if (IsAwaitingCompletion(s57) || IsAwaitingCompletion(s101))
             return EncPackageStatus.InTransit;
+        if (changesDetected)
+            return EncPackageStatus.ChangesDetected;
         if (IsIdlePresentation(s57) || IsIdlePresentation(s101))
             return EncPackageStatus.Idle;
         return EncPackageStatus.Error;
@@ -111,7 +116,7 @@ public static class EncPackageStatusResolver
     /// <summary>Maps detailed build progress and completed/cancelled candidates to the simplified Idle presentation.</summary>
     /// <param name="track">The candidate whose detailed status remains available on the member response.</param>
     /// <returns>Whether this state has no separate package-level label.</returns>
-    private static bool IsIdlePresentation(ProductExportTrackRecord? track) => track?.State is ProductState.ChangesDetected or ProductState.Exporting or ProductState.Validating or ProductState.Published or ProductState.Cancelled;
+    private static bool IsIdlePresentation(ProductExportTrackRecord? track) => track?.State is ProductState.Exporting or ProductState.Validating or ProductState.Published or ProductState.Cancelled;
 
     private static bool IsError(ProductExportTrackRecord? track, bool discarded) => !discarded && track is { State: ProductState.Error or ProductState.Rejected };
     private static bool IsUncertain(ProductExportTrackRecord? track) => track?.ErrorCode == "IC_ENC_DELIVERY_UNCERTAIN" && track.State == ProductState.InTransit;

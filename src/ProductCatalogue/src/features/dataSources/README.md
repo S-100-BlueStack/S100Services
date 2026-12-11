@@ -98,9 +98,9 @@ that is still loading is not dropped; failed explicit activation is rolled back 
 
 Each active provider has independent fields, facets, selections and counts. The package declares
 **Package status**, Display scale and Usage band; individual Product sources declare **Status**,
-Display scale and Usage band. The package filter uses the five stable backend aggregate states:
-Idle (0), Ready (2), InTransit (3), Error (4) and Hold (5). Backend Ready is not the Export
-Candidate ProductState `ReadyForDistribution`. Unsupported/missing optional facets do not invent data.
+Display scale and Usage band. The package filter uses Idle (0), Ready (2), InTransit (3),
+Error (4), Hold (5) and Changes detected (8). It reads the aggregate package state.
+The member table reads each candidate's separate ProductState.
 
 The package source excludes aggregate Idle (0) by default; ordinary Product sources retain their
 ProductState Idle (1) exclusion. Persisted old member-based `status` selections are not applied

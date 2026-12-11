@@ -3,23 +3,24 @@ using ProductCatalogueAPI.Models;
 
 namespace TestProductCatalogueAPI.Unit.Api;
 
-/// <summary>Checks the five-state package contract independently of detailed candidate lifecycle states.</summary>
+/// <summary>Checks the aggregate package contract independently of detailed candidate lifecycle states.</summary>
 public sealed class EncPackageSimplifiedStatusTests
 {
-    /// <summary>No build, rejection, accepted or published label is exposed as a package status.</summary>
+    /// <summary>The aggregate contract includes detected changes and preserves the existing status IDs.</summary>
     [Fact]
-    public void PackageContractHasExactlyFiveStates() {
-        Assert.Equal(new[] { "Error", "Hold", "Idle", "InTransit", "Ready" }, Enum.GetNames<EncPackageStatus>().OrderBy(name => name).ToArray());
+    public void PackageContractHasStableStates() {
+        Assert.Equal(new[] { "ChangesDetected", "Error", "Hold", "Idle", "InTransit", "Ready" }, Enum.GetNames<EncPackageStatus>().OrderBy(name => name).ToArray());
         Assert.Equal(0, (int)EncPackageStatus.Idle);
         Assert.Equal(2, (int)EncPackageStatus.Ready);
         Assert.Equal(3, (int)EncPackageStatus.InTransit);
         Assert.Equal(4, (int)EncPackageStatus.Error);
         Assert.Equal(5, (int)EncPackageStatus.Hold);
+        Assert.Equal(8, (int)EncPackageStatus.ChangesDetected);
     }
 
     /// <summary>Progress stays on the member while the package uses a simplified state.</summary>
     [Theory]
-    [InlineData(ProductState.ChangesDetected, EncPackageStatus.Idle)]
+    [InlineData(ProductState.ChangesDetected, EncPackageStatus.ChangesDetected)]
     [InlineData(ProductState.Exporting, EncPackageStatus.Idle)]
     [InlineData(ProductState.Validating, EncPackageStatus.Idle)]
     [InlineData(ProductState.AcceptedForDistribution, EncPackageStatus.InTransit)]
@@ -32,6 +33,15 @@ public sealed class EncPackageSimplifiedStatusTests
         Assert.Equal(expected, EncPackageStatusResolver.Resolve(new(), ready, candidate));
         Assert.Equal(expected, EncPackageStatusResolver.Resolve(new(), candidate, candidate));
         Assert.Equal(state, candidate.State);
+    }
+
+    /// <summary>Detected changes appear before the active snapshot exists and respect a held member.</summary>
+    [Fact]
+    public void DetectedPairIsVisibleBeforeSnapshotReservation() {
+        var detected = new ProductExportTrackRecord { State = ProductState.ChangesDetected };
+        Assert.Equal(EncPackageStatus.ChangesDetected, EncPackageStatusResolver.Resolve(null, detected, detected));
+        Assert.Equal(EncPackageStatus.Hold, EncPackageStatusResolver.Resolve(null, new() { IsManuallyFrozen = true }, detected));
+        Assert.Equal(EncPackageStatus.InTransit, EncPackageStatusResolver.Resolve(new(), new() { State = ProductState.InTransit }, detected));
     }
 
     /// <summary>Any rejection is explicit in the package diagnostic, even without a stored reason or with another failed member.</summary>

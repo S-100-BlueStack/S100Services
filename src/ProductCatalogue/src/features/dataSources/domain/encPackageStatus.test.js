@@ -15,7 +15,7 @@ import { packageStatusColorConfig } from "../../../shared/config/colorsConfig.js
 test("backend EncPackageStatus values and names remain distinct from export candidates", () => {
   assert.deepEqual(
     ENC_PACKAGE_STATUSES.map(({ id }) => id),
-    [0, 2, 3, 4, 5]
+    [0, 2, 3, 4, 5, 8]
   );
   for (const { id, label } of ENC_PACKAGE_STATUSES) {
     assert.equal(normalizeEncPackageStatus(id), id);
@@ -49,6 +49,7 @@ test("backend EncPackageStatus values and names remain distinct from export cand
   ]) {
     assert.equal(normalizeEncPackageStatus(value), undefined);
   }
+  assert.equal(normalizeEncPackageStatus("ChangesDetected"), 8);
   assert.equal(getEncPackageStatusLabel(999), "Unknown");
   assert.deepEqual(readEncPackageStatusFilterValues({ attributes: { status: 15 } }), ["unknown"]);
 });

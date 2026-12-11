@@ -26,6 +26,44 @@ public sealed class SchedulerHttpBoundaryTests
         Assert.Equal(job.Lease, result?.Lease);
     }
 
+    /// <summary>ENC reports canonical source names and matching archive evidence under its execution lease.</summary>
+    [Fact]
+    public async Task EncDetectionReportsTheAffectedDatasets() {
+        var job = new ClaimedJob(Guid.NewGuid(), ScheduledJobType.DetectENCChanges,
+            new(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid()), TimeSpan.FromMinutes(2), 1);
+        var at = new DateTime(2026, 12, 11, 10, 0, 0, DateTimeKind.Utc);
+        var feature = new EncFeatureChange(Guid.NewGuid().ToString("D"), "DepthArea", at, false, true, ["depthRangeMinimumValue"]);
+        EncSourceChange[] changes = [new("101DK005ESBJG", at.AddMinutes(-1), [], [feature])];
+        using var http = CreateClient(async message => {
+            Assert.Equal(HttpMethod.Put, message.Method);
+            Assert.Equal($"/catalogue/jobs/{job.JobId:D}/changes-detected", message.RequestUri!.AbsolutePath);
+            var report = await message.Content!.ReadFromJsonAsync<RecordDetectedChangesRequest>();
+            Assert.NotNull(report);
+            Assert.Equal(job.Lease, report.Lease);
+            Assert.Equal(changes[0].DatasetName, Assert.Single(report.DatasetNames));
+            Assert.Equal(changes[0].Changes[0].FeatureId, Assert.Single(Assert.Single(report.EncChanges!).Changes).FeatureId);
+            return new(HttpStatusCode.OK) { Content = JsonContent.Create(new JobReceipt(ScheduledJobState.Succeeded)) };
+        });
+        Assert.Equal(ScheduledJobState.Succeeded, (await new ProductCatalogueClient(http).CompleteAsync(job, new(job.Lease, Changes: changes), default))?.State);
+    }
+
+    /// <summary>Bathymetric detection continues to submit its current receipt payload.</summary>
+    [Fact]
+    public async Task BathymetricDetectionContinuesUsingTheReceiptEndpoint() {
+        var job = new ClaimedJob(Guid.NewGuid(), ScheduledJobType.DetectBathymetricSurfaceChanges,
+            new(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid()), TimeSpan.FromMinutes(2), 1);
+        using var http = CreateClient(async message => {
+            Assert.Equal($"/catalogue/jobs/{job.JobId:D}/receipt", message.RequestUri!.AbsolutePath);
+            var report = await message.Content!.ReadFromJsonAsync<CompleteJobRequest>();
+            Assert.NotNull(report);
+            Assert.Equal(job.Lease, report.Lease);
+            Assert.Equal("102DK00TEST", Assert.Single(report.BathymetricChanges!));
+            return new(HttpStatusCode.OK) { Content = JsonContent.Create(new JobReceipt(ScheduledJobState.Succeeded)) };
+        });
+        Assert.Equal(ScheduledJobState.Succeeded,
+            (await new ProductCatalogueClient(http).CompleteAsync(job, new(job.Lease, BathymetricChanges: ["102DK00TEST"]), default))?.State);
+    }
+
     /// <summary>The catalogue writer sends the exact lease when confirming authoritative application.</summary>
     [Fact]
     public async Task PublicationConfirmsTheExactPackageAndLease() {

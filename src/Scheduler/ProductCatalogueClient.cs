@@ -35,9 +35,18 @@ internal sealed class ProductCatalogueClient(HttpClient http, HttpClient? transf
     internal Task<JobReceipt?> FailAsync(ClaimedJob job, JobFailureCode code, CancellationToken token) =>
         SendAsync<JobReceipt>(HttpMethod.Put, $"jobs/{job.JobId:D}/fail", new FailJobRequest(job.Lease, code), HttpStatusCode.Conflict, token);
 
-    /// <summary>Submits the typed execution outcome through the common receipt endpoint.</summary>
-    internal Task<JobReceipt?> CompleteAsync(ClaimedJob job, CompleteJobRequest result, CancellationToken token) =>
-        SendAsync<JobReceipt>(HttpMethod.Put, $"jobs/{job.JobId:D}/receipt", result, HttpStatusCode.Conflict, token, transfer ?? http);
+    /// <summary>Submits the typed execution outcome and preserves the lease for receipt retries.</summary>
+    /// <param name="job">Exact execution attempt.</param>
+    /// <param name="result">Completed execution payload.</param>
+    /// <param name="token">Cancels the HTTP request or its retry wait.</param>
+    /// <returns>The committed receipt, or null when the API rejects the attempt.</returns>
+    internal Task<JobReceipt?> CompleteAsync(ClaimedJob job, CompleteJobRequest result, CancellationToken token) {
+        if (job.JobType == ScheduledJobType.DetectENCChanges && result.Changes is { } changes) {
+            var report = new RecordDetectedChangesRequest(result.Lease, changes.Select(change => change.DatasetName).ToArray(), changes);
+            return SendAsync<JobReceipt>(HttpMethod.Put, $"jobs/{job.JobId:D}/changes-detected", report, HttpStatusCode.Conflict, token, transfer ?? http);
+        }
+        return SendAsync<JobReceipt>(HttpMethod.Put, $"jobs/{job.JobId:D}/receipt", result, HttpStatusCode.Conflict, token, transfer ?? http);
+    }
 
     internal async Task DownloadPublicationAsync(ClaimedJob job, Guid deliveryId, Stream destination, CancellationToken token) {
         using var request = new HttpRequestMessage(HttpMethod.Post, $"jobs/{job.JobId:D}/input") {

@@ -21,6 +21,7 @@ const PACKAGE_STATUS_RGB = Object.freeze({
   3: "55,120,195", // InTransit
   4: "220,45,45", // Error
   5: "215,135,25", // Hold
+  8: "165,103,30", // Changes detected
 });
 
 // Popup headers should keep the pre-existing, theme-friendly translucency.

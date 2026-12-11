@@ -16,8 +16,10 @@ using ProductCatalogueAPI;
 using ProductCatalogueAPI.Controllers;
 using ProductCatalogueAPI.Data.Models;
 using ProductCatalogueAPI.Data.Repositories;
+using ProductCatalogueAPI.Models;
 using ProductCatalogueAPI.Options;
 using ProductCatalogueAPI.Services.Artifacts;
+using ProductCatalogueAPI.Services.BathymetricSurfaces;
 using ProductCatalogueAPI.Services.Detection;
 using ProductCatalogueAPI.Services.Distribution;
 using ProductCatalogueAPI.Services.Locking;
@@ -33,6 +35,7 @@ public sealed class ManualEncExportHttpTests
 {
     private const string Source = "101DK005ESBJG";
     private const string Mapped = "DK5ESBJG";
+    private const string Bathymetric = "102DK00TEST";
     private const string Snapshot = "CellName: 101DK005ESBJG.000\nEdition: 4\n";
     private const string Export = "export/" + Source;
     private const string DryRun = Export + "/dry-run";
@@ -273,6 +276,71 @@ public sealed class ManualEncExportHttpTests
         Assert.Equal(0, await db.QueryAsync<int>("SELECT COUNT(*) FROM dbo.Job;"));
     }
 
+    /// <summary>The detector endpoint checks batch evidence and leases before committing both paired states.</summary>
+    [DpcSqlFact]
+    public async Task EncDetectionMarksBothMembersExactlyOnce() {
+        await using var db = await DpcSqlDatabase.CreateAsync();
+        await using var api = await StartApiAsync(db, environment: "Production");
+        using var http = OpenClient(api);
+        using var enqueue = await http.PostAsJsonAsync("jobs", new EnqueueRecurringJob(Guid.NewGuid(), ScheduledJobType.DetectENCChanges));
+        var jobId = await ReadAcceptedJobAsync(enqueue);
+        var scan = await ClaimAsync(http, ScheduledJobType.DetectENCChanges);
+        Assert.Equal(jobId, scan.JobId);
+        using var verify = await http.PutAsJsonAsync($"jobs/{scan.JobId}/verify", new VerifyJobRequest(scan.Lease, Prepare: true));
+        var plan = Assert.IsType<EncScanPlan>((await ReadAsync<JobLeaseStatus>(verify)).Scan);
+        var feature = new EncFeatureChange(Guid.NewGuid().ToString("D"), "DepthArea", plan.ThroughUtc, false, true, ["depthRangeMinimumValue"]);
+        var changes = new EncSourceChange(Source, plan.AfterUtc, [], [feature]);
+        var route = $"jobs/{scan.JobId}/changes-detected";
+        var batch = new RecordDetectedChangesRequest(scan.Lease, [Source], [changes]);
+
+        using var unexpectedName = await http.PutAsJsonAsync(route, batch with { DatasetNames = [Mapped] });
+        Assert.Equal(HttpStatusCode.Conflict, unexpectedName.StatusCode);
+        using var noEvidence = await http.PutAsJsonAsync(route, batch with { EncChanges = [changes with { Changes = [] }] });
+        Assert.Equal(HttpStatusCode.Conflict, noEvidence.StatusCode);
+        using var wrongLease = await http.PutAsJsonAsync(route, batch with { Lease = scan.Lease with { LeaseId = Guid.NewGuid() } });
+        Assert.Equal(HttpStatusCode.Conflict, wrongLease.StatusCode);
+        Assert.Equal(0, await db.QueryAsync<int>("SELECT COUNT(*) FROM dbo.ProductExportTrack;"));
+
+        using var receipt = await http.PutAsJsonAsync(route, batch);
+        Assert.Equal(ScheduledJobState.Succeeded, (await ReadAsync<JobReceipt>(receipt)).State);
+        var s101 = (await db.Workflows.GetTrackAsync(Source, ProductSpecification.S101))!;
+        var s57 = (await db.Workflows.GetTrackAsync(Mapped, ProductSpecification.S57))!;
+        Assert.Equal(ProductState.ChangesDetected, s101.State);
+        Assert.Equal(ProductState.ChangesDetected, s57.State);
+        Assert.Equal(EncPackageStatus.ChangesDetected, EncPackageStatusResolver.Resolve(null, s57, s101));
+        using var replay = await http.PutAsJsonAsync(route, batch);
+        Assert.Equal(ScheduledJobState.Succeeded, (await ReadAsync<JobReceipt>(replay)).State);
+        Assert.Equal(1, await db.QueryAsync<int>("SELECT COUNT(*) FROM dbo.Job WHERE job_type = 2 AND work_key = @Source;", new { Source }));
+    }
+
+    /// <summary>A bathymetric detector can use the same endpoint with a lease and dataset names.</summary>
+    [DpcSqlFact]
+    public async Task BathymetricDetectionAcceptsDatasetNamesWithoutEncEvidence() {
+        await using var db = await DpcSqlDatabase.CreateAsync();
+        await using var api = await StartApiAsync(db, environment: "Production");
+        using var http = OpenClient(api);
+        const ScheduledJobType kind = ScheduledJobType.DetectBathymetricSurfaceChanges;
+
+        using var baselineRequest = await http.PostAsJsonAsync("jobs", new EnqueueRecurringJob(Guid.NewGuid(), kind));
+        var baselineId = await ReadAcceptedJobAsync(baselineRequest);
+        var baseline = await ClaimAsync(http, kind);
+        Assert.Equal(baselineId, baseline.JobId);
+        using var baselinePlan = await http.PutAsJsonAsync($"jobs/{baselineId}/verify", new VerifyJobRequest(baseline.Lease, Prepare: true));
+        Assert.Null((await ReadAsync<JobLeaseStatus>(baselinePlan)).BathymetricScan!.AfterUtc);
+        using var baselineReceipt = await http.PutAsJsonAsync($"jobs/{baselineId}/changes-detected", new RecordDetectedChangesRequest(baseline.Lease, []));
+        Assert.Equal(ScheduledJobState.Succeeded, (await ReadAsync<JobReceipt>(baselineReceipt)).State);
+
+        using var scanRequest = await http.PostAsJsonAsync("jobs", new EnqueueRecurringJob(Guid.NewGuid(), kind));
+        var scanId = await ReadAcceptedJobAsync(scanRequest);
+        var scan = await ClaimAsync(http, kind);
+        Assert.Equal(scanId, scan.JobId);
+        using var verify = await http.PutAsJsonAsync($"jobs/{scanId}/verify", new VerifyJobRequest(scan.Lease, Prepare: true));
+        Assert.NotNull((await ReadAsync<JobLeaseStatus>(verify)).BathymetricScan!.AfterUtc);
+        using var receipt = await http.PutAsJsonAsync($"jobs/{scanId}/changes-detected", new RecordDetectedChangesRequest(scan.Lease, [Bathymetric]));
+        Assert.Equal(ScheduledJobState.Succeeded, (await ReadAsync<JobReceipt>(receipt)).State);
+        Assert.Equal(ProductState.ChangesDetected, (await db.Workflows.GetTrackAsync(Bathymetric, ProductSpecification.S102))!.State);
+    }
+
     private static async Task<WebApplication> StartApiAsync(DpcSqlDatabase db, IS128Catalogue? catalogue = null, bool simulatePublication = false,
         string environment = "Development") {
         var builder = WebApplication.CreateSlimBuilder(new WebApplicationOptions { EnvironmentName = environment });
@@ -295,6 +363,8 @@ public sealed class ManualEncExportHttpTests
         builder.Services.AddSingleton(db.CreateArtifactQuery());
         builder.Services.AddSingleton<EncCatalogueVersionFence>();
         builder.Services.AddSingleton<ScheduledEncWorkflow>();
+        builder.Services.AddSingleton<BathymetricSurfaceService>();
+        builder.Services.AddSingleton<ScheduledBathymetricWorkflow>();
         builder.Services.AddSingleton<ScheduledPublication>();
         builder.Services.AddSingleton<AcceptedEncPublicationWorkflow>();
         builder.Services.AddSingleton<IValidateOptions<SendToIcEncOptions>, SendToIcEncOptionsValidator>();
@@ -411,6 +481,10 @@ public sealed class ManualEncExportHttpTests
             } },
             nameof(IS128Catalogue.ElectronicProduct) or nameof(IS128Catalogue.ResolveExportProduct) when Equals(args![0], Source) => new ElectronicProduct {
                 datasetName = Source, productSpecification = new S100FC.S128.ComplexAttributes.productSpecification { name = "S-101" }
+            },
+            nameof(IS128Catalogue.ElectronicProduct) when Equals(args![0], Bathymetric) && Equals(args[1], "S102") => new ElectronicProduct {
+                datasetName = Bathymetric, editionNumber = 2,
+                productSpecification = new S100FC.S128.ComplexAttributes.productSpecification { name = "S-102" }
             },
             nameof(IS128Catalogue.ResolveExportProduct) => null,
             nameof(IS128Catalogue.ReadMappedEncVersionsAsync) => ReadVersions(),

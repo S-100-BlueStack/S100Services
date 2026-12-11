@@ -5,17 +5,22 @@ export const ENC_PACKAGE_STATUSES = Object.freeze([
   Object.freeze({ id: 3, label: "InTransit" }),
   Object.freeze({ id: 4, label: "Error" }),
   Object.freeze({ id: 5, label: "Hold" }),
+  Object.freeze({ id: 8, label: "Changes detected" }),
 ]);
 
 const byId = new Map(ENC_PACKAGE_STATUSES.map((status) => [status.id, status]));
-const byName = new Map(ENC_PACKAGE_STATUSES.map((status) => [status.label.toLowerCase(), status]));
+const byName = new Map(ENC_PACKAGE_STATUSES.map((status) => [normalizeName(status.label), status]));
+
+function normalizeName(name) {
+  return name.replaceAll(" ", "").toLowerCase();
+}
 
 export function normalizeEncPackageStatus(value) {
   if (typeof value === "number" && Number.isInteger(value)) return byId.get(value)?.id;
   if (typeof value !== "string" || !value.trim()) return undefined;
   const token = value.trim();
   if (/^\d+$/.test(token)) return byId.get(Number(token))?.id;
-  return byName.get(token.toLowerCase())?.id;
+  return byName.get(normalizeName(token))?.id;
 }
 
 export function getEncPackageStatusLabel(value) {

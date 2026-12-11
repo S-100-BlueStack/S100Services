@@ -39,7 +39,8 @@ internal sealed class DetectENCChangesJob(EncSourceReader source, ILogger<Detect
             var observed = ReadChanges(rows);
             var changesSinceSnapshot = replayWindow?.SnapshotUtc is { } previous && previous < scan.ThroughUtc
                 ? ReadChanges(await history!.ReadAsync(previous, name, token)) : [];
-            changes.Add(new(name, lower, changesSinceSnapshot, observed));
+            if (replayWindow?.SnapshotUtc is not null ? changesSinceSnapshot.Length > 0 : observed.Length > 0)
+                changes.Add(new(name, lower, changesSinceSnapshot, observed));
         }
         logger.LogInformation("ENC archive scan completed. JobId: {JobId}. DatasetCount: {DatasetCount}.", job.JobId, changes.Count);
         return new(Request: new(job.Lease, Changes: changes.ToArray()));

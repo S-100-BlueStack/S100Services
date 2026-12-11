@@ -4,7 +4,7 @@ The aggregate is derived from both export tracks whenever responses are read;
 no package status or package-level edition/update is persisted. Member version
 numbers remain independent and never determine aggregate status.
 
-The package exposes exactly five statuses: Idle, Error, Hold, Ready, InTransit.
+The package exposes Idle, Error, Hold, Ready, InTransit and ChangesDetected.
 Detailed ProductState values remain on each candidate export.
 
 | Condition | Package status |
@@ -12,10 +12,12 @@ Detailed ProductState values remain on each candidate export.
 | A current member failed/rejected, delivery is uncertain, or the shared snapshot has an error | Error |
 | An active package has a missing or historically discarded member | Error |
 | Either member has a manual hold or Frozen state | Hold |
-| No active package exists, without an error or hold | Idle |
+| No active snapshot exists and an eligible member is ChangesDetected | ChangesDetected |
+| No active snapshot, without an error, hold or detected change | Idle |
 | Both members are ReadyForDistribution | Ready |
-| Either member is InTransit or AcceptedForDistribution | InTransit |
-| Either member is ChangesDetected, Exporting or Validating | Idle |
+| Either member is InTransit or AcceptedForDistribution for the active snapshot | InTransit |
+| Either member is ChangesDetected | ChangesDetected |
+| Either member is Exporting or Validating | Idle |
 | Published or Cancelled, without a higher-priority condition | Idle |
 | Any remaining inconsistent active pair | Error |
 
@@ -31,27 +33,19 @@ A rejection with no stored reason still carries that marker. Existing export
 failure sanitization remains in effect for compiler and infrastructure failures.
 The source-scoped Pause flag remains a delivery policy, distinct from Hold.
 
-Numeric package values remain Idle=0, Ready=2, InTransit=3, Error=4, Hold=5.
+Numeric package values are Idle=0, Ready=2, InTransit=3, Error=4, Hold=5 and ChangesDetected=8.
 The former Building=1, Accepted=6 and Published=7 values are not emitted.
 Held is renamed Hold; no candidate enum values are renamed or removed.
 Existing JSON enum formatting is unchanged.
 
 `attributes.package.status` is returned by AOI and targeted status reads.
-Product detail (`GET /products/{name}`) now includes `data.package`,
-using the same resolver whether the requested product is S-57 or S-101. The
-action snapshot also exposes `status` and `errorMessage`. Eligibility flags
-continue to be evaluated separately by the established workflow rules.
+Product detail (`GET /products/{name}`) uses the same resolver for mapped
+S-57 and S-101 requests and includes versions in `data.members`.
 
-The legacy outer ProductStatus projection uses only Idle, Error, Frozen (Hold),
-ReadyForDistribution (Ready), and InTransit for ENC package reads. It never
-copies a candidate's detailed progress or acceptance state into package status.
-An unavailable ENC pair mapping is Error rather than a fallback to one member's
-state. History and candidate export responses retain their detailed states.
-
-The product-detail wrapper no longer returns top-level `edition` or `update`.
-Published versions remain in `s57` and `s101`; published and candidate versions
-remain in `package.s57` and `package.s101`. Export entries and history retain
-their own version fields. EncPackageResponse itself has no edition/update.
+The outer ProductStatus projection uses Idle, Error, Frozen (Hold),
+ReadyForDistribution (Ready), InTransit and ChangesDetected for ENC package
+reads. An unavailable ENC pair mapping is Error. History and candidate export
+responses retain their own detailed states and versions.
 
 This is a read-model/API change. It does not advance workflow states, alter
 package actions, write the S-128 geodatabase, or require a SQL migration.

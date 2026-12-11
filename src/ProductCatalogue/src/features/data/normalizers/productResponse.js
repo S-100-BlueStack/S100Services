@@ -105,7 +105,7 @@ function adaptCurrentProduct(product, requestedDatasetName) {
     }
   }
   if (observations.s101 && observations.s57) {
-    const status = { 1: 0, 5: 5, 6: 3, 11: 2, 15: 4 }[read(product, "Status")];
+    const status = { 1: 0, 5: 5, 6: 3, 8: 8, 11: 2, 15: 4 }[read(product, "Status")];
     normalized.packageStatusObservation = {
       sourceDatasetName: source,
       status,
