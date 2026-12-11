@@ -40,6 +40,20 @@ import {
   validateBindingCommentScope,
 } from "./bindingComments.js";
 
+export const PACKAGE_METADATA_BATCH_LIMIT = 200;
+
+function isMetadataBatchId(id) {
+  // .NET trims Unicode separators and certain controls. Controls are already
+  // rejected everywhere, and a BOM is a valid part of a canonical ID.
+  return (
+    typeof id === "string" &&
+    id.length > 0 &&
+    id.length <= 200 &&
+    !id.includes("::") &&
+    !/[\p{Cc}\p{Cs}]|^\p{Z}|\p{Z}$/u.test(id)
+  );
+}
+
 export function requiredId(value) {
   if (typeof value !== "string" || !value.trim())
     throw new Error("API returned a missing identifier.");
@@ -309,6 +323,49 @@ export function createCatalogueService(client) {
       return includeSource
         ? { ...item, sourceReadback: raw.absoluteUri, title: raw.metaData?.title ?? null }
         : item;
+    },
+    async packageMetadataBatch(packageIds, { signal } = {}) {
+      if (
+        !Array.isArray(packageIds) ||
+        packageIds.length < 1 ||
+        packageIds.length > PACKAGE_METADATA_BATCH_LIMIT
+      ) {
+        throw new Error("Package metadata batches require 1 to 200 canonical identifiers.");
+      }
+      const requested = new Set(packageIds);
+      if (
+        requested.size !== packageIds.length ||
+        [...requested].some((id) => !isMetadataBatchId(id))
+      ) {
+        throw new Error("Package metadata batches require distinct canonical identifiers.");
+      }
+
+      signal?.throwIfAborted();
+      const raw = await client.request("/v1/packages/metadata/batch", {
+        method: "POST",
+        body: { packageIds },
+        signal,
+      });
+      signal?.throwIfAborted();
+      let items;
+      try {
+        if (!Array.isArray(raw?.items) || !Array.isArray(raw.missingPackageIds)) {
+          throw new Error("Missing Package metadata batch arrays.");
+        }
+        for (const id of [...raw.items.map((item) => item?.id), ...raw.missingPackageIds]) {
+          if (!requested.delete(id)) throw new Error("Unexpected or duplicate Package identity.");
+        }
+        if (requested.size) throw new Error("Incomplete Package metadata batch.");
+        items = raw.items.map(normalizePackage);
+      } catch {
+        signal?.throwIfAborted();
+        throw new CatalogueApiError("The API returned an invalid Package metadata batch.", {
+          status: 200,
+          kind: "contract",
+        });
+      }
+      signal?.throwIfAborted();
+      return { items, missingPackageIds: raw.missingPackageIds };
     },
     async packageEditContext(id, { signal, forDisplay = false } = {}) {
       const path = `/v1/packages/${segment(id)}`;

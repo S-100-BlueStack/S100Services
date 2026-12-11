@@ -47,17 +47,18 @@ remains independent.
   `a9da629d`. Deployment is pending. Corrected backend Windows checks and
   the distinct compiler/reviewer account scenario remain unconfirmed.
 - **PAGE-02.** Discovery is complete and the A/B/C direction is approved.
-  The 25-Package UI page bounds rendered DOM. The live adapter reads the full
-  Workspace membership snapshot and can issue one authoritative metadata read
-  per unique Package. In the prior synthetic fixtures, 250 and 2,500 members
-  triggered 250 and 2,500 individual metadata reads, about 98% of requests.
-  The BE-01 candidate adds the approved bounded
-  [exact-ID metadata contract](BACKEND_CONTRACTS.md#page-02a-be-01---exact-id-package-metadata).
-  Windows acceptance and FE-01 integration are pending. B evaluates membership geometry
-  omission. C considers server-side filtering and complete-group pagination
-  if measurements justify it. Native backend and browser measurements are
-  pending. Preserve all matching map contexts and independent Workspace counts.
-  See the [tracker](PROJECT_TRACKER.md) for the recorded fixture evidence.
+  The user locally accepted and committed BE-01 at
+  `8faeebd054163c97a768d28513b754a15d51ecee`. The FE-01 candidate uses the
+  [exact-ID metadata contract](BACKEND_CONTRACTS.md#page-02a-be-01---exact-id-package-metadata)
+  for authoritative multi-ID reads, preserving the bounded list shortcut
+  and independent full Workspace membership. In controlled transport
+  fixtures, 250 and 2,500 metadata requests became 2 and 13 batches,
+  respectively. Native browser, IIS and CoreHost performance remains
+  unmeasured. Local FE acceptance is pending and deployment order is
+  backend first. B evaluates membership geometry omission. C considers
+  server-side filtering and complete-group pagination if measurements
+  justify it. Preserve all matching map contexts and independent Workspace
+  counts. See the [tracker](PROJECT_TRACKER.md) for fixture evidence.
 
 ## PAGE-01 - Retained search and historical lifecycle (2026-12-01)
 
@@ -386,7 +387,9 @@ Source verified at backend commit `313ea65a4fc07276da587a3f0acb038b72190e66`. Th
 
 - **PAGE-01 assignment summary:** `GET /v1/packages` now returns direct `hasPipeline` and `pipelineBindings`, without per-row binding fan-out. Full-text search and historical Job status discovery are still unsupported.
 - **GEO-01 bulk Package AOI:** `GET /v1/packages/geometry` now supplies paged stored Esri AOIs. The candidate's opt-in overview is not a Feature Service and does not alter selected Package geometry.
-- **PAGE-02 remains open:** the main-map contextual Jobs loader still reads per-Workspace Package membership plus individual Package metadata. The new geometry page supplies no Workspace membership, so it cannot replace those reads.
+- **PAGE-02 follow-up:** the Main Map still loads full Workspace membership.
+  PAGE-02A batches authoritative multi-ID metadata reads. The geometry
+  page supplies no membership and remains a separate read.
 
 Manual Workspace overrides, persistent comments and real Job workflow status remain independent backend gaps. Do not mark either newly available endpoint as deployed/accepted without live testing. Earlier statements below reflect the contracts available at their recorded dates. See [DC_BE_FE_01_VALIDATION.md](DC_BE_FE_01_VALIDATION.md).
 

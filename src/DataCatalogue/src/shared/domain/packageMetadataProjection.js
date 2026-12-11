@@ -47,9 +47,14 @@ function sameMetadataProjection(left, right) {
 // cannot publish through the enclosing list generation.
 export function createPackageMetadataGuard() {
   const guards = new Map();
+  const metadataReads = new Set();
 
   function confirm(item) {
-    guards.set(item.id, { confirmed: item, issued: 0, accepted: 0 });
+    const guard = { confirmed: item, issued: 0, accepted: 0 };
+    guards.set(item.id, guard);
+    for (const read of metadataReads) {
+      if (read.has(item.id)) read.set(item.id, { guard, order: 0 });
+    }
   }
 
   function beginAuthoritativeRead(id) {
@@ -71,9 +76,40 @@ export function createPackageMetadataGuard() {
     };
   }
 
+  function beginMetadataRead(ids) {
+    // Keep references through settlement so a receipt confirmed and then
+    // retired by another load still fences this older request.
+    const read = new Map();
+    for (const id of ids) {
+      const guard = guards.get(id);
+      read.set(id, guard ? { guard, order: ++guard.issued } : null);
+    }
+    metadataReads.add(read);
+    return {
+      reconcile(item) {
+        const captured = read.get(item.id);
+        if (!captured) return item;
+        const { guard, order } = captured;
+        if (order === 0 || order <= guard.accepted) {
+          return mergePackageMetadata(item, guard.confirmed);
+        }
+        if (guards.get(item.id) === guard) {
+          guard.accepted = order;
+          guard.confirmed = item;
+        }
+        // Only a detail read made after the list can prove projection catch-up.
+        return item;
+      },
+      dispose() {
+        metadataReads.delete(read);
+      },
+    };
+  }
+
   return {
     confirm,
     beginAuthoritativeRead,
+    beginMetadataRead,
     pending: (id) => guards.has(id),
     async reconcile(item, { signal, read, authoritative = false, reuse = false } = {}) {
       const guard = guards.get(item.id);

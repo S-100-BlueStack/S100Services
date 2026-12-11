@@ -222,8 +222,8 @@ integration details.
 | 4a       | JOB-01-BE-01                             | Accepted at `9505e014` (user-reported Windows x64/CoreHost acceptance). Deployment unverified.                                    |
 | 4b       | JOB-01-FE-01                             | Accepted at `0e7c7c7e`. History reader superseded by FE-01 v5.                                                                    |
 | 5        | DC-PACKAGE-QC-01                         | BE-01 accepted at `3adb2ba9`. FE-01 accepted at `748b019f` per the user.                                                          |
-| 6a       | DC-QC-ACTOR-01                           | Locally accepted and committed at `58cfd560`. Deployment and distinct-account verification remain pending.                          |
-| 6b       | PAGE-02A                                 | BE-01 candidate adds bounded Package metadata reads. Windows acceptance and FE-01 integration are pending.                                           |
+| 6a       | DC-QC-ACTOR-01                           | Locally accepted and committed at `58cfd560`. Deployment and distinct-account verification remain pending.                        |
+| 6b       | PAGE-02A                                 | BE-01 locally accepted and committed. FE-01 batch integration candidate awaits local acceptance.                                  |
 | 7        | Archive import and external integrations | Verify deferred contracts for WorkZone, Notices to Mariners and other integrations.                                               |
 
 Parallel backend work covers STORE-01, Source URI and BIND-02. Creator UI/UX
@@ -232,10 +232,10 @@ review remains deferred.
 ### PAGE-02 discovery and approved direction (2026-12-10)
 
 The 25-group page bounds rendered DOM. Membership still loads through the
-Workspace overview and continuation. Large catalogues can fall back to
-one authoritative metadata request per Package. Prior discovery used the
-frontend loader with simulated transport across 2 Workstreams, 33 Workspaces
-and 20% extra Pipeline-bound nonmembers.
+Workspace overview and continuation. At discovery, large catalogues used one
+authoritative metadata request per Package. Discovery used the frontend
+loader with simulated transport across 2 Workstreams, 33 Workspaces and 20%
+extra Pipeline-bound nonmembers.
 
 | Unique member Packages               | 25      | 250     | 2,500    |
 | ------------------------------------ | ------- | ------- | -------- |
@@ -252,17 +252,39 @@ Individual metadata reads account for about 98% of requests in the two large
 fixtures. These prior synthetic results have no native IIS, SSO, CoreHost, AD
 or browser timing. They exclude profile, History, lock and comment requests.
 
-- **A** has an approved exact-ID contract. The BE-01 candidate adds
-  `POST /v1/packages/metadata/batch` with a 200-ID limit and authoritative
-  event-state mapping. Windows/CoreHost acceptance and native measurements
-  are pending. FE-01 follows the accepted backend and retains the
-  small-catalogue shortcut. Estimated combined totals after FE-01 remain
-  7, 9 and 65 for the discovery fixtures.
+- **A.** The user reported local BE-01 acceptance and committed
+  `8faeebd054163c97a768d28513b754a15d51ecee` with the test namespace import.
+  Exact native build, test, body-limit and timing logs are unavailable.
+  The FE-01 candidate calls `POST /v1/packages/metadata/batch` for
+  authoritative multi-ID loading, with at most 200 IDs per request and two
+  concurrent requests per load. It retains the bounded list shortcut,
+  guarded detail checks and single-ID read. A required missing ID fails
+  verification and preserves last-good state. Deploy BE-01 before FE-01.
+  Local FE acceptance and native measurements remain pending.
 - **B** evaluates opt-in membership AOI omission and avoided native hydration
   after A measurement. Existing REST/MCP defaults remain compatible.
 - **C** considers server-side filtering and complete-group pagination if
   measurements justify it. Define consistent snapshot semantics, full map
   eligibility and independent Workspace counts before selecting an approach.
+
+#### PAGE-02A-FE-01 controlled comparison (2026-12-11)
+
+The reconstructed fixtures used the same transport and topology for the
+baseline and candidate. The client, Main Map adapter, Workspace Overview,
+metadata loader and Package AOI loader ran in Node. Context rows, grouped
+pages, map eligibility and Workspace counts matched across both variants.
+
+| Unique members | Baseline metadata | Candidate metadata | Baseline total | Candidate total |
+| -------------- | ----------------- | ------------------ | -------------- | --------------- |
+| 25             | 2 list            | 2 list             | 7              | 7               |
+| 250            | 250 detail        | 2 batch            | 257            | 9               |
+| 2,500          | 2,500 detail      | 13 batch           | 2,552          | 65              |
+
+At 25 members, an uneconomical projected list used one probe and one
+batch, replacing one probe and 25 detail reads. An active mutation guard
+on the successful 25-member list required one guarded GET on both versions.
+No additional event reads were inferred. The native backend time and load
+remain to be measured with local browser acceptance.
 
 The 2026-11-23 first-look proposal for a separate historical entry is superseded.
 PAGE-01 searches retained Packages and reuses individual History. Durable

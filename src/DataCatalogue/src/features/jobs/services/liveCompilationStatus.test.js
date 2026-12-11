@@ -104,7 +104,13 @@ function fixture(ids = [PKG, "sibling"]) {
         }
         if (kind === "metadata") {
           if (!id) return Response.json(page([], number, size));
-          return Response.json({ id, severity: "9007199254740993", metaData: { title: id } });
+          const detail = (id) => ({ id, severity: "9007199254740993", metaData: { title: id } });
+          if (id === "metadata") {
+            assert.equal(options.method, "POST");
+            const { packageIds } = JSON.parse(options.body);
+            return Response.json({ items: packageIds.map(detail), missingPackageIds: [] });
+          }
+          return Response.json(detail(id));
         }
         assert.equal(resource, "packages");
         const members = scopes.get(key(id, workspace));
@@ -197,7 +203,6 @@ test("Contextual status uses one explicit PUT per action and survives reload in 
   assert.equal((await f.store.loadJobs()).ok, true);
   assert.deepEqual(f.calls.map(({ kind }) => kind).sort(), [
     "metadata",
-    "metadata",
     "overview",
     "overview",
     "pipelines",
@@ -253,7 +258,7 @@ test("Contextual status uses one explicit PUT per action and survives reload in 
   assert.equal((await f.write(done.data.job, "noUpdate")).stale, true);
   assert.equal(countOpenJobsByWorkspace(f.store.getSnapshot().jobs).get(key(ENC)), 2);
   t.diagnostic(
-    "Startup: 1 Pipeline GET, 2 Overview GETs, 2 deduplicated metadata GETs. Five status actions: 5 PUTs, 0 membership, geometry, coverage or catalogue GETs."
+    "Startup: 1 Pipeline GET, 2 Overview GETs, 1 deduplicated two-ID metadata POST. Five status actions: 5 PUTs, 0 membership, geometry, coverage or catalogue GETs."
   );
 });
 
@@ -703,4 +708,42 @@ test("An optional event can arrive on a no-op receipt or be absent after a real 
   assert.equal(f.find().jobStatus.updatedBy, ACTOR);
   assert.equal(f.find().jobStatus.compilationEventId, undefined);
   f.store.destroy();
+});
+
+test("targeted reconciliation leaves status unverified if new metadata is missing", async () => {
+  const f = fixture();
+  assert.equal((await f.store.loadJobs()).ok, true);
+  const members = f.scopes.get(key(ENC));
+  const evidence = members[0].jobStatus;
+  members.push({ packageId: "new-A", shortId: "New A", jobStatus: evidence });
+  members.push({ packageId: "new-B", shortId: "New B", jobStatus: evidence });
+  f.calls.length = 0;
+
+  f.intercept(({ kind }) => {
+    if (kind === "write") return conflict("jobStatusRevisionConflict");
+    if (kind === "metadata") {
+      return Response.json({ items: [{ id: "new-A" }], missingPackageIds: ["new-B"] });
+    }
+    return null;
+  });
+  const result = await f.write(f.find(), "done");
+  assert.match(result.error.message, /could not be saved or verified/);
+  const [write, membership, metadata] = f.calls;
+  assert.deepEqual(
+    f.calls.map(({ kind }) => kind),
+    ["write", "membership", "metadata"]
+  );
+  assert.equal(write.method, "PUT");
+  assert.equal(membership.workspace, EAST);
+  assert.equal(metadata.method, "POST");
+  assert.deepEqual(JSON.parse(metadata.body), { packageIds: ["new-A", "new-B"] });
+  assert.equal(f.store.statusBlocked(f.find()), true);
+  assert.equal(f.store.statusBlocked(f.find(PAPER)), false);
+  assert.equal(f.store.getSnapshot().jobs.length, 3);
+
+  f.intercept(() => null);
+  const retried = await f.store.loadJobs({ source: "manual" });
+  assert.equal(retried.ok, true);
+  assert.equal(retried.data.jobs.length, 5);
+  assert.equal(f.store.statusBlocked(f.find()), false);
 });

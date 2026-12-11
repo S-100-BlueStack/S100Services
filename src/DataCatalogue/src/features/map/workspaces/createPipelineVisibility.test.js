@@ -224,8 +224,11 @@ test("Pipeline and Workspace map toggles do not narrow the live Jobs catalogue",
         total: 1,
       };
     },
-    async package(id) {
-      return { id, title: id, severity: "1" };
+    async packageMetadataBatch(packageIds) {
+      return {
+        items: packageIds.map((id) => ({ id, title: id, severity: "1" })),
+        missingPackageIds: [],
+      };
     },
   };
   const adapter = createLiveJobServiceAdapter({ catalogue: membership });

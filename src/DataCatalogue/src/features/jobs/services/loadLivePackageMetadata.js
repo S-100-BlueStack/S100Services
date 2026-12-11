@@ -1,9 +1,12 @@
+import { PACKAGE_METADATA_BATCH_LIMIT } from "../../../shared/api/catalogueService.js";
+
 // The Package list is a bounded metadata optimization, not a replacement for
 // authoritative Workspace membership or for targeted reads in large catalogues.
 const BULK_MIN_MEMBERS = 12;
 const BULK_MAX_ITEMS = 200;
 const BULK_MAX_OVERFETCH = 4;
-const TARGETED_READ_CONCURRENCY = 6;
+const GUARDED_DETAIL_CONCURRENCY = 6;
+const BATCH_CONCURRENCY = 2;
 
 export async function loadLivePackageMetadata(
   catalogue,
@@ -59,7 +62,7 @@ export async function loadLivePackageMetadata(
           let index = 0;
           await Promise.all(
             Array.from(
-              { length: Math.min(TARGETED_READ_CONCURRENCY, guarded.length) },
+              { length: Math.min(GUARDED_DETAIL_CONCURRENCY, guarded.length) },
               async () => {
                 while (index < guarded.length) {
                   signal?.throwIfAborted();
@@ -78,6 +81,7 @@ export async function loadLivePackageMetadata(
             )
           );
         }
+        signal?.throwIfAborted();
         return packages;
       }
       // The subscription projection may lag Workspace membership; do not mix
@@ -88,25 +92,62 @@ export async function loadLivePackageMetadata(
 }
 
 async function loadTargetedPackages(catalogue, ids, signal, metadataGuard) {
-  const packages = new Map();
-  let index = 0;
-  await Promise.all(
-    Array.from({ length: Math.min(TARGETED_READ_CONCURRENCY, ids.length) }, async () => {
-      while (index < ids.length) {
-        signal?.throwIfAborted();
-        const id = ids[index++];
-        const item = await catalogue.package(id, { signal });
-        signal?.throwIfAborted();
-        if (item?.id !== id) {
-          throw new Error("Package identity does not match the Workspace member.");
-        }
-        const checked = metadataGuard?.pending(id)
-          ? await metadataGuard.reconcile(item, { signal, authoritative: true })
-          : { item };
-        packages.set(id, checked.item);
-      }
-    })
-  );
   signal?.throwIfAborted();
-  return packages;
+  if (ids.length === 1) {
+    const [id] = ids;
+    const read = metadataGuard?.beginMetadataRead(ids);
+    try {
+      const item = await catalogue.package(id, { signal });
+      signal?.throwIfAborted();
+      if (item?.id !== id) {
+        throw new Error("Package identity does not match the Workspace member.");
+      }
+      return new Map([[id, read ? read.reconcile(item) : item]]);
+    } finally {
+      read?.dispose();
+    }
+  }
+
+  const failed = new AbortController();
+  const batchSignal = signal ? AbortSignal.any([signal, failed.signal]) : failed.signal;
+  const results = [];
+  let offset = 0;
+  try {
+    await Promise.all(
+      Array.from({ length: BATCH_CONCURRENCY }, async () => {
+        while (offset < ids.length && !batchSignal.aborted) {
+          const start = offset;
+          offset += PACKAGE_METADATA_BATCH_LIMIT;
+          const batch = ids.slice(start, offset);
+          const result = { read: metadataGuard?.beginMetadataRead(batch) };
+          results[start / PACKAGE_METADATA_BATCH_LIMIT] = result;
+          try {
+            const response = await catalogue.packageMetadataBatch(batch, { signal: batchSignal });
+            batchSignal.throwIfAborted();
+            if (response.missingPackageIds.length) {
+              throw new Error(
+                "Could not load metadata for all Workspace Packages. Retry Packages."
+              );
+            }
+            result.items = response.items;
+          } catch (error) {
+            batchSignal.throwIfAborted();
+            failed.abort(error);
+            throw error;
+          }
+        }
+      })
+    );
+    batchSignal.throwIfAborted();
+    // A validated batch cannot update any guard until every batch has succeeded.
+    const packages = new Map();
+    for (const { items, read } of results) {
+      for (const item of items) {
+        packages.set(item.id, read ? read.reconcile(item) : item);
+      }
+    }
+    return packages;
+  } finally {
+    for (const { read } of results) read?.dispose();
+  }
 }

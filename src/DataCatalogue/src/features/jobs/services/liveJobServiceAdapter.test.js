@@ -34,6 +34,19 @@ function fixture() {
     async workspacePackages() {
       return memberPage([member("pkg", "NM1000")]);
     },
+    async packageMetadataBatch(packageIds) {
+      return {
+        items: packageIds.map((id) => ({
+          id,
+          packageId: id,
+          name: "NM1000",
+          title: "Notice",
+          severity: "0",
+          geometryRef: { featureClass: "AOI", globalId: "global" },
+        })),
+        missingPackageIds: [],
+      };
+    },
     async package(id) {
       return {
         id,
@@ -98,9 +111,15 @@ test("all member pages are hydrated once and sorted by exact Severity", async ()
     pageSize: 1,
     total: 2,
   });
-  catalogue.package = async (id) => {
-    requests.push(id);
-    return { id, severity: id === "high-number" ? "9007199254740993" : "9007199254740992" };
+  catalogue.packageMetadataBatch = async (packageIds) => {
+    requests.push(packageIds);
+    return {
+      items: packageIds.map((id) => ({
+        id,
+        severity: id === "high-number" ? "9007199254740993" : "9007199254740992",
+      })),
+      missingPackageIds: [],
+    };
   };
   const adapter = createLiveJobServiceAdapter({ catalogue });
   adapter.setScope(scope());
@@ -108,7 +127,7 @@ test("all member pages are hydrated once and sorted by exact Severity", async ()
     (await adapter.loadJobs()).jobs.map((job) => job.packageId),
     ["low-number", "high-number"]
   );
-  assert.deepEqual(requests, ["high-number", "low-number"]);
+  assert.deepEqual(requests, [["high-number", "low-number"]]);
 });
 
 test("hydration failures return errors rather than an apparently complete partial Workspace", async () => {
@@ -316,7 +335,6 @@ test("overview continuation reads page two only when a Workspace has more than 2
     reads.push([page, pageSize]);
     return { page, pageSize: 200, total: 201, items: [member("pkg-200")] };
   };
-  catalogue.package = async (id) => ({ id, severity: "1", title: id });
   const workspace = scope();
   const first = {
     page: 0,

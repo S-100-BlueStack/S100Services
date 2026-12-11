@@ -609,10 +609,20 @@ projected rows at 25 unique Packages and keeps the Status and paging controls
 mounted. The full projection drives Package AOIs and their QC popup contexts.
 Workspace counts still come from the authoritative membership snapshot.
 Explicit Details uses the existing selected context and geometry owner.
-The PAGE-02A backend candidate adds a bounded exact-ID metadata route. It
-reads ordinary Package event state independently of the listing projection.
-Main Map integration follows backend acceptance. See PAGE-02 in the
-[gap register](DC_API_BACKEND_GAPS.md) for representative-volume measurement.
+The Main Map metadata loader retains the complete assigned-list shortcut
+for economical catalogues and a single Package GET for one authoritative
+ID. Otherwise it reads exact canonical IDs from the PAGE-02A batch
+endpoint, up to 200 per request with two concurrent requests per load.
+The service validates the full response partition. The loader reconciles
+metadata guards only after every batch succeeds. Dispatch order fences
+receipts and later accepted reads. Guard retirement still requires exact
+list agreement with a subsequent authoritative detail read. The store
+owns refresh, cancellation and publication. Required missing metadata
+fails the dependent load, preserving the last verified state.
+
+The batch endpoint reads ordinary Package event state independently of the
+list projection and Workspace membership. See PAGE-02 in the
+[gap register](DC_API_BACKEND_GAPS.md) for remaining native measurements.
 
 The live Main Map overlay owns one actor profile coordinator. The QC list
 supplies only its rendered Compilation attributions while the panel is open

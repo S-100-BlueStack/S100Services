@@ -7,6 +7,7 @@ import {
   normalizePackage,
   normalizeWorkspace,
 } from "./catalogueService.js";
+import { createCatalogueClient } from "./catalogueClient.js";
 import { resolveSourceMode } from "../config/sourceMode.js";
 
 const OPEN_STATUS = {
@@ -577,4 +578,202 @@ test("QC validates the captured receipt and trims rejection reasons using .NET w
   assert.equal((await service.updateJobQc(context, "approve")).qc.updatedBy, decided.updatedBy);
   reply.updatedBy = decided.updatedBy;
   await assert.rejects(service.updateJobQc(context, "approve"), /invalid QC receipt/);
+});
+
+test("batch transport preserves canonical IDs and ordinary Package normalization", async () => {
+  const values = ["0", "null", "9007199254740993", "18446744073709551614", "18446744073709551615"];
+  const ids = ["Case", "case", "élève/?# 🚢", "\uFEFFvalid", "x".repeat(200)];
+  const rawRows = ids.map((id, index) => {
+    const item = {
+      id,
+      category: "GeneralSubmission",
+      metaData: { shortId: "Short", title: "Title", source: "Original", refId: "Reference" },
+      lastUpdatedUtc: "2026-12-11T08:00:00Z",
+      hasPipeline: index !== 1,
+      pipelineBindings:
+        index === 1
+          ? []
+          : [
+              { id: "a-binding", pipelineId: "ENC" },
+              { id: "b-binding", pipelineId: "S-102" },
+            ],
+      assignmentStatus: index === 1 ? "discarded" : "assigned",
+      descriptions: [
+        { language: "da", description: "<p>Ændring</p>" },
+        { language: null, description: "<p>Supplement</p>" },
+      ],
+      charts: [{ chartNumber: "123", internationalNumber: "456" }],
+      severity: "SEVERITY_TOKEN",
+    };
+    return JSON.stringify(item).replace('"SEVERITY_TOKEN"', values[index]);
+  });
+  const calls = [];
+  const { signal } = new AbortController();
+  const service = createCatalogueService(
+    createCatalogueClient({
+      baseUrl: "/private-api",
+      credentials: "include",
+      async fetchImpl(url, options) {
+        calls.push({ url, options });
+        let text;
+        if (url.endsWith("/batch")) {
+          text = `{"items":[${[...rawRows].reverse()}],"missingPackageIds":[]}`;
+        } else if (url.includes("?")) {
+          text = `{"items":[${rawRows}],"totalCount":5,"page":1,"pageSize":5}`;
+        } else {
+          text = rawRows[ids.indexOf(decodeURIComponent(url.split("/").at(-1)))];
+        }
+        return new Response(text, { headers: { "Content-Type": "application/json" } });
+      },
+    })
+  );
+  const { items, missingPackageIds } = await service.packageMetadataBatch(ids, { signal });
+  assert.deepEqual(missingPackageIds, []);
+  const projected = await service.packages({ pageSize: 5, signal });
+  for (const [index, id] of ids.entries()) {
+    const single = await service.package(id, { signal });
+    assert.deepEqual(
+      items.find((item) => item.id === id),
+      single
+    );
+    assert.deepEqual(projected.items[index], single);
+    assert.equal(single.severity, values[index] === "null" ? null : values[index]);
+  }
+  const { url, options } = calls[0];
+  assert.equal(url, "/private-api/v1/packages/metadata/batch");
+  assert.equal(options.method, "POST");
+  assert.equal(options.credentials, "include");
+  assert.equal(options.signal, signal);
+  assert.equal(options.headers["Content-Type"], "application/json");
+  assert.deepEqual(JSON.parse(options.body), { packageIds: ids });
+  assert.equal(calls.length, 7);
+});
+
+test("invalid batch inputs fail before transport", async () => {
+  const service = createCatalogueService({ request: () => assert.fail("Unexpected request") });
+  for (const ids of [
+    null,
+    [],
+    Array(201).fill("a"),
+    ["A", "A"],
+    ["a".repeat(201)],
+    [12],
+    ["x::y"],
+    [""],
+    [" x"],
+    ["x\u00A0"],
+    ["x\u0085y"],
+    ["x\uD800y"],
+    Array(1),
+  ]) {
+    await assert.rejects(service.packageMetadataBatch(ids), /canonical identifier/);
+  }
+});
+
+test("batch response requires a complete exact partition and normalizable items", async () => {
+  const ids = ["A", "a"];
+  for (const envelope of [
+    null,
+    undefined,
+    [],
+    { items: [] },
+    { items: {}, missingPackageIds: ids },
+    { items: [], missingPackageIds: null },
+    { items: [{ id: "A" }], missingPackageIds: [] },
+    { items: [{ id: "A" }, { id: "A" }], missingPackageIds: ["a"] },
+    { items: [{ id: "A" }], missingPackageIds: ["A", "a"] },
+    { items: [], missingPackageIds: ["A", "A"] },
+    { items: [{ id: " A" }], missingPackageIds: ["a"] },
+    { items: [null], missingPackageIds: ["a"] },
+    { items: [{ id: "A", severity: "18446744073709551616" }], missingPackageIds: ["a"] },
+    { items: [{ id: "A", hasPipeline: true }], missingPackageIds: ["a"] },
+    { items: [], missingPackageIds: ["A", 0] },
+    { items: [], missingPackageIds: ["A", "unrelated"] },
+  ]) {
+    const service = createCatalogueService({ request: async () => envelope });
+    await assert.rejects(service.packageMetadataBatch(ids), { kind: "contract" });
+  }
+  const allMissing = { items: [], missingPackageIds: ids };
+  const service = createCatalogueService({ request: async () => allMissing });
+  assert.deepEqual(await service.packageMetadataBatch(ids), allMissing);
+});
+
+test("batch errors keep transport status and never issue fallback reads", async () => {
+  for (const status of [400, 401, 403, 404, 405, 413, 415, 500, "network", "invalid"]) {
+    let calls = 0;
+    const service = createCatalogueService(
+      createCatalogueClient({
+        fetchImpl() {
+          calls++;
+          if (status === "network") throw new Error("Offline");
+          if (status === "invalid") {
+            return new Response("{", { headers: { "Content-Type": "application/json" } });
+          }
+          return Response.json({}, { status });
+        },
+      })
+    );
+    const expected =
+      status === "network"
+        ? { kind: "network" }
+        : status === "invalid"
+          ? { kind: "contract", status: 200 }
+          : { kind: "http", status };
+    await assert.rejects(service.packageMetadataBatch(["A", "B"]), expected);
+    assert.equal(calls, 1);
+  }
+});
+
+test("batch checks abort before dispatch and after an ignored response abort", async () => {
+  const controller = new AbortController();
+  let requests = 0;
+  const service = createCatalogueService({
+    async request() {
+      requests++;
+      controller.abort();
+      return { items: [{ id: "A" }], missingPackageIds: [] };
+    },
+  });
+  for (let attempt = 0; attempt < 2; attempt++) {
+    await assert.rejects(service.packageMetadataBatch(["A"], { signal: controller.signal }), {
+      name: "AbortError",
+    });
+  }
+  assert.equal(requests, 1);
+});
+
+test("cancellation during Package normalization cannot expose a batch", async () => {
+  const controller = new AbortController();
+  const service = createCatalogueService({
+    async request() {
+      return {
+        items: [
+          {
+            id: "A",
+            get severity() {
+              controller.abort();
+              return "9007199254740993";
+            },
+          },
+        ],
+        missingPackageIds: [],
+      };
+    },
+  });
+  await assert.rejects(service.packageMetadataBatch(["A"], { signal: controller.signal }), {
+    name: "AbortError",
+  });
+});
+
+test("single and batch reads reject the same out-of-range raw uint64 token", async () => {
+  const item = '{"id":"A","severity":18446744073709551616}';
+  const client = createCatalogueClient({
+    fetchImpl: (url) =>
+      new Response(url.endsWith("/batch") ? `{"items":[${item}],"missingPackageIds":[]}` : item, {
+        headers: { "Content-Type": "application/json" },
+      }),
+  });
+  const catalogue = createCatalogueService(client);
+  await assert.rejects(catalogue.package("A"), /Severity exceeds uint64/);
+  await assert.rejects(catalogue.packageMetadataBatch(["A"]), { kind: "contract" });
 });

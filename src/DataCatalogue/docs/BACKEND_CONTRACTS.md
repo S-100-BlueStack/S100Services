@@ -348,7 +348,7 @@ Dated page-local search notes below describe their original deliveries.
 
 ## PAGE-02A-BE-01 - Exact-ID Package metadata
 
-The backend candidate adds `POST /v1/packages/metadata/batch` at the
+The accepted backend provides `POST /v1/packages/metadata/batch` at the
 configured API base. The application-relative v1 route uses JSON, the
 existing catalogue access policy and `Cache-Control: no-store`. The body is
 `{"packageIds":["canonical-id"]}`, limited to 256 KiB and 1–200 distinct
@@ -369,9 +369,21 @@ authoritative.
 
 Invalid input returns 400, access failures return 401/403, an oversized
 request at the application host returns 413 and an unsupported media type
-returns 415. The backend reads sequentially inside each batch. Native host
-verification and FE-01 integration follow backend acceptance. Existing
-consumers still use their current metadata routes.
+returns 415. The backend reads sequentially inside each batch. BE-01 was
+locally accepted and committed at `8faeebd054163c97a768d28513b754a15d51ecee`
+as reported by the user. Exact native body-limit probe and timing logs are
+unavailable.
+
+The FE-01 candidate validates the full partition and normalizes found
+Packages through the ordinary precision-safe Package reader. Main Map
+deduplicates member IDs, retains its bounded assigned-list shortcut and
+uses a single GET when only one authoritative ID is needed. Other
+authoritative reads use batches of up to 200 IDs and at most two concurrent
+requests per load. Required missing metadata fails the affected live load
+or reconciliation. The client preserves verified membership and uses the
+existing explicit refresh and error paths. A failed or unsupported batch
+has no individual or mock fallback. Deploy the backend before the
+frontend.
 
 ## DC-PACKAGE-EDITOR-BE-01 - Edit Package metadata and Severity
 
