@@ -6,7 +6,7 @@ using ProductCatalogue.Contracts;
 using ProductCatalogueAPI.Options;
 using SendToIcEncMode = ProductCatalogue.Contracts.SendToIcEncMode;
 
-namespace ProductCatalogue.Scheduler.Jobs;
+namespace ProductCatalogue.Scheduler.Execution.Publication;
 
 internal sealed class IcEncFtpsTransport(IOptionsMonitor<SendToIcEncOptions> options, ILogger<IcEncFtpsTransport> logger)
 {

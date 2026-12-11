@@ -1,6 +1,6 @@
 using ArcGIS.Core.Geometry;
 
-namespace ProductCatalogue.Scheduler.Jobs;
+namespace ProductCatalogue.Scheduler.Execution.Bathymetry;
 
 /// <summary>Compares historical footprints and intersects their differences with the bathymetric catalogue.</summary>
 /// <param name="dataManager">Read-only access to the three ArcGIS services.</param>

@@ -40,7 +40,7 @@
     <Compile Include="Unit/Background/*.cs;Unit/DetectS102ChangesJobTests.cs" />
     <ProjectReference Include="../../src/ProductCatalogue.Contracts/ProductCatalogue.Contracts.csproj" />
     <Compile Include="../../src/Scheduler/ProductCatalogueClient.cs;../../src/Scheduler/SchedulerSettings.cs" Link="Scheduler/%(Filename)%(Extension)" />
-    <Compile Include="../../src/Scheduler/Jobs/DetectBathymetricSurfaceChangesJob.cs;../../src/Scheduler/Jobs/IBathymetricSurfaceChangeDetector.cs" Link="Scheduler/%(Filename)%(Extension)" />
+    <Compile Include="../../src/Scheduler/Jobs/DetectBathymetricSurfaceChangesJob.cs;../../src/Scheduler/Execution/Bathymetry/IBathymetricSurfaceChangeDetector.cs" Link="Scheduler/%(Filename)%(Extension)" />
     <Using Include="Microsoft.Extensions.Logging" />
     <Using Include="Microsoft.Extensions.Configuration" />
   </ItemGroup>

@@ -6,7 +6,7 @@ using S100FC.ProductCatalogue;
 using S100FC.S128.FeatureTypes;
 using System.Globalization;
 
-namespace ProductCatalogue.Scheduler.Jobs;
+namespace ProductCatalogue.Scheduler.Execution.Bathymetry;
 
 /// <summary>Identifies a read-only bathymetric feature service configured in the worker environment.</summary>
 internal enum BathymetricSource

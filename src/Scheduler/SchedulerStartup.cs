@@ -1,6 +1,8 @@
 using Microsoft.Extensions.Options;
 using ProductCatalogue.Contracts;
 using ProductCatalogue.Scheduler.Execution;
+using ProductCatalogue.Scheduler.Execution.Bathymetry;
+using ProductCatalogue.Scheduler.Execution.Publication;
 using ProductCatalogue.Scheduler.Jobs;
 using ProductCatalogueAPI.Options;
 using ArcGisHost = ArcGIS.Core.Hosting.Host;

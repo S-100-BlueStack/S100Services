@@ -1,4 +1,5 @@
 using ProductCatalogue.Contracts;
+using ProductCatalogue.Scheduler.Execution.Publication;
 using Microsoft.Extensions.Options;
 using ProductCatalogueAPI.Options;
 

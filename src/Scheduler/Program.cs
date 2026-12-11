@@ -5,6 +5,8 @@ using Serilog.Events;
 using Serilog.Extensions.Logging;
 using ProductCatalogueAPI.Options;
 using ProductCatalogue.Contracts;
+using ProductCatalogue.Scheduler.Execution.Bathymetry;
+using ProductCatalogue.Scheduler.Execution.Publication;
 using ProductCatalogue.Scheduler.Jobs;
 using ProductCatalogue.Scheduler.Execution;
 using ProductCatalogue.Shared.Logging;

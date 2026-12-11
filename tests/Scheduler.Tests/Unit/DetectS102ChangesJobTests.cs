@@ -1,4 +1,5 @@
 using ProductCatalogue.Contracts;
+using ProductCatalogue.Scheduler.Execution.Bathymetry;
 using ProductCatalogue.Scheduler.Jobs;
 
 namespace TestProductCatalogueAPI;

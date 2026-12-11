@@ -1,4 +1,4 @@
-namespace ProductCatalogue.Scheduler.Jobs;
+namespace ProductCatalogue.Scheduler.Execution.Bathymetry;
 
 /// <summary>Processes bathymetric source changes through a fixed UTC cutoff.</summary>
 public interface IBathymetricSurfaceChangeDetector
