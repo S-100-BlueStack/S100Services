@@ -6,12 +6,6 @@ public sealed record EncScanPlan(DateTime AfterUtc, DateTime ThroughUtc, EncSour
 /// <summary>Requests a source-specific comparison against a retained replay bound.</summary>
 public sealed record EncSourceWindow(string DatasetName, DateTime AfterUtc, DateTime? SnapshotUtc);
 
-/// <summary>Reports the datasets affected by a leased detection scan.</summary>
-/// <param name="Lease">Identifies the prepared scan attempt that observed the changes.</param>
-/// <param name="DatasetNames">Distinct affected S-101 source names or S-102 dataset names. An empty array confirms a scan with no changes.</param>
-/// <param name="EncChanges">Archive evidence for exactly the named S-101 sources. Omit for a bathymetric scan.</param>
-public sealed record RecordDetectedChangesRequest(JobLease Lease, string[] DatasetNames, EncSourceChange[]? EncChanges = null);
-
 /// <summary>Reports a completed archive window. Individual observations remain subject to API eligibility checks.</summary>
 public sealed record EncScanResult(JobLease Lease, EncSourceChange[] Sources);
 

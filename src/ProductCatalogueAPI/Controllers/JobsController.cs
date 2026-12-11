@@ -222,39 +222,6 @@ public sealed class JobsController(ScheduledJobRepository jobs, EncCatalogueVers
         return await jobs.StreamEncInputAsync(id, request.Lease, WorkerSid, Response.Body, token) ? new EmptyResult() : Conflict();
     }
 
-    /// <summary>Records a batch of detected dataset changes and completes the prepared scan.</summary>
-    /// <param name="id">Detector job that issued the scan plan and lease.</param>
-    /// <param name="request">Affected dataset names, the active lease and ENC archive evidence when applicable.</param>
-    /// <param name="token">Cancels persistence before the receipt commits.</param>
-    /// <param name="bathymetry">Workflow that records S-102 observations and reserves producer work.</param>
-    /// <returns>The committed receipt, HTTP 400 for an invalid batch, or HTTP 409 for a mismatched job or scan.</returns>
-    [Authorize("productmanager:execute")]
-    [HttpPut("{id:guid}/changes-detected")]
-    [Consumes("application/json")]
-    [RequestSizeLimit(256L * 1024 * 1024)]
-    [ProducesResponseType<JobReceipt>(StatusCodes.Status200OK)]
-    public async Task<ActionResult<JobReceipt>> RecordDetectedChangesAsync(Guid id, RecordDetectedChangesRequest request, CancellationToken token,
-        [FromServices] ScheduledBathymetricWorkflow bathymetry) {
-        if (!IsValid(request.Lease) || request.DatasetNames is not { Length: <= 10_000 } ||
-            !request.DatasetNames.All(BathymetricSurfaceService.IsDatasetName))
-            return BadRequest("Provide a valid scan lease and up to 10,000 dataset names.");
-        var names = request.DatasetNames.ToHashSet(StringComparer.OrdinalIgnoreCase);
-        if (names.Count != request.DatasetNames.Length)
-            return BadRequest("Dataset names must be distinct.");
-
-        var job = await jobs.GetAsync(id, token);
-        var receipt = job?.JobType switch {
-            ScheduledJobType.DetectENCChanges when request.EncChanges is { } changes &&
-                changes.Length == names.Count && changes.All(change => change is not null && names.Contains(change.DatasetName)) =>
-                await source.AcceptScanAsync(id, WorkerSid, new(request.Lease, changes), token, requireChanges: true),
-            ScheduledJobType.DetectBathymetricSurfaceChanges when request.EncChanges is null =>
-                await bathymetry.AcceptScanAsync(id, request.Lease, WorkerSid, request.DatasetNames, token),
-            _ => null
-        };
-        LogResultReceipt(id, receipt);
-        return receipt is null ? Conflict() : Ok(receipt);
-    }
-
     /// <summary>Applies a typed JSON result or a multipart artifact result under the exact execution lease.</summary>
     /// <param name="id">Job that issued the lease.</param>
     /// <param name="token">Cancels request parsing or persistence before commit.</param>

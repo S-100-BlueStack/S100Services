@@ -1244,6 +1244,25 @@ namespace ProductCatalogueAPI.Controllers
             string Status,
             string Title,
             string Description);
+        /// <summary>Marks the named dataset tracks as ChangesDetected when their current state permits it.</summary>
+        /// <param name="datasetNames">JSON array of dataset names. Duplicate names are treated as one request.</param>
+        /// <param name="products">SQL product workflow repository.</param>
+        /// <param name="token">Cancels the batch before it commits.</param>
+        /// <returns>HTTP 204 for a processed batch, or HTTP 400 for invalid names.</returns>
+        [Authorize("productmanager:execute")]
+        [HttpPut("changes-detected")]
+        [Consumes("application/json")]
+        [RequestSizeLimit(4 * 1024 * 1024)]
+        public async Task<IActionResult> MarkChangesDetectedAsync([FromBody] string[] datasetNames, [FromServices] ProductRepository products,
+            CancellationToken token) {
+            if (datasetNames is not { Length: <= 10_000 } || !datasetNames.All(BathymetricSurfaceService.IsDatasetName))
+                return BadRequest("Provide up to 10,000 valid dataset names.");
+
+            await products.MarkChangesDetectedAsync(datasetNames.Distinct(StringComparer.OrdinalIgnoreCase).ToArray(),
+                User.Identity?.Name ?? "Authenticated worker", token);
+            return NoContent();
+        }
+
         /// <summary>Discards of the exact current candidate or its owning pair.</summary>
         [Authorize("productmanager:manage")]
         [HttpPut("{name}/discard")]

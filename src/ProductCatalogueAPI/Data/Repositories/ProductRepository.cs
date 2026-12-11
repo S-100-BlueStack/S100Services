@@ -1,5 +1,6 @@
 using System.Data;
 using Dapper;
+using Microsoft.Data.SqlClient;
 using ProductCatalogueAPI.Data.Database;
 using ProductCatalogueAPI.Data.Models;
 using ProductCatalogueAPI.Services.Operations;
@@ -277,6 +278,71 @@ public sealed class ProductRepository(DbConnectionFactory connectionFactory) : I
 
         return await connection.QuerySingleAsync<ProductExportTrackRecord>(new CommandDefinition(TrackSelectByIdSql, new { TrackId = trackId }, transaction, cancellationToken: cancellationToken));
     }
+
+    /// <summary>Marks eligible existing dataset tracks and their history in one SQL transaction.</summary>
+    /// <param name="datasetNames">Names of the tracks requested by the caller.</param>
+    /// <param name="owner">Authenticated actor recorded in history.</param>
+    /// <param name="token">Cancels the transaction before commit.</param>
+    internal async Task MarkChangesDetectedAsync(string[] datasetNames, string owner, CancellationToken token) {
+        if (datasetNames.Length == 0)
+            return;
+
+        await using var connection = (SqlConnection)_connectionFactory.Create();
+        await connection.OpenAsync(token);
+        await using var transaction = await connection.BeginTransactionAsync(token);
+        var trackIds = new List<Guid>(datasetNames.Length);
+        foreach (var names in datasetNames.Chunk(1000)) {
+            trackIds.AddRange(await connection.QueryAsync<Guid>(new CommandDefinition("""
+                SELECT t.product_export_track_id
+                FROM dbo.ProductExportTrack t JOIN dbo.Product p ON p.product_id = t.product_id
+                WHERE t.product_specification IN ('S101', 'S57', 'S102') AND p.dataset_name IN @Names;
+                """, new { Names = names }, transaction, cancellationToken: token)));
+        }
+        foreach (var ids in trackIds.Chunk(1000))
+            await MarkChangesDetectedAsync(connection, transaction, ids, owner, token);
+        await transaction.CommitAsync(CancellationToken.None);
+    }
+
+    /// <summary>Checks whether the track can become ChangesDetected before a detector selects it for mutation.</summary>
+    /// <param name="track">Current workflow track with its hold projection.</param>
+    /// <returns>Whether the track is eligible for the detector transition.</returns>
+    internal static bool CanMarkChangesDetected(ProductExportTrackRecord track) =>
+        !track.IsManuallyFrozen && track.State is (ProductState.Idle or ProductState.Error or ProductState.ReadyForDistribution);
+
+    /// <summary>Sets ChangesDetected while preserving candidates and guarding against concurrent holds or state changes.</summary>
+    /// <param name="connection">Open System database connection.</param>
+    /// <param name="transaction">Transaction that owns the state and history writes.</param>
+    /// <param name="trackIds">Exact track identities to consider.</param>
+    /// <param name="owner">Actor recorded in state history.</param>
+    /// <param name="token">Cancels the SQL write.</param>
+    /// <returns>The number of tracks that changed state.</returns>
+    internal static Task<int> MarkChangesDetectedAsync(IDbConnection connection, IDbTransaction transaction, Guid[] trackIds,
+        string owner, CancellationToken token) =>
+        connection.ExecuteScalarAsync<int>(new CommandDefinition("""
+            DECLARE @Changed TABLE (TrackId uniqueidentifier, Edition int, UpdateNumber int, AtUtc datetime2(7));
+            UPDATE t SET state = @Pending, updated_at_utc = SYSUTCDATETIME(),
+                candidate_previous_state = CASE WHEN t.candidate_edition IS NULL
+                    THEN COALESCE(t.candidate_previous_state, @Idle) ELSE t.candidate_previous_state END
+            OUTPUT inserted.product_export_track_id, COALESCE(inserted.candidate_edition, inserted.published_edition),
+                COALESCE(inserted.candidate_update, inserted.published_update), inserted.updated_at_utc INTO @Changed
+            FROM dbo.ProductExportTrack t WITH (UPDLOCK, HOLDLOCK) JOIN dbo.Product p ON p.product_id = t.product_id
+            WHERE t.product_export_track_id IN @TrackIds
+              AND t.state IN @Eligible
+              AND NOT EXISTS (
+                 SELECT 1 FROM dbo.ProductExportTrackFreezeHold h WITH (UPDLOCK, HOLDLOCK)
+                 WHERE h.product_export_track_id = t.product_export_track_id
+              )
+              AND NOT EXISTS (
+                 SELECT 1 FROM dbo.EncPackage ep WITH (UPDLOCK, HOLDLOCK)
+                 WHERE ep.is_paused = 1 AND ((t.product_specification = 'S101' AND ep.source_dataset_name = p.dataset_name)
+                     OR (t.product_specification = 'S57' AND ep.s57_dataset_name = p.dataset_name))
+              );
+            INSERT dbo.ProductStateHistory(product_state_history_id, product_export_track_id, state, edition_number, update_number, owner, occurred_at_utc)
+            SELECT NEWID(), TrackId, @Pending, Edition, UpdateNumber, @Owner, AtUtc FROM @Changed;
+            SELECT COUNT(*) FROM @Changed;
+            """, new { TrackIds = trackIds, Owner = owner, Pending = ProductState.ChangesDetected, Idle = ProductState.Idle,
+                Eligible = new[] { (int)ProductState.Idle, (int)ProductState.Error, (int)ProductState.ReadyForDistribution } },
+            transaction, cancellationToken: token));
 
     /// <inheritdoc/>
     public async Task BeginExportAsync(Guid trackId, int candidateEdition, int candidateUpdate, string? owner, DateTime occurredAtUtc, CancellationToken cancellationToken = default) {

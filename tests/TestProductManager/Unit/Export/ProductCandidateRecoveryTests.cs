@@ -12,6 +12,8 @@ public sealed class ProductCandidateRecoveryTests
     [InlineData(ProductState.Rejected, false, true)]
     [InlineData(ProductState.Rejected, true, true)]
     [InlineData(ProductState.ReadyForDistribution, false, false)]
+    [InlineData(ProductState.ChangesDetected, true, true)]
+    [InlineData(ProductState.ChangesDetected, false, false)]
     [InlineData(ProductState.Exporting, true, false)]
     [InlineData(ProductState.Validating, true, false)]
     [InlineData(ProductState.InTransit, true, false)]

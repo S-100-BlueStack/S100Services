@@ -26,7 +26,7 @@ public sealed class SchedulerHttpBoundaryTests
         Assert.Equal(job.Lease, result?.Lease);
     }
 
-    /// <summary>ENC reports canonical source names and matching archive evidence under its execution lease.</summary>
+    /// <summary>ENC sends its archive evidence through the common job receipt.</summary>
     [Fact]
     public async Task EncDetectionReportsTheAffectedDatasets() {
         var job = new ClaimedJob(Guid.NewGuid(), ScheduledJobType.DetectENCChanges,
@@ -36,12 +36,13 @@ public sealed class SchedulerHttpBoundaryTests
         EncSourceChange[] changes = [new("101DK005ESBJG", at.AddMinutes(-1), [], [feature])];
         using var http = CreateClient(async message => {
             Assert.Equal(HttpMethod.Put, message.Method);
-            Assert.Equal($"/catalogue/jobs/{job.JobId:D}/changes-detected", message.RequestUri!.AbsolutePath);
-            var report = await message.Content!.ReadFromJsonAsync<RecordDetectedChangesRequest>();
+            Assert.Equal($"/catalogue/jobs/{job.JobId:D}/receipt", message.RequestUri!.AbsolutePath);
+            var report = await message.Content!.ReadFromJsonAsync<CompleteJobRequest>();
             Assert.NotNull(report);
             Assert.Equal(job.Lease, report.Lease);
-            Assert.Equal(changes[0].DatasetName, Assert.Single(report.DatasetNames));
-            Assert.Equal(changes[0].Changes[0].FeatureId, Assert.Single(Assert.Single(report.EncChanges!).Changes).FeatureId);
+            var source = Assert.Single(report.Changes!);
+            Assert.Equal(changes[0].DatasetName, source.DatasetName);
+            Assert.Equal(feature.FeatureId, Assert.Single(source.Changes).FeatureId);
             return new(HttpStatusCode.OK) { Content = JsonContent.Create(new JobReceipt(ScheduledJobState.Succeeded)) };
         });
         Assert.Equal(ScheduledJobState.Succeeded, (await new ProductCatalogueClient(http).CompleteAsync(job, new(job.Lease, Changes: changes), default))?.State);

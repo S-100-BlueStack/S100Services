@@ -20,9 +20,8 @@ Startup and refresh logs include product and ENC pair counts and total refresh t
 
 1. An operator requests an export, validation or publication. Scheduler requests recurring ENC scan work through `POST /jobs`.
 2. Scheduler claims work with `PUT /jobs/claim` and verifies or renews its exact lease with `PUT /jobs/{id}/verify`.
-3. ENC detection submits its affected S-101 source names and archive evidence to `PUT /jobs/{id}/changes-detected`. The API resolves matching S-57 tracks and commits the scan receipt, checkpoint and eligible state transitions together. Bathymetric workers may submit their S-102 names to the same endpoint under an S-102 scan lease. The in-repo Bathy job uses the normal receipt endpoint.
-4. Scheduler downloads immutable input through `POST /jobs/{id}/input` when needed. It submits the result using `PUT /jobs/{id}/receipt` or reports execution failure using `PUT /jobs/{id}/fail`.
-5. The API commits each receipt with its workflow changes. A successful S-101 compile queues validation. Final acceptance for the current ENC members queues application to S-128.
+3. Scheduler downloads immutable input through `POST /jobs/{id}/input` when needed. It submits the result using `PUT /jobs/{id}/receipt` or reports execution failure using `PUT /jobs/{id}/fail`.
+4. The API commits detector observations, eligible state transitions, export reservations and the checkpoint with the job receipt. A successful S-101 compile queues validation. Final acceptance for the current ENC members queues application to S-128.
 
 ENC source preparation uses the export job type. One preparation receipt freezes the shared YAML and creates the exact S-101 and optional S-57 compiler reservations. A compiler receives the fixed revision and published and candidate versions. A validation job pins the exchange-set artifact from that revision.
 
@@ -30,7 +29,7 @@ ENC source preparation uses the export job type. One preparation receipt freezes
 
 | Operation | Request |
 | --- | --- |
-| Detected changes | `PUT /jobs/{id}/changes-detected`. Requires the execute policy, a prepared detector lease, and a `datasetNames` array. ENC also sends `encChanges` for exactly the named S-101 sources. An empty array confirms no qualifying edits. |
+| Mark detected changes | `PUT /products/changes-detected` with a JSON array of dataset names. Requires the access and execute policies. Existing Idle, Error and ReadyForDistribution tracks move to ChangesDetected unless held or paused. Returns HTTP 204. |
 | Export | `POST /export/{datasetName}`. Requires a recorded detector observation and `ChangesDetected` on each member to be exported. A mapped S-57 request resolves to its S-101 source. |
 | Development test export | `POST /export/{datasetName}/dry-run`. Requires the manage policy and Development hosting. Creates real test candidates and artifacts without requiring detected edits. Holds, active jobs and protected deliveries still apply. |
 | Validation | `PUT /validation/{datasetName}`. Requires the current S-101 revision in `Exported` state with its stored exchange set. The mapped S-57 name may select the same S-101 candidate. |
@@ -40,7 +39,7 @@ ENC source preparation uses the export job type. One preparation receipt freezes
 | Hold or release | `PUT /products/{name}/hold` or `DELETE /products/{name}/hold`. |
 | Discard | `PUT /products/{name}/discard`. The optional body pins `packageId`. Supply `rejectedDeliveryIds` with the exact package ID when retiring a distributor rejection. |
 
-ENC detection preserves later edits while a package candidate is awaiting disposition. The next eligible scan can queue them after that candidate is resolved or discarded. Bathymetric detection records pending observations per dataset in `JobRunState` so held datasets do not block the scan watermark. The normal export endpoint returns HTTP 409 when no eligible detected work exists. Dry-run tests should use an isolated System database.
+The product state endpoint only updates existing SQL tracks and adds state history. Detector receipts remain the source of export evidence. ENC marks eligible tracks together and retains their prior candidates until snapshot verification. Bathymetric detection records pending observations per dataset in `JobRunState` so held datasets do not block the scan watermark. The normal export endpoint returns HTTP 409 when no eligible detected work exists. Dry-run tests should use an isolated System database.
 
 S-101 compilation records `Exported` and reserves validation in the same SQL transaction. Validation executes with the track in `Validating`. Delivery requires a ready candidate, and application to S-128 requires acceptance of the exact delivered revision. Decision and uncertain-transfer resolution requests retain exact identifiers and evidence.
 

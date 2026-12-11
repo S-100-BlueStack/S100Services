@@ -71,7 +71,12 @@ public sealed class ScheduledBathymetricWorkflow(ScheduledJobRepository jobs, Ba
 
                 var track = await ProductRepository.GetOrCreateTrackAsync(db, tx, name, ProductSpecification.S102,
                     ExportEngineKind.Hdf5, target.PublishedEdition, 0, token);
-                await MarkChangesDetectedAsync(db, tx, track.Id, token);
+                if (track.State != ProductState.ChangesDetected) {
+                    if (!ProductRepository.CanMarkChangesDetected(track))
+                        continue;
+                    if (await ProductRepository.MarkChangesDetectedAsync(db, tx, [track.Id], "Bathymetric detector", token) != 1)
+                        continue;
+                }
                 if (await ReadDetectedWorkAsync(db, tx, name, target.PublishedEdition, token) is { } work)
                     await jobs.EnqueueWorkflowAsync(db, tx, ExportType, name, work, token);
             }
@@ -108,18 +113,6 @@ public sealed class ScheduledBathymetricWorkflow(ScheduledJobRepository jobs, Ba
             await ReadWritableTrackAsync(db, tx, work.DatasetName, publishedEdition, token)
         : await ReadDetectedWorkAsync(db, tx, work.DatasetName, publishedEdition, token) is { } observed &&
             observed.ThroughUtc >= work.ThroughUtc;
-
-    /// <summary>Records the state transition without moving work that is already reserved for the same observation.</summary>
-    private static Task MarkChangesDetectedAsync(SqlConnection db, SqlTransaction tx, Guid trackId, CancellationToken token) =>
-        db.ExecuteAsync(new CommandDefinition("""
-            DECLARE @Changed TABLE (TrackId uniqueidentifier, Edition int, UpdateNumber int, AtUtc datetime2(7));
-            UPDATE dbo.ProductExportTrack SET state = @Pending, updated_at_utc = SYSUTCDATETIME()
-            OUTPUT inserted.product_export_track_id, inserted.published_edition, inserted.published_update, inserted.updated_at_utc
-            INTO @Changed
-            WHERE product_export_track_id = @TrackId AND state <> @Pending;
-            INSERT dbo.ProductStateHistory(product_state_history_id, product_export_track_id, state, edition_number, update_number, owner, occurred_at_utc)
-            SELECT NEWID(), TrackId, @Pending, Edition, UpdateNumber, 'Bathymetric detector', AtUtc FROM @Changed;
-            """, new { TrackId = trackId, Pending = ProductState.ChangesDetected }, tx, cancellationToken: token));
 
     /// <summary>Reserves one immutable candidate version for an authenticated producer.</summary>
     internal Task<BathymetricExportPlan?> GetExportPlanAsync(Guid id, JobLease lease, string sid, CancellationToken token) =>
