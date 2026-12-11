@@ -37,7 +37,7 @@ public sealed class PublicationSimulationTests
         var options = new TestOptions();
         // If the executor accidentally calls this transport, its Live-mode guard rejects the invocation before any network access.
         var transport = new IcEncFtpsTransport(options, NullLogger<IcEncFtpsTransport>.Instance);
-        var executor = new PublicationExecutor(new ProductCatalogueClient(http), transport, options, new TestEnvironment(), NullLogger<PublicationExecutor>.Instance);
+        var executor = new PublicationJob(new ProductCatalogueClient(http), transport, options, new TestEnvironment(), NullLogger<PublicationJob>.Instance);
         var result = await executor.RunAsync(job, new JobLeaseStatus(TimeSpan.FromMinutes(2)) { Publication = [transfer] }, default);
         Assert.NotNull(result);
         Assert.Equal(new PublicationOutcome(transfer.DeliveryId, true), Assert.Single(result.Request!.Transfers!));
@@ -51,7 +51,7 @@ public sealed class PublicationSimulationTests
     [InlineData(SendToIcEncMode.Simulation, SendToIcEncMode.Simulation, false)]
     [InlineData(SendToIcEncMode.Disabled, SendToIcEncMode.Disabled, true)]
     public void InvalidModeCannotExecute(SendToIcEncMode assigned, SendToIcEncMode configured, bool development) =>
-        Assert.Throws<InvalidOperationException>(() => PublicationExecutor.EnsureMode(assigned, configured, development));
+        Assert.Throws<InvalidOperationException>(() => PublicationJob.EnsureMode(assigned, configured, development));
 
     private sealed class TestOptions : IOptionsMonitor<SendToIcEncOptions>
     {

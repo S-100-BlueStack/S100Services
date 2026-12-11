@@ -7,6 +7,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using ProductCatalogue.Contracts;
 using ProductCatalogue.Scheduler;
 using ProductCatalogue.Scheduler.Execution;
+using ProductCatalogue.Scheduler.Execution.ENC;
 using ProductCatalogue.Scheduler.Jobs;
 using ProductCatalogueAPI.Data.Models;
 
@@ -109,7 +110,7 @@ public sealed class SchedulerReceiptTests
         const string dataset = "101DK001";
         var jobId = Guid.NewGuid();
         var leaseId = Guid.NewGuid();
-        var root = EncMemberExecutor.GetWorkspacePath(leaseId);
+        var root = EncMemberWorkspace.GetWorkspacePath(leaseId);
         var log = new ReceiptRaceLogger();
         var claimed = false;
         var submitting = 0;
@@ -159,9 +160,7 @@ public sealed class SchedulerReceiptTests
             return new(HttpStatusCode.OK) { Content = JsonContent.Create(new JobReceipt(rejectReceipt ? ScheduledJobState.Failed : ScheduledJobState.Pending)) };
         });
         var client = new ProductCatalogueClient(http);
-        using var services = new ServiceCollection().AddSingleton(new EncMemberExecutor(client,
-            new IsoIec8211ExportEngine(NullLogger<IsoIec8211ExportEngine>.Instance, "unused"), new SuccessfulValidator(),
-            NullLogger<EncMemberExecutor>.Instance)).BuildServiceProvider();
+        using var services = new ServiceCollection().AddSingleton(new ValidationJob(client, new SuccessfulValidator(), NullLogger<ValidationJob>.Instance)).BuildServiceProvider();
         using var worker = new SchedulerWorker(client, services,
             new SchedulerSettings { ApiBaseUrl = "https://test.invalid/", EncExecutionEnabled = true, HeartbeatSeconds = 1, PollSeconds = 1 }, log, ReadySchedulerStartup.Instance);
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));

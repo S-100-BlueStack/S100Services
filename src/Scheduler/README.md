@@ -4,7 +4,18 @@ The Scheduler hosts Windows Service execution slots. It submits a periodic ENC s
 
 ## Source layout
 
-`Jobs/` contains only handlers that directly execute a recurring or contract-defined `ScheduledJobType`. A handler may serve several related job types. Keep data readers, change detectors, transport clients and other execution dependencies under `Execution/`, not `Jobs/`. Bathymetric scan support lives in `Execution/Bathymetry/`; distributor FTPS transport lives in `Execution/Publication/`.
+`Jobs/` contains named job implementations. Keep data readers, change detectors, transport clients and other execution dependencies under `Execution/`, not `Jobs/`.
+
+| Contract job | Scheduler implementation |
+| --- | --- |
+| `DetectENCChanges` | `DetectENCChangesJob` |
+| `DetectBathymetricSurfaceChanges` | `DetectBathymetricSurfaceChangesJob` |
+| `ExportDataset` | `ExportJob` (source snapshot or member compilation, selected by the verified plan) |
+| `ValidateDataset` | `ValidationJob` |
+| `PublishDataset`, `PublishBathymetricSurface` | `PublicationJob` (shared transfer protocol, independent profiles) |
+| `ApplyAcceptedDataset` | `ApplyAcceptedDatasetJob` |
+
+`Execution/ENC/` owns the shared `EncSourceReader`, `EncSnapshotBuilder` and lease-scoped `EncMemberWorkspace`. Both ENC detection and snapshot preparation use the same initialized source catalogue. Bathymetric scan support lives in `Execution/Bathymetry/`; distributor FTPS transport lives in `Execution/Publication/`. `ExportBathymetricSurface` remains external and `PollDeliveryDecisionEmails` is not dispatched by this Scheduler.
 
 ## Startup readiness
 

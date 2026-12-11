@@ -2,6 +2,7 @@ using Microsoft.Extensions.Options;
 using ProductCatalogue.Contracts;
 using ProductCatalogue.Scheduler.Execution;
 using ProductCatalogue.Scheduler.Execution.Bathymetry;
+using ProductCatalogue.Scheduler.Execution.ENC;
 using ProductCatalogue.Scheduler.Execution.Publication;
 using ProductCatalogue.Scheduler.Jobs;
 using ProductCatalogueAPI.Options;
@@ -45,18 +46,21 @@ internal sealed class SchedulerStartup(IServiceProvider services, IConfiguration
             if (publication.Mode != SendToIcEncMode.Disabled || bathymetry.Mode == SendToIcEncMode.Disabled)
                 ValidatePublicationConfiguration(publication, environment.IsDevelopment());
             if (bathymetry.Mode != SendToIcEncMode.Disabled) {
-                PublicationExecutor.EnsureMode(bathymetry.Mode, bathymetry.Mode, environment.IsDevelopment());
+                PublicationJob.EnsureMode(bathymetry.Mode, bathymetry.Mode, environment.IsDevelopment());
                 if (bathymetry.Mode == SendToIcEncMode.Live)
                     IcEncFtpsTransport.EnsureConfigured(bathymetry, bathymetric: true);
             }
-            _ = services.GetRequiredService<PublicationExecutor>();
+            _ = services.GetRequiredService<PublicationJob>();
             logger.LogInformation("Distributor configuration checked. Mode: {Mode}.", publication.Mode);
         }
         if (settings.EncExecutionEnabled) {
-            // Resolve the executor now, not after a job is claimed. Only an export slot needs the compilers.
-            _ = services.GetRequiredService<EncMemberExecutor>();
-            if (settings.EncSourceEnabled)
-                services.GetRequiredService<IsoIec8211ExportEngine>().EnsureExportToolsAvailable();
+            // Preserve the startup barrier and compiler configuration checks before any claim.
+            var compiler = services.GetRequiredService<IsoIec8211ExportEngine>();
+            _ = services.GetRequiredService<ValidationJob>();
+            if (settings.EncSourceEnabled) {
+                _ = services.GetRequiredService<ExportJob>();
+                compiler.EnsureExportToolsAvailable();
+            }
             RequireValidationCredentials();
             logger.LogInformation("ENC execution prerequisites checked.");
         }
@@ -71,11 +75,13 @@ internal sealed class SchedulerStartup(IServiceProvider services, IConfiguration
             var manager = services.GetRequiredService<IBathyDataManager>();
             await RunNativeStepAsync("ArcGIS CoreHost", () => manager.RunOnStaAsync(() => ArcGisHost.Initialize(ArcGisHost.LicenseProductCode.ArcGISPro), startup.Token), startup.Token);
             if (settings.EncSourceEnabled) {
-                var source = services.GetRequiredService<EncSourceExecutor>();
+                var source = services.GetRequiredService<EncSourceReader>();
+                if (settings.EncDetectionEnabled)
+                    _ = services.GetRequiredService<DetectENCChangesJob>();
                 await RunNativeStepAsync("ENC source reader", source.InitializeAsync, startup.Token);
             }
             if (settings.CataloguePublicationEnabled) {
-                var writer = services.GetRequiredService<EncPublicationWriter>();
+                var writer = services.GetRequiredService<ApplyAcceptedDatasetJob>();
                 await RunNativeStepAsync("S-128 publication writer", writer.InitializeAsync, startup.Token);
             }
         }
@@ -92,7 +98,7 @@ internal sealed class SchedulerStartup(IServiceProvider services, IConfiguration
     internal static void ValidatePublicationConfiguration(SendToIcEncOptions publication, bool development) {
         if (publication.Mode is not (SendToIcEncMode.Live or SendToIcEncMode.Simulation))
             throw new InvalidOperationException("Set SendToIcEnc:Mode to Live or Simulation when Scheduler:PublicationEnabled is true.");
-        PublicationExecutor.EnsureMode(publication.Mode, publication.Mode, development);
+        PublicationJob.EnsureMode(publication.Mode, publication.Mode, development);
         if (publication.Mode == SendToIcEncMode.Live)
             IcEncFtpsTransport.EnsureConfigured(publication);
     }

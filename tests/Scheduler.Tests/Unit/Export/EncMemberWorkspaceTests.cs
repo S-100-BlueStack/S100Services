@@ -1,5 +1,5 @@
 using Microsoft.Extensions.Logging.Abstractions;
-using ProductCatalogue.Scheduler.Jobs;
+using ProductCatalogue.Scheduler.Execution.ENC;
 
 namespace TestProductCatalogueAPI.Unit.Export;
 
@@ -11,12 +11,12 @@ public sealed class EncMemberWorkspaceTests
     [InlineData(true)]
     [InlineData(false)]
     public void FinalizationRetainsFailedWorkspace(bool completed) {
-        var root = EncMemberExecutor.GetWorkspacePath(Guid.NewGuid());
+        var root = EncMemberWorkspace.GetWorkspacePath(Guid.NewGuid());
         Directory.CreateDirectory(root);
         try {
             var yaml = Path.Combine(root, "source.yaml");
             File.WriteAllText(yaml, "fixture");
-            EncMemberExecutor.FinalizeWorkspace(root, completed, NullLogger.Instance, Guid.NewGuid());
+            EncMemberWorkspace.FinalizeWorkspace(root, completed, NullLogger.Instance, Guid.NewGuid());
             Assert.Equal(!completed, File.Exists(yaml));
             Assert.Equal(!completed, Directory.Exists(root));
         }

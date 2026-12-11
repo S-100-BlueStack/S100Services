@@ -6,6 +6,7 @@ using Serilog.Extensions.Logging;
 using ProductCatalogueAPI.Options;
 using ProductCatalogue.Contracts;
 using ProductCatalogue.Scheduler.Execution.Bathymetry;
+using ProductCatalogue.Scheduler.Execution.ENC;
 using ProductCatalogue.Scheduler.Execution.Publication;
 using ProductCatalogue.Scheduler.Jobs;
 using ProductCatalogue.Scheduler.Execution;
@@ -70,8 +71,15 @@ internal static class Program
                 builder.Services.AddHostedService<SchedulerWorker>();
             }
 
-            if (settings.EncSourceEnabled)
-                builder.Services.AddSingleton<EncSourceExecutor>();
+            if (settings.EncSourceEnabled) {
+                builder.Services.AddSingleton<EncSourceReader>();
+                if (settings.EncDetectionEnabled)
+                    builder.Services.AddSingleton<DetectENCChangesJob>();
+                if (settings.EncExecutionEnabled) {
+                    builder.Services.AddSingleton<EncSnapshotBuilder>();
+                    builder.Services.AddSingleton<ExportJob>();
+                }
+            }
 
             if (settings.EncSourceEnabled || settings.CataloguePublicationEnabled || settings.BathymetricDetectionEnabled)
                 builder.Services.AddSingleton<IBathyDataManager, BathyDataManager>();
@@ -92,7 +100,7 @@ internal static class Program
                     .Validate(options => options.Mode != SendToIcEncMode.Simulation || builder.Environment.IsDevelopment(),
                         "Simulated publication is allowed only in Development.").ValidateOnStart();
                 builder.Services.AddSingleton<IcEncFtpsTransport>();
-                builder.Services.AddSingleton<PublicationExecutor>();
+                builder.Services.AddSingleton<PublicationJob>();
             }
 
             if (settings.EncExecutionEnabled) {
@@ -102,11 +110,12 @@ internal static class Program
                     S100CompilerConfiguration.ResolveExecutablePath(configuration), ExportToolConfiguration.ResolveMapperExecutablePath(configuration),
                     ExportToolConfiguration.ResolveS57ExecutablePath(configuration)));
                 builder.Services.AddSingleton<ISevenCsService, SevenCsService>();
-                builder.Services.AddSingleton<EncMemberExecutor>();
+                builder.Services.AddSingleton<IExportEngine>(provider => provider.GetRequiredService<IsoIec8211ExportEngine>());
+                builder.Services.AddSingleton<ValidationJob>();
             }
 
             if (settings.CataloguePublicationEnabled)
-                builder.Services.AddSingleton<EncPublicationWriter>();
+                builder.Services.AddSingleton<ApplyAcceptedDatasetJob>();
 
             using var host = builder.Build();
             var logger = host.Services.GetRequiredService<ILoggerFactory>().CreateLogger("ProductCatalogue.Scheduler");

@@ -6,7 +6,7 @@ using ProductCatalogueAPI.Options;
 namespace ProductCatalogue.Scheduler.Jobs;
 
 /// <summary>Performs each non-repeatable distributor handoff reserved under the current lease.</summary>
-internal sealed class PublicationExecutor(ProductCatalogueClient client, IcEncFtpsTransport transport, IOptionsMonitor<SendToIcEncOptions> options, IHostEnvironment environment, ILogger<PublicationExecutor> logger)
+internal sealed class PublicationJob(ProductCatalogueClient client, IcEncFtpsTransport transport, IOptionsMonitor<SendToIcEncOptions> options, IHostEnvironment environment, ILogger<PublicationJob> logger)
 {
     /// <summary>Reports an exact outcome for each reserved delivery. An ambiguous transfer remains protected.</summary>
     internal async Task<JobExecutionResult?> RunAsync(ClaimedJob job, JobLeaseStatus plan, CancellationToken token) {

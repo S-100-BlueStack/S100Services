@@ -7,7 +7,7 @@ using S100FC.ProductCatalogue;
 namespace ProductCatalogue.Scheduler.Jobs;
 
 /// <summary>Writes accepted ENC pairs to S-128 using the Scheduler's dedicated writer account.</summary>
-internal sealed class EncPublicationWriter(ProductCatalogueClient client, IConfiguration configuration, ILogger<EncPublicationWriter> logger, IHostEnvironment environment) : IDisposable
+internal sealed class ApplyAcceptedDatasetJob(ProductCatalogueClient client, IConfiguration configuration, ILogger<ApplyAcceptedDatasetJob> logger, IHostEnvironment environment) : IDisposable
 {
     private IProductManager? _manager;
 
@@ -39,7 +39,7 @@ internal sealed class EncPublicationWriter(ProductCatalogueClient client, IConfi
                     ?? throw new InvalidDataException("The authoritative application plan is missing.");
             var mode = configuration.GetValue<SendToIcEncMode>("SendToIcEnc:Mode");
             if (plan.Mode == SendToIcEncMode.Simulation || mode == SendToIcEncMode.Simulation)
-                PublicationExecutor.EnsureMode(plan.Mode, mode, environment.IsDevelopment());
+                PublicationJob.EnsureMode(plan.Mode, mode, environment.IsDevelopment());
             using var yaml = new StreamReader(OpenEntry(zip, "dataset.yaml", 256 * 1024 * 1024));
             var datasetYaml = await yaml.ReadToEndAsync(token);
             var index = await ReadBytesAsync(zip, "index", token);

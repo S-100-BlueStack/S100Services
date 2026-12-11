@@ -4,6 +4,7 @@ using ProductCatalogue.Contracts;
 using Microsoft.Extensions.Options;
 using ProductCatalogueAPI.Options;
 using ProductCatalogue.Scheduler.Jobs;
+using ProductCatalogue.Scheduler.Execution.ENC;
 
 namespace ProductCatalogue.Scheduler;
 
@@ -185,7 +186,7 @@ internal sealed class SchedulerWorker(ProductCatalogueClient client, IServicePro
                 await stopHeartbeat.CancelAsync();
                 await heartbeat;
                 if (job.EncMember is not null)
-                    EncMemberExecutor.FinalizeWorkspace(EncMemberExecutor.GetWorkspacePath(job.Lease.LeaseId), completed && result?.ValidationPassed != false, logger, job.JobId);
+                    EncMemberWorkspace.FinalizeWorkspace(EncMemberWorkspace.GetWorkspacePath(job.Lease.LeaseId), completed && result?.ValidationPassed != false, logger, job.JobId);
                 logger.LogInformation("Job attempt ended. JobId: {JobId}. JobType: {JobType}. Attempt: {Attempt}. Elapsed: {Elapsed}.",
                     job.JobId, job.JobType, job.Attempt, Stopwatch.GetElapsedTime(started));
                 if (terminate)
@@ -245,13 +246,13 @@ internal sealed class SchedulerWorker(ProductCatalogueClient client, IServicePro
     }
 
     private async Task<JobExecutionResult?> ExecuteAsync(ClaimedJob job, JobLeaseStatus plan, CancellationToken token) => job.JobType switch {
-        ScheduledJobType.ApplyAcceptedDataset => await services.GetRequiredService<EncPublicationWriter>().RunAsync(job, token),
-        ScheduledJobType.DetectENCChanges => await services.GetRequiredService<EncSourceExecutor>().RunAsync(job, plan, token),
+        ScheduledJobType.ApplyAcceptedDataset => await services.GetRequiredService<ApplyAcceptedDatasetJob>().RunAsync(job, token),
+        ScheduledJobType.DetectENCChanges => await services.GetRequiredService<DetectENCChangesJob>().RunAsync(job, plan, token),
         ScheduledJobType.DetectBathymetricSurfaceChanges when plan.BathymetricScan is { } scan =>
             new JobExecutionResult(Request: new(job.Lease, BathymetricChanges: await services.GetRequiredService<DetectBathymetricSurfaceChangesJob>().RunAsync(scan, token))),
-        ScheduledJobType.ExportDataset when plan.Snapshot is not null => await services.GetRequiredService<EncSourceExecutor>().RunAsync(job, plan, token),
-        ScheduledJobType.ExportDataset or ScheduledJobType.ValidateDataset => await services.GetRequiredService<EncMemberExecutor>().RunAsync(job, token),
-        ScheduledJobType.PublishDataset or ScheduledJobType.PublishBathymetricSurface => await services.GetRequiredService<PublicationExecutor>().RunAsync(job, plan, token),
+        ScheduledJobType.ExportDataset => await services.GetRequiredService<ExportJob>().RunAsync(job, plan, token),
+        ScheduledJobType.ValidateDataset => await services.GetRequiredService<ValidationJob>().RunAsync(job, token),
+        ScheduledJobType.PublishDataset or ScheduledJobType.PublishBathymetricSurface => await services.GetRequiredService<PublicationJob>().RunAsync(job, plan, token),
         _ => throw new NotImplementedException("The Scheduler does not advertise this job type.")
     };
 
