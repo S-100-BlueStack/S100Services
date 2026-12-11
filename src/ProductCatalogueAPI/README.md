@@ -29,15 +29,18 @@ ENC source preparation uses the export job type. One preparation receipt freezes
 
 | Operation | Request |
 | --- | --- |
-| Export | `POST /export/{datasetName}`. No body, specification query or idempotency header. A mapped S-57 request resolves to its S-101 source. |
-| Validation | `PUT /validation/{datasetName}`. No body; selects the current S-101 candidate, including through its mapped S-57 name. |
+| Export | `POST /export/{datasetName}`. Requires a recorded detector observation and `ChangesDetected` on each member to be exported. A mapped S-57 request resolves to its S-101 source. |
+| Development test export | `POST /export/{datasetName}/dry-run`. Requires the manage policy and Development hosting. Creates real test candidates and artifacts without requiring detected edits. Holds, active jobs and protected deliveries still apply. |
+| Validation | `PUT /validation/{datasetName}`. Requires the current S-101 revision in `Exported` state with its stored exchange set. The mapped S-57 name may select the same S-101 candidate. |
 | Publication | `PUT /publication/{datasetName}`. No body; selects the unique current package and requires every member to be ready for distribution. |
 | Distributor decision | `PUT /publication/{datasetName}/decision` with `deliveryId`, `productSpecification`, `edition`, `update`, `decision`, `noticeReference` and optional `reason`. |
 | Uncertain transfer resolution | `PUT /publication/{datasetName}/transfer` with `jobId`, `deliveryId`, `revisionId`, `received`, `workerStopped` and `evidenceReference`. |
 | Hold or release | `PUT /products/{name}/hold` or `DELETE /products/{name}/hold`. |
 | Discard | `PUT /products/{name}/discard`. The optional body pins `packageId`. Supply `rejectedDeliveryIds` with the exact package ID when retiring a distributor rejection. |
 
-New export preparation, compilation, validation and publication jobs have one execution attempt. A failed export is not reused by a new manual request; active duplicate snapshot requests share the active job, and other ineligible work returns a conflict. The API still pins exact revisions and leases internally. Decision and uncertain-transfer resolution requests retain exact identifiers and evidence. A partially delivered package cannot be resent as a subset through normal publication; reconcile the original deliveries first.
+ENC detection preserves later edits while a package candidate is awaiting disposition. The next eligible scan can queue them after that candidate is resolved or discarded. Bathymetric detection records pending observations per dataset in `JobRunState` so held datasets do not block the scan watermark. The normal export endpoint returns HTTP 409 when no eligible detected work exists. Dry-run tests should use an isolated System database.
+
+S-101 compilation records `Exported` and reserves validation in the same SQL transaction. Validation executes with the track in `Validating`. Delivery requires a ready candidate, and application to S-128 requires acceptance of the exact delivered revision. Decision and uncertain-transfer resolution requests retain exact identifiers and evidence.
 
 `GET /products/{name}` now returns package-level status and a single `members` collection with each dataset's published and candidate edition/update, status and current validation artifact links. Consumers must migrate from the previous duplicated `s101`, `s57`, `package` and `exports` detail fields. The separate status and history routes are unchanged.
 

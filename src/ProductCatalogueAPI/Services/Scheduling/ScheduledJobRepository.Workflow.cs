@@ -5,7 +5,6 @@ using System.Data;
 using Dapper;
 using Microsoft.Data.SqlClient;
 using ProductCatalogue.Contracts;
-using ProductCatalogueAPI.Services.Detection;
 
 namespace ProductCatalogueAPI.Services.Scheduling;
 
@@ -93,31 +92,36 @@ public sealed partial class ScheduledJobRepository
         return id;
     }
 
-    /// <summary>Reserves one new snapshot after checking eligibility, without replaying terminal requests.</summary>
-    /// <param name="source">Canonical S-101 dataset name.</param>
-    /// <param name="token">Cancels the SQL read or admission before commit.</param>
-    /// <param name="prepare">Checks catalogue and workflow state and sets the source window in the admission transaction.</param>
-    /// <returns>The exact job ID, or null if the package is unavailable or another trigger is active.</returns>
-    internal async Task<Guid?> QueueEncSnapshotAsync(string source, CancellationToken token,
-        Func<SqlConnection, SqlTransaction, Task<ScheduledEncWorkflow.SnapshotWork?>> prepare) {
+    /// <summary>Reserves an export only after its workflow checks eligibility in the admission transaction.</summary>
+    /// <typeparam name="T">Typed ENC snapshot or bathymetric producer payload.</typeparam>
+    /// <param name="type">Export job type.</param>
+    /// <param name="source">Canonical dataset name.</param>
+    /// <param name="manual">Whether to coalesce only with an active Development test export.</param>
+    /// <param name="token">Cancels SQL admission before commit.</param>
+    /// <param name="prepare">Checks the catalogue, evidence and workflow state under the admission locks.</param>
+    /// <returns>The job ID, or null when export is ineligible or conflicting work is active.</returns>
+    internal async Task<Guid?> QueueExportAsync<T>(ScheduledJobType type, string source, bool manual, CancellationToken token,
+        Func<SqlConnection, SqlTransaction, Task<T?>> prepare) where T : class {
         var started = Stopwatch.GetTimestamp();
         var stage = "OpenSystemDatabase";
         try {
             await using var db = (SqlConnection)connections.Create();
             await db.OpenAsync(token);
             await using var tx = (SqlTransaction)await db.BeginTransactionAsync(token);
-            const ScheduledJobType type = ScheduledJobType.ExportDataset;
+            stage = "CheckActiveWork";
+            var active = await FindActiveWorkflowAsync(db, tx, type, source, token);
             stage = "PrepareCatalogueAndWorkflow";
             var prepareStarted = Stopwatch.GetTimestamp();
             var work = await prepare(db, tx);
-            logger.LogInformation("ENC export admission preparation ended. DatasetName: {DatasetName}. PrepareMs: {PrepareMs:F1}.", source, Stopwatch.GetElapsedTime(prepareStarted).TotalMilliseconds);
+            logger.LogInformation("Export admission preparation ended. DatasetName: {DatasetName}. PrepareMs: {PrepareMs:F1}.", source, Stopwatch.GetElapsedTime(prepareStarted).TotalMilliseconds);
             if (work is null)
                 return null;
-            stage = "CheckActiveWork";
-            var active = await FindActiveWorkflowAsync(db, tx, type, source, token);
             // Coalesce concurrent clicks without reusing a terminal job or its receipt.
             if (active.HasValue)
-                return active.Value;
+                return await db.ExecuteScalarAsync<Guid?>(new CommandDefinition("""
+                    SELECT job_id FROM dbo.Job
+                    WHERE job_id = @Id AND COALESCE(JSON_VALUE(payload, '$.Manual'), 'false') = @Mode;
+                    """, new { Id = active.Value, Mode = manual ? "true" : "false" }, tx, cancellationToken: token));
             stage = "InsertJob";
             var id = await InsertWorkflowAsync(db, tx, type, source, work, null, token);
             stage = "Commit";
@@ -126,7 +130,7 @@ public sealed partial class ScheduledJobRepository
             return id;
         }
         finally {
-            logger.LogInformation("ENC export admission ended. DatasetName: {DatasetName}. Stage: {Stage}. TotalMs: {TotalMs:F1}. RequestCancelled: {RequestCancelled}.",
+            logger.LogInformation("Export admission ended. DatasetName: {DatasetName}. Stage: {Stage}. TotalMs: {TotalMs:F1}. RequestCancelled: {RequestCancelled}.",
                 source, stage, Stopwatch.GetElapsedTime(started).TotalMilliseconds, token.IsCancellationRequested);
         }
     }

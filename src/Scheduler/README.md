@@ -83,17 +83,17 @@ Scheduler service account through the deployment's secret and configuration prov
 | `arcgis_portal_url` | HTTPS Portal URL for the federated services |
 | `arcgis_portal_user` | Portal credential in `username::password` format |
 
-The initial scan compares the current historical observation to an empty baseline. Subsequent
+The initial successful scan establishes the baseline for existing footprints. Subsequent
 scans compare both services at the exact persisted UTC bounds and match added or removed
 footprints to the current S-102 AOIs. The API commits each scan's producer reservations and
-checkpoint with the receipt. An active producer retains its fixed cutoff. If it already owns
-an affected dataset, the scan retries without advancing its checkpoint.
+checkpoint with the receipt. An active producer retains its fixed cutoff. The API retains
+newer observations and defers busy or held datasets while letting the scan advance.
 
 ### External S-102 producer
 
 The HDF5 producer and validator run outside the API. An authorized producer uses the existing
 `productmanager:execute` policy and job protocol. Operators can also use `POST /export/{datasetName}`
-to queue an S-102 export.
+for detected S-102 changes or `POST /export/{datasetName}/dry-run` for a test export in Development.
 
 1. Use `PUT /jobs/claim` with capability `ExportBathymetricSurface` and stable claim request
    and instance IDs. Read the resulting lease.

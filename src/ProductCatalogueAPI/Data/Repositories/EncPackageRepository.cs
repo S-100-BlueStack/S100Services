@@ -106,14 +106,15 @@ public sealed partial class EncPackageRepository(DbConnectionFactory connectionF
             new { PackageId = expectedPackageId }, transaction, cancellationToken: cancellationToken));
         if (package is null) return new(EncPackageDiscardStatus.NotFound, []);
 
-        // A pending replay may contain edits newer than this snapshot. Without a durable
-        // per-source discard tombstone, deleting that replay or processing it blindly is unsafe.
-        // Fail closed until the newer source revision has been reconciled.
-        var pendingReplay = await connection.ExecuteScalarAsync<int>(new CommandDefinition("""
-            SELECT COUNT(1) FROM dbo.JobRunState WITH (UPDLOCK, HOLDLOCK)
-            WHERE source_dataset_name = @SourceDatasetName;
-            """, new { package.SourceDatasetName }, transaction, cancellationToken: cancellationToken));
-        if (!preserveScanBound && pendingReplay != 0) return new(EncPackageDiscardStatus.Conflict, []);
+        // New detector observations remain in JobRunState when an operator discards the old candidate.
+        // An active snapshot must finish or be cancelled before the package it read can be discarded.
+        if (!preserveScanBound && await connection.ExecuteScalarAsync<bool>(new CommandDefinition("""
+            SELECT CONVERT(bit, CASE WHEN EXISTS (
+                SELECT 1 FROM dbo.Job WITH (UPDLOCK, HOLDLOCK)
+                WHERE job_type = 2 AND work_key = @SourceDatasetName AND finished_at_utc IS NULL
+            ) THEN 1 ELSE 0 END);
+            """, new { package.SourceDatasetName }, transaction, cancellationToken: cancellationToken)))
+            return new(EncPackageDiscardStatus.Conflict, []);
 
         var members = new (string? DatasetName, ProductSpecification Specification, bool Discarded)[] {
             (package.SourceDatasetName, ProductSpecification.S101, package.S101Discarded),
@@ -186,7 +187,7 @@ public sealed partial class EncPackageRepository(DbConnectionFactory connectionF
         if (deleted != 1) throw new InvalidOperationException("The ENC package changed during discard.");
         if (preserveScanBound)
             await UpsertReplayAsync(connection, transaction, package.SourceDatasetName, package.ScanFromUtc, cancellationToken);
-        // Operator discard consumes this source revision; automatic refresh retains its cumulative baseline.
+        // Automatic refresh keeps its cumulative baseline; operator discard preserves any already-recorded replay.
         return new(EncPackageDiscardStatus.Discarded, outputs);
     }
 

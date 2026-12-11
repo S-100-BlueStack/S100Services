@@ -98,7 +98,13 @@ public sealed class ScheduledJobSqlTests
         var secondPlan = Assert.IsType<EncScanPlan>(await workflow.PlanScanAsync(secondId, second.Lease, Sid, default));
         Assert.Equal(firstPlan.AfterUtc, Assert.Single(secondPlan.Replay, window => window.DatasetName == datasetName).AfterUtc);
         Assert.NotNull(await workflow.AcceptScanAsync(secondId, Sid, new(second.Lease, [source]), default));
-        Assert.Single(await queue.ListAsync(true, default), job => job.JobType == ScheduledJobType.ExportDataset);
+        var queued = Assert.Single(await queue.ListAsync(true, default), job => job.JobType == ScheduledJobType.ExportDataset);
+        Assert.Equal(ProductState.ChangesDetected, (await db.Workflows.GetTrackAsync(datasetName, ProductSpecification.S101))!.State);
+        Assert.Equal(queued.JobId, await workflow.QueueExportAsync(datasetName, null, manual: false, default));
+        var export = Assert.IsType<ClaimedJob>(await queue.ClaimAsync(new(Guid.NewGuid(), Guid.NewGuid(), ScheduledJobType.ExportDataset), Sid, default));
+        Assert.NotNull(await workflow.ReadSnapshotAsync(export.JobId, export.Lease, Sid, default));
+        Assert.True(await db.Workflows.SetManualFreezeAsync(track.Id, "test", DateTime.UtcNow));
+        Assert.Null(await workflow.ReadSnapshotAsync(export.JobId, export.Lease, Sid, default));
     }
 
     private static ClaimJobRequest Request() => new(Guid.NewGuid(), Guid.NewGuid(), ScheduledJobType.DetectENCChanges);

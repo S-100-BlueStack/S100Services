@@ -34,11 +34,11 @@ public sealed class ValidationController(ScheduledJobRepository jobs, EncCatalog
         if (source is null)
             return Conflict("The selected S-57 product requires one exact S-101 source mapping.");
         var track = await workflows.GetTrackAsync(source, ProductSpecification.S101, token);
-        if (track is null || !track.CandidateEdition.HasValue || !track.CandidateUpdate.HasValue ||
+        if (track is not { State: ProductState.Exported } || !track.CandidateEdition.HasValue || !track.CandidateUpdate.HasValue ||
             await workflows.GetLatestRevisionIdAsync(track.Id, token) is not Guid revisionId ||
             await jobs.FindEncExportAsync(revisionId, token) is not Guid export ||
             await jobs.ReadEncPlanAsync(export, token) is not { } plan)
-            return Conflict("No current S-101 candidate is available for validation.");
+            return Conflict("Validation requires a current S-101 candidate in Exported state.");
         if (product.ProductSpecification == ProductSpecification.S57) {
             var pair = await jobs.ReadEncPairAsync(export, token);
             if (!pair.Any(member => member.Specification == "S57" && string.Equals(member.DatasetName, product.DatasetName, StringComparison.OrdinalIgnoreCase)))

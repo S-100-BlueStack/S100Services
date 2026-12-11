@@ -2,7 +2,9 @@ using System.IO.Compression;
 using Microsoft.AspNetCore.Http;
 using ProductCatalogue.Contracts;
 using ProductCatalogueAPI.Catalogue;
+using ProductCatalogueAPI.Data.Models;
 using ProductCatalogueAPI.Services.BathymetricSurfaces;
+using ProductCatalogueAPI.Services.Scheduling;
 using S100FC.ProductCatalogue;
 using S100FC.S128.FeatureTypes;
 
@@ -22,16 +24,18 @@ public sealed class BathymetricWorkflowSqlTests
         var catalogue = new TestCatalogue();
         var surfaces = new BathymetricSurfaceService(catalogue, db.ConnectionFactory, null!);
         var workflow = new ScheduledBathymetricWorkflow(queue, surfaces, catalogue);
+        Assert.Null(await workflow.QueueExportAsync(Dataset, manual: false, default));
         var scanType = ScheduledJobType.DetectBathymetricSurfaceChanges;
         var exportType = ScheduledJobType.ExportBathymetricSurface;
+        var baseline = await EstablishBaselineAsync(queue, workflow);
 
         var scanId = await queue.EnqueueDetectionAsync(scanType, Guid.NewGuid(), default);
         var scan = Assert.IsType<ClaimedJob>(await queue.ClaimAsync(new(Guid.NewGuid(), Guid.NewGuid(), scanType), Sid, default));
         Assert.Equal(scanId, scan.JobId);
         var scanPlan = Assert.IsType<BathymetricScanPlan>(await workflow.PlanScanAsync(scanId, scan.Lease, Sid, default));
-        Assert.Null(scanPlan.AfterUtc);
+        Assert.Equal(baseline, scanPlan.AfterUtc);
         Assert.Null(await workflow.AcceptScanAsync(scanId, scan.Lease, Sid, ["unknown"], default));
-        Assert.Equal(0, await db.QueryAsync<int>("SELECT COUNT(*) FROM dbo.JobRunState;"));
+        Assert.Equal(1, await db.QueryAsync<int>("SELECT COUNT(*) FROM dbo.JobRunState;"));
         var receipt = await workflow.AcceptScanAsync(scanId, scan.Lease, Sid, [Dataset], default);
         Assert.Equal(ScheduledJobState.Succeeded, receipt?.State);
         Assert.Equal(receipt, await workflow.AcceptScanAsync(scanId, scan.Lease, Sid, [Dataset], default));
@@ -39,7 +43,11 @@ public sealed class BathymetricWorkflowSqlTests
         Assert.Equal(scanPlan.ThroughUtc.UtcDateTime,
             await db.QueryAsync<DateTime>("SELECT last_successful_run_utc FROM dbo.JobRunState WHERE job_name = 'DetectBathymetricSurfaceChanges';"));
 
+        Assert.Equal(ProductState.ChangesDetected, (await db.Workflows.GetTrackAsync(Dataset, ProductSpecification.S102))!.State);
+        var admitted = await workflow.QueueExportAsync(Dataset, manual: false, default);
+        Assert.NotNull(admitted);
         var export = Assert.IsType<ClaimedJob>(await queue.ClaimAsync(new(Guid.NewGuid(), Guid.NewGuid(), exportType), Sid, default));
+        Assert.Equal(admitted, export.JobId);
         var plan = Assert.IsType<BathymetricExportPlan>(await workflow.GetExportPlanAsync(export.JobId, export.Lease, Sid, default));
         Assert.Equal(new BathymetricExportPlan(Dataset, 2, 3, scanPlan.ThroughUtc), plan);
         using var wrong = ExchangeSet(4);
@@ -50,7 +58,51 @@ public sealed class BathymetricWorkflowSqlTests
         Assert.Equal(completed, await workflow.CompleteExportAsync(export.JobId, export.Lease, Sid, true, Files(valid), default));
         Assert.Equal(1, await db.QueryAsync<int>("SELECT COUNT(*) FROM dbo.ProductRevision;"));
         Assert.Equal(1, await db.QueryAsync<int>("SELECT COUNT(*) FROM dbo.ProductArtifact WHERE artifact_kind = 'ExchangeSet';"));
-        Assert.Equal(11, await db.QueryAsync<int>("SELECT state FROM dbo.ProductExportTrack WHERE product_specification = 'S102';"));
+        Assert.Equal(ProductState.ReadyForDistribution, (await db.Workflows.GetTrackAsync(Dataset, ProductSpecification.S102))!.State);
+        Assert.Null(await workflow.QueueExportAsync(Dataset, manual: false, default));
+        Assert.Equal(0, await db.QueryAsync<int>("SELECT COUNT(*) FROM dbo.JobRunState WHERE job_name LIKE 'DetectBathymetricSurfaceChanges/%';"));
+    }
+
+    /// <summary>A hold leaves detector evidence pending without blocking the global scan watermark.</summary>
+    [DpcSqlFact]
+    public async Task HeldDatasetQueuesAfterReleaseWithoutNewChanges() {
+        await using var db = await DpcSqlDatabase.CreateAsync();
+        var queue = db.CreateScheduledJobs();
+        var catalogue = new TestCatalogue();
+        var workflow = new ScheduledBathymetricWorkflow(queue, new BathymetricSurfaceService(catalogue, db.ConnectionFactory, null!), catalogue);
+        var track = await db.Workflows.GetOrCreateTrackAsync(Dataset, ProductSpecification.S102, ExportEngineKind.Hdf5, 2, 0);
+        Assert.True(await db.Workflows.SetManualFreezeAsync(track.Id, "test", DateTime.UtcNow));
+        const ScheduledJobType scanType = ScheduledJobType.DetectBathymetricSurfaceChanges;
+        await EstablishBaselineAsync(queue, workflow);
+
+        var firstId = await queue.EnqueueDetectionAsync(scanType, Guid.NewGuid(), default);
+        var first = Assert.IsType<ClaimedJob>(await queue.ClaimAsync(new(Guid.NewGuid(), Guid.NewGuid(), scanType), Sid, default));
+        var firstPlan = Assert.IsType<BathymetricScanPlan>(await workflow.PlanScanAsync(firstId, first.Lease, Sid, default));
+        Assert.NotNull(await workflow.AcceptScanAsync(firstId, first.Lease, Sid, [Dataset], default));
+        Assert.Null(await workflow.QueueExportAsync(Dataset, manual: false, default));
+        Assert.DoesNotContain(await queue.ListAsync(true, default), job => job.JobType == ScheduledJobType.ExportBathymetricSurface);
+
+        Assert.True(await db.Workflows.ClearManualFreezeAsync(track.Id, "test", DateTime.UtcNow));
+        var secondId = await queue.EnqueueDetectionAsync(scanType, Guid.NewGuid(), default);
+        var second = Assert.IsType<ClaimedJob>(await queue.ClaimAsync(new(Guid.NewGuid(), Guid.NewGuid(), scanType), Sid, default));
+        var secondPlan = Assert.IsType<BathymetricScanPlan>(await workflow.PlanScanAsync(secondId, second.Lease, Sid, default));
+        Assert.Equal(firstPlan.ThroughUtc, secondPlan.AfterUtc);
+        Assert.NotNull(await workflow.AcceptScanAsync(secondId, second.Lease, Sid, [], default));
+        var producer = Assert.IsType<ClaimedJob>(await queue.ClaimAsync(new(Guid.NewGuid(), Guid.NewGuid(), ScheduledJobType.ExportBathymetricSurface), Sid, default));
+        var producerPlan = Assert.IsType<BathymetricExportPlan>(await workflow.GetExportPlanAsync(producer.JobId, producer.Lease, Sid, default));
+        Assert.Equal(firstPlan.ThroughUtc, producerPlan.ThroughUtc);
+    }
+
+    /// <summary>Verifies that a first observation can establish a cutoff but cannot queue unchanged surfaces.</summary>
+    private static async Task<DateTimeOffset> EstablishBaselineAsync(ScheduledJobRepository queue, ScheduledBathymetricWorkflow workflow) {
+        const ScheduledJobType scanType = ScheduledJobType.DetectBathymetricSurfaceChanges;
+        var id = await queue.EnqueueDetectionAsync(scanType, Guid.NewGuid(), default);
+        var scan = Assert.IsType<ClaimedJob>(await queue.ClaimAsync(new(Guid.NewGuid(), Guid.NewGuid(), scanType), Sid, default));
+        var plan = Assert.IsType<BathymetricScanPlan>(await workflow.PlanScanAsync(id, scan.Lease, Sid, default));
+        Assert.Null(plan.AfterUtc);
+        Assert.Null(await workflow.AcceptScanAsync(id, scan.Lease, Sid, [Dataset], default));
+        Assert.NotNull(await workflow.AcceptScanAsync(id, scan.Lease, Sid, [], default));
+        return plan.ThroughUtc;
     }
 
     /// <summary>Constructs the minimal signed-layout fixture for one declared S-102 edition.</summary>

@@ -6,17 +6,19 @@ using Microsoft.Data.SqlClient;
 using ProductCatalogue.Contracts;
 using ProductCatalogueAPI.Catalogue;
 using ProductCatalogueAPI.Data.Models;
+using ProductCatalogueAPI.Data.Repositories;
 using ProductCatalogueAPI.Services.Detection;
 using ProductCatalogueAPI.Services.Scheduling;
 
 namespace ProductCatalogueAPI.Services.BathymetricSurfaces;
 
 /// <summary>Persists bathymetric scan progress, external producer work and candidate artifacts through the shared queue.</summary>
-public sealed class ScheduledBathymetricWorkflow(ScheduledJobRepository jobs, BathymetricSurfaceService surfaces, IS128Catalogue catalogue)
+public sealed class ScheduledBathymetricWorkflow(ScheduledJobRepository jobs, BathymetricSurfaceService surfaces, IS128Catalogue catalogue, IHostEnvironment? environment = null)
 {
     private const ScheduledJobType ScanType = ScheduledJobType.DetectBathymetricSurfaceChanges;
     private const ScheduledJobType ExportType = ScheduledJobType.ExportBathymetricSurface;
     private const string Checkpoint = nameof(ScheduledJobType.DetectBathymetricSurfaceChanges);
+    private const string PendingPrefix = Checkpoint + "/";
 
     /// <summary>Fixes the upper bound to the recurrence tick, including on retries.</summary>
     internal Task<BathymetricScanPlan?> PlanScanAsync(Guid id, JobLease lease, string sid, CancellationToken token) =>
@@ -44,7 +46,7 @@ public sealed class ScheduledBathymetricWorkflow(ScheduledJobRepository jobs, Ba
             if (payload is null || JsonSerializer.Deserialize<BathymetricScanPlan>(payload) is not { } plan || !catalogue.IsAvailable)
                 return false;
             var previous = await ScheduledEncWorkflow.CheckpointAsync(db, tx, Checkpoint, token);
-            if (previous != plan.AfterUtc?.UtcDateTime)
+            if (previous != plan.AfterUtc?.UtcDateTime || plan.AfterUtc is null && datasets.Length != 0)
                 return false;
 
             var names = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -53,27 +55,71 @@ public sealed class ScheduledBathymetricWorkflow(ScheduledJobRepository jobs, Ba
                     return false;
                 names.Add(product.DatasetName);
             }
-            foreach (var name in names) {
-                // Pending work can absorb a later cutoff. A leased producer already has a fixed input window.
-                if (await ScheduledJobRepository.FindActiveWorkflowAsync(db, tx, ExportType, name, token) is Guid active) {
-                    var updated = await db.ExecuteAsync(new CommandDefinition("""
-                        UPDATE dbo.Job SET payload = @Payload WHERE job_id = @Id AND attempt = 0 AND state = 0;
-                        """, new { Id = active, Payload = JsonSerializer.Serialize(new ExportWork(name, plan.ThroughUtc)) }, tx, cancellationToken: token));
-                    if (updated != 1)
-                        return false;
-                }
-                else {
-                    await jobs.EnqueueWorkflowAsync(db, tx, ExportType, name, new ExportWork(name, plan.ThroughUtc), token);
-                }
+            foreach (var name in names)
+                await ScheduledEncWorkflow.SetCheckpointAsync(db, tx, PendingPrefix + name, plan.ThroughUtc.UtcDateTime, token);
+
+            // Keep each blocked or busy dataset's observation independently of the global scan watermark.
+            var pending = await db.QueryAsync<string>(new CommandDefinition("""
+                SELECT SUBSTRING(job_name, LEN(@Prefix) + 1, 64) FROM dbo.JobRunState
+                WHERE job_name LIKE @Prefix + '%' ORDER BY job_name;
+                """, new { Prefix = PendingPrefix }, tx, cancellationToken: token));
+            foreach (var name in pending) {
+                if (await ScheduledJobRepository.FindActiveWorkflowAsync(db, tx, ExportType, name, token) is not null ||
+                    surfaces.ResolveDataset(name) is not { } target ||
+                    !await ReadWritableTrackAsync(db, tx, name, target.PublishedEdition, token))
+                    continue;
+
+                var track = await ProductRepository.GetOrCreateTrackAsync(db, tx, name, ProductSpecification.S102,
+                    ExportEngineKind.Hdf5, target.PublishedEdition, 0, token);
+                await MarkChangesDetectedAsync(db, tx, track.Id, token);
+                if (await ReadDetectedWorkAsync(db, tx, name, target.PublishedEdition, token) is { } work)
+                    await jobs.EnqueueWorkflowAsync(db, tx, ExportType, name, work, token);
             }
             await ScheduledEncWorkflow.SetCheckpointAsync(db, tx, Checkpoint, plan.ThroughUtc.UtcDateTime, token);
             return true;
         }, token, ScheduledJobRepository.HashWorkflowResult(datasets));
     }
 
-    /// <summary>Queues a manual refresh of the current S-102 catalogue dataset using the same producer contract.</summary>
-    internal Task<Guid> QueueExportAsync(string name, DateTimeOffset through, CancellationToken token) =>
-        jobs.EnqueueWorkflowAsync(ExportType, name, new ExportWork(name, through), token);
+    /// <summary>Queues an observed producer job, or a Development test job without a detector observation.</summary>
+    /// <param name="name">Canonical S-102 dataset name.</param>
+    /// <param name="manual">Whether to use the Development-only test override.</param>
+    /// <param name="token">Cancels admission before it commits.</param>
+    /// <returns>The job ID or null when the workflow cannot accept the request.</returns>
+    internal Task<Guid?> QueueExportAsync(string name, bool manual, CancellationToken token) =>
+        jobs.QueueExportAsync<ExportWork>(ExportType, name, manual, token, async (db, tx) => {
+            if (!catalogue.IsAvailable || surfaces.ResolveDataset(name) is not { } product)
+                return null;
+            if (!manual)
+                return await ReadDetectedWorkAsync(db, tx, name, product.PublishedEdition, token);
+            return environment?.IsDevelopment() == true && await ReadWritableTrackAsync(db, tx, name, product.PublishedEdition, token)
+                ? new(name, TimeProvider.System.GetUtcNow(), Manual: true) : null;
+        });
+
+    /// <summary>Admits work only when both the persisted observation and the workflow state are present.</summary>
+    private static async Task<ExportWork?> ReadDetectedWorkAsync(SqlConnection db, SqlTransaction tx, string name, int publishedEdition, CancellationToken token) {
+        var detected = await ScheduledEncWorkflow.CheckpointAsync(db, tx, PendingPrefix + name, token);
+        return detected is DateTime through && await ReadWritableTrackAsync(db, tx, name, publishedEdition, token, requireDetected: true)
+            ? new(name, new DateTimeOffset(through)) : null;
+    }
+
+    /// <summary>Revalidates the admission mode and exact observation window while the producer owns the lease.</summary>
+    private async Task<bool> IsExportCurrentAsync(SqlConnection db, SqlTransaction tx, ExportWork work, int publishedEdition, CancellationToken token) =>
+        work.Manual ? environment?.IsDevelopment() == true &&
+            await ReadWritableTrackAsync(db, tx, work.DatasetName, publishedEdition, token)
+        : await ReadDetectedWorkAsync(db, tx, work.DatasetName, publishedEdition, token) is { } observed &&
+            observed.ThroughUtc >= work.ThroughUtc;
+
+    /// <summary>Records the state transition without moving work that is already reserved for the same observation.</summary>
+    private static Task MarkChangesDetectedAsync(SqlConnection db, SqlTransaction tx, Guid trackId, CancellationToken token) =>
+        db.ExecuteAsync(new CommandDefinition("""
+            DECLARE @Changed TABLE (TrackId uniqueidentifier, Edition int, UpdateNumber int, AtUtc datetime2(7));
+            UPDATE dbo.ProductExportTrack SET state = @Pending, updated_at_utc = SYSUTCDATETIME()
+            OUTPUT inserted.product_export_track_id, inserted.published_edition, inserted.published_update, inserted.updated_at_utc
+            INTO @Changed
+            WHERE product_export_track_id = @TrackId AND state <> @Pending;
+            INSERT dbo.ProductStateHistory(product_state_history_id, product_export_track_id, state, edition_number, update_number, owner, occurred_at_utc)
+            SELECT NEWID(), TrackId, @Pending, Edition, UpdateNumber, 'Bathymetric detector', AtUtc FROM @Changed;
+            """, new { TrackId = trackId, Pending = ProductState.ChangesDetected }, tx, cancellationToken: token));
 
     /// <summary>Reserves one immutable candidate version for an authenticated producer.</summary>
     internal Task<BathymetricExportPlan?> GetExportPlanAsync(Guid id, JobLease lease, string sid, CancellationToken token) =>
@@ -82,7 +128,7 @@ public sealed class ScheduledBathymetricWorkflow(ScheduledJobRepository jobs, Ba
                 !catalogue.IsAvailable || surfaces.ResolveDataset(work.DatasetName) is not { } product ||
                 product.PublishedEdition is < 0 or int.MaxValue)
                 return null;
-            var available = await ReadWritableTrackAsync(db, tx, work.DatasetName, product.PublishedEdition, token);
+            var available = await IsExportCurrentAsync(db, tx, work, product.PublishedEdition, token);
             if (!available)
                 return null;
             if (work.Plan is { } reserved)
@@ -119,9 +165,9 @@ public sealed class ScheduledBathymetricWorkflow(ScheduledJobRepository jobs, Ba
         var report = await ReadArtifactAsync(files.GetFile("validationReport"), ".vld", 32L * 1024 * 1024, ProductArtifactKind.ValidationReport, token);
         var resultHash = ScheduledJobRepository.HashWorkflowResult(new { Passed = passed, Exchange = exchange?.Identity, Report = report?.Identity });
         return await jobs.CompleteWorkflowAsync(id, lease, sid, ExportType, async (db, tx, payload) => {
-            if (payload is null || JsonSerializer.Deserialize<ExportWork>(payload)?.Plan is not { } plan ||
+            if (payload is null || JsonSerializer.Deserialize<ExportWork>(payload) is not { Plan: { } plan } work ||
                 !catalogue.IsAvailable || surfaces.ResolveDataset(plan.DatasetName)?.PublishedEdition != plan.PublishedEdition ||
-                !await ReadWritableTrackAsync(db, tx, plan.DatasetName, plan.PublishedEdition, token))
+                !await IsExportCurrentAsync(db, tx, work, plan.PublishedEdition, token))
                 return false;
             if (exchange is not null) {
                 using var input = new MemoryStream(exchange.Bytes, writable: false);
@@ -130,20 +176,30 @@ public sealed class ScheduledBathymetricWorkflow(ScheduledJobRepository jobs, Ba
                     return false;
             }
             await StoreCandidateAsync(db, tx, id, plan, passed, exchange, report, token);
+            if (!work.Manual)
+                await db.ExecuteAsync(new CommandDefinition("""
+                    DELETE dbo.JobRunState WHERE job_name = @Key AND last_successful_run_utc <= CONVERT(datetime2(7), @Through, 127);
+                    """, new { Key = PendingPrefix + plan.DatasetName, Through = work.ThroughUtc.UtcDateTime.ToString("O", System.Globalization.CultureInfo.InvariantCulture) },
+                    tx, cancellationToken: token));
             return true;
         }, token, resultHash);
     }
 
     /// <summary>Preserves operator holds and prevents exports from replacing a delivery or unapplied acceptance.</summary>
-    private static async Task<bool> ReadWritableTrackAsync(SqlConnection db, SqlTransaction tx, string name, int publishedEdition, CancellationToken token) =>
-        !await db.ExecuteScalarAsync<bool>(new CommandDefinition("""
-            SELECT CONVERT(bit, CASE WHEN EXISTS (
+    private static async Task<bool> ReadWritableTrackAsync(SqlConnection db, SqlTransaction tx, string name, int publishedEdition, CancellationToken token, bool requireDetected = false) =>
+        await db.ExecuteScalarAsync<bool>(new CommandDefinition("""
+            SELECT CONVERT(bit, CASE WHEN (@RequireDetected = 0 OR EXISTS (
+                SELECT 1 FROM dbo.Product p WITH (UPDLOCK, HOLDLOCK)
+                JOIN dbo.ProductExportTrack t WITH (UPDLOCK, HOLDLOCK)
+                    ON t.product_id = p.product_id AND t.product_specification = 'S102'
+                WHERE p.dataset_name = @Name AND t.state = @Pending
+            )) AND NOT EXISTS (
                 SELECT 1 FROM dbo.Product p WITH (UPDLOCK, HOLDLOCK)
                 JOIN dbo.ProductExportTrack t WITH (UPDLOCK, HOLDLOCK)
                     ON t.product_id = p.product_id AND t.product_specification = 'S102'
                 LEFT JOIN dbo.ProductExportTrackFreezeHold h ON h.product_export_track_id = t.product_export_track_id
                 WHERE p.dataset_name = @Name
-                  AND (h.product_export_track_id IS NOT NULL OR t.state = @InTransit
+                  AND (h.product_export_track_id IS NOT NULL OR t.state IN @Protected
                        OR (t.state = @Accepted AND t.candidate_edition > @PublishedEdition AND EXISTS (
                            SELECT 1 FROM dbo.ProductDelivery d
                            JOIN dbo.ProductRevision r ON r.product_revision_id = d.product_revision_id
@@ -151,8 +207,9 @@ public sealed class ScheduledBathymetricWorkflow(ScheduledJobRepository jobs, Ba
                            WHERE d.product_export_track_id = t.product_export_track_id AND d.status = 'Accepted'
                              AND r.edition_number = t.candidate_edition AND JSON_VALUE(delivery.payload, '$.Mode') = '2'))))
                 THEN 1 ELSE 0 END);
-            """, new { Name = name, PublishedEdition = publishedEdition, InTransit = ProductState.InTransit,
-                Accepted = ProductState.AcceptedForDistribution }, tx, cancellationToken: token));
+            """, new { Name = name, PublishedEdition = publishedEdition, RequireDetected = requireDetected,
+                Pending = ProductState.ChangesDetected, Protected = new[] { (int)ProductState.Frozen, (int)ProductState.Exporting,
+                    (int)ProductState.Validating, (int)ProductState.InTransit }, Accepted = ProductState.AcceptedForDistribution }, tx, cancellationToken: token));
 
     /// <summary>Commits the candidate, its status history and exact artifacts in the receipt transaction.</summary>
     private static async Task StoreCandidateAsync(SqlConnection db, SqlTransaction tx, Guid id, BathymetricExportPlan plan,
@@ -214,7 +271,7 @@ public sealed class ScheduledBathymetricWorkflow(ScheduledJobRepository jobs, Ba
         return new(kind, new(name, SHA256.HashData(content)), content);
     }
 
-    private sealed record ExportWork(string DatasetName, DateTimeOffset ThroughUtc, BathymetricExportPlan? Plan = null);
+    private sealed record ExportWork(string DatasetName, DateTimeOffset ThroughUtc, BathymetricExportPlan? Plan = null, bool Manual = false);
     private sealed record ArtifactIdentity(string Name, byte[] Hash);
     private sealed record OutputArtifact(ProductArtifactKind Kind, ArtifactIdentity Identity, byte[] Bytes);
 }

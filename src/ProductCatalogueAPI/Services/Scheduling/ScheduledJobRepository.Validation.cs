@@ -22,16 +22,17 @@ public sealed partial class ScheduledJobRepository
         var artifact = await db.QuerySingleOrDefaultAsync<Guid?>(new CommandDefinition("""
             SELECT a.product_artifact_id FROM dbo.ProductArtifact a
             JOIN dbo.ProductExportTrack t WITH (UPDLOCK, HOLDLOCK) ON t.product_export_track_id = a.product_export_track_id
-            JOIN dbo.EncPackage p WITH (UPDLOCK, HOLDLOCK) ON p.package_id = @PackageId AND p.s101_discarded = 0
+            JOIN dbo.EncPackage p WITH (UPDLOCK, HOLDLOCK) ON p.package_id = @PackageId AND p.s101_discarded = 0 AND p.is_paused = 0
             WHERE a.product_revision_id = @RevisionId AND a.artifact_kind = 'ExchangeSet'
-              AND t.state IN @Eligible AND t.candidate_edition = @Edition AND t.candidate_update = @Update
+              AND t.state = @Exported AND t.candidate_edition = @Edition AND t.candidate_update = @Update
+              AND t.published_edition = @PublishedEdition AND t.published_update = @PublishedUpdate
               AND NOT EXISTS (SELECT 1 FROM dbo.ProductExportTrackFreezeHold h WITH (UPDLOCK, HOLDLOCK) WHERE h.product_export_track_id = t.product_export_track_id)
               AND NOT EXISTS (SELECT 1 FROM dbo.ProductDelivery d WITH (UPDLOCK, HOLDLOCK)
                   WHERE d.product_revision_id = @RevisionId AND d.status <> 'NotDelivered')
               AND @RevisionId = (SELECT TOP (1) r.product_revision_id FROM dbo.ProductRevision r WITH (UPDLOCK, HOLDLOCK)
                   WHERE r.product_export_track_id = t.product_export_track_id ORDER BY r.created_at_utc DESC, r.product_revision_id DESC);
-            """, new { member.PackageId, member.RevisionId, member.Edition, member.Update,
-                Eligible = new[] { (int)ProductState.ReadyForDistribution, (int)ProductState.Error } }, tx, cancellationToken: token));
+            """, new { member.PackageId, member.RevisionId, member.Edition, member.Update, member.PublishedEdition,
+                member.PublishedUpdate, Exported = ProductState.Exported }, tx, cancellationToken: token));
         if (artifact is null)
             return null;
         var now = await UtcNowAsync(db, tx, token);

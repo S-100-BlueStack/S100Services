@@ -12,9 +12,11 @@ internal sealed class BathymetricSurfaceChangeDetector(IBathyDataManager dataMan
         var datasets = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var source in Enum.GetValues<BathymetricSource>()) {
             var before = lastSuccessfulRunUtc is DateTime previous
-                ? await dataManager.ReadFootprintsAsync(source, previous, cancellationToken) : [];
+                ? await dataManager.ReadFootprintsAsync(source, previous, cancellationToken) : null;
             var after = await dataManager.ReadFootprintsAsync(source, scanThroughUtc, cancellationToken);
-            await dataManager.RunOnStaAsync(() => MatchChanges(before, after, aois, datasets, cancellationToken), cancellationToken);
+            // The first complete observation establishes a baseline for existing footprints.
+            if (before is not null)
+                await dataManager.RunOnStaAsync(() => MatchChanges(before, after, aois, datasets, cancellationToken), cancellationToken);
         }
         return datasets.Order(StringComparer.OrdinalIgnoreCase).ToArray();
     }

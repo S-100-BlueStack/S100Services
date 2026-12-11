@@ -132,12 +132,15 @@ public sealed partial class ScheduledJobRepository
         if (!job.CanUse(lease, now))
             return null;
         var needsValidation = compile && member.Specification == "S101";
-        var next = needsValidation ? ProductState.Validating
+        var next = needsValidation ? ProductState.Exported
             : validationPassed == false ? ProductState.Error : ProductState.ReadyForDistribution;
         var stateHistory = await SetEncStateAsync(db, tx, member, next, validationPassed == false ? "SEVENCS_VALIDATION_FAILED" : null, token);
         await WriteEncHistoryAsync(db, tx, job, member, stateHistory, validationPassed == false, token);
-        if (needsValidation && exchangeSet is Guid artifactId)
+        if (needsValidation && exchangeSet is Guid artifactId) {
+            // Reserve validation only after recording the exact candidate as Exported in this transaction.
+            await SetEncStateAsync(db, tx, member, ProductState.Validating, null, token);
             await CreateValidationAsync(db, tx, member, artifactId, now, 1, token);
+        }
 
         now = await UtcNowAsync(db, tx, token);
         if (!job.CanUse(lease, now))

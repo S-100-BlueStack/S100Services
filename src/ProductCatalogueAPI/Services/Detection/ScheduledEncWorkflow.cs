@@ -11,18 +11,33 @@ using S100FC.ProductCatalogue;
 namespace ProductCatalogueAPI.Services.Detection;
 
 /// <summary>Decides which source observations warrant a versioned ENC reservation. All source reads run in Scheduler.</summary>
-public sealed class ScheduledEncWorkflow(ScheduledJobRepository jobs, IS128Catalogue products, IConfiguration configuration, TimeProvider clock)
+public sealed class ScheduledEncWorkflow(ScheduledJobRepository jobs, IS128Catalogue products, IConfiguration configuration, TimeProvider clock, IHostEnvironment? environment = null)
 {
     internal const string Checkpoint = nameof(ScheduledJobType.DetectENCChanges);
     private IS128Catalogue Catalogue => products;
 
-    /// <summary>Queues a source snapshot without consuming the ENC detector checkpoint.</summary>
-    /// <param name="name">Canonical source dataset name.</param>
+    /// <summary>Queues an observed source snapshot, or a Development test snapshot without detector evidence.</summary>
+    /// <param name="name">Canonical S-101 source dataset name.</param>
+    /// <param name="requestedS57">Exact mapped S-57 member requested, when applicable.</param>
+    /// <param name="manual">Whether the Development-only test override was requested.</param>
     /// <param name="token">Cancels admission before commit.</param>
-    /// <param name="requestedS57">Exact S-57 member requested by the caller, when resolving a mapped export.</param>
-    /// <returns>The admitted job ID, or null when new work is ineligible.</returns>
-    internal Task<Guid?> QueueManualAsync(string name, CancellationToken token, string? requestedS57 = null) =>
-        jobs.QueueEncSnapshotAsync(name, token, async (db, tx) => {
+    /// <returns>The admitted job ID, or null when no eligible work exists.</returns>
+    internal Task<Guid?> QueueExportAsync(string name, string? requestedS57, bool manual, CancellationToken token) =>
+        jobs.QueueExportAsync<SnapshotWork>(ScheduledJobType.ExportDataset, name, manual, token, async (db, tx) => {
+            if (!manual) {
+                var detected = await db.QuerySingleOrDefaultAsync<string>(new CommandDefinition("""
+                    SELECT CASE WHEN recent.state IN (0, 1, 3, 4) THEN recent.payload END
+                    FROM (SELECT TOP (1) j.state, j.payload
+                        FROM dbo.Job j WHERE j.work_key = @Name AND j.job_type = @Type
+                          AND JSON_VALUE(j.payload, '$.Manual') = 'false'
+                        ORDER BY j.created_at_utc DESC, j.job_id DESC) recent;
+                    """, new { Name = name, Type = ScheduledJobType.ExportDataset }, tx, cancellationToken: token));
+                var queued = detected is null ? null : JsonSerializer.Deserialize<SnapshotWork>(detected);
+                return queued is not null && MatchesRequest(queued, requestedS57) && await IsReservedAsync(db, tx, queued, token) ? queued : null;
+            }
+            if (environment?.IsDevelopment() != true)
+                return null;
+
             var through = clock.GetUtcNow().UtcDateTime;
             var baseline = DpcArchiveBaseline.ReadConfigured(configuration, through);
             var stored = await CheckpointAsync(db, tx, Checkpoint, token);
@@ -32,8 +47,12 @@ public sealed class ScheduledEncWorkflow(ScheduledJobRepository jobs, IS128Catal
             after = DpcArchiveBaseline.Clamp(after, effectiveBaseline);
             var work = await PrepareAsync(db, tx, name, after, through, [], [], true, token);
             // A new catalogue generation may replace a mapping after the HTTP route resolved it.
-            return requestedS57 is null || string.Equals(work?.Mapped, requestedS57, StringComparison.OrdinalIgnoreCase) ? work : null;
+            return work is not null && MatchesRequest(work, requestedS57) ? work : null;
         });
+
+    /// <summary>Rejects admission if the selected S-57 member changed during catalogue resolution.</summary>
+    private static bool MatchesRequest(SnapshotWork work, string? requestedS57) =>
+        requestedS57 is null || string.Equals(work.Mapped, requestedS57, StringComparison.OrdinalIgnoreCase);
 
     internal async Task<EncScanPlan?> PlanScanAsync(Guid id, JobLease lease, string sid, CancellationToken token) {
         var status = await jobs.GetAsync(id, token);
@@ -103,10 +122,14 @@ public sealed class ScheduledEncWorkflow(ScheduledJobRepository jobs, IS128Catal
                     WHERE source_dataset_name = @Source AND (observed_through_utc IS NULL OR observed_through_utc < CONVERT(datetime2(7), @ObservedUtc, 127));
                     """, new { Source = source.DatasetName, ObservedUtc = newest.ToString("O", System.Globalization.CultureInfo.InvariantCulture) },
                     tx, cancellationToken: token));
+                if (await ScheduledJobRepository.FindActiveWorkflowAsync(db, tx, ScheduledJobType.ExportDataset, source.DatasetName, token) is not null)
+                    continue;
                 var work = await PrepareAsync(db, tx, source.DatasetName, source.AfterUtc, plan.ThroughUtc,
                     source.Changes, source.SinceSnapshot, false, token);
-                if (work is not null)
-                    await jobs.EnqueueWorkflowAsync(db, tx, ScheduledJobType.ExportDataset, work.Source, work, token);
+                if (work is null)
+                    continue;
+                await MarkChangesDetectedAsync(db, tx, work, token);
+                await jobs.EnqueueWorkflowAsync(db, tx, ScheduledJobType.ExportDataset, work.Source, work, token);
             }
             await SetCheckpointAsync(db, tx, Checkpoint, plan.ThroughUtc, token);
             return true;
@@ -167,6 +190,8 @@ public sealed class ScheduledEncWorkflow(ScheduledJobRepository jobs, IS128Catal
             var changes = observed.Where(Relevant)
                 .SelectMany(c => c.Paths.Select(path => new ProductChange(c.FeatureId, c.Code, path, c.EditedAtUtc, c.Deleted))).ToArray();
             if (!work.Manual && (previous is null ? changes.Length == 0 : !work.SinceSnapshot.Any(Relevant))) {
+                if (previous is null)
+                    await ClearUnconfirmedChangesAsync(db, tx, work, token);
                 await RetireReplayAsync(db, tx, work, token);
                 return true;
             }
@@ -203,13 +228,13 @@ public sealed class ScheduledEncWorkflow(ScheduledJobRepository jobs, IS128Catal
 
             // The complete snapshot covers pending edits up to its reservation cutoff.
             // RetireReplayAsync preserves newer observations and never advances the global DPC checkpoint.
-            if (!work.Repair.HasValue)
+            if (!work.Manual && !work.Repair.HasValue)
                 await RetireReplayAsync(db, tx, work, token);
             return true;
         }, token, ScheduledJobRepository.HashWorkflowResult(result));
 
     private async Task<SnapshotWork?> PrepareAsync(SqlConnection db, SqlTransaction tx, string source, DateTime after, DateTime through,
-        EncFeatureChange[] changes, EncFeatureChange[] sinceSnapshot, bool manual, CancellationToken token) {
+        EncFeatureChange[] changes, EncFeatureChange[] sinceSnapshot, bool manual, CancellationToken token, bool requirePending = false) {
         var (v101, v57) = await Catalogue.ReadMappedEncVersionsAsync(source, token);
         var target = v57?.DatasetName;
         if (v101?.Edition is not int p101 || !v101.Update.HasValue && p101 != 0 ||
@@ -220,7 +245,7 @@ public sealed class ScheduledEncWorkflow(ScheduledJobRepository jobs, IS128Catal
         var u57 = v57?.Update ?? 0;
 
         var previous = await ReadPackageAsync(db, tx, source, token);
-        if (previous is not null && (!string.Equals(previous.S57DatasetName, target, StringComparison.OrdinalIgnoreCase) || Utc(previous.DetectedAtUtc) >= through))
+        if (previous is not null && (previous.IsPaused || !string.Equals(previous.S57DatasetName, target, StringComparison.OrdinalIgnoreCase) || Utc(previous.DetectedAtUtc) >= through))
             return null;
         var s101 = await ProductRepository.GetOrCreateTrackAsync(db, tx, source, ProductSpecification.S101, ExportEngineKind.IsoIec8211, p101, u101, token);
         var s57 = target is null ? null : await ProductRepository.GetOrCreateTrackAsync(db, tx, target, ProductSpecification.S57, ExportEngineKind.IsoIec8211, p57, u57, token);
@@ -234,6 +259,12 @@ public sealed class ScheduledEncWorkflow(ScheduledJobRepository jobs, IS128Catal
             else if (s57 is not null && s57.State == ProductState.ChangesDetected && s57.CandidateEdition is null && CanRetain(s101))
                 repair = ProductSpecification.S57;
         }
+        if (!manual && !repair.HasValue && (!CanMarkDetected(s101) || s57 is not null && !CanMarkDetected(s57)))
+            return null;
+        if (!manual && requirePending &&
+            (repair != ProductSpecification.S57 && s101.State != ProductState.ChangesDetected ||
+             repair != ProductSpecification.S101 && s57 is not null && s57.State != ProductState.ChangesDetected))
+            return null;
         if (previous is not null && repair is null && (await EncPackageRepository.DiscardScheduledAsync(db, tx, previous.Id, "ENC Scheduler",
             through, preserveScanBound: true, token, inspectOnly: true)).Status != EncPackageDiscardStatus.Discarded)
             return null;
@@ -255,12 +286,58 @@ public sealed class ScheduledEncWorkflow(ScheduledJobRepository jobs, IS128Catal
             p57, u57, s57?.NextNewEdition ?? 0, manual, changes, sinceSnapshot) { Repair = repair };
     }
 
+    /// <summary>Leaves a current candidate intact until it is resolved or discarded.</summary>
+    private static bool CanMarkDetected(ProductExportTrackRecord track) =>
+        track.CandidateEdition is null && track.State is (ProductState.Idle or ProductState.ChangesDetected);
+
+    /// <summary>Records the detector transition for each member that this snapshot can export.</summary>
+    private static Task MarkChangesDetectedAsync(SqlConnection db, SqlTransaction tx, SnapshotWork work, CancellationToken token) =>
+        db.ExecuteAsync(new CommandDefinition("""
+            DECLARE @Changed TABLE (TrackId uniqueidentifier, Edition int, UpdateNumber int, AtUtc datetime2(7));
+            UPDATE t SET state = @Pending, updated_at_utc = SYSUTCDATETIME(),
+                candidate_previous_state = COALESCE(t.candidate_previous_state, t.state)
+            OUTPUT inserted.product_export_track_id, inserted.published_edition, inserted.published_update, inserted.updated_at_utc
+            INTO @Changed
+            FROM dbo.ProductExportTrack t JOIN dbo.Product p ON p.product_id = t.product_id
+            WHERE t.state = @Idle AND t.candidate_edition IS NULL
+              AND ((p.dataset_name = @Source AND t.product_specification = 'S101')
+                OR (p.dataset_name = @Mapped AND t.product_specification = 'S57'));
+            INSERT dbo.ProductStateHistory(product_state_history_id, product_export_track_id, state, edition_number, update_number, owner, occurred_at_utc)
+            SELECT NEWID(), TrackId, @Pending, Edition, UpdateNumber, 'ENC detector', AtUtc FROM @Changed;
+            """, new { work.Source, work.Mapped, Pending = ProductState.ChangesDetected, Idle = ProductState.Idle }, tx, cancellationToken: token));
+
+    /// <summary>Clears a provisional detector state when snapshot membership proves nothing changed.</summary>
+    private static Task ClearUnconfirmedChangesAsync(SqlConnection db, SqlTransaction tx, SnapshotWork work, CancellationToken token) =>
+        db.ExecuteAsync(new CommandDefinition("""
+            DECLARE @Changed TABLE (TrackId uniqueidentifier, Edition int, UpdateNumber int, AtUtc datetime2(7));
+            UPDATE t SET state = @Idle, updated_at_utc = SYSUTCDATETIME(), candidate_previous_state = NULL
+            OUTPUT inserted.product_export_track_id, inserted.published_edition, inserted.published_update, inserted.updated_at_utc
+            INTO @Changed
+            FROM dbo.ProductExportTrack t JOIN dbo.Product p ON p.product_id = t.product_id
+            WHERE t.state = @Pending AND t.candidate_edition IS NULL
+              AND ((p.dataset_name = @Source AND t.product_specification = 'S101')
+                OR (p.dataset_name = @Mapped AND t.product_specification = 'S57'));
+            INSERT dbo.ProductStateHistory(product_state_history_id, product_export_track_id, state, edition_number, update_number, owner, occurred_at_utc)
+            SELECT NEWID(), TrackId, @Idle, Edition, UpdateNumber, 'ENC detector', AtUtc FROM @Changed;
+            """, new { work.Source, work.Mapped, Pending = ProductState.ChangesDetected, Idle = ProductState.Idle }, tx, cancellationToken: token));
+
     private static bool CanRetain(ProductExportTrackRecord track) =>
         track.CandidateEdition.HasValue && track.State is
             ProductState.ReadyForDistribution or ProductState.InTransit or ProductState.AcceptedForDistribution;
 
     private async Task<bool> IsReservedAsync(SqlConnection db, SqlTransaction tx, SnapshotWork work, CancellationToken token) {
-        var current = await PrepareAsync(db, tx, work.Source, work.AfterUtc, work.ThroughUtc, work.Changes, work.SinceSnapshot, work.Manual, token);
+        if (work.Manual && environment?.IsDevelopment() != true)
+            return false;
+        if (!work.Manual && !await db.ExecuteScalarAsync<bool>(new CommandDefinition("""
+                SELECT CONVERT(bit, CASE WHEN EXISTS (
+                    SELECT 1 FROM dbo.JobRunState WITH (UPDLOCK, HOLDLOCK)
+                    WHERE source_dataset_name = @Source AND observed_through_utc > CONVERT(datetime2(7), @AfterUtc, 127)
+                ) THEN 1 ELSE 0 END);
+                """, new { work.Source, AfterUtc = work.AfterUtc.ToString("O", System.Globalization.CultureInfo.InvariantCulture) },
+                tx, cancellationToken: token)))
+            return false;
+        var current = await PrepareAsync(db, tx, work.Source, work.AfterUtc, work.ThroughUtc, work.Changes, work.SinceSnapshot,
+            work.Manual, token, requirePending: !work.Manual);
         return current is not null && current.PreviousPackage == work.PreviousPackage && current.AfterUtc == work.AfterUtc &&
             current.Mapped == work.Mapped && current.Published101 == work.Published101 && current.Update101 == work.Update101 &&
             current.Edition101 == work.Edition101 && current.Published57 == work.Published57 && current.Update57 == work.Update57 &&
@@ -277,7 +354,7 @@ public sealed class ScheduledEncWorkflow(ScheduledJobRepository jobs, IS128Catal
 
     private static Task<EncPackage?> ReadPackageAsync(SqlConnection db, SqlTransaction tx, string source, CancellationToken token) =>
         db.QuerySingleOrDefaultAsync<EncPackage>(new CommandDefinition("""
-            SELECT p.package_id AS Id, p.s57_dataset_name AS S57DatasetName, p.detected_at_utc AS DetectedAtUtc,
+            SELECT p.package_id AS Id, p.s57_dataset_name AS S57DatasetName, p.detected_at_utc AS DetectedAtUtc, p.is_paused AS IsPaused,
                 p.dataset_yaml AS DatasetYaml, p.summary_yaml AS SummaryYaml
             FROM dbo.EncPackage p WITH (UPDLOCK, HOLDLOCK)
             WHERE p.source_dataset_name = @Source;

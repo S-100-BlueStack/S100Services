@@ -35,6 +35,7 @@ public sealed class ManualEncExportHttpTests
     private const string Mapped = "DK5ESBJG";
     private const string Snapshot = "CellName: 101DK005ESBJG.000\nEdition: 4\n";
     private const string Export = "export/" + Source;
+    private const string DryRun = Export + "/dry-run";
     private readonly Guid _instance = Guid.NewGuid();
 
     /// <summary>Verifies exact compiler reservations, automatic SevenCs work, stale lease rejection, and downloadable output.</summary>
@@ -47,7 +48,9 @@ public sealed class ManualEncExportHttpTests
         await using var api = await StartApiAsync(db, simulatePublication: simulatePublication);
         using var http = OpenClient(api);
 
-        using var accepted = await http.PostAsync(Export, null);
+        using var idle = await http.PostAsync(Export, null);
+        Assert.Equal(HttpStatusCode.Conflict, idle.StatusCode);
+        using var accepted = await http.PostAsync(DryRun, null);
         var snapshotId = await ReadAcceptedJobAsync(accepted);
         Assert.Equal("/pc/jobs/" + snapshotId, accepted.Headers.Location?.AbsolutePath);
         var queued = await http.GetFromJsonAsync<ScheduledJobStatus>(accepted.Headers.Location);
@@ -104,26 +107,13 @@ public sealed class ManualEncExportHttpTests
             ("CatalogueSignature", "CATALOG.SIGN", [1]), ("CompilerIndex", "cell.idx", [2])));
         Assert.Equal(ProductState.Validating, (await db.Workflows.GetTrackAsync(Source, ProductSpecification.S101))!.State);
 
-        var failedAttempt = await ClaimAsync(http, ScheduledJobType.ValidateDataset);
-        using var failed = await http.PutAsJsonAsync($"jobs/{failedAttempt.JobId}/fail", new FailJobRequest(failedAttempt.Lease, JobFailureCode.ExecutionFailed));
-        Assert.Equal(ScheduledJobState.Failed, (await ReadAsync<JobReceipt>(failed)).State);
-        Assert.Equal(ProductState.Error, (await db.Workflows.GetTrackAsync(Source, ProductSpecification.S101))!.State);
-        using var noRetry = await http.PutAsJsonAsync("jobs/claim", new ClaimJobRequest(_instance, Guid.NewGuid(), ScheduledJobType.ValidateDataset));
-        Assert.Equal(HttpStatusCode.NoContent, noRetry.StatusCode);
-
-        // The operator names the mapped dataset; the API selects the current S-101 revision itself.
-        using var validationRequest = await http.PutAsync($"validation/{Mapped}", null);
-        var validationId = await ReadAcceptedJobAsync(validationRequest);
+        using var alreadyValidating = await http.PutAsync($"validation/{Mapped}", null);
+        Assert.Equal(HttpStatusCode.Conflict, alreadyValidating.StatusCode);
         var validation = await ClaimAsync(http, ScheduledJobType.ValidateDataset);
-        Assert.Equal(validationId, validation.JobId);
-        Assert.NotEqual(failedAttempt.JobId, validation.JobId);
         Assert.Equal(Source, (await http.GetFromJsonAsync<ScheduledJobStatus>($"jobs/{validation.JobId}"))!.DatasetName);
-        Assert.NotEqual(failedAttempt.Lease, validation.Lease);
         Assert.Equal(1, validation.Attempt);
         Assert.Equal(s101.EncMember.RevisionId, validation.EncMember!.RevisionId);
         Assert.Equal(exchangeSet, await ReadInputAsync(http, validation));
-        using var stale = await SubmitResultAsync(http, failedAttempt, false, ("ValidationDiagnostic", "late.vld", [9]));
-        Assert.Equal(HttpStatusCode.Conflict, stale.StatusCode);
         Assert.Equal(3, (await ArtifactsAsync(http, s101)).Length);
         Assert.Equal(ProductState.Validating, (await db.Workflows.GetTrackAsync(Source, ProductSpecification.S101))!.State);
         if (simulatePublication) {
@@ -136,6 +126,8 @@ public sealed class ManualEncExportHttpTests
         Assert.Equal(passed ? ProductState.ReadyForDistribution : ProductState.Error,
             (await db.Workflows.GetTrackAsync(Source, ProductSpecification.S101))!.State);
         Assert.Equal(ProductState.ReadyForDistribution, (await db.Workflows.GetTrackAsync(Mapped, ProductSpecification.S57))!.State);
+        using var alreadyValidated = await http.PutAsync($"validation/{Mapped}", null);
+        Assert.Equal(HttpStatusCode.Conflict, alreadyValidated.StatusCode);
 
         var files = await ArtifactsAsync(http, s101);
         Assert.Equal(4, files.Length);
@@ -186,7 +178,7 @@ public sealed class ManualEncExportHttpTests
         var observed = (Catalogue)catalogue;
         await using var api = await StartApiAsync(db, catalogue);
         using var http = OpenClient(api);
-        using var accepted = await http.PostAsync(Export, null);
+        using var accepted = await http.PostAsync(DryRun, null);
         await ReadAcceptedJobAsync(accepted);
         var snapshot = await ClaimAsync(http, ScheduledJobType.ExportDataset);
         Assert.Equal(ScheduledJobState.Succeeded, await CompleteSnapshotAsync(http, snapshot));
@@ -230,7 +222,7 @@ public sealed class ManualEncExportHttpTests
         ((Catalogue)catalogue).MappedName = "DKOTHER";
         await using var api = await StartApiAsync(db, catalogue);
         using var http = OpenClient(api);
-        using var response = await http.PostAsync($"export/{Mapped}", null);
+        using var response = await http.PostAsync($"export/{Mapped}/dry-run", null);
         Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
         Assert.Equal(0, await db.QueryAsync<int>("SELECT COUNT(*) FROM dbo.Job;"));
     }
@@ -241,9 +233,9 @@ public sealed class ManualEncExportHttpTests
         await using var db = await DpcSqlDatabase.CreateAsync();
         await using var api = await StartApiAsync(db);
         using var http = OpenClient(api);
-        using var initial = await http.PostAsync(Export, null);
+        using var initial = await http.PostAsync(DryRun, null);
         var snapshotId = await ReadAcceptedJobAsync(initial);
-        using var duplicate = await http.PostAsync($"export/{Mapped}", null);
+        using var duplicate = await http.PostAsync($"export/{Mapped}/dry-run", null);
         Assert.Equal(snapshotId, await ReadAcceptedJobAsync(duplicate));
         Assert.Equal(1, await db.QueryAsync<int>("SELECT COUNT(*) FROM dbo.Job WHERE work_key = @Source AND job_type = 2 AND revision_id IS NULL;", new { Source }));
         var snapshot = await ClaimAsync(http, ScheduledJobType.ExportDataset);
@@ -252,7 +244,7 @@ public sealed class ManualEncExportHttpTests
         Assert.Equal(ScheduledJobState.Failed, (await ReadAsync<JobReceipt>(failed)).State);
         using var noRetry = await http.PutAsJsonAsync("jobs/claim", new ClaimJobRequest(_instance, Guid.NewGuid(), ScheduledJobType.ExportDataset));
         Assert.Equal(HttpStatusCode.NoContent, noRetry.StatusCode);
-        using var next = await http.PostAsync(Export, null);
+        using var next = await http.PostAsync(DryRun, null);
         var nextId = await ReadAcceptedJobAsync(next);
         Assert.NotEqual(snapshotId, nextId);
         var fresh = await ClaimAsync(http, ScheduledJobType.ExportDataset);
@@ -266,12 +258,24 @@ public sealed class ManualEncExportHttpTests
         }
         using var noCompilerRetry = await http.PutAsJsonAsync("jobs/claim", new ClaimJobRequest(_instance, Guid.NewGuid(), ScheduledJobType.ExportDataset));
         Assert.Equal(HttpStatusCode.NoContent, noCompilerRetry.StatusCode);
-        using var afterCompilerFailure = await http.PostAsync(Export, null);
+        using var afterCompilerFailure = await http.PostAsync(DryRun, null);
         Assert.NotEqual(nextId, await ReadAcceptedJobAsync(afterCompilerFailure));
     }
 
-    private static async Task<WebApplication> StartApiAsync(DpcSqlDatabase db, IS128Catalogue? catalogue = null, bool simulatePublication = false) {
-        var builder = WebApplication.CreateSlimBuilder(new WebApplicationOptions { EnvironmentName = simulatePublication ? "Development" : "Production" });
+    /// <summary>Production rejects the test override and leaves the queue empty.</summary>
+    [DpcSqlFact]
+    public async Task ProductionCannotQueueADryRun() {
+        await using var db = await DpcSqlDatabase.CreateAsync();
+        await using var api = await StartApiAsync(db, environment: "Production");
+        using var http = OpenClient(api);
+        using var response = await http.PostAsync(DryRun, null);
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+        Assert.Equal(0, await db.QueryAsync<int>("SELECT COUNT(*) FROM dbo.Job;"));
+    }
+
+    private static async Task<WebApplication> StartApiAsync(DpcSqlDatabase db, IS128Catalogue? catalogue = null, bool simulatePublication = false,
+        string environment = "Development") {
+        var builder = WebApplication.CreateSlimBuilder(new WebApplicationOptions { EnvironmentName = environment });
         builder.WebHost.ConfigureKestrel(server => server.Listen(IPAddress.Loopback, 0));
         builder.Services.AddControllers().AddApplicationPart(typeof(ExportController).Assembly);
         builder.Services.AddProblemDetails();
