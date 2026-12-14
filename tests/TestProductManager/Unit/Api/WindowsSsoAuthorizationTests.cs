@@ -80,7 +80,7 @@ public sealed class WindowsSsoAuthorizationTests : IDisposable
                 var claimType = expected is Distribute or Execute ? ClaimTypes.PrimarySid : ClaimTypes.GroupSid;
                 var sid = expected switch { Access => AccessSid, Manage => ManageSid, Execute => ExecuteSid, _ => DistributeSid };
                 var permitted = Principal(claimType, sid);
-                if (expected == Manage && (controller == typeof(ProductController) || controller == typeof(ValidationController)))
+                if (expected == Manage && (controller == typeof(ProductController) || controller == typeof(PackagesController) || controller == typeof(ArtifactController)))
                     ((ClaimsIdentity)permitted.Identity!).AddClaim(new(ClaimTypes.GroupSid, AccessSid));
                 Assert.True((await authorization.AuthorizeAsync(permitted, null, combined!)).Succeeded);
                 Assert.False((await authorization.AuthorizeAsync(Principal(claimType, sid, authenticated: false), null, combined!)).Succeeded);
@@ -91,8 +91,8 @@ public sealed class WindowsSsoAuthorizationTests : IDisposable
         }
 
         // A new route/controller must be deliberately included in the security review.
-        Assert.Equal(13, controllers.Length);
-        Assert.Equal(71, routeCount);
+        Assert.Equal(7, controllers.Length);
+        Assert.Equal(40, routeCount);
     }
 
     [Fact]
@@ -148,11 +148,10 @@ public sealed class WindowsSsoAuthorizationTests : IDisposable
                 nameof(JobsController.CancelAsync) => Manage,
                 _ => Execute
             };
-        if (controller == typeof(ArtifactController)) return Manage;
+        if (controller == typeof(ArtifactController)) return action.GetCustomAttributes(inherit: true).OfType<IAuthorizeData>().Any(data => data.Policy == Manage) ? Manage : Access;
+        if (controller == typeof(PackagesController)) return Manage;
         if (controller == typeof(ProductController))
             return action.Name is nameof(ProductController.Hold) or nameof(ProductController.Release) or nameof(ProductController.Discard) ? Manage : Access;
-        if (controller == typeof(ValidationController))
-            return action.Name == nameof(ValidationController.QueueAsync) ? Manage : Access;
         if (controller == typeof(LookupController)) return Access;
         throw new InvalidOperationException("Unreviewed controller authorization: " + controller.FullName);
     }

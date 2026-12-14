@@ -4,8 +4,8 @@ import test from "node:test";
 import { buildExportRequestPath, exportRollback } from "./exportApi.js";
 
 test("queues the next version at the package resource with an encoded name", () => {
-  assert.equal(buildExportRequestPath("101DK0040943E"), "packages/101DK0040943E/exports");
-  assert.equal(buildExportRequestPath("101 DK/004?"), "packages/101%20DK%2F004%3F/exports");
+  assert.equal(buildExportRequestPath("101DK0040943E"), "datasets/101DK0040943E/exports?productSpecification=S-101");
+  assert.equal(buildExportRequestPath("101 DK/004?"), "datasets/101%20DK%2F004%3F/exports?productSpecification=S-101");
 });
 
 test("Discard commits through the resolved package resource", async (t) => {

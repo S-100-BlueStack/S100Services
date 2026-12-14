@@ -18,10 +18,10 @@ Startup and refresh logs include product and ENC pair counts and total refresh t
 
 ## Job flow
 
-1. An operator requests an export, validation or publication. Scheduler requests recurring ENC scan work through `POST /jobs`.
+1. An operator requests an export or publication. Validation is automatic. Scheduler requests recurring ENC scan work through `POST /jobs`.
 2. Scheduler claims work with `PUT /jobs/claim` and verifies or renews its exact lease with `PUT /jobs/{id}/verify`.
 3. Scheduler downloads immutable input through `POST /jobs/{id}/input` when needed. It submits the result using `PUT /jobs/{id}/receipt` or reports execution failure using `PUT /jobs/{id}/fail`.
-4. The ENC and bathymetric detector receipts commit eligible ChangesDetected transitions, retained observations, export jobs and the checkpoint together. A successful S-101 compile queues validation. Final acceptance for the current ENC members queues application to S-128.
+4. The ENC and bathymetric detector receipts commit eligible ChangesDetected transitions, retained observations, export jobs and the checkpoint together. A successful S-101 or S-57 compile queues validation. Final acceptance for the current ENC members queues application to S-128.
 
 ENC source preparation uses the export job type. One preparation receipt freezes the shared YAML and creates the exact S-101 and optional S-57 compiler reservations. A compiler receives the fixed revision and published and candidate versions. A validation job pins the exchange-set artifact from that revision.
 
@@ -29,12 +29,10 @@ ENC source preparation uses the export job type. One preparation receipt freezes
 
 | Operation | Request |
 | --- | --- |
-| Export ENC package | `POST /packages/{packageName}/exports`. The package name is the canonical S-101 source name. |
-| Export S-102 | `POST /datasets/{datasetName}/exports?productSpecification=S-102`. Targets an independent bathymetric dataset. |
-| Development test export | Use `POST /packages/{packageName}/exports/dry-run` or `POST /datasets/{datasetName}/exports/dry-run?productSpecification=S-102`. Creates real test candidates without requiring detector evidence. Holds, pending detected work and protected candidates still apply. |
-| Validate | `POST /datasets/{datasetName}/validations?productSpecification=S-101`. Requires the current candidate in `Exported` with its exchange set. |
-| Publish ENC package | `POST /packages/{packageName}/publications`. Each required member of the current build must be ready. |
-| Publish S-102 | `POST /datasets/{datasetName}/publications?productSpecification=S-102`. Requires the current validated bathymetric candidate. |
+| Export | `POST /datasets/{datasetName}/exports?productSpecification=S-101` (canonical ENC package name) or `S-102` (standalone dataset). |
+| Development test export | Use `POST /datasets/{datasetName}/exports/dry-run?productSpecification=S-101` or `S-102`. Creates real test candidates without requiring detector evidence. Holds, pending detected work and protected candidates still apply. |
+| Validate | Automatic after each S-101 and S-57 compiler receipt. No manual validation endpoint. |
+| Publish | `POST /datasets/{datasetName}/publications?productSpecification=S-101` or `S-102`. Requires every ENC member or the standalone candidate to be ready. |
 | Distributor decision | `PUT /publication/{datasetName}/decision` with `deliveryId`, `productSpecification`, `edition`, `update`, `decision`, `noticeReference` and optional `reason`. |
 | Uncertain transfer resolution | `PUT /publication/{datasetName}/transfer` with `jobId`, `deliveryId`, `received`, `workerStopped` and `evidenceReference`. The API reads the delivered revision from the delivery record. |
 | Dataset hold or release | `PUT /products/{name}/hold` or `DELETE /products/{name}/hold`. Accepts `productSpecification` for exact track selection. |
@@ -49,9 +47,9 @@ A valid ENC detector receipt preserves observations for held, paused and busy so
 
 `ChangesDetected` is a pending export state. Operators cannot place a new hold, discard a candidate, send, or run a second test export while that state protects the dataset. A manual hold is an independent operator control.
 
-Catalogue, status, history, job inspection, and artifact listing, metadata and download require `productmanager:access`. Export requests, validation requests, job cancellation, package and dataset controls, and supporting-file mutations require `productmanager:manage`. Scheduler execution uses `productmanager:execute`. Distributor delivery, decisions and transfer reconciliation use `productmanager:distribute` and the configured Live operator key.
+Catalogue, status, history, job inspection, and artifact listing, metadata and download require `productmanager:access`. Export requests, job cancellation, package and dataset controls, and supporting-file mutations require `productmanager:manage`. Scheduler execution uses `productmanager:execute`. Distributor delivery, decisions and transfer reconciliation use `productmanager:distribute` and the configured Live operator key.
 
-S-101 compilation records `Exported` and reserves validation in the same SQL transaction. Validation executes with the track in `Validating`. Delivery requires a ready candidate, and application to S-128 requires acceptance of the exact delivered revision. Decision and uncertain-transfer resolution requests retain exact identifiers and evidence.
+S-101 and S-57 compilation records `Exported` and reserves validation in the same SQL transaction. Validation executes with the track in `Validating`. Delivery requires a ready candidate, and application to S-128 requires acceptance of the exact delivered revision. Decision and uncertain-transfer resolution requests retain exact identifiers and evidence.
 
 `GET /products/{name}` now returns package-level status and a single `members` collection with each dataset's published and candidate edition/update, status and current validation artifact links. Consumers must migrate from the previous duplicated `s101`, `s57`, `package` and `exports` detail fields. The separate status and history routes are unchanged.
 

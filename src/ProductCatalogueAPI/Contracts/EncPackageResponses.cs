@@ -1,4 +1,5 @@
 using ProductCatalogueAPI.Data.Models;
+using ProductCatalogue.Contracts;
 using ProductCatalogueAPI.Services.Export;
 
 namespace ProductCatalogueAPI.Models;
@@ -22,7 +23,10 @@ public enum EncPackageStatus
 
 /// <summary>Exposes public and candidate versions separately for one mapped product.</summary>
 /// <param name="IssueDate">The issue date of the current product in the S-128 catalogue.</param>
-public sealed record EncPackageProductResponse(string DatasetName, ProductSpecification ProductSpecification, int CurrentEdition, int CurrentUpdate, DateOnly? IssueDate, int? CandidateEdition, int? CandidateUpdate, ProductState Status, bool Held, bool Discarded, string? ErrorMessage);
+public sealed record EncPackageProductResponse(string DatasetName, ProductSpecification ProductSpecification, int CurrentEdition, int CurrentUpdate, DateOnly? IssueDate, int? CandidateEdition, int? CandidateUpdate, ProductState Status, bool Held, bool Discarded, string? ErrorMessage) {
+    /// <summary>Commands scoped to this exact member dataset, not to the package.</summary>
+    public ProductAction[] AvailableActions { get; init; } = [];
+}
 
 /// <summary>Exposes one S-101 AOI with its shared package and two independent export tracks.</summary>
 public sealed record EncPackageResponse(PackageLayer Layer, string SourceDatasetName, int? UsageBand, int? DisplayScale, DateTime? DetectedAtUtc, EncPackageStatus Status, string? ErrorMessage, EncPackageProductResponse? S57, EncPackageProductResponse S101)
@@ -37,8 +41,7 @@ public sealed record EncPackageResponse(PackageLayer Layer, string SourceDataset
 }
 
 /// <summary>Projects operator actions tied to the exact package observation and rejected deliveries.</summary>
-public sealed record EncPackageActionsResponse(Guid PackageId, bool Paused, long ControlVersion, bool CanPause, bool CanResume,
-    bool CanDiscard, bool CanSend, Guid[] RejectedDeliveryIds);
+public sealed record PackageControlResponse(Guid PackageId, bool Paused, long ControlVersion, Guid[] RejectedDeliveryIds);
 
 /// <summary>Computes a package status from both tracks so send and acceptance changes are visible immediately.</summary>
 public static class EncPackageStatusResolver

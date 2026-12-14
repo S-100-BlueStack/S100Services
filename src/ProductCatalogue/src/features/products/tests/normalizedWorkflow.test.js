@@ -169,7 +169,7 @@ test("failed targeted electronic Product never resolves through another source",
 });
 
 test("normalized export route uses the exact dataset without a version override", () => {
-  assert.equal(buildExportRequestPath("A /?"), "packages/A%20%2F%3F/exports");
+  assert.equal(buildExportRequestPath("A /?"), "datasets/A%20%2F%3F/exports?productSpecification=S-101");
 });
 
 test("export metadata retains the backend S100 alias and validation diagnostics", () => {

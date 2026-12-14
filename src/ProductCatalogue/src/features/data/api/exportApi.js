@@ -39,5 +39,5 @@ export async function exportRollback(datasetName) {
 }
 
 export function buildExportRequestPath(packageName) {
-  return `packages/${encodeURIComponent(packageName)}/exports`;
+  return `datasets/${encodeURIComponent(packageName)}/exports?productSpecification=S-101`;
 }

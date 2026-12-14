@@ -1,9 +1,8 @@
 using ProductCatalogueAPI.Contracts;
 using ProductCatalogueAPI.OpenApi;
 using Microsoft.AspNetCore.Mvc.ModelBinding;
-using System.Security.Cryptography;
-using System.Text;
 using System.ComponentModel.DataAnnotations;
+using ProductCatalogueAPI.Services.Operations;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Options;
@@ -28,14 +27,29 @@ public sealed class PublicationController(ScheduledPublication publication, IS12
     IProductWorkflowRepository products, IcEncAcknowledgementService decisions, IcEncDeliveryRepository deliveries,
     ScheduledJobRepository jobs, IOptionsMonitor<SendToIcEncOptions> options) : ControllerBase
 {
+    /// <summary>Queues delivery of the current ready ENC package or standalone S-102 dataset.</summary>
+    /// <param name="datasetName">Canonical S-101 package name or exact S-102 dataset name.</param>
+    /// <param name="productSpecification">S-101 for the complete ENC package; S-102 for bathymetry.</param>
+    /// <param name="token">Cancels candidate reads before queue admission.</param>
+    /// <param name="request">Optional observed ENC package build; omit for S-102.</param>
+    /// <returns>HTTP 202 with the publication job, or HTTP 409 for a changed or ineligible candidate.</returns>
+    [HttpPost("~/datasets/{datasetName}/publications")]
+    public Task<IActionResult> PublishAsync(string datasetName, [FromQuery, Required, SwaggerAllowedValues(ProductSpecificationNames.S101, ProductSpecificationNames.S102)] string productSpecification, CancellationToken token,
+        [FromBody(EmptyBodyBehavior = EmptyBodyBehavior.Allow)] PublishPackageRequest? request = null) =>
+        ProductSpecificationNames.TryParse(productSpecification, out var specification) ? specification switch {
+            ProductSpecification.S101 => PublishPackageAsync(datasetName, token, request),
+            ProductSpecification.S102 when request is null => PublishDatasetAsync(productSpecification, datasetName, token),
+            ProductSpecification.S102 => Task.FromResult<IActionResult>(BadRequest("A standalone S-102 dataset has no package ID.")),
+            _ => Task.FromResult<IActionResult>(BadRequest("productSpecification must be S-101 or S-102."))
+        } : Task.FromResult<IActionResult>(BadRequest("productSpecification must be S-101 or S-102."));
+
     /// <summary>Queues delivery for the current build of the canonical ENC package.</summary>
     /// <param name="packageName">The S-101 source dataset name identifying the package.</param>
     /// <param name="request">Optional precondition identifying the package build already observed by the caller.</param>
     /// <param name="token">Cancels candidate reads before queue admission.</param>
     /// <returns>HTTP 202 with the publication job, or HTTP 409 for a changed or ineligible build.</returns>
-    [HttpPost("~/packages/{packageName}/publications")]
-    public async Task<IActionResult> PublishPackageAsync(string packageName, CancellationToken token,
-        [FromBody(EmptyBodyBehavior = EmptyBodyBehavior.Allow)] PublishPackageRequest? request = null) {
+    private async Task<IActionResult> PublishPackageAsync(string packageName, CancellationToken token,
+        PublishPackageRequest? request) {
         if (request?.PackageId == Guid.Empty || !ScheduledEncWorkflow.ValidName(packageName))
             return BadRequest("Provide a valid S-101 package name and, if supplied, a valid package ID.");
         var settings = Profile(ProductSpecification.S101);
@@ -46,8 +60,7 @@ public sealed class PublicationController(ScheduledPublication publication, IS12
         if (ExportProductResolver.Resolve(catalogue, packageName, ProductSpecification.S101) is not { } source)
             return NotFound();
         var package = await packages.GetCurrentForDatasetAsync(source.DatasetName, ProductSpecification.S101, token);
-        if (package is null || request?.PackageId is Guid expectedPackage && package.Id != expectedPackage || package.IsPaused || package.S101Discarded ||
-            package.S57Discarded || !string.IsNullOrWhiteSpace(package.ErrorMessage))
+        if (package is null || request?.PackageId is Guid expectedPackage && package.Id != expectedPackage || !ProductActionService.PackageAllowsPublication(package))
             return Conflict("The selected package build changed or is unavailable.");
 
         var members = new List<EncPackageSendMember>(2);
@@ -57,14 +70,13 @@ public sealed class PublicationController(ScheduledPublication publication, IS12
             if (name is null)
                 continue;
             var track = await products.GetTrackAsync(name, specification, token);
-            if (track is not { IsManuallyFrozen: false, CandidateEdition: > 0, CandidateUpdate: >= 0 and <= 999,
-                State: ProductState.ReadyForDistribution } ||
-                await products.GetLatestRevisionIdAsync(track.Id, token) is not Guid revisionId)
+            if (track is null || !ProductActionService.CanPublishMember(track) || track.LatestRevisionId is not Guid revisionId)
                 return Conflict("Every required package member must be ready for distribution.");
             members.Add(new(name, specification, track.CandidateEdition.Value, track.CandidateUpdate.Value, revisionId));
         }
         // The worker reservation repeats these checks under SQL locks before creating any delivery.
         var jobId = await publication.QueuePairAsync(package.SourceDatasetName, package.Id, members.ToArray(), token, settings.Mode);
+        if (jobId is null) return Conflict("The package changed or another operation is pending.");
         return AcceptedAtRoute(JobsController.StatusRoute, new { id = jobId }, new { jobId, packageName = package.SourceDatasetName, packageId = package.Id });
     }
 
@@ -73,8 +85,7 @@ public sealed class PublicationController(ScheduledPublication publication, IS12
     /// <param name="datasetName">The exact bathymetric dataset name in S-128.</param>
     /// <param name="token">Cancels candidate reads before queue admission.</param>
     /// <returns>HTTP 202 with the publication job, or HTTP 409 for an ineligible candidate.</returns>
-    [HttpPost("~/datasets/{datasetName}/publications")]
-    public async Task<IActionResult> PublishDatasetAsync([FromQuery, Required, SwaggerAllowedValues(ProductSpecificationNames.S102)] string productSpecification,
+    private async Task<IActionResult> PublishDatasetAsync(string productSpecification,
         string datasetName, CancellationToken token) {
         if (!ProductSpecificationNames.TryParse(productSpecification, out var specification) ||
             specification != ProductSpecification.S102 || !BathymetricSurfaceService.IsDatasetName(datasetName))
@@ -88,13 +99,13 @@ public sealed class PublicationController(ScheduledPublication publication, IS12
             return NotFound();
 
         var track = await products.GetTrackAsync(product.DatasetName, ProductSpecification.S102, token);
-        if (track is not { IsManuallyFrozen: false, CandidateEdition: > 0, CandidateUpdate: 0, State: ProductState.ReadyForDistribution } ||
-            await products.GetLatestRevisionIdAsync(track.Id, token) is not Guid revisionId)
+        if (track is null || !ProductActionService.CanPublishMember(track) || track.LatestRevisionId is not Guid revisionId)
             return Conflict("The current S-102 candidate is unavailable for distribution.");
 
         // The delivery job reserves the exact candidate and rechecks its ownership, version and state before handoff.
         var id = await publication.QueueBathymetricAsync(new(product.DatasetName, ProductSpecification.S102,
             track.CandidateEdition.Value, 0, revisionId), track.PublishedEdition, settings.Mode, token);
+        if (id is null) return Conflict("The dataset changed or another operation is pending.");
         return AcceptedAtRoute(JobsController.StatusRoute, new { id }, new {
             jobId = id, datasetName = product.DatasetName, productSpecification = ProductSpecificationNames.S102
         });
@@ -163,9 +174,7 @@ public sealed class PublicationController(ScheduledPublication publication, IS12
         if (settings.Mode != SendToIcEncMode.Live)
             return StatusCode(StatusCodes.Status503ServiceUnavailable);
         var provided = Request.Headers["X-ICENC-Operator-Key"].ToString();
-        return !string.IsNullOrEmpty(settings.OperatorKey) && !string.IsNullOrEmpty(provided) &&
-            CryptographicOperations.FixedTimeEquals(SHA256.HashData(Encoding.UTF8.GetBytes(settings.OperatorKey)),
-                SHA256.HashData(Encoding.UTF8.GetBytes(provided))) ? null : Forbid();
+        return ProductActionService.PublicationAccess(settings, provided) ? null : Forbid();
     }
 }
 

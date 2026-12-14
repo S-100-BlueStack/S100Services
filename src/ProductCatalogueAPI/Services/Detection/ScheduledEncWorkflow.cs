@@ -246,6 +246,9 @@ public sealed class ScheduledEncWorkflow(ScheduledJobRepository jobs, IS128Catal
         var u57 = v57?.Update ?? 0;
 
         var previous = await ReadPackageAsync(db, tx, source, token);
+        if (previous is not null && await db.ExecuteScalarAsync<int>(new CommandDefinition("""
+            SELECT COUNT(*) FROM dbo.Job WITH (UPDLOCK, HOLDLOCK) WHERE package_id = @PackageId AND job_type = 10 AND finished_at_utc IS NULL;
+            """, new { PackageId = previous.Id }, tx, cancellationToken: token)) != 0) return null;
         if (previous is not null && (previous.IsPaused || !string.Equals(previous.S57DatasetName, target, StringComparison.OrdinalIgnoreCase) || Utc(previous.DetectedAtUtc) >= through))
             return null;
         var s101 = await ProductRepository.GetOrCreateTrackAsync(db, tx, source, ProductSpecification.S101, ExportEngineKind.IsoIec8211, p101, u101, token);

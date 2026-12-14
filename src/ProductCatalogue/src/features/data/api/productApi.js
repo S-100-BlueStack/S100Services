@@ -20,7 +20,7 @@ export async function uploadProduct(datasetName, { onAccepted } = {}) {
       if (!packageName || !packageId) {
         return { success: false, errorMessage: "No active ENC package is available to send." };
       }
-      const result = await apiRequest(`packages/${encodeURIComponent(packageName)}/publications`, {
+      const result = await apiRequest(`datasets/${encodeURIComponent(packageName)}/publications?productSpecification=S-101`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ packageId }),

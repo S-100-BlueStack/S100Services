@@ -1,9 +1,12 @@
 import { createPopup } from "../../map/popups/createPopup.js";
 import { resolveProductContext } from "../../products/domain/productContext.js";
-import { createPopupActionBar } from "../../map/popups/popupActionBar.js";
+import { createDatasetActionSession } from "../../map/popups/datasetActionSession.js";
+import { confirmAction } from "../../../shared/ui/confirm/services/confirmService.js";
+import { createPopupActionBar, updatePopupActionBar } from "../../map/popups/popupActionBar.js";
 import { closePopupActionDropdown } from "../../map/popups/popupActionDropdown.js";
 
 const readOnlyPopupSections = new WeakMap();
+const datasetSessions = new WeakMap();
 
 const DISPLAY_FIELDS = Object.freeze([
   Object.freeze({ fieldName: "sourceLabel", label: "Source" }),
@@ -34,6 +37,7 @@ export function refreshReadOnlyDataSourcePopup(graphic) {
   if (!fields) return;
   section.replaceChildren();
   renderAttributeRows(section, graphic.attributes, fields);
+  void datasetSessions.get(graphic)?.refresh();
 }
 
 function createDataSourcePopupContent({ source, graphic }) {
@@ -46,6 +50,10 @@ function createDataSourcePopupContent({ source, graphic }) {
   renderAttributeRows(section, attributes, source.popup?.fields);
   if (source.popup?.readOnly) {
     container.className = "popup-container";
+    if (source.id === "s102" && graphic && attributes.datasetName && document.body) {
+      container.className = "popup-container popup-container--with-action-bar";
+      mountDatasetActions(container, graphic, attributes.datasetName);
+    }
     container.appendChild(section);
     if (graphic && typeof graphic === "object") {
       // A closed popup's content must not be held for the lifetime of a map Graphic.
@@ -158,4 +166,44 @@ function closeOwnedDropdownWhenDisconnected(container, actionBar) {
       hasBeenConnected = true;
     }
   });
+}
+
+/** Uses the same popup controls for independent S-102 mutations without manufacturing an ENC package. */
+function mountDatasetActions(container, graphic, datasetName) {
+  datasetSessions.get(graphic)?.destroy();
+  const source = graphic.layer?.appSourceDefinition;
+  const current = () => graphic.attributes?.datasetName === datasetName && graphic.layer?.appSourceDefinition === source && graphic.visible !== false && graphic.layer?.visible !== false;
+  let bar;
+  const session = createDatasetActionSession({ datasetName, specification: "S-102", isCurrent: current, onChange: render });
+  datasetSessions.set(graphic, session);
+  function descriptors() {
+    return ["Hold", "Release", "Discard", "Publish"].map((action) => ({
+      id: `dataset-${action}`, operation: action, label: action === "Publish" ? "Send" : action,
+      icon: action === "Publish" ? "send" : action === "Discard" ? "x-circle" : action === "Release" ? "play" : "pause",
+      ariaLabel: action, helpText: `${action} this S-102 dataset.`, disabled: !session.available(action),
+      disabledReason: "This action is unavailable right now.", controlKind: "live-package",
+      isCurrent: current, onClick: async ({ anchorElement } = {}) => {
+        if (!session.available(action)) return false;
+        if (action === "Discard" && !await confirmAction({ title: "Discard candidate?", message: "Discard this S-102 candidate? This cannot be undone.", confirmText: "Discard", anchorElement })) return false;
+        return session.invoke(action);
+      },
+    }));
+  }
+  function render() {
+    if (bar) updatePopupActionBar(bar, { providedActions: descriptors() });
+  }
+  bar = createPopupActionBar({ providedActions: descriptors() });
+  if (bar) container.appendChild(bar);
+  let connected = container.isConnected;
+  const observer = new MutationObserver(() => {
+    if (container.isConnected) { if (!connected) { connected = true; void session.refresh(); } return; }
+    if (connected) {
+      observer.disconnect(); session.destroy();
+      if (datasetSessions.get(graphic) === session) datasetSessions.delete(graphic);
+      clearInterval(timer);
+    }
+  });
+  observer.observe(document.body, { childList: true, subtree: true });
+  const timer = setInterval(() => { if (container.isConnected) void session.refresh(); }, 15000);
+  if (connected) void session.refresh();
 }

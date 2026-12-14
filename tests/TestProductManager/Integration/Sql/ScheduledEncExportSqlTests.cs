@@ -79,7 +79,7 @@ public sealed class ScheduledEncExportSqlTests
         Assert.Equal(ProductState.Error, (await db.Workflows.GetTrackAsync(Source, ProductSpecification.S101))!.State);
         Assert.Equal(ScheduledJobState.Succeeded,
             (await queue.SubmitEncAsync(s57.JobId, s57.Lease, Sid, true, null, [Part("ExchangeSet")], resultHash, default))?.State);
-        Assert.Equal(ProductState.ReadyForDistribution, (await db.Workflows.GetTrackAsync(Mapped, ProductSpecification.S57))!.State);
+        Assert.Equal(ProductState.Validating, (await db.Workflows.GetTrackAsync(Mapped, ProductSpecification.S57))!.State);
         var wrongArtifact = await db.QueryAsync<Guid>("""
             SELECT product_artifact_id FROM dbo.ProductArtifact WHERE product_revision_id = @RevisionId AND artifact_kind = 'ExchangeSet';
             """, s57.EncMember);
@@ -87,11 +87,13 @@ public sealed class ScheduledEncExportSqlTests
             UPDATE dbo.Job SET input_artifact_id = @WrongArtifact WHERE job_id = @JobId;
             """, new { WrongArtifact = wrongArtifact, validation.JobId }));
         Assert.Equal(547, mismatch.Number);
-        Assert.Null(await queue.QueueValidationAsync(s101.JobId, Source, s57.EncMember.RevisionId, default));
-        var revalidation = Assert.IsType<Guid>(await queue.QueueValidationAsync(s101.JobId, Source, s101.EncMember.RevisionId, default));
         var secondLease = Assert.IsType<ClaimedJob>(await queue.ClaimAsync(Request(ScheduledJobType.ValidateDataset), Sid, default));
-        Assert.Equal(revalidation, secondLease.JobId);
-        Assert.Equal(validation.EncMember.ExchangeSetId, secondLease.EncMember!.ExchangeSetId);
+        Assert.Equal(s57.EncMember.RevisionId, secondLease.EncMember!.RevisionId);
+        Assert.Equal("S57", secondLease.EncMember.Specification);
+        Assert.Equal(wrongArtifact, secondLease.EncMember.ExchangeSetId);
+        Assert.Equal(ScheduledJobState.Succeeded, (await queue.SubmitEncAsync(secondLease.JobId, secondLease.Lease, Sid, true, true,
+            [Part("ValidationDiagnostic")], SHA256.HashData("S57 valid"u8), default))?.State);
+        Assert.Equal(ProductState.ReadyForDistribution, (await db.Workflows.GetTrackAsync(Mapped, ProductSpecification.S57))!.State);
         Assert.Equal(2, (await queue.ListAsync(false, default, package.Id)).Count(job => job.JobType == ScheduledJobType.ValidateDataset));
     }
 

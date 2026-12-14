@@ -38,10 +38,10 @@ public sealed class ManualEncExportHttpTests
     private const string Mapped = "DK5ESBJG";
     private const string Bathymetric = "102DK00TEST";
     private const string Snapshot = "CellName: 101DK005ESBJG.000\nEdition: 4\n";
-    private const string Export = "packages/" + Source + "/exports";
-    private const string Publish = "packages/" + Source + "/publications";
+    private const string Export = "datasets/" + Source + "/exports?productSpecification=S-101";
+    private const string Publish = "datasets/" + Source + "/publications?productSpecification=S-101";
     private const string Validate = "datasets/" + Source + "/validations?productSpecification=S-101";
-    private const string DryRun = Export + "/dry-run";
+    private const string DryRun = "datasets/" + Source + "/exports/dry-run?productSpecification=S-101";
     private readonly Guid _instance = Guid.NewGuid();
 
     /// <summary>Verifies exact compiler reservations, automatic SevenCs work, stale lease rejection, and downloadable output.</summary>
@@ -56,7 +56,7 @@ public sealed class ManualEncExportHttpTests
 
         using var idle = await http.PostAsync(Export, null);
         Assert.Equal(HttpStatusCode.Conflict, idle.StatusCode);
-        using var wrongSpecification = await http.PostAsync($"datasets/{Source}/exports/dry-run?productSpecification=S-101", null);
+        using var wrongSpecification = await http.PostAsync($"datasets/{Source}/exports/dry-run?productSpecification=S-57", null);
         Assert.Equal(HttpStatusCode.BadRequest, wrongSpecification.StatusCode);
         using var accepted = await http.PostAsync(DryRun, null);
         var snapshotId = await ReadAcceptedJobAsync(accepted);
@@ -104,8 +104,12 @@ public sealed class ManualEncExportHttpTests
 
         var s57ExchangeSet = ExchangeSet(s57);
         Assert.Equal(ScheduledJobState.Succeeded, await SubmitAsync(http, s57, null, ("ExchangeSet", Mapped + ".zip", s57ExchangeSet)));
-        using var noValidation = await http.PutAsJsonAsync("jobs/claim", new ClaimJobRequest(_instance, Guid.NewGuid(), ScheduledJobType.ValidateDataset));
-        Assert.Equal(HttpStatusCode.NoContent, noValidation.StatusCode);
+        Assert.Equal(ProductState.Validating, (await db.Workflows.GetTrackAsync(Mapped, ProductSpecification.S57))!.State);
+        var s57Validation = await ClaimAsync(http, ScheduledJobType.ValidateDataset);
+        Assert.Equal(s57.EncMember.RevisionId, s57Validation.EncMember!.RevisionId);
+        Assert.Equal(s57ExchangeSet, await ReadInputAsync(http, s57Validation));
+        Assert.Equal(ScheduledJobState.Succeeded, await SubmitAsync(http, s57Validation, true,
+            ("ValidationDiagnostic", "s57.vld", [1])));
 
         var exchangeSet = ExchangeSet(s101);
         using (var wrongSignature = await SubmitResultAsync(http, s101, null, ("ExchangeSet", Source + ".zip", exchangeSet),
@@ -123,9 +127,9 @@ public sealed class ManualEncExportHttpTests
         Assert.Equal(ProductState.Validating, (await db.Workflows.GetTrackAsync(Source, ProductSpecification.S101))!.State);
 
         using var alreadyValidating = await http.PostAsync(Validate, null);
-        Assert.Equal(HttpStatusCode.Conflict, alreadyValidating.StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, alreadyValidating.StatusCode);
         using var unsupported = await http.PostAsync($"datasets/{Mapped}/validations?productSpecification=S-57", null);
-        Assert.Equal(HttpStatusCode.BadRequest, unsupported.StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, unsupported.StatusCode);
         using var wrongDataset = await http.PostAsync($"datasets/{Mapped}/validations?productSpecification=S-101", null);
         Assert.Equal(HttpStatusCode.NotFound, wrongDataset.StatusCode);
         var validation = await ClaimAsync(http, ScheduledJobType.ValidateDataset);
@@ -146,7 +150,7 @@ public sealed class ManualEncExportHttpTests
             (await db.Workflows.GetTrackAsync(Source, ProductSpecification.S101))!.State);
         Assert.Equal(ProductState.ReadyForDistribution, (await db.Workflows.GetTrackAsync(Mapped, ProductSpecification.S57))!.State);
         using var alreadyValidated = await http.PostAsync(Validate, null);
-        Assert.Equal(HttpStatusCode.Conflict, alreadyValidated.StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, alreadyValidated.StatusCode);
 
         var files = await ArtifactsAsync(http, s101);
         Assert.Equal(4, files.Length);
@@ -171,16 +175,6 @@ public sealed class ManualEncExportHttpTests
         Assert.Equal(HttpStatusCode.Created, uploaded.StatusCode);
         var storedFile = await ReadAsync<ArtifactMetadata>(uploaded);
         Assert.Equal(s101.EncMember.RevisionId, storedFile.RevisionId);
-
-        if (passed && !simulatePublication) {
-            var sourceTrack = (await db.Workflows.GetTrackAsync(Source, ProductSpecification.S101))!;
-            await db.Workflows.SetStateAsync(sourceTrack.Id, ProductState.Exported, "test retry", DateTime.UtcNow);
-            using var revalidate = await http.PostAsync(Validate, null);
-            var revalidationId = await ReadAcceptedJobAsync(revalidate);
-            var revalidation = (await http.GetFromJsonAsync<ScheduledJobStatus>($"jobs/{revalidationId}"))!;
-            Assert.Equal(ScheduledJobType.ValidateDataset, revalidation.JobType);
-            Assert.Equal(s101.EncMember.RevisionId, revalidation.RevisionId);
-        }
 
         if (simulatePublication) {
             var sourceTrack = (await db.Workflows.GetTrackAsync(Source, ProductSpecification.S101))!;
@@ -272,7 +266,7 @@ public sealed class ManualEncExportHttpTests
         await using var db = await DpcSqlDatabase.CreateAsync();
         await using var api = await StartApiAsync(db);
         using var http = OpenClient(api);
-        using var response = await http.PostAsync($"packages/{Mapped}/exports/dry-run", null);
+        using var response = await http.PostAsync($"datasets/{Mapped}/exports/dry-run?productSpecification=S-101", null);
         Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
         Assert.Equal(0, await db.QueryAsync<int>("SELECT COUNT(*) FROM dbo.Job;"));
     }
@@ -374,7 +368,7 @@ public sealed class ManualEncExportHttpTests
         Assert.Equal(HttpStatusCode.NotFound, previousRoute.StatusCode);
         using var idle = await http.PostAsync(path + "?productSpecification=S-102", null);
         Assert.Equal(HttpStatusCode.Conflict, idle.StatusCode);
-        using var package = await http.PostAsync($"packages/{Bathymetric}/exports/dry-run", null);
+        using var package = await http.PostAsync($"datasets/{Bathymetric}/exports/dry-run?productSpecification=S-101", null);
         Assert.Equal(HttpStatusCode.NotFound, package.StatusCode);
         using var dryRun = await http.PostAsync(path + "/dry-run?productSpecification=S-102", null);
         var id = await ReadAcceptedJobAsync(dryRun);
@@ -405,6 +399,8 @@ public sealed class ManualEncExportHttpTests
             """, new { Ready = ProductState.ReadyForDistribution, track.Id });
         var revisionId = await db.Workflows.AddRevisionAsync(new(track.Id, ExportRevisionType.NewEdition, 3, 0,
             "", null, "test producer", DateTime.UtcNow));
+        await db.Workflows.AddArtifactAsync(new ProductArtifactWrite(track.Id, revisionId, ProductArtifactKind.ExchangeSet,
+            "bathy.zip", "application/zip", [1], DateTime.UtcNow));
 
         using var queued = await http.PostAsync(path, null);
         var id = await ReadAcceptedJobAsync(queued);

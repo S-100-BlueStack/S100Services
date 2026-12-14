@@ -143,12 +143,12 @@ used to implement Pause/Discard/Send, or treated as supported for an unrelated s
 
 The popup reads the current package status before enabling operations. Pause and Resume target
 `PUT` or `DELETE /packages/{packageName}/pause`. Discard and rejection acknowledgement use
-`PUT /packages/{packageName}/discard`. Send uses `POST /packages/{packageName}/publications`.
+`PUT /packages/{packageName}/discard`. Send uses `POST /datasets/{packageName}/publications?productSpecification=S-101`.
 Each command pins the exact build returned by status. A send job is verified against the package
 name and build ID while it is polled.
 
 The retained export helper resolves the canonical package before posting to
-`/packages/{packageName}/exports`. Standalone S-102 export uses
+`/datasets/{packageName}/exports?productSpecification=S-101`. Standalone S-102 export uses
 `/datasets/{datasetName}/exports?productSpecification=S-102` and keeps its own workflow.
 
 ### Synthetic Paper Charts and S-102 fixtures

@@ -105,6 +105,7 @@ export function createAnalyzePackageActions({
       primaryAction: verified ? projection.primaryAction : "send",
       eligibleMembers: verified ? projection.eligibleMembers : null,
       actionEligibility: verified ? projection.actionEligibility : null,
+      datasetActions: verified ? projection.datasetActions : [],
       subject: "package",
     });
     for (const action of actions) {

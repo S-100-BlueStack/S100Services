@@ -1,4 +1,3 @@
-import { normalizeEncPackageStatus } from "../../dataSources/domain/encPackageStatus.js";
 import { apiRequest } from "../../../shared/api/apiClient.js";
 import { getApiResultErrorMessage } from "../../../shared/api/apiResult.js";
 import {
@@ -65,7 +64,9 @@ export function createPackageActionSession({
   function validate(payload) {
     const data = payload?.Data ?? payload?.data;
     const pkg = data?.Package ?? data?.package;
-    const actions = data?.Actions ?? data?.actions;
+    const actions = data?.PackageControl ?? data?.packageControl;
+    const availableActions = data?.AvailableActions ?? data?.availableActions;
+    const allowed = (action) => Array.isArray(availableActions) && availableActions.includes(action);
     const read = (object, key) => object?.[key] ?? object?.[key[0].toLowerCase() + key.slice(1)];
     const packageId = read(pkg, "PackageId");
     const canonicalSource = read(pkg, "SourceDatasetName");
@@ -84,12 +85,12 @@ export function createPackageActionSession({
         read(read(pkg, key.toUpperCase()), "DatasetName") ?? read(pkg?.[key], "DatasetName");
       return datasetName && datasetName === resolved?.[key] ? [{ key, datasetName }] : [];
     });
-    if (eligibleMembers.length !== 2) return null;
+    if (!eligibleMembers.length || eligibleMembers.length !== [read(pkg, "S101"), read(pkg, "S57")].filter(Boolean).length) return null;
     const controlVersion = read(actions, "ControlVersion");
     const validVersion = Number.isSafeInteger(controlVersion) && controlVersion >= 0;
     const rejectedDeliveryIds = read(actions, "RejectedDeliveryIds");
     const canAcknowledge =
-      Array.isArray(rejectedDeliveryIds) &&
+      allowed("Acknowledge") && Array.isArray(rejectedDeliveryIds) &&
       rejectedDeliveryIds.length > 0 &&
       rejectedDeliveryIds.length <= 2 &&
       rejectedDeliveryIds.every((id) => /^[0-9a-f-]{36}$/i.test(id));
@@ -97,15 +98,18 @@ export function createPackageActionSession({
       packageId,
       paused,
       controlVersion,
-      canPause: validVersion && read(actions, "CanPause") === true,
-      canResume: validVersion && read(actions, "CanResume") === true,
-      canDiscard: read(actions, "CanDiscard") === true,
+      canPause: validVersion && allowed("Pause"),
+      canResume: validVersion && allowed("Resume"),
+      canDiscard: allowed("Discard"),
       canAcknowledge,
       rejectedDeliveryIds: canAcknowledge ? rejectedDeliveryIds : [],
-      canSend:
-        read(actions, "CanSend") === true &&
-        normalizeEncPackageStatus(read(pkg, "Status")) === 2 &&
-        !read(pkg, "ErrorMessage"),
+      canSend: allowed("Publish"),
+      datasetActions: eligibleMembers.flatMap(({ key, datasetName }) => {
+        const member = read(pkg, key.toUpperCase()) ?? pkg?.[key];
+        const names = read(member, "AvailableActions");
+        return ["Hold", "Release", "Discard"].filter((action) => Array.isArray(names) && names.includes(action))
+          .map((action) => ({ operation: `${key}:${action}`, action, datasetName, specification: key === "s101" ? "S-101" : "S-57" }));
+      }),
       eligibleMembers,
     };
   }
@@ -122,6 +126,8 @@ export function createPackageActionSession({
       publish();
       return false;
     }
+    snapshot = null;
+    publish();
     try {
       const response = await request(`${path}/status`, {
         method: "GET",
@@ -167,6 +173,7 @@ export function createPackageActionSession({
       primaryAction: snapshot?.canAcknowledge === true || simulatedAccept ? "accept" : "send",
       eligibleMembers: snapshot?.eligibleMembers ?? [],
       restrictionCode,
+      datasetActions: snapshot?.datasetActions ?? [],
       actionEligibility: {
         pause: !busy && !simulatedAccept && snapshot?.canPause === true,
         resume: !busy && !simulatedAccept && snapshot?.canResume === true,
@@ -175,9 +182,9 @@ export function createPackageActionSession({
           !busy &&
           snapshot?.canSend === true &&
           !simulatedAccept &&
-          !snapshot?.paused &&
           !hasRetiredPackage,
         accept: !busy && !hasRetiredPackage && snapshot?.canAcknowledge === true,
+        ...Object.fromEntries((snapshot?.datasetActions ?? []).map(({ operation }) => [operation, !busy && !hasRetiredPackage])),
       },
     };
   }
@@ -185,24 +192,27 @@ export function createPackageActionSession({
   async function invoke(operation) {
     const state = projection();
     if (!state?.actionEligibility?.[operation] || !current()) return false;
-    if (operation === "send" && snapshot?.canSend !== true) {
-      simulatedAccept = true;
-      notify.info?.("Demo: Send", "Demo only — no products were sent to IC-ENC.", {
-        countAsUnread: false,
-        storeInCenter: false,
-      });
-      publish();
-      return true;
-    }
     if (!snapshot) return false;
     busy = true;
     requestId++; // A pending read must not overwrite a completed action.
     publish();
     const currentPackageId = snapshot.packageId;
     try {
+      const datasetAction = snapshot.datasetActions.find((item) => item.operation === operation);
+      if (datasetAction) {
+        const { action, datasetName, specification } = datasetAction;
+        const datasetPath = encodeURIComponent(datasetName);
+        const query = `?productSpecification=${encodeURIComponent(specification)}`;
+        const command = { path: `products/${datasetPath}/${action === "Discard" ? "discard" : "hold"}${query}`, method: action === "Release" ? "DELETE" : "PUT" };
+        const result = await request(command.path, { method: command.method, signal: abort.signal, timeoutMs: REQUEST_TIMEOUT });
+        snapshot = null;
+        if (!result.success) notify.error?.("Dataset action failed", getApiResultErrorMessage(result, "The action was rejected."));
+        else globalThis.window?.dispatchEvent?.(new CustomEvent("pc-package-action-refresh"));
+        return result.success;
+      }
       const command = {
         send: {
-          path: `${packagePath}/publications`,
+          path: `datasets/${encodeURIComponent(sourceName)}/publications?productSpecification=S-101`,
           method: "POST",
           body: { packageId: currentPackageId },
         },
@@ -231,7 +241,7 @@ export function createPackageActionSession({
       if (!current()) return false;
       if (!result.success) {
         // An unsuccessful acceptance invalidates backend permission until a fresh snapshot.
-        if (operation === "accept") snapshot = null;
+        snapshot = null;
         notify.error?.(
           "Package action failed",
           getApiResultErrorMessage(result, "The package action was rejected.")
@@ -304,15 +314,8 @@ export function createPackageActionSession({
       }
       const responseId = result.data?.packageId ?? result.data?.PackageId;
       const paused = result.data?.paused ?? result.data?.Paused;
-      const version = result.data?.controlVersion ?? result.data?.ControlVersion;
       if (responseId !== currentPackageId || typeof paused !== "boolean") return false;
-      snapshot = {
-        ...snapshot,
-        paused,
-        controlVersion: version ?? null,
-        canPause: !paused,
-        canResume: paused,
-      };
+      snapshot = null;
       notify.success?.(
         paused ? "Package paused" : "Package resumed",
         paused ? "Delivery is paused; internal processing may continue." : "Delivery pause removed."
@@ -325,7 +328,7 @@ export function createPackageActionSession({
     } finally {
       busy = false;
       // Resume changes delivery eligibility even when product metadata and versions are unchanged.
-      if (["send", "resume"].includes(operation) && current()) await refresh();
+      if (current() && !hasRetiredPackage) await refresh();
       publish();
     }
   }

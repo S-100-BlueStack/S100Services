@@ -21,41 +21,31 @@ namespace ProductCatalogueAPI.Controllers;
 public sealed class ExportController(IS128Catalogue catalogue, ScheduledEncWorkflow enc, ScheduledBathymetricWorkflow bathymetry,
     IWebHostEnvironment environment) : ControllerBase
 {
-    /// <summary>Queues or returns the detected export for the canonical S-101 package name.</summary>
-    /// <param name="packageName">The S-101 source dataset name identifying the package.</param>
-    /// <param name="token">Cancels admission before it commits.</param>
-    /// <returns>The admitted job, or HTTP 409 when detected work cannot be reserved.</returns>
-    [HttpPost("packages/{packageName}/exports")]
-    public Task<IActionResult> ExportPackageAsync(string packageName, CancellationToken token) =>
-        QueuePackageAsync(packageName, manual: false, token);
-
-    /// <summary>Starts a Development test export of the selected ENC package without detector evidence.</summary>
-    /// <param name="packageName">The S-101 source dataset name identifying the package.</param>
-    /// <param name="token">Cancels admission before it commits.</param>
-    /// <returns>The admitted job, or HTTP 404 outside Development.</returns>
-    [HttpPost("packages/{packageName}/exports/dry-run")]
-    public Task<IActionResult> DryRunPackageAsync(string packageName, CancellationToken token) =>
-        environment.IsDevelopment() ? QueuePackageAsync(packageName, manual: true, token) : Task.FromResult<IActionResult>(NotFound());
-
-    /// <summary>Queues or returns the detected export for one standalone S-102 dataset.</summary>
-    /// <param name="productSpecification">The standalone export specification, S-102.</param>
-    /// <param name="datasetName">The exact bathymetric dataset name in S-128.</param>
+    /// <summary>Queues detected export work for an ENC package (S-101) or standalone S-102 dataset.</summary>
+    /// <param name="datasetName">Canonical S-101 package name or exact S-102 dataset name.</param>
+    /// <param name="productSpecification">S-101 for the complete ENC package; S-102 for bathymetry.</param>
     /// <param name="token">Cancels admission before it commits.</param>
     /// <returns>The admitted job, or HTTP 409 when detected work cannot be reserved.</returns>
     [HttpPost("datasets/{datasetName}/exports")]
-    public Task<IActionResult> ExportDatasetAsync([FromQuery, Required, SwaggerAllowedValues(ProductSpecificationNames.S102)] string productSpecification,
-        string datasetName, CancellationToken token) =>
-        QueueDatasetAsync(productSpecification, datasetName, manual: false, token);
+    public Task<IActionResult> ExportAsync(string datasetName, [FromQuery, Required, SwaggerAllowedValues(ProductSpecificationNames.S101, ProductSpecificationNames.S102)] string productSpecification, CancellationToken token) =>
+        QueueAsync(datasetName, productSpecification, manual: false, token);
 
-    /// <summary>Starts a Development test export of one standalone S-102 dataset without detector evidence.</summary>
-    /// <param name="productSpecification">The standalone export specification, S-102.</param>
-    /// <param name="datasetName">The exact bathymetric dataset name in S-128.</param>
+    /// <summary>Starts a Development-only export without detector evidence, preserving other admission safeguards.</summary>
+    /// <param name="datasetName">Canonical S-101 package name or exact S-102 dataset name.</param>
+    /// <param name="productSpecification">S-101 for the complete ENC package; S-102 for bathymetry.</param>
     /// <param name="token">Cancels admission before it commits.</param>
     /// <returns>The admitted job, or HTTP 404 outside Development.</returns>
     [HttpPost("datasets/{datasetName}/exports/dry-run")]
-    public Task<IActionResult> DryRunDatasetAsync([FromQuery, Required, SwaggerAllowedValues(ProductSpecificationNames.S102)] string productSpecification,
-        string datasetName, CancellationToken token) =>
-        environment.IsDevelopment() ? QueueDatasetAsync(productSpecification, datasetName, manual: true, token) : Task.FromResult<IActionResult>(NotFound());
+    public Task<IActionResult> DryRunAsync(string datasetName, [FromQuery, Required, SwaggerAllowedValues(ProductSpecificationNames.S101, ProductSpecificationNames.S102)] string productSpecification, CancellationToken token) =>
+        environment.IsDevelopment() ? QueueAsync(datasetName, productSpecification, manual: true, token) : Task.FromResult<IActionResult>(NotFound());
+
+    /// <summary>Dispatches by specification without allowing an S-57 member to bypass its ENC package.</summary>
+    private Task<IActionResult> QueueAsync(string datasetName, string productSpecification, bool manual, CancellationToken token) =>
+        ProductSpecificationNames.TryParse(productSpecification, out var specification) ? specification switch {
+            ProductSpecification.S101 => QueuePackageAsync(datasetName, manual, token),
+            ProductSpecification.S102 => QueueDatasetAsync(productSpecification, datasetName, manual, token),
+            _ => Task.FromResult<IActionResult>(BadRequest("productSpecification must be S-101 or S-102."))
+        } : Task.FromResult<IActionResult>(BadRequest("productSpecification must be S-101 or S-102."));
 
     /// <summary>Resolves the package from its canonical source without accepting member aliases.</summary>
     private async Task<IActionResult> QueuePackageAsync(string packageName, bool manual, CancellationToken token) {

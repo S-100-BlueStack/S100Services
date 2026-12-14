@@ -180,7 +180,7 @@ public sealed class ScheduledBathymetricWorkflow(ScheduledJobRepository jobs, Ba
 
     /// <summary>Preserves operator holds and prevents exports from replacing a delivery or unapplied acceptance.</summary>
     private static async Task<bool> ReadWritableTrackAsync(SqlConnection db, SqlTransaction tx, string name, int publishedEdition, CancellationToken token, bool requireDetected = false, bool manual = false) =>
-        await db.ExecuteScalarAsync<bool>(new CommandDefinition("""
+        await db.ExecuteScalarAsync<bool>(new CommandDefinition($$"""
             SELECT CONVERT(bit, CASE WHEN (@RequireDetected = 0 OR EXISTS (
                 SELECT 1 FROM dbo.Product p WITH (UPDLOCK, HOLDLOCK)
                 JOIN dbo.ProductExportTrack t WITH (UPDLOCK, HOLDLOCK)
@@ -192,7 +192,7 @@ public sealed class ScheduledBathymetricWorkflow(ScheduledJobRepository jobs, Ba
                     ON t.product_id = p.product_id AND t.product_specification = 'S102'
                 LEFT JOIN dbo.ProductExportTrackFreezeHold h ON h.product_export_track_id = t.product_export_track_id
                 WHERE p.dataset_name = @Name
-                  AND (h.product_export_track_id IS NOT NULL OR t.state IN @Protected OR (@Manual = 1 AND t.state = @Pending)
+                  AND ({{ProductRepository.ActiveWorkPredicate(locked: true, jobFilter: "j.job_type = 12")}} OR h.product_export_track_id IS NOT NULL OR t.state IN @Protected OR (@Manual = 1 AND t.state = @Pending)
                        OR (t.state = @Accepted AND t.candidate_edition > @PublishedEdition AND EXISTS (
                            SELECT 1 FROM dbo.ProductDelivery d
                            JOIN dbo.ProductRevision r ON r.product_revision_id = d.product_revision_id

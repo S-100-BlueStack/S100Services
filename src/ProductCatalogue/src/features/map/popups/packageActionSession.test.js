@@ -7,7 +7,7 @@ const deliveryId = "f2fa2ec0-3fe9-4dae-b2d4-bc9c44d518bd";
 const base = "products/PRIMARY";
 const packagePath = "packages/PRIMARY";
 
-function fixture({ packageFields, actions }) {
+function fixture({ packageFields, actions, availableActions = ["Pause", "Discard"] }) {
   return {
     Data: {
       Package: {
@@ -18,14 +18,11 @@ function fixture({ packageFields, actions }) {
         Status: 2,
         ...packageFields,
       },
-      Actions: {
+      AvailableActions: availableActions,
+      PackageControl: {
         PackageId: packageId,
         Paused: false,
         ControlVersion: 0,
-        CanPause: true,
-        CanResume: false,
-        CanDiscard: true,
-        CanSend: false,
         RejectedDeliveryIds: [],
         ...actions,
       },
@@ -60,12 +57,11 @@ function harness({
       if (path === `${base}/status`) return { success: true, data: snapshot };
       if (path === `${packagePath}/pause`) {
         const paused = options.method === "PUT";
-        Object.assign(snapshot.Data.Actions, {
+        Object.assign(snapshot.Data.PackageControl, {
           Paused: paused,
           ControlVersion: body.expectedControlVersion + 1,
-          CanPause: !paused,
-          CanResume: paused,
         });
+        snapshot.Data.AvailableActions = [paused ? "Resume" : "Pause", "Discard"];
         return {
           success: true,
           data: {
@@ -169,22 +165,23 @@ test("a stale pre-pause read cannot restore pre-pause eligibility", async () => 
   });
   await h.session.start();
   const old = h.session.refresh();
-  assert.equal(await h.session.invoke("pause"), true);
+  assert.equal(await h.session.invoke("pause"), false);
+  assert.equal(await h.session.refresh(), true);
   finishOldRead({ success: true, data: fixture({}) });
   assert.equal(await old, false);
-  assert.equal(h.session.projection().paused, true);
+  assert.equal(h.session.projection().paused, false);
   h.session.destroy();
 });
 
 test("publication pins the package and verifies job type, source and completion", async () => {
-  const snapshot = fixture({ actions: { CanSend: true } });
+  const snapshot = fixture({ availableActions: ["Publish"] });
   const h = harness({
     snapshot,
     respond: (path) => {
-      if (path === "packages/PRIMARY/publications")
+      if (path === "datasets/PRIMARY/publications?productSpecification=S-101")
         return { success: true, status: 202, data: { jobId: "send-1" } };
       if (path === "jobs/send-1") {
-        snapshot.Data.Actions.CanSend = false;
+        snapshot.Data.AvailableActions = [];
         return {
           success: true,
           data: { State: "Succeeded", JobType: "PublishDataset", PackageName: "PRIMARY", PackageId: packageId },
@@ -194,7 +191,7 @@ test("publication pins the package and verifies job type, source and completion"
   });
   await h.session.start();
   assert.equal(await h.session.invoke("send"), true);
-  assert.deepEqual(h.calls[1], { path: "packages/PRIMARY/publications", method: "POST", body: { packageId } });
+  assert.deepEqual(h.calls[1], { path: "datasets/PRIMARY/publications?productSpecification=S-101", method: "POST", body: { packageId } });
   assert.equal(h.calls[2].path, "jobs/send-1");
   assert.equal(h.session.projection().actionEligibility.send, false);
   h.session.destroy();
@@ -202,9 +199,9 @@ test("publication pins the package and verifies job type, source and completion"
 
 test("a hold, non-ready package or unknown status blocks publication", async () => {
   for (const snapshot of [
-    fixture({ actions: { Paused: true, CanSend: true } }),
+    fixture({ actions: { Paused: true }, availableActions: [] }),
     ...[0, 3, 4, 5, undefined].map((Status) =>
-      fixture({ packageFields: { Status }, actions: { CanSend: true } })
+      fixture({ packageFields: { Status }, availableActions: [] })
     ),
   ]) {
     const h = harness({ snapshot });
@@ -220,7 +217,7 @@ test("Accept retires only the exact rejected delivery and package", async () => 
   const h = harness({
     snapshot: fixture({
       packageFields: { Status: 4 },
-      actions: { RejectedDeliveryIds: [deliveryId] },
+      availableActions: ["Acknowledge"], actions: { RejectedDeliveryIds: [deliveryId] },
     }),
     onAcknowledgeSucceeded: () => {
       retired++;
@@ -242,7 +239,7 @@ test("Accept retires only the exact rejected delivery and package", async () => 
 test("Accept stays unavailable without a bounded list of rejected delivery IDs", async () => {
   for (const RejectedDeliveryIds of [undefined, [], [1], [deliveryId, deliveryId, deliveryId]]) {
     const h = harness({
-      snapshot: fixture({ packageFields: { Status: 4 }, actions: { RejectedDeliveryIds } }),
+      snapshot: fixture({ packageFields: { Status: 4 }, availableActions: ["Acknowledge"], actions: { RejectedDeliveryIds } }),
     });
     await h.session.start();
     assert.equal(await h.session.invoke("accept"), false);
@@ -257,7 +254,7 @@ test("a conflicting or late rejection write cannot retire another selection", as
   const h = harness({
     snapshot: fixture({
       packageFields: { Status: 4 },
-      actions: { RejectedDeliveryIds: [deliveryId] },
+      availableActions: ["Acknowledge"], actions: { RejectedDeliveryIds: [deliveryId] },
     }),
     respond: (path) =>
       path.endsWith("/discard")
