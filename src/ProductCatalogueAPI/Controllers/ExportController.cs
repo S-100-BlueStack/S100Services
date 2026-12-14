@@ -1,3 +1,5 @@
+using ProductCatalogueAPI.OpenApi;
+using ProductCatalogueAPI.Contracts;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using ProductCatalogueAPI.Services.Detection;
@@ -21,10 +23,12 @@ public sealed class ExportController(IS128Catalogue products, ScheduledEncWorkfl
     /// <param name="datasetName">S-101 source, uniquely mapped S-57 member, or S-102 dataset.</param>
     /// <param name="token">Cancels admission before it commits.</param>
     /// <param name="bathymetry">Schedules work backed by a bathymetric detector receipt.</param>
+    /// <param name="productSpecification">Optional exact specification of the requested dataset.</param>
     /// <returns>HTTP 202 with the job or HTTP 409 when detected work cannot be reserved.</returns>
     [HttpPost("{datasetName}")]
-    public Task<IActionResult> NewExport(string datasetName, CancellationToken token, [FromServices] ScheduledBathymetricWorkflow bathymetry) =>
-        QueueAsync(datasetName, bathymetry, manual: false, token);
+    public Task<IActionResult> NewExport(string datasetName, CancellationToken token, [FromServices] ScheduledBathymetricWorkflow bathymetry,
+        [FromQuery, SwaggerAllowedValues(ProductSpecificationNames.S57, ProductSpecificationNames.S101, ProductSpecificationNames.S102)] string? productSpecification = null) =>
+        QueueAsync(datasetName, productSpecification, bathymetry, manual: false, token);
 
     /// <summary>Starts a test export without requiring a detector receipt in Development.</summary>
     /// <remarks>Creates real candidates and artifacts in the configured test system. Holds and active or protected candidates still apply.</remarks>
@@ -32,19 +36,22 @@ public sealed class ExportController(IS128Catalogue products, ScheduledEncWorkfl
     /// <param name="token">Cancels admission before it commits.</param>
     /// <param name="bathymetry">Schedules the external S-102 producer when applicable.</param>
     /// <param name="environment">Host environment used to restrict this endpoint to Development.</param>
+    /// <param name="productSpecification">Optional exact specification of the requested dataset.</param>
     /// <returns>HTTP 202 with the job or HTTP 404 outside Development.</returns>
     [HttpPost("{datasetName}/dry-run")]
     public Task<IActionResult> DryRun(string datasetName, CancellationToken token, [FromServices] ScheduledBathymetricWorkflow bathymetry,
-        [FromServices] IWebHostEnvironment environment) =>
-        environment.IsDevelopment() ? QueueAsync(datasetName, bathymetry, manual: true, token) : Task.FromResult<IActionResult>(NotFound());
+        [FromServices] IWebHostEnvironment environment, [FromQuery, SwaggerAllowedValues(ProductSpecificationNames.S57, ProductSpecificationNames.S101, ProductSpecificationNames.S102)] string? productSpecification = null) =>
+        environment.IsDevelopment() ? QueueAsync(datasetName, productSpecification, bathymetry, manual: true, token) : Task.FromResult<IActionResult>(NotFound());
 
     /// <summary>Resolves the canonical product before asking its workflow to admit the request.</summary>
-    private async Task<IActionResult> QueueAsync(string datasetName, ScheduledBathymetricWorkflow bathymetry, bool manual, CancellationToken token) {
+    private async Task<IActionResult> QueueAsync(string datasetName, string? productSpecification, ScheduledBathymetricWorkflow bathymetry, bool manual, CancellationToken token) {
         if (!BathymetricSurfaceService.IsDatasetName(datasetName))
             return BadRequest("Provide a valid dataset name.");
+        if (!ProductSpecificationNames.TryParse(productSpecification, out var selectedSpecification) || selectedSpecification == ProductSpecification.S122)
+            return BadRequest("productSpecification must be S-57, S-101 or S-102.");
         if (!products.IsAvailable)
             return StatusCode(StatusCodes.Status503ServiceUnavailable);
-        var product = ExportProductResolver.Resolve(products, datasetName);
+        var product = ExportProductResolver.Resolve(products, datasetName, selectedSpecification);
         if (product is null)
             return NotFound();
         if (product.ProductSpecification == ProductSpecification.S102) {

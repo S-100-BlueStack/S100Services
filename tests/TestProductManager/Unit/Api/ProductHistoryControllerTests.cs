@@ -346,7 +346,7 @@ public class ProductHistoryControllerTests
             }
 
             public Task<bool> RollBackAsync(string name) => throw new NotSupportedException();
-            public Task<string> GetDatasetBoundary(string name, CancellationToken token = default) => throw new NotSupportedException();
+            public Task<string?> GetDatasetBoundary(string name, string specification, CancellationToken token = default) => throw new NotSupportedException();
         }
 
 }

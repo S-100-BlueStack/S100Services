@@ -13,7 +13,7 @@ internal sealed class S128CatalogueSnapshot
     private readonly Dictionary<string, (ElectronicProductVersion? S101, ElectronicProductVersion? S57)> _encPairs;
     private readonly ElectronicProductMappingIndex _mapping;
     private readonly Dictionary<string, Dictionary<string, string>> _aois = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, string> _boundaries = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<(string Name, string Specification), string> _boundaries = new();
 
     /// <summary>Builds all lookup indexes before the snapshot is made visible to request threads.</summary>
     /// <param name="entries">Unflattened ElectronicProducts and their feature binding identities.</param>
@@ -46,7 +46,7 @@ internal sealed class S128CatalogueSnapshot
                 rectangles.Add(geometry.DatasetName.Trim(), aoi);
             }
             if (geometry.Boundary is { } boundary)
-                _boundaries.Add(geometry.DatasetName.Trim(), boundary);
+                _boundaries.Add(Identity(geometry.DatasetName, geometry.Specification), boundary);
         }
     }
 
@@ -77,9 +77,11 @@ internal sealed class S128CatalogueSnapshot
     internal Dictionary<string, string> Aois(string specification) => _aois.TryGetValue(NormalizeSpecification(specification), out var rectangles)
         ? new(rectangles, StringComparer.OrdinalIgnoreCase) : new(StringComparer.OrdinalIgnoreCase);
 
-    /// <summary>Returns the stored S-101 footprint, preserving its original spatial reference.</summary>
-    internal string Boundary(string datasetName) => _boundaries.GetValueOrDefault(datasetName.Trim())
-        ?? throw new InvalidOperationException("The S-101 surface has no geometry.");
+    /// <summary>Reads the exact Surface footprint, preserving its original spatial reference.</summary>
+    /// <param name="datasetName">The canonical S-128 dataset name.</param>
+    /// <param name="specification">The specification of the geometry owner.</param>
+    /// <returns>The Esri JSON footprint, or null if the product has no geometry.</returns>
+    internal string? Boundary(string datasetName, string specification) => _boundaries.GetValueOrDefault(Identity(datasetName, specification));
 
     internal static string NormalizeSpecification(string? specification) => specification?.Replace("-", "", StringComparison.Ordinal).Trim().ToUpperInvariant() ?? "";
     private static string NormalizeName(string name) => name.Trim().ToUpperInvariant();
@@ -89,6 +91,6 @@ internal sealed class S128CatalogueSnapshot
     /// <param name="DatasetName">Exact S-128 dataset name.</param>
     /// <param name="Specification">Product specification from the unflattened product.</param>
     /// <param name="Aoi">WGS84 extent rectangle JSON, if geometry is available.</param>
-    /// <param name="Boundary">Original S-101 geometry JSON, if available.</param>
+    /// <param name="Boundary">Original Surface geometry JSON, if available.</param>
     internal sealed record DatasetGeometry(string DatasetName, string? Specification, string? Aoi, string? Boundary);
 }

@@ -149,7 +149,7 @@ public sealed class ProductRepository(DbConnectionFactory connectionFactory) : I
                     FROM dbo.ProductExportTrackFreezeHold freeze
                     WHERE freeze.product_export_track_id = t.product_export_track_id
                );
-            """, new { States = new[] { ProductState.Frozen, ProductState.InTransit, ProductState.Exporting, ProductState.Validating } });
+            """, new { States = new[] { ProductState.Frozen, ProductState.InTransit, ProductState.ChangesDetected, ProductState.Exporting, ProductState.Validating } });
         return [.. result];
     }
 
@@ -166,7 +166,7 @@ public sealed class ProductRepository(DbConnectionFactory connectionFactory) : I
                 WHERE t.product_id = p.product_id
                   AND (t.state IN @States OR freeze.product_export_track_id IS NOT NULL)
             );
-            """, new { States = new[] { ProductState.Frozen, ProductState.InTransit, ProductState.Exporting, ProductState.Validating } });
+            """, new { States = new[] { ProductState.Frozen, ProductState.InTransit, ProductState.ChangesDetected, ProductState.Exporting, ProductState.Validating } });
         return [.. result];
     }
 
@@ -283,7 +283,7 @@ public sealed class ProductRepository(DbConnectionFactory connectionFactory) : I
     /// <param name="datasetNames">Names of the tracks requested by the caller.</param>
     /// <param name="owner">Authenticated actor recorded in history.</param>
     /// <param name="token">Cancels the transaction before commit.</param>
-    internal async Task MarkChangesDetectedAsync(string[] datasetNames, string owner, CancellationToken token) {
+    internal async Task MarkBathymetricChangesDetectedAsync(string[] datasetNames, string owner, CancellationToken token) {
         if (datasetNames.Length == 0)
             return;
 
@@ -295,7 +295,7 @@ public sealed class ProductRepository(DbConnectionFactory connectionFactory) : I
             trackIds.AddRange(await connection.QueryAsync<Guid>(new CommandDefinition("""
                 SELECT t.product_export_track_id
                 FROM dbo.ProductExportTrack t JOIN dbo.Product p ON p.product_id = t.product_id
-                WHERE t.product_specification IN ('S101', 'S57', 'S102') AND p.dataset_name IN @Names;
+                WHERE t.product_specification = 'S102' AND p.dataset_name IN @Names;
                 """, new { Names = names }, transaction, cancellationToken: token)));
         }
         foreach (var ids in trackIds.Chunk(1000))
@@ -583,7 +583,20 @@ public sealed class ProductRepository(DbConnectionFactory connectionFactory) : I
             WHERE EXISTS (
                 SELECT 1
                 FROM dbo.ProductExportTrack WITH (UPDLOCK, HOLDLOCK)
-                WHERE product_export_track_id = @TrackId AND state NOT IN (@InTransit, @Accepted)
+                WHERE product_export_track_id = @TrackId AND state NOT IN @BlockedStates
+            )
+              AND NOT EXISTS (
+                SELECT 1
+                FROM dbo.ProductExportTrack t
+                JOIN dbo.Product p ON p.product_id = t.product_id
+                JOIN dbo.EncPackage ep WITH (UPDLOCK, HOLDLOCK) ON
+                    (t.product_specification = 'S101' AND ep.source_dataset_name = p.dataset_name) OR
+                    (t.product_specification = 'S57' AND ep.s57_dataset_name = p.dataset_name)
+                JOIN dbo.Product peer ON peer.dataset_name = CASE t.product_specification
+                    WHEN 'S101' THEN ep.s57_dataset_name ELSE ep.source_dataset_name END
+                JOIN dbo.ProductExportTrack peerTrack WITH (UPDLOCK, HOLDLOCK) ON peerTrack.product_id = peer.product_id
+                    AND peerTrack.product_specification = CASE t.product_specification WHEN 'S101' THEN 'S57' ELSE 'S101' END
+                WHERE t.product_export_track_id = @TrackId AND peerTrack.state = @ChangesDetected
             )
               AND NOT EXISTS (
                 SELECT 1
@@ -592,7 +605,8 @@ public sealed class ProductRepository(DbConnectionFactory connectionFactory) : I
             );
 
             SELECT CONVERT(bit, CASE WHEN @@ROWCOUNT = 1 THEN 1 ELSE 0 END);
-            """, new { TrackId = trackId, Owner = owner, OccurredAtUtc = occurredAtUtc, InTransit = ProductState.InTransit, Accepted = ProductState.AcceptedForDistribution }, cancellationToken: cancellationToken));
+            """, new { TrackId = trackId, Owner = owner, OccurredAtUtc = occurredAtUtc, ChangesDetected = ProductState.ChangesDetected,
+                BlockedStates = new[] { ProductState.ChangesDetected, ProductState.InTransit, ProductState.AcceptedForDistribution } }, cancellationToken: cancellationToken));
     }
 
     /// <inheritdoc/>

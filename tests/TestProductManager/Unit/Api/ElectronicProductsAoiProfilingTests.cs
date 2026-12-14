@@ -65,8 +65,8 @@ namespace TestProductCatalogueAPI.Unit.Api
             Assert.False(serialized.TryGetProperty("s101", out _));
             Assert.False(serialized.TryGetProperty("s57", out _));
             Assert.Equal(2, serialized.GetProperty("members").GetArrayLength());
-            var s57Detail = Assert.Single(detail.Members, member => member.ProductSpecification == "S57");
-            var s101Detail = Assert.Single(detail.Members, member => member.ProductSpecification == "S101");
+            var s57Detail = Assert.Single(detail.Members, member => member.ProductSpecification == "S-57");
+            var s101Detail = Assert.Single(detail.Members, member => member.ProductSpecification == "S-101");
             Assert.Equal(s57Name, s57Detail.DatasetName);
             Assert.Equal(4, s57Detail.CurrentEdition);
             Assert.Equal(1, s57Detail.CurrentUpdate);
@@ -115,8 +115,8 @@ namespace TestProductCatalogueAPI.Unit.Api
             Assert.Equal(global.Attributes?.Package?.S101.Status, result.Data?.Package?.S101.Status);
             Assert.Equal(global.Attributes?.Package?.S57.Status, result.Data?.Package?.S57.Status);
             var detailResult = Assert.IsType<ApiResponse<ProductResponse>>(Assert.IsType<OkObjectResult>(await controller.GetElectronicProduct(sourceName)).Value);
-            Assert.Equal(result.Data?.Package?.S101.Status, Assert.Single(detailResult.Data!.Members, member => member.ProductSpecification == "S101").Status);
-            Assert.Equal(result.Data?.Package?.S57?.Status, Assert.Single(detailResult.Data!.Members, member => member.ProductSpecification == "S57").Status);
+            Assert.Equal(result.Data?.Package?.S101.Status, Assert.Single(detailResult.Data!.Members, member => member.ProductSpecification == "S-101").Status);
+            Assert.Equal(result.Data?.Package?.S57?.Status, Assert.Single(detailResult.Data!.Members, member => member.ProductSpecification == "S-57").Status);
             Assert.Equal(result.Data?.Status, detailResult.Data?.Status);
             Assert.Equal(result.Data?.ErrorMessage, detailResult.Data?.ErrorMessage);
             Assert.False(result.Data!.Package!.HasActivePackage);
@@ -147,7 +147,7 @@ namespace TestProductCatalogueAPI.Unit.Api
             var withCandidate = await controller.GetElectronicProduct(sourceName);
             var active = Assert.IsType<ApiResponse<ProductResponse>>(Assert.IsType<OkObjectResult>(withCandidate).Value);
             var s57Export = Assert.Single(active.Data!.Members, member => member.CandidateEdition.HasValue);
-            Assert.Equal("S57", s57Export.ProductSpecification);
+            Assert.Equal("S-57", s57Export.ProductSpecification);
             Assert.Equal(5, s57Export.CandidateEdition);
 
             await workflows.SetStateAsync(s57.Id, ProductState.ReadyForDistribution, "operator", DateTime.UtcNow);
@@ -175,7 +175,7 @@ namespace TestProductCatalogueAPI.Unit.Api
             var result = await controller.GetElectronicProduct(sourceName);
             var response = Assert.IsType<ApiResponse<ProductResponse>>(Assert.IsType<OkObjectResult>(result).Value);
 
-            Assert.Equal("S101", Assert.Single(response.Data!.Members, member => member.CandidateEdition.HasValue).ProductSpecification);
+            Assert.Equal("S-101", Assert.Single(response.Data!.Members, member => member.CandidateEdition.HasValue).ProductSpecification);
         }
 
         [Fact]
@@ -412,7 +412,7 @@ namespace TestProductCatalogueAPI.Unit.Api
             Assert.Equal(1, response.TotalHits);
             Assert.Equal(boundary, response.Data?.Geometry);
             Assert.Equal(datasetName, response.Data?.Attributes?.DatasetName);
-            Assert.Equal("S57", response.Data?.Attributes?.ProductSpecification);
+            Assert.Equal("S-57", response.Data?.Attributes?.ProductSpecification);
             Assert.Equal(ProductStatus.Error, response.Data?.Attributes?.Status);
             Assert.Equal(PublicExportError.GenericMessage, response.Data?.Attributes?.ErrorMessage);
             Assert.Equal(0, electronicProductManager.BulkAoiCallCount);
@@ -420,6 +420,32 @@ namespace TestProductCatalogueAPI.Unit.Api
             Assert.Equal(1, repository.BatchCallCount);
             Assert.Equal(ProductSpecification.S57, repository.RequestedProductSpecification);
             Assert.Equal(new[] { datasetName }, repository.RequestedNames);
+        }
+
+        /// <summary>Queries the exact bathymetric Surface footprint without loading the complete AOI layer.</summary>
+        [Theory]
+        [InlineData("S-102")]
+        [InlineData("S102")]
+        public async Task BathymetricAoiUsesTheExactSurfaceFootprint(string requestedSpecification) {
+            const string name = "102DK00TEST";
+            const string footprint = "{\"rings\":[]}";
+            var catalogue = new FakeElectronicProductManager(new() { [name] = footprint },
+                new() { [name] = CreateElectronicProduct(name, 90_000, 3, "S-102") });
+            var repository = new RecordingProductRepository(new() { [name] = new ProductRecord {
+                Name = name, ProductSpecification = "S102", State = ProductState.ChangesDetected
+            } });
+            using var cache = new MemoryCache(new MemoryCacheOptions());
+            var controller = new ProductController(new RecordingLogger<ProductController>(), cache, catalogue,
+                repository, new InMemoryProductRepository());
+
+            var result = await controller.GetElectronicProductAoi(name, productSpecification: requestedSpecification);
+            var response = Assert.IsType<ApiResponse<AOIResponse>>(Assert.IsType<OkObjectResult>(result).Value);
+            Assert.Equal(footprint, response.Data?.Geometry);
+            Assert.Equal("S-102", response.Data?.Attributes?.ProductSpecification);
+            Assert.Equal(ProductStatus.ChangesDetected, response.Data?.Attributes?.Status);
+            Assert.Equal(1, catalogue.TargetedBoundaryCallCount);
+            Assert.Equal(0, catalogue.BulkAoiCallCount);
+            Assert.Equal(ProductSpecification.S102, repository.RequestedProductSpecification);
         }
 
         [Fact]
@@ -555,11 +581,11 @@ namespace TestProductCatalogueAPI.Unit.Api
                 return GetEnumerator();
             }
 
-            public Task<string> GetDatasetBoundary(string name, CancellationToken token = default) {
+            public Task<string?> GetDatasetBoundary(string name, string specification, CancellationToken token = default) {
                 TargetedBoundaryCallCount++;
                 if (!aois.TryGetValue(name, out var boundary) && (!name.StartsWith("101", StringComparison.Ordinal) || !aois.TryGetValue(name[3..], out boundary)))
                     throw new InvalidOperationException("No dataset rows found");
-                return Task.FromResult(boundary);
+                return Task.FromResult<string?>(boundary);
             }
         }
 

@@ -4,9 +4,9 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Options;
 using ProductCatalogueAPI.Contracts;
-using ProductCatalogueAPI.Data.Models;
 using ProductCatalogueAPI.Services.Distribution;
 using ProductCatalogueAPI.Options;
+using ProductCatalogueAPI.Data.Models;
 
 namespace ProductCatalogueAPI.Controllers
 {
@@ -15,7 +15,7 @@ namespace ProductCatalogueAPI.Controllers
     [Route("[controller]")]
     public class LookupController(IOptionsMonitor<SendToIcEncOptions> sendToIcEncOptions) : ControllerBase
     {
-        private static readonly string[] EncExportTargets = [nameof(ProductSpecification.S57), nameof(ProductSpecification.S101)];
+        private static readonly string[] EncExportTargets = [ProductSpecificationNames.S57, ProductSpecificationNames.S101];
         private readonly IOptionsMonitor<SendToIcEncOptions> _sendToIcEncOptions = sendToIcEncOptions;
 
         [HttpGet("capabilities")]

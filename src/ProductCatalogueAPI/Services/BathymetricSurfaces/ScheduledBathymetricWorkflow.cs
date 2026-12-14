@@ -96,7 +96,7 @@ public sealed class ScheduledBathymetricWorkflow(ScheduledJobRepository jobs, Ba
                 return null;
             if (!manual)
                 return await ReadDetectedWorkAsync(db, tx, name, product.PublishedEdition, token);
-            return environment?.IsDevelopment() == true && await ReadWritableTrackAsync(db, tx, name, product.PublishedEdition, token)
+            return environment?.IsDevelopment() == true && await ReadWritableTrackAsync(db, tx, name, product.PublishedEdition, token, manual: true)
                 ? new(name, TimeProvider.System.GetUtcNow(), Manual: true) : null;
         });
 
@@ -110,7 +110,7 @@ public sealed class ScheduledBathymetricWorkflow(ScheduledJobRepository jobs, Ba
     /// <summary>Revalidates the admission mode and exact observation window while the producer owns the lease.</summary>
     private async Task<bool> IsExportCurrentAsync(SqlConnection db, SqlTransaction tx, ExportWork work, int publishedEdition, CancellationToken token) =>
         work.Manual ? environment?.IsDevelopment() == true &&
-            await ReadWritableTrackAsync(db, tx, work.DatasetName, publishedEdition, token)
+            await ReadWritableTrackAsync(db, tx, work.DatasetName, publishedEdition, token, manual: true)
         : await ReadDetectedWorkAsync(db, tx, work.DatasetName, publishedEdition, token) is { } observed &&
             observed.ThroughUtc >= work.ThroughUtc;
 
@@ -179,7 +179,7 @@ public sealed class ScheduledBathymetricWorkflow(ScheduledJobRepository jobs, Ba
     }
 
     /// <summary>Preserves operator holds and prevents exports from replacing a delivery or unapplied acceptance.</summary>
-    private static async Task<bool> ReadWritableTrackAsync(SqlConnection db, SqlTransaction tx, string name, int publishedEdition, CancellationToken token, bool requireDetected = false) =>
+    private static async Task<bool> ReadWritableTrackAsync(SqlConnection db, SqlTransaction tx, string name, int publishedEdition, CancellationToken token, bool requireDetected = false, bool manual = false) =>
         await db.ExecuteScalarAsync<bool>(new CommandDefinition("""
             SELECT CONVERT(bit, CASE WHEN (@RequireDetected = 0 OR EXISTS (
                 SELECT 1 FROM dbo.Product p WITH (UPDLOCK, HOLDLOCK)
@@ -192,7 +192,7 @@ public sealed class ScheduledBathymetricWorkflow(ScheduledJobRepository jobs, Ba
                     ON t.product_id = p.product_id AND t.product_specification = 'S102'
                 LEFT JOIN dbo.ProductExportTrackFreezeHold h ON h.product_export_track_id = t.product_export_track_id
                 WHERE p.dataset_name = @Name
-                  AND (h.product_export_track_id IS NOT NULL OR t.state IN @Protected
+                  AND (h.product_export_track_id IS NOT NULL OR t.state IN @Protected OR (@Manual = 1 AND t.state = @Pending)
                        OR (t.state = @Accepted AND t.candidate_edition > @PublishedEdition AND EXISTS (
                            SELECT 1 FROM dbo.ProductDelivery d
                            JOIN dbo.ProductRevision r ON r.product_revision_id = d.product_revision_id
@@ -200,7 +200,7 @@ public sealed class ScheduledBathymetricWorkflow(ScheduledJobRepository jobs, Ba
                            WHERE d.product_export_track_id = t.product_export_track_id AND d.status = 'Accepted'
                              AND r.edition_number = t.candidate_edition AND JSON_VALUE(delivery.payload, '$.Mode') = '2'))))
                 THEN 1 ELSE 0 END);
-            """, new { Name = name, PublishedEdition = publishedEdition, RequireDetected = requireDetected,
+            """, new { Name = name, PublishedEdition = publishedEdition, RequireDetected = requireDetected, Manual = manual,
                 Pending = ProductState.ChangesDetected, Protected = new[] { (int)ProductState.Frozen, (int)ProductState.Exporting,
                     (int)ProductState.Validating, (int)ProductState.InTransit }, Accepted = ProductState.AcceptedForDistribution }, tx, cancellationToken: token));
 

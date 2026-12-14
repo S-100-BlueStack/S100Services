@@ -19,7 +19,11 @@ public enum ExternalProductExportStatus
     /// <summary>The exchange set was handed off to IC-ENC, or the handoff was simulated.</summary>
     Submitted = 5,
     /// <summary>The transfer outcome needs reconciliation before another export or send.</summary>
-    DeliveryNeedsReview = 6
+    DeliveryNeedsReview = 6,
+    /// <summary>Source changes are recorded and the dataset is waiting for export.</summary>
+    ChangesDetected = 7,
+    /// <summary>An operator has put the dataset on hold.</summary>
+    Hold = 8
 }
 
 /// <summary>Reports an external product export without returning binary artifacts.</summary>

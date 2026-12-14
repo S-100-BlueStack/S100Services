@@ -8,6 +8,8 @@ import {
 const STATUS_HEADER_COLORS = new Map([
   ["Idle", statusColorConfig[1].header],
   ["Exporting", statusColorConfig[9].header],
+  ["ChangesDetected", statusColorConfig[9].header],
+  ["Hold", packageStatusColorConfig[5].header],
   ["Error", statusColorConfig[15].header],
   ["ReadyForDistribution", statusColorConfig[11].header],
   ["Sending", statusColorConfig[6].header],
@@ -18,6 +20,8 @@ const STATUS_HEADER_COLORS = new Map([
 const STATUS_LABELS = Object.freeze({
   Idle: "Idle",
   Exporting: "Exporting",
+  ChangesDetected: "Changes detected",
+  Hold: "Hold",
   Error: "Export failed",
   ReadyForDistribution: "Ready for distribution",
   Sending: "Sending",

@@ -25,8 +25,9 @@ public sealed class ProductArtifactQuery(DbConnectionFactory connections)
     /// <param name="offset">Number of ordered results to skip.</param>
     /// <param name="limit">Maximum results on this page.</param>
     /// <param name="token">Cancels the query.</param>
+    /// <param name="specification">Optional exact specification to filter before paging.</param>
     /// <returns>Artifact records in reverse creation order.</returns>
-    public async Task<IReadOnlyList<ArtifactMetadata>> ListAsync(Guid? productId, Guid? revisionId, int offset, int limit, CancellationToken token) {
+    public async Task<IReadOnlyList<ArtifactMetadata>> ListAsync(Guid? productId, Guid? revisionId, int offset, int limit, CancellationToken token, ProductSpecification? specification = null) {
         await using var db = (SqlConnection)connections.Create();
         var rows = await db.QueryAsync<ArtifactMetadata>(new CommandDefinition($"""
             SELECT {Columns}
@@ -34,9 +35,10 @@ public sealed class ProductArtifactQuery(DbConnectionFactory connections)
             INNER JOIN dbo.ProductExportTrack t ON t.product_export_track_id = a.product_export_track_id
             WHERE (@ProductId IS NULL OR t.product_id = @ProductId)
                 AND (@RevisionId IS NULL OR a.product_revision_id = @RevisionId)
+                AND (@Specification IS NULL OR t.product_specification = @Specification)
             ORDER BY a.created_at_utc DESC, a.product_artifact_id DESC
             OFFSET @Offset ROWS FETCH NEXT @Limit ROWS ONLY;
-            """, new { ProductId = productId, RevisionId = revisionId, Offset = offset, Limit = limit }, cancellationToken: token));
+            """, new { ProductId = productId, RevisionId = revisionId, Offset = offset, Limit = limit, Specification = specification?.ToString() }, cancellationToken: token));
         return rows.AsList();
     }
 

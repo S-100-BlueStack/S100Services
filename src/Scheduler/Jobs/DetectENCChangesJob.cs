@@ -6,8 +6,9 @@ namespace ProductCatalogue.Scheduler.Jobs;
 
 /// <summary>Executes the recurring ENC archive scan for the exact API-issued UTC window.</summary>
 /// <param name="source">Shared initialized read-only ENC catalogue.</param>
+/// <param name="client">Submits source state changes to ProductCatalogue.</param>
 /// <param name="logger">Reports scan progress and affected dataset counts.</param>
-internal sealed class DetectENCChangesJob(EncSourceReader source, ILogger<DetectENCChangesJob> logger)
+internal sealed class DetectENCChangesJob(EncSourceReader source, ProductCatalogueClient client, ILogger<DetectENCChangesJob> logger)
 {
     /// <summary>Compares archive versions and prepares the change receipt without advancing a local checkpoint.</summary>
     /// <param name="job">The leased ENC detection attempt.</param>
@@ -28,21 +29,26 @@ internal sealed class DetectENCChangesJob(EncSourceReader source, ILogger<Detect
         var replay = scan.Replay.ToDictionary(w => w.DatasetName, StringComparer.OrdinalIgnoreCase);
         var bounds = replay.Values.SelectMany(w => w.SnapshotUtc.HasValue ? new[] { w.AfterUtc, w.SnapshotUtc.Value } : [w.AfterUtc])
             .Where(bound => bound < scan.ThroughUtc).Distinct().ToArray();
-        await using var history = bounds.Length == 0 ? null : archive.OpenArchiveScan(bounds.Min(), scan.ThroughUtc, bounds);
-
         var changes = new List<EncSourceChange>();
-        foreach (var name in initial.Keys.Concat(replay.Keys).Distinct(StringComparer.OrdinalIgnoreCase)) {
-            token.ThrowIfCancellationRequested();
-            var replayWindow = replay.GetValueOrDefault(name);
-            var lower = replayWindow?.AfterUtc ?? scan.AfterUtc;
-            var rows = replayWindow is null ? initial[name] : await history!.ReadAsync(lower, name, token);
-            var observed = ReadChanges(rows);
-            var changesSinceSnapshot = replayWindow?.SnapshotUtc is { } previous && previous < scan.ThroughUtc
-                ? ReadChanges(await history!.ReadAsync(previous, name, token)) : [];
-            if (replayWindow?.SnapshotUtc is not null ? changesSinceSnapshot.Length > 0 : observed.Length > 0)
-                changes.Add(new(name, lower, changesSinceSnapshot, observed));
+        await using (var history = bounds.Length == 0 ? null : archive.OpenArchiveScan(bounds.Min(), scan.ThroughUtc, bounds)) {
+            foreach (var name in initial.Keys.Concat(replay.Keys).Distinct(StringComparer.OrdinalIgnoreCase)) {
+                token.ThrowIfCancellationRequested();
+                var replayWindow = replay.GetValueOrDefault(name);
+                var lower = replayWindow?.AfterUtc ?? scan.AfterUtc;
+                var rows = replayWindow is null ? initial[name] : await history!.ReadAsync(lower, name, token);
+                var observed = ReadChanges(rows);
+                var changesSinceSnapshot = replayWindow?.SnapshotUtc is { } previous && previous < scan.ThroughUtc
+                    ? ReadChanges(await history!.ReadAsync(previous, name, token)) : [];
+                if (replayWindow?.SnapshotUtc is not null ? changesSinceSnapshot.Length > 0 : observed.Length > 0)
+                    changes.Add(new(name, lower, changesSinceSnapshot, observed));
+            }
         }
-        logger.LogInformation("ENC archive scan completed. JobId: {JobId}. DatasetCount: {DatasetCount}.", job.JobId, changes.Count);
+        var blocked = scan.BlockedDatasetNames.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var eligible = changes.Select(change => change.DatasetName).Where(name => !blocked.Contains(name)).ToArray();
+        logger.LogInformation("ENC archive scan completed. JobId: {JobId}. DatasetCount: {DatasetCount}. StateUpdateCount: {StateUpdateCount}.",
+            job.JobId, changes.Count, eligible.Length);
+        if (eligible.Length > 0)
+            await client.MarkEncChangesDetectedAsync(eligible, token);
         return new(Request: new(job.Lease, Changes: changes.ToArray()));
     }
 

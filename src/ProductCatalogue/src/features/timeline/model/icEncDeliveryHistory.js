@@ -46,7 +46,9 @@ export function normalizeIcEncDeliveryHistory(section, datasetName, specificatio
   if (
     section?.Availability !== "Available" ||
     !sameDataset(section.DatasetName, datasetName) ||
-    section.ProductSpecification !== specification ||
+    typeof section.ProductSpecification !== "string" ||
+    typeof specification !== "string" ||
+    section.ProductSpecification.replace("-", "") !== specification.replace("-", "") ||
     typeof section.HasMore !== "boolean" ||
     !Array.isArray(section.Items)
   ) {

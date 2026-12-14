@@ -206,7 +206,7 @@ public sealed class AcceptedDatasetSqlTests
         public IReadOnlyList<ElectronicProduct> GetMappedElectronicProducts(string name, string specification) => throw new NotSupportedException();
         public Task<ElectronicProductVersion?> ReadElectronicProductVersionAsync(string datasetName, string specification, CancellationToken token) => throw new NotSupportedException();
         public Task<Dictionary<string, string>> GetDatasetAOIs(string specification, CancellationToken token) => throw new NotSupportedException();
-        public Task<string> GetDatasetBoundary(string datasetName, CancellationToken token) => throw new NotSupportedException();
+        public Task<string?> GetDatasetBoundary(string datasetName, string specification, CancellationToken token) => throw new NotSupportedException();
         public IEnumerator<string> GetEnumerator() => throw new NotSupportedException();
         System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
     }

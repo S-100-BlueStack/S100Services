@@ -1,3 +1,5 @@
+using ProductCatalogueAPI.OpenApi;
+using ProductCatalogueAPI.Contracts;
 using System.Diagnostics;
 using System.Text.Json;
 using Microsoft.AspNetCore.Http.Features;
@@ -36,11 +38,17 @@ public sealed class JobsController(ScheduledJobRepository jobs, EncCatalogueVers
     /// <param name="active">Limits the result to queued or leased work.</param>
     /// <param name="packageId">Optionally filters by an exact ENC package.</param>
     /// <param name="token">Cancels the queue read.</param>
+    /// <param name="datasetName">Optional dataset name.</param>
+    /// <param name="productSpecification">Optional specification for dataset or detector jobs.</param>
     /// <returns>Recent scheduled jobs.</returns>
     [Authorize("productmanager:access")]
     [HttpGet]
-    public Task<IReadOnlyList<ScheduledJobStatus>> ListAsync([FromQuery] bool active, [FromQuery] Guid? packageId, CancellationToken token, [FromQuery] string? datasetName = null) =>
-        jobs.ListAsync(active, token, packageId, datasetName);
+    public async Task<ActionResult<IReadOnlyList<ScheduledJobStatus>>> ListAsync([FromQuery] bool active, [FromQuery] Guid? packageId,
+        CancellationToken token, [FromQuery] string? datasetName = null, [FromQuery, SwaggerAllowedValues(ProductSpecificationNames.S57, ProductSpecificationNames.S101, ProductSpecificationNames.S102, ProductSpecificationNames.S122)] string? productSpecification = null) {
+        if (!ProductSpecificationNames.TryParse(productSpecification, out var selectedSpecification))
+            return BadRequest("Invalid productSpecification.");
+        return Ok(await jobs.ListAsync(active, token, packageId, datasetName, selectedSpecification));
+    }
 
     /// <summary>Gets status for a stable API job ID.</summary>
     /// <param name="id">Identifier returned by the execution queue.</param>

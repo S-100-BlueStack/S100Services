@@ -1,6 +1,6 @@
 # ProductCatalogue Scheduler
 
-The Scheduler hosts Windows Service execution slots. It submits a periodic ENC source scan tick when enabled and polls the API for work. Windows authentication must grant its service account the API's `productmanager:execute` policy. Each slot claims a job, verifies the lease, runs the implementation and submits a receipt. A renewal uses the same verify endpoint. The worker logs claim, verification, execution, heartbeat, receipt submission and final attempt status. Executors return prepared results; the worker submits the result or a bounded fallback failure receipt during finalization. A process kill or unavailable API cannot guarantee a receipt: the API recovers the expired lease on a later claim. If a native operation does not stop after cancellation, the worker exits without releasing a potentially active writer lease early.
+The Scheduler hosts Windows Service execution slots. It submits a periodic ENC source scan tick when enabled and polls the API for work. Windows authentication must grant its service account the API's `productmanager:execute` policy and, for ENC detection, `productmanager:access`. Each slot claims a job, verifies the lease, runs the implementation and submits a receipt. A renewal uses the same verify endpoint. The worker logs claim, verification, execution, heartbeat, receipt submission and final attempt status. Executors return prepared results; the worker submits the result or a bounded fallback failure receipt during finalization. A process kill or unavailable API cannot guarantee a receipt: the API recovers the expired lease on a later claim. If a native operation does not stop after cancellation, the worker exits without releasing a potentially active writer lease early.
 
 ## Source layout
 
@@ -16,6 +16,8 @@ The Scheduler hosts Windows Service execution slots. It submits a periodic ENC s
 | `ApplyAcceptedDataset` | `ApplyAcceptedDatasetJob` |
 
 `Execution/ENC/` owns the shared `EncSourceReader`, `EncSnapshotBuilder` and lease-scoped `EncMemberWorkspace`. Both ENC detection and snapshot preparation use the same initialized source catalogue. Bathymetric scan support lives in `Execution/Bathymetry/`; distributor FTPS transport lives in `Execution/Publication/`. `ExportBathymetricSurface` remains external and `PollDeliveryDecisionEmails` is not dispatched by this Scheduler.
+
+An ENC scan sends `PUT /products/changes-detected?productSpecification=S-101` with a JSON array of affected S-101 dataset names eligible for a state update. After that succeeds, the normal leased job receipt supplies the archive evidence used to enqueue exports and advance the checkpoint. Observations for held, paused and in-transit sources still go in the receipt for replay.
 
 ## Startup readiness
 

@@ -18,6 +18,7 @@ using ProductCatalogueAPI.Models;
 using ProductCatalogueAPI.OpenApi;
 using ProductCatalogueAPI.Services.BathymetricSurfaces;
 using ProductCatalogueAPI.Services.Dashboard;
+using ProductCatalogueAPI.Services.Detection;
 using ProductCatalogueAPI.Services.Export;
 using ProductCatalogueAPI.Services.History;
 using ProductCatalogueAPI.Catalogue;
@@ -50,15 +51,19 @@ namespace ProductCatalogueAPI.Controllers
         /// <summary>
         /// Get all product names in the database.
         /// </summary>
-        /// <returns>An collection with all productnames.</returns>
+        /// <param name="productSpecification">Optional specification filter for the dataset index.</param>
+        /// <returns>A collection with all matching product names.</returns>
         [ProducesResponseType(typeof(ApiResponse), StatusCodes.Status200OK, "application/json")]
         [ProducesResponseType(typeof(ApiResponse), StatusCodes.Status500InternalServerError, "application/json")]
         [HttpGet(Name = "GetAllElectronicProducts")]
-        public IActionResult GetAllElectronicProducts()
+        public IActionResult GetAllElectronicProducts([FromQuery, SwaggerAllowedValues(ProductSpecificationNames.S57, ProductSpecificationNames.S101, ProductSpecificationNames.S102, ProductSpecificationNames.S122)] string? productSpecification = null)
         {
             var sw = Stopwatch.StartNew();
             var response = new ApiResponse<object>();
-            var productNames = this._electronicProductManager.ToArray();
+            if (!ProductSpecificationNames.TryParse(productSpecification, out var selectedSpecification))
+                return BadRequest("Invalid productSpecification.");
+            var productNames = this._electronicProductManager
+                .Where(name => selectedSpecification is null || ReadProduct(name, selectedSpecification) is not null).ToArray();
 
             response.Data = productNames;
             response.TotalHits = productNames.Length;
@@ -79,9 +84,11 @@ namespace ProductCatalogueAPI.Controllers
         [HttpGet("workspace/freshness", Name = "GetElectronicProductWorkspaceFreshness")]
         public async Task<IActionResult> GetWorkspaceFreshness(
             [FromQuery] string[] datasetNames,
-            CancellationToken cancellationToken)
+            CancellationToken cancellationToken, [FromQuery, SwaggerAllowedValues(ProductSpecificationNames.S57, ProductSpecificationNames.S101, ProductSpecificationNames.S102, ProductSpecificationNames.S122)] string? productSpecification = null)
         {
             var sw = Stopwatch.StartNew();
+            if (!ProductSpecificationNames.TryParse(productSpecification, out var selectedSpecification))
+                return BadRequest("Invalid productSpecification.");
             var names = NormalizeWorkspaceDatasetNames(datasetNames);
 
             if (names.Length == 0)
@@ -108,7 +115,7 @@ namespace ProductCatalogueAPI.Controllers
                 throw new InvalidOperationException("Product workspace freshness persistence is not configured.");
 
             var resolvedProducts = names
-                .Select(name => new WorkspaceFreshnessProduct(name, _electronicProductManager.ElectronicProduct(name)))
+                .Select(name => new WorkspaceFreshnessProduct(name, ReadProduct(name, selectedSpecification)))
                 .ToArray();
 
             var relatedNames = resolvedProducts
@@ -148,7 +155,8 @@ namespace ProductCatalogueAPI.Controllers
         /// <summary>
         /// Gets AOIs for the selected package layer. The default layer groups the S-57 and S-101 ENC products.
         /// </summary>
-        /// <param name="layer">ENC or BathymetricSurface.</param>
+        /// <param name="layer">Optional existing layer selector.</param>
+        /// <param name="productSpecification">Selects the ENC layer (S-57 or S-101) or bathymetric layer (S-102).</param>
         /// <param name="bathymetricSurfaces">Projects bathymetric AOIs and their workflow state.</param>
         /// <param name="cancellationToken">Cancels waiting for the bathymetric AOIs.</param>
         /// <returns>An array of AOI geometries with attributes for the selected layer.</returns>
@@ -157,9 +165,19 @@ namespace ProductCatalogueAPI.Controllers
         [ProducesResponseType(typeof(ApiResponse), StatusCodes.Status500InternalServerError, "application/json")]
         [HttpGet("aoi")]
         public async Task<IActionResult> GetAllElectronicProductsAOI(
-            [FromQuery, SwaggerAllowedValues(nameof(PackageLayer.ENC), nameof(PackageLayer.BathymetricSurface))] string layer = "ENC",
-            [FromServices] BathymetricSurfaceService? bathymetricSurfaces = null, CancellationToken cancellationToken = default)
+            [FromQuery, SwaggerAllowedValues(nameof(PackageLayer.ENC), nameof(PackageLayer.BathymetricSurface))] string? layer = null,
+            [FromServices] BathymetricSurfaceService? bathymetricSurfaces = null, CancellationToken cancellationToken = default,
+            [FromQuery, SwaggerAllowedValues(ProductSpecificationNames.S57, ProductSpecificationNames.S101, ProductSpecificationNames.S102)] string? productSpecification = null)
         {
+            if (!ProductSpecificationNames.TryParse(productSpecification, out var selectedSpecification) || selectedSpecification == ProductSpecification.S122)
+                return BadRequest("productSpecification must be S-57, S-101 or S-102.");
+            if (selectedSpecification.HasValue) {
+                var expectedLayer = selectedSpecification == ProductSpecification.S102 ? nameof(PackageLayer.BathymetricSurface) : nameof(PackageLayer.ENC);
+                if (layer is not null && layer != expectedLayer)
+                    return BadRequest("layer and productSpecification must select the same AOI layer.");
+                layer = expectedLayer;
+            }
+            layer ??= nameof(PackageLayer.ENC);
             if (layer == nameof(PackageLayer.BathymetricSurface))
                 return Ok(await (bathymetricSurfaces ?? throw new InvalidOperationException("Bathymetric surface service is unavailable.")).GetAoisAsync(cancellationToken));
 
@@ -305,46 +323,44 @@ namespace ProductCatalogueAPI.Controllers
         }
 
         /// <summary>
-        /// Gets the authoritative ENC package/member status for one S-101 AOI without geometry.
-        /// Uses the same projection as the full ENC AOI endpoint, including standalone tracks.
+        /// Gets workflow status for one S-128 product, including package status for mapped ENC products.
         /// </summary>
-        [ProducesResponseType(typeof(ApiResponse<Attributes>), StatusCodes.Status200OK, "application/json")]
+        /// <param name="productSpecification">Optional exact specification of the selected ENC member or bathymetric dataset.</param>
+        [ProducesResponseType(StatusCodes.Status200OK)]
         [ProducesResponseType(typeof(ApiResponse), StatusCodes.Status404NotFound, "application/json")]
         [ProducesResponseType(typeof(ApiResponse), StatusCodes.Status409Conflict, "application/json")]
         [HttpGet("{name}/status", Name = "GetElectronicProductPackageStatus")]
         [ResponseCache(NoStore = true)]
         public async Task<IActionResult> GetElectronicProductPackageStatus(string name, CancellationToken cancellationToken,
             [FromServices] BathymetricSurfaceService? bathymetry = null, [FromServices] EncPackageControls? controls = null,
-            [FromServices] IAuthorizationService? authorization = null, [FromServices] IOptionsMonitor<SendToIcEncOptions>? distribution = null)
+            [FromServices] IAuthorizationService? authorization = null, [FromServices] IOptionsMonitor<SendToIcEncOptions>? distribution = null,
+            [FromQuery, SwaggerAllowedValues(ProductSpecificationNames.S57, ProductSpecificationNames.S101, ProductSpecificationNames.S102)] string? productSpecification = null)
         {
-            var bathymetricStatus = bathymetry is null ? null : await bathymetry.GetCurrentAsync(name, cancellationToken);
-            if (bathymetricStatus is not null)
-                return Ok(new ApiResponse<ExternalProductExportResponse> { Data = bathymetricStatus, TotalHits = 1 });
-
+            if (!ProductSpecificationNames.TryParse(productSpecification, out var selectedSpecification) || selectedSpecification == ProductSpecification.S122)
+                return BadRequest("productSpecification must be S-57, S-101 or S-102.");
             var sw = Stopwatch.StartNew();
-            var requestedName = name.Trim();
-            var product = _electronicProductManager.ElectronicProduct(requestedName, ProductSpecification.S101.ToString());
-            if (product is null || !MatchesProductSpecification(product, ProductSpecification.S101) ||
-                !string.Equals(product.datasetName?.Trim(), requestedName, StringComparison.OrdinalIgnoreCase))
-                return NotFound(new ApiResponse { Success = false, Message = "No matching S-101 ENC source exists.", DurationMs = sw.ElapsedMilliseconds });
+            var product = ReadProduct(name, selectedSpecification);
+            if (product is null || !ProductSpecificationNames.TryParse(product.productSpecification?.name, out var actual, fromCatalogue: true) ||
+                actual is not (ProductSpecification.S57 or ProductSpecification.S101 or ProductSpecification.S102))
+                return NotFound(new ApiResponse { Success = false, Message = "No matching product exists.", DurationMs = sw.ElapsedMilliseconds });
 
-            var sourceName = product.datasetName!.Trim();
-            var s57 = ResolveMappedS57(sourceName);
-            var tracks = await _workflowRepository.GetTracksByNamesAsync(s57?.datasetName is string target
-                ? [sourceName, target] : [sourceName], cancellationToken);
-            var s101Track = tracks.FirstOrDefault(track => track.ProductSpecification == ProductSpecification.S101 &&
-                string.Equals(track.DatasetName, sourceName, StringComparison.OrdinalIgnoreCase));
-            var s57Track = tracks.FirstOrDefault(track => track.ProductSpecification == ProductSpecification.S57 &&
-                string.Equals(track.DatasetName, s57?.datasetName, StringComparison.OrdinalIgnoreCase));
-            var active = s57 is null || _packageRepository is null
-                ? null
-                : (await _packageRepository.GetActiveAsync([sourceName], cancellationToken, includeSourceYaml: false))
-                    .GetValueOrDefault(sourceName);
-            var attributes = s57 is null ? CreateStandaloneAttributes(product, s101Track)
-                : CreateEncPackageAttributes(PackageLayer.ENC, product, s57, s101Track, s57Track, active);
-            if (active is not null && controls is not null && authorization is not null)
-                attributes.Actions = await ReadPackageActionsAsync(active, s101Track, s57Track, controls, authorization,
+            if (actual == ProductSpecification.S102) {
+                var status = await (bathymetry ?? throw new InvalidOperationException("Bathymetric surface service is unavailable."))
+                    .GetCurrentAsync(product.datasetName!, cancellationToken);
+                return status is null ? NotFound() : Ok(new ApiResponse<ExternalProductExportResponse> {
+                    Data = status, TotalHits = 1, DurationMs = sw.ElapsedMilliseconds
+                });
+            }
+
+            var mapped = await ReadPackageAttributesAsync(product, cancellationToken);
+            if (mapped is not { } pair)
+                return Conflict("The selected ENC product requires an unambiguous mapping.");
+            var attributes = pair.Attributes;
+            if (pair.Package is not null && controls is not null && authorization is not null)
+                attributes.Actions = await ReadPackageActionsAsync(pair.Package, pair.S101, pair.S57, controls, authorization,
                     distribution?.CurrentValue.Mode, cancellationToken);
+            if (pair.Package is null && attributes.Package?.S57 is null)
+                attributes = CreateStandaloneAttributes(product, pair.S101);
             return Ok(new ApiResponse<Attributes> { Data = attributes, TotalHits = 1, DurationMs = sw.ElapsedMilliseconds });
         }
 
@@ -371,13 +387,17 @@ namespace ProductCatalogueAPI.Controllers
         /// <summary>Gets one detail representation with each mapped product and its candidate shown once.</summary>
         /// <param name="name">The name of either mapped ENC member or a standalone product.</param>
         /// <param name="cancellationToken">Cancels candidate, package and artifact reads.</param>
+        /// <param name="productSpecification">Optional exact specification of the dataset.</param>
         /// <returns>Current catalogue versions, member states and current candidate artifact links.</returns>
         [ProducesResponseType(typeof(ApiResponse<ProductResponse>), StatusCodes.Status200OK, "application/json")]
         [ProducesResponseType(typeof(ApiResponse), StatusCodes.Status404NotFound, "application/json")]
         [HttpGet("{name}", Name = "GetElectronicProduct")]
-        public async Task<IActionResult> GetElectronicProduct(string name, CancellationToken cancellationToken = default) {
+        public async Task<IActionResult> GetElectronicProduct(string name, CancellationToken cancellationToken = default,
+            [FromQuery, SwaggerAllowedValues(ProductSpecificationNames.S57, ProductSpecificationNames.S101, ProductSpecificationNames.S102, ProductSpecificationNames.S122)] string? productSpecification = null) {
+            if (!ProductSpecificationNames.TryParse(productSpecification, out var selectedSpecification))
+                return BadRequest("Invalid productSpecification.");
             var sw = Stopwatch.StartNew();
-            var electronicProduct = _electronicProductManager.ElectronicProduct(name);
+            var electronicProduct = ReadProduct(name, selectedSpecification);
             if (string.IsNullOrWhiteSpace(electronicProduct?.datasetName))
                 return NotFound(new ApiResponse { Success = false, Message = $"No electronic product with name '{name}' was found.", DurationMs = sw.ElapsedMilliseconds });
 
@@ -409,7 +429,7 @@ namespace ProductCatalogueAPI.Controllers
                     Name = canonicalName, UsageBand = electronicProduct.specificUsage, DisplayScale = electronicProduct.optimumDisplayScale,
                     Status = isEnc ? ProductStatus.Error : (ProductStatus)state,
                     ErrorMessage = isEnc ? error ?? "The ENC package mapping is unavailable." : error,
-                    Members = [new(canonicalName, specification, electronicProduct.editionNumber, electronicProduct.updateNumber,
+                    Members = [new(canonicalName, ProductSpecificationNames.Format(specification), electronicProduct.editionNumber, electronicProduct.updateNumber,
                         electronicProduct.issueDate, track?.CandidateEdition, track?.CandidateUpdate, state,
                         track?.IsManuallyFrozen == true || current?.IsManuallyFrozen == true, false, error, track?.UpdatedAtUtc,
                         await ReadCurrentArtifactLinksAsync(track, false, cancellationToken))]
@@ -425,7 +445,7 @@ namespace ProductCatalogueAPI.Controllers
         /// <param name="token">Cancels the artifact lookup.</param>
         /// <returns>One independently versioned member with current artifact links.</returns>
         private async Task<ProductDetailMemberResponse> CreateDetailMemberAsync(EncPackageProductResponse member, ProductExportTrackRecord? track, CancellationToken token) => new(
-            member.DatasetName, member.ProductSpecification.ToString(), member.CurrentEdition, member.CurrentUpdate, member.IssueDate,
+            member.DatasetName, ProductSpecificationNames.Format(member.ProductSpecification), member.CurrentEdition, member.CurrentUpdate, member.IssueDate,
             member.CandidateEdition, member.CandidateUpdate, member.Status, member.Held, member.Discarded, member.ErrorMessage,
             track?.UpdatedAtUtc, await ReadCurrentArtifactLinksAsync(track, member.Discarded, token));
 
@@ -443,18 +463,22 @@ namespace ProductCatalogueAPI.Controllers
                 Url.RouteUrl(ArtifactController.DownloadRoute, new { id = artifact.Id }) ?? $"/artifact/{artifact.Id:D}/download")).ToArray();
         }
 
-        /// <summary>Gets every validation artifact created for the product's S-57 and S-101 export tracks.</summary>
+        /// <summary>Gets the validation artifacts for the selected bathymetric product or ENC pair.</summary>
         /// <param name="name">The name of the dataset.</param>
         /// <param name="cancellationToken">The request cancellation token.</param>
+        /// <param name="productSpecification">Optional exact specification of the dataset.</param>
         /// <returns>All validation artifacts, including artifacts from previous candidate revisions.</returns>
         [ProducesResponseType(typeof(ApiResponse<ProductArtifactHistoryResponse[]>), StatusCodes.Status200OK, "application/json")]
         [ProducesResponseType(typeof(ApiResponse), StatusCodes.Status404NotFound, "application/json")]
         [HttpGet("{name}/artifacts/history", Name = "GetValidationArtifactHistory")]
-        public async Task<IActionResult> GetValidationArtifactHistory(string name, CancellationToken cancellationToken)
+        public async Task<IActionResult> GetValidationArtifactHistory(string name, CancellationToken cancellationToken,
+            [FromQuery, SwaggerAllowedValues(ProductSpecificationNames.S57, ProductSpecificationNames.S101, ProductSpecificationNames.S102, ProductSpecificationNames.S122)] string? productSpecification = null)
         {
+            if (!ProductSpecificationNames.TryParse(productSpecification, out var selectedSpecification))
+                return BadRequest("Invalid productSpecification.");
             var sw = Stopwatch.StartNew();
             var response = new ApiResponse<ProductArtifactHistoryResponse[]>();
-            var electronicProduct = _electronicProductManager.ElectronicProduct(name);
+            var electronicProduct = ReadProduct(name, selectedSpecification);
 
             if (electronicProduct is null)
             {
@@ -464,9 +488,10 @@ namespace ProductCatalogueAPI.Controllers
                 return NotFound(response);
             }
 
-            var tracks = MatchesProductSpecification(electronicProduct, ProductSpecification.S102)
+            var tracks = ProductSpecificationNames.TryParse(electronicProduct.productSpecification?.name, out var actual, fromCatalogue: true) &&
+                actual is ProductSpecification.S102 or ProductSpecification.S122
                 ? (await _workflowRepository.GetTracksAsync(electronicProduct.datasetName!, cancellationToken))
-                    .Where(track => track.ProductSpecification == ProductSpecification.S102).ToArray()
+                    .Where(track => track.ProductSpecification == actual).ToArray()
                 : await GetRelatedEncTracksAsync(electronicProduct, cancellationToken);
             var artifacts = new List<ProductArtifactHistoryResponse>();
             foreach (var track in tracks)
@@ -477,7 +502,7 @@ namespace ProductCatalogueAPI.Controllers
                     artifact.TrackId,
                     artifact.RevisionId,
                     track.DatasetName,
-                    track.ProductSpecification.ToString(),
+                    ProductSpecificationNames.Format(track.ProductSpecification),
                     artifact.Kind.ToString(),
                     artifact.FileName,
                     artifact.MediaType,
@@ -495,6 +520,7 @@ namespace ProductCatalogueAPI.Controllers
         /// Get a specific electronic product's AOI.
         /// </summary>
         /// <param name="name">The name of the dataset.</param>
+        /// <param name="productSpecification">Optional exact specification of the dataset.</param>
         /// <returns>The product's AOI and authoritative product specification.</returns>
         [ProducesResponseType(typeof(ApiResponse), StatusCodes.Status200OK, "application/json")]
         [ProducesResponseType(typeof(ApiResponse), StatusCodes.Status404NotFound, "application/json")]
@@ -502,103 +528,60 @@ namespace ProductCatalogueAPI.Controllers
         [ProducesResponseType(typeof(ApiResponse), StatusCodes.Status500InternalServerError, "application/json")]
         [HttpGet("{name}/aoi", Name = "GetElectronicProductAoi")]
         public async Task<IActionResult> GetElectronicProductAoi(string name, [FromServices] BathymetricSurfaceService? bathymetry = null,
-            CancellationToken cancellationToken = default)
-        {
-            if (bathymetry?.ResolveDataset(name)?.DatasetName is string canonical) {
-                var item = (await bathymetry.GetAoisAsync(cancellationToken))
-                    .SingleOrDefault(aoi => string.Equals(aoi.Attributes?.DatasetName, canonical, StringComparison.OrdinalIgnoreCase));
-                return item is null ? NotFound() : Ok(new ApiResponse<AOIResponse> { Data = item, TotalHits = 1 });
-            }
+            CancellationToken cancellationToken = default, [FromQuery, SwaggerAllowedValues(ProductSpecificationNames.S57, ProductSpecificationNames.S101, ProductSpecificationNames.S102)] string? productSpecification = null) {
+            if (!ProductSpecificationNames.TryParse(productSpecification, out var selectedSpecification) || selectedSpecification == ProductSpecification.S122)
+                return BadRequest("productSpecification must be S-57, S-101 or S-102.");
 
             var sw = Stopwatch.StartNew();
-            var response = new ApiResponse<AOIResponse>();
-
             ExportProductIdentity? identity;
-            try
-            {
-                identity = ExportProductResolver.Resolve(_electronicProductManager, name);
+            try {
+                identity = ExportProductResolver.Resolve(_electronicProductManager, name, selectedSpecification);
             }
-            catch (ProductMappingIntegrityException ex)
-            {
+            catch (ProductMappingIntegrityException ex) {
                 _logger.LogError(ex, "Electronic Product AOI identity resolution failed. DatasetName: {DatasetName}.", name);
-                response.Success = false;
-                response.Message = "The electronic product identity is ambiguous or invalid.";
-                response.DurationMs = sw.ElapsedMilliseconds;
-                return Conflict(response);
+                return Conflict(new ApiResponse<AOIResponse> {
+                    Success = false, Message = "The electronic product identity is ambiguous or invalid.", DurationMs = sw.ElapsedMilliseconds
+                });
             }
 
-            if (identity is null)
-            {
-                response.Success = false;
-                response.Message = $"No electronic product with name '{name}' was found.";
-                response.DurationMs = sw.ElapsedMilliseconds;
-                return NotFound(response);
-            }
+            if (identity is null || identity.ProductSpecification == ProductSpecification.S122 ||
+                ExportProductResolver.ReadExact(_electronicProductManager, identity.DatasetName, identity.ProductSpecification) is not { } product)
+                return NotFound(new ApiResponse<AOIResponse> { Success = false, Message = $"No electronic product with name '{name}' was found.", DurationMs = sw.ElapsedMilliseconds });
 
-            var electronicProduct = _electronicProductManager.ElectronicProduct(
-                identity.DatasetName,
-                identity.ProductSpecification.ToString());
-            if (electronicProduct is null)
-            {
-                _logger.LogError(
-                    "Electronic Product AOI identity could not be re-resolved by specification. DatasetName: {DatasetName}. ProductSpecification: {ProductSpecification}.",
-                    identity.DatasetName,
-                    identity.ProductSpecification);
-                response.Success = false;
-                response.Message = "The electronic product identity could not be resolved consistently.";
-                response.DurationMs = sw.ElapsedMilliseconds;
-                return Conflict(response);
-            }
-
-            var sourceName = identity.DatasetName;
+            // The S-57 member uses its mapped S-101 footprint. Each other product owns its Surface geometry.
+            var footprint = identity;
             if (identity.ProductSpecification == ProductSpecification.S57) {
-                var sources = _electronicProductManager.GetMappedElectronicProducts(identity.DatasetName, ProductSpecification.S101.ToString());
-                if (sources.Count != 1 || string.IsNullOrWhiteSpace(sources[0].datasetName)) {
-                    response.Success = false;
-                    response.Message = "The S-57 product does not have a unique mapped S-101 AOI.";
-                    response.DurationMs = sw.ElapsedMilliseconds;
-                    return Conflict(response);
-                }
-                sourceName = sources[0].datasetName!.Trim();
+                if (ExportProductResolver.ResolveEncSource(_electronicProductManager, identity) is not { } source)
+                    return Conflict(new ApiResponse<AOIResponse> {
+                        Success = false, Message = "The S-57 product does not have a unique mapped S-101 AOI.", DurationMs = sw.ElapsedMilliseconds
+                    });
+                footprint = new(source, ProductSpecification.S101);
             }
 
-            var boundary = await _electronicProductManager.GetDatasetBoundary(sourceName, cancellationToken);
+            var geometry = await _electronicProductManager.GetDatasetBoundary(footprint.DatasetName, footprint.ProductSpecification.ToString(), cancellationToken);
+            if (string.IsNullOrEmpty(geometry))
+                return NotFound(new ApiResponse<AOIResponse> {
+                    Success = false, Message = $"No Surface geometry was found for '{identity.DatasetName}'.", DurationMs = sw.ElapsedMilliseconds
+                });
 
-            if (string.IsNullOrEmpty(boundary))
-            {
-                response.Success = false;
-                response.Message = $"No AOI could be found for electronic product with name '{identity.DatasetName}'";
-                response.DurationMs = sw.ElapsedMilliseconds;
-                return NotFound(response);
-            }
-
-            var current = (await _repository.GetCurrentByNamesAsync(
-                [identity.DatasetName],
-                identity.ProductSpecification)).SingleOrDefault();
-
-            var aoiResponse = new AOIResponse
-            {
-                Geometry = boundary,
-                Attributes = new Attributes
-                {
-                    DatasetName = identity.DatasetName,
-                    ProductSpecification = identity.ProductSpecification.ToString(),
-                    Status = Enum.Parse<ProductStatus>((current?.State ?? ProductState.Idle).ToString()),
-                    // Products without a SQL workflow track remain idle until internal work begins.
-                    DisplayScale = electronicProduct.optimumDisplayScale,
-                    UsageBand = electronicProduct.specificUsage,
-                    Edition = electronicProduct.editionNumber,
-                    Update = electronicProduct.updateNumber,
-                    IssueDate = electronicProduct.issueDate,
-                    ErrorMessage = PublicExportError.For(current),
-                }
+            var current = (await _repository.GetCurrentByNamesAsync([identity.DatasetName], identity.ProductSpecification)).SingleOrDefault();
+            var attributes = new Attributes {
+                DatasetName = identity.DatasetName,
+                ProductSpecification = ProductSpecificationNames.Format(identity.ProductSpecification),
+                Status = (ProductStatus)(current?.State ?? ProductState.Idle),
+                DisplayScale = product.optimumDisplayScale,
+                UsageBand = product.specificUsage,
+                Edition = product.editionNumber,
+                Update = product.updateNumber,
+                IssueDate = product.issueDate,
+                ErrorMessage = PublicExportError.For(current)
             };
+            if (identity.ProductSpecification == ProductSpecification.S102 && bathymetry is not null)
+                attributes.BathymetricSurface = await bathymetry.GetCurrentAsync(identity.DatasetName, cancellationToken);
 
-            response.Data = aoiResponse;
-            response.TotalHits = 1;
-            response.DurationMs = sw.ElapsedMilliseconds;
-
-            return this.Ok(response);
+            return Ok(new ApiResponse<AOIResponse> {
+                Data = new AOIResponse { Geometry = geometry, Attributes = attributes }, TotalHits = 1, DurationMs = sw.ElapsedMilliseconds
+            });
         }
 
         /// <summary>
@@ -606,6 +589,7 @@ namespace ProductCatalogueAPI.Controllers
         /// </summary>
         /// <param name="from">Required Danish date or date-time. A date-only value is treated as start of day in Europe/Copenhagen.</param>
         /// <param name="to">Optional Danish date or date-time. A date-only value is treated as the next day exclusive in Europe/Copenhagen.</param>
+        /// <param name="productSpecification">Optional specification for the activity rows and linked reports.</param>
         /// <returns>Dashboard summary and activity rows derived from normalized product-track history.</returns>
         [ProducesResponseType(typeof(ApiResponse<DashboardResponse>), StatusCodes.Status200OK, "application/json")]
         [ProducesResponseType(typeof(ApiResponse), StatusCodes.Status400BadRequest, "application/json")]
@@ -623,8 +607,12 @@ namespace ProductCatalogueAPI.Controllers
             [FromQuery] int? pageSize = null,
             [FromQuery] string? cursor = null,
             [FromQuery] string? sortBy = null,
-            [FromQuery] string? sortDirection = null)
+            [FromQuery] string? sortDirection = null,
+            [FromQuery, SwaggerAllowedValues(ProductSpecificationNames.S57, ProductSpecificationNames.S101, ProductSpecificationNames.S102, ProductSpecificationNames.S122)] string? productSpecification = null)
         {
+            if (!ProductSpecificationNames.TryParse(productSpecification, out var selectedSpecification))
+                return BadRequest("Invalid productSpecification.");
+            var scope = selectedSpecification.HasValue ? ProductSpecificationNames.Format(selectedSpecification.Value) : null;
             var totalStopwatch = Stopwatch.StartNew();
 
             if (!TryCreateDashboardRange(
@@ -671,7 +659,8 @@ namespace ProductCatalogueAPI.Controllers
             repositoryStopwatch.Stop();
 
             var mappingStopwatch = Stopwatch.StartNew();
-            var sourceActivities = rows.Select(ToDashboardActivity).ToArray();
+            var sourceActivities = rows.Select(ToDashboardActivity)
+                .Where(activity => scope is null || activity.ProductSpecification == scope).ToArray();
             mappingStopwatch.Stop();
 
             // Read immutable delivery decisions, current track health and file metadata independently
@@ -685,6 +674,11 @@ namespace ProductCatalogueAPI.Controllers
                 reporting = await _dashboardReportingRepository.LoadAsync(
                     fromDatabaseTime, toDatabaseTime, datasetFilter,
                     HttpContext?.RequestAborted ?? CancellationToken.None);
+                if (scope is not null)
+                    reporting = new DashboardReportingSnapshot(
+                        reporting.Deliveries.Where(item => ProductSpecificationNames.Format(item.ProductSpecification) == scope).ToArray(),
+                        reporting.Tracks.Where(item => ProductSpecificationNames.Format(item.ProductSpecification) == scope).ToArray(),
+                        reporting.Artifacts.Where(item => ProductSpecificationNames.Format(item.ProductSpecification) == scope).ToArray());
             }
             reportingStopwatch.Stop();
 
@@ -733,14 +727,18 @@ namespace ProductCatalogueAPI.Controllers
         /// <param name="includeIcEncDeliveries">Whether to include IC-ENC delivery history for the configured workflow.</param>
         /// <param name="specification">Exact electronic Product specification required when delivery history is requested.</param>
         /// <param name="cancellationToken">Cancellation for the optional delivery history read.</param>
+        /// <param name="productSpecification">Optional exact specification for the state history and audit events.</param>
         /// <returns>The product.</returns>
         [ProducesResponseType(typeof(ProductHistoryEnvelope), StatusCodes.Status200OK, "application/json")]
         [ProducesResponseType(typeof(ApiResponse), StatusCodes.Status500InternalServerError, "application/json")]
         [HttpGet("{name}/history", Name = "GetElectronicProductHistory")]
         public async Task<IActionResult> GetElectronicProductHistory(string name,
-            [FromQuery] string? includeIcEncDeliveries = null, [FromQuery] string? specification = null,
-            CancellationToken cancellationToken = default)
+            [FromQuery] string? includeIcEncDeliveries = null,
+            [FromQuery, SwaggerAllowedValues(ProductSpecificationNames.S57, ProductSpecificationNames.S101)] string? specification = null,
+            CancellationToken cancellationToken = default, [FromQuery, SwaggerAllowedValues(ProductSpecificationNames.S57, ProductSpecificationNames.S101, ProductSpecificationNames.S102, ProductSpecificationNames.S122)] string? productSpecification = null)
         {
+            if (!ProductSpecificationNames.TryParse(productSpecification, out var selectedSpecification))
+                return BadRequest("Invalid productSpecification.");
             var sw = Stopwatch.StartNew();
             var response = new ProductHistoryEnvelope();
             var includeDeliveries = false;
@@ -750,12 +748,19 @@ namespace ProductCatalogueAPI.Controllers
                     && !bool.TryParse(includeIcEncDeliveries, out includeDeliveries)))
                 return BadRequest(new ApiResponse { Success = false, Message = "Invalid IC-ENC History option." });
 
-            if (includeDeliveries && (specification is not ("S57" or "S101")
-                || (query?.TryGetValue(nameof(specification), out var rawSpecification) == true && rawSpecification.Count != 1)))
-                return BadRequest(new ApiResponse { Success = false, Message = "IC-ENC History requires S57 or S101." });
+            if (includeDeliveries && query?.ContainsKey(nameof(specification)) != true)
+                specification ??= selectedSpecification?.ToString();
+            if (includeDeliveries) {
+                if (!ProductSpecificationNames.TryParse(specification, out var deliverySpecification) ||
+                    deliverySpecification is not (ProductSpecification.S57 or ProductSpecification.S101) ||
+                    selectedSpecification.HasValue && selectedSpecification != deliverySpecification ||
+                    (query?.TryGetValue(nameof(specification), out var rawSpecification) == true && rawSpecification.Count != 1))
+                    return BadRequest(new ApiResponse { Success = false, Message = "IC-ENC History requires S-57 or S-101." });
+                specification = deliverySpecification.Value.ToString();
+            }
 
             if (includeDeliveries) cancellationToken.ThrowIfCancellationRequested();
-            var electronicProduct = this._electronicProductManager.ElectronicProduct(name);
+            var electronicProduct = ReadProduct(name, selectedSpecification);
 
             if (electronicProduct == null)
             {
@@ -766,14 +771,16 @@ namespace ProductCatalogueAPI.Controllers
             }
 
             var rows = await _repository.GetHistoryByNameAsync(name);
-            var historyRows = rows.ToArray();
+            var historyRows = rows.Where(row => selectedSpecification is null ||
+                ProductSpecificationNames.TryParse(row.ProductSpecification, out var actual, fromCatalogue: true) &&
+                actual == selectedSpecification).ToArray();
 
             response.Data = [
                 .. historyRows.Select(r => new ProductHistoryResponse
                 {
                     Id = r.Id,
                     Name = r.Name,
-                    ProductSpecification = r.ProductSpecification,
+                    ProductSpecification = ProductSpecificationNames.Format(r.ProductSpecification),
                     Edition = r.EditionNo,
                     Update = r.UpdateNo,
                     Status = Enum.Parse<ProductStatus>(r.State.ToString()),
@@ -799,7 +806,9 @@ namespace ProductCatalogueAPI.Controllers
                 if (historyEventService is null)
                     throw new InvalidOperationException("Product History audit service is not configured.");
                 var events = await historyEventService.GetFinalizedByDatasetNameAsync(canonicalDatasetName);
-                response.Events = events.Where(e => e.FinalizedAtUtc.HasValue)
+                var historyIds = historyRows.Select(row => row.Id).ToHashSet();
+                response.Events = events.Where(e => e.FinalizedAtUtc.HasValue && (selectedSpecification is null ||
+                    (e.StateRecordId is Guid stateId ? historyIds.Contains(stateId) : MatchesAuditSpecification(e.ExportTarget, selectedSpecification.Value))))
                     .Select(ProductHistoryEventResponse.FromRecord).ToArray();
                 response.EventTotalHits = response.Events.Length;
             }
@@ -827,7 +836,7 @@ namespace ProductCatalogueAPI.Controllers
                 {
                     var history = await deliveryHistoryRepository.GetAsync(owner, specification, cancellationToken);
                     cancellationToken.ThrowIfCancellationRequested();
-                    return history;
+                    return history with { ProductSpecification = ProductSpecificationNames.Format(history.ProductSpecification) };
                 }
             }
             catch (Exception error) when (error is not OperationCanceledException)
@@ -835,7 +844,7 @@ namespace ProductCatalogueAPI.Controllers
                 cancellationToken.ThrowIfCancellationRequested();
                 _logger.LogWarning("IC-ENC delivery History could not be loaded ({FailureType}).", error.GetType().Name);
             }
-            return ProductIcEncDeliveryHistoryResponse.Unavailable(resolvedName, specification);
+            return ProductIcEncDeliveryHistoryResponse.Unavailable(resolvedName, ProductSpecificationNames.Format(specification));
         }
 
         private static DashboardActivityResponse ToDashboardActivity(ProductRecord record)
@@ -849,7 +858,7 @@ namespace ProductCatalogueAPI.Controllers
                 Timestamp = ConvertDatabaseTimeToDashboardTime(record.Date_From),
                 DatasetName = record.Name,
                 ProductName = record.Name,
-                ProductSpecification = record.ProductSpecification.Trim().Replace("-", string.Empty, StringComparison.Ordinal).ToUpperInvariant(),
+                ProductSpecification = ProductSpecificationNames.Format(record.ProductSpecification),
                 Type = metadata.Type,
                 Severity = metadata.Severity,
                 Title = metadata.Title,
@@ -896,17 +905,7 @@ namespace ProductCatalogueAPI.Controllers
             return details;
         }
 
-        private static bool TryParseAoiProductSpecification(string value, out ProductSpecification productSpecification)
-        {
-            var normalized = value.Trim().Replace("-", string.Empty, StringComparison.Ordinal).ToUpperInvariant();
-            return Enum.TryParse(normalized, out productSpecification) && productSpecification is ProductSpecification.S57 or ProductSpecification.S101;
-        }
-
-        /// <summary>Reads the same paired status used by AOI and targeted status responses for a detail request naming either member.</summary>
-        /// <param name="requestedProduct">The requested S-128 product.</param>
-        /// <param name="cancellationToken">Cancels system-database reads.</param>
-        /// <returns>The package projection and the tracks used to compute it, or null when the mapping is ambiguous.</returns>
-        private async Task<(Attributes Attributes, ProductExportTrackRecord? S101, ProductExportTrackRecord? S57)?> ReadPackageAttributesAsync(ElectronicProduct requestedProduct, CancellationToken cancellationToken) {
+        private async Task<(Attributes Attributes, ProductExportTrackRecord? S101, ProductExportTrackRecord? S57, EncPackage? Package)?> ReadPackageAttributesAsync(ElectronicProduct requestedProduct, CancellationToken cancellationToken) {
             var source = requestedProduct;
             if (!MatchesProductSpecification(source, ProductSpecification.S101)) {
                 if (!MatchesProductSpecification(source, ProductSpecification.S57) || string.IsNullOrWhiteSpace(source.datasetName)) return null;
@@ -927,7 +926,7 @@ namespace ProductCatalogueAPI.Controllers
             var s101Track = tracks.FirstOrDefault(track => track.ProductSpecification == ProductSpecification.S101 && string.Equals(track.DatasetName, sourceName, StringComparison.OrdinalIgnoreCase));
             var s57Track = tracks.FirstOrDefault(track => track.ProductSpecification == ProductSpecification.S57 && string.Equals(track.DatasetName, s57?.datasetName, StringComparison.OrdinalIgnoreCase));
             var active = _packageRepository is null ? null : (await _packageRepository.GetActiveAsync([sourceName], cancellationToken, includeSourceYaml: false)).GetValueOrDefault(sourceName);
-            return (CreateEncPackageAttributes(PackageLayer.ENC, source, s57, s101Track, s57Track, active), s101Track, s57Track);
+            return (CreateEncPackageAttributes(PackageLayer.ENC, source, s57, s101Track, s57Track, active), s101Track, s57Track, active);
         }
 
         private ElectronicProduct? ResolveMappedS57(string sourceName) {
@@ -939,7 +938,7 @@ namespace ProductCatalogueAPI.Controllers
 
         private static Attributes CreateStandaloneAttributes(ElectronicProduct product, ProductExportTrackRecord? track) => new() {
             DatasetName = product.datasetName,
-            ProductSpecification = nameof(ProductSpecification.S101),
+            ProductSpecification = ProductSpecificationNames.S101,
             PairedActionsAvailable = false,
             DisplayScale = product.optimumDisplayScale,
             UsageBand = product.specificUsage,
@@ -1022,6 +1021,10 @@ namespace ProductCatalogueAPI.Controllers
                 return [];
 
             var datasetName = electronicProduct.datasetName.Trim();
+            if (ProductSpecificationNames.TryParse(electronicProduct.productSpecification?.name, out var sourceSpec, fromCatalogue: true) &&
+                sourceSpec is ProductSpecification.S102 or ProductSpecification.S122)
+                return [datasetName];
+
             var relatedDatasetNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { datasetName };
             foreach (var specification in new[] { ProductSpecification.S57, ProductSpecification.S101 })
             {
@@ -1049,8 +1052,13 @@ namespace ProductCatalogueAPI.Controllers
             ProductWorkspaceFreshnessStoreSnapshot persistedSnapshot)
         {
             var relatedNameSet = relatedDatasetNames.ToHashSet(StringComparer.OrdinalIgnoreCase);
+            ProductSpecificationNames.TryParse(electronicProduct.productSpecification?.name, out var sourceSpec, fromCatalogue: true);
             var tracks = persistedSnapshot.Tracks
-                .Where(track => relatedNameSet.Contains(track.DatasetName))
+                .Where(track => relatedNameSet.Contains(track.DatasetName) && (sourceSpec switch {
+                    ProductSpecification.S102 => track.ProductSpecification == "S102",
+                    ProductSpecification.S101 or ProductSpecification.S57 => track.ProductSpecification is "S101" or "S57",
+                    _ => true
+                }))
                 .OrderBy(track => track.DatasetName, StringComparer.OrdinalIgnoreCase)
                 .ThenBy(track => track.ProductSpecification, StringComparer.Ordinal)
                 .ThenBy(track => track.TrackId)
@@ -1110,10 +1118,20 @@ namespace ProductCatalogueAPI.Controllers
 
         private sealed record WorkspaceFreshnessProduct(string RequestedDatasetName, ElectronicProduct? Product);
 
+        /// <summary>Reads an exact catalogue identity when the caller supplied a specification.</summary>
+        private ElectronicProduct? ReadProduct(string name, ProductSpecification? specification) => specification is ProductSpecification selected
+            ? ExportProductResolver.ReadExact(_electronicProductManager, name, selected)
+            : _electronicProductManager.ElectronicProduct(name);
+
+        /// <summary>Matches audit events that identify a track directly instead of linking a state history row.</summary>
+        private static bool MatchesAuditSpecification(string? exportTarget, ProductSpecification specification) =>
+            specification == ProductSpecification.S101 && string.Equals(exportTarget, "S100", StringComparison.OrdinalIgnoreCase) ||
+            ProductSpecificationNames.TryParse(exportTarget, out var actual) && actual == specification;
+
         private static bool MatchesProductSpecification(ElectronicProduct product, ProductSpecification productSpecification)
         {
             var value = product.productSpecification?.name;
-            return value is not null && TryParseAoiProductSpecification(value, out var parsed) && parsed == productSpecification;
+            return ProductSpecificationNames.TryParse(value, out var parsed, fromCatalogue: true) && parsed == productSpecification;
         }
 
         private static DashboardActivityMetadata GetDashboardActivityMetadata(ProductState state)
@@ -1244,31 +1262,48 @@ namespace ProductCatalogueAPI.Controllers
             string Status,
             string Title,
             string Description);
-        /// <summary>Marks the named dataset tracks as ChangesDetected when their current state permits it.</summary>
-        /// <param name="datasetNames">JSON array of dataset names. Duplicate names are treated as one request.</param>
-        /// <param name="products">SQL product workflow repository.</param>
+        /// <summary>Marks eligible tracks as ChangesDetected for the specified product type.</summary>
+        /// <param name="datasetNames">JSON array of dataset names of the selected type.</param>
+        /// <param name="productSpecification">Use S-101, S-57 or S-102.</param>
+        /// <param name="products">SQL repository for independently tracked bathymetric products.</param>
+        /// <param name="encWorkflow">Resolves and marks eligible ENC members together.</param>
         /// <param name="token">Cancels the batch before it commits.</param>
-        /// <returns>HTTP 204 for a processed batch, or HTTP 400 for invalid names.</returns>
+        /// <returns>HTTP 204 for a processed batch, HTTP 400 for invalid input, or HTTP 409 for conflicting changes.</returns>
         [Authorize("productmanager:execute")]
         [HttpPut("changes-detected")]
         [Consumes("application/json")]
         [RequestSizeLimit(4 * 1024 * 1024)]
-        public async Task<IActionResult> MarkChangesDetectedAsync([FromBody] string[] datasetNames, [FromServices] ProductRepository products,
-            CancellationToken token) {
-            if (datasetNames is not { Length: <= 10_000 } || !datasetNames.All(BathymetricSurfaceService.IsDatasetName))
+        public async Task<IActionResult> MarkChangesDetectedAsync([FromBody] string[] datasetNames, [FromQuery, SwaggerAllowedValues(ProductSpecificationNames.S57, ProductSpecificationNames.S101, ProductSpecificationNames.S102)] string productSpecification,
+            [FromServices] ProductRepository products, [FromServices] ScheduledEncWorkflow encWorkflow, CancellationToken token) {
+            if (!ProductSpecificationNames.TryParse(productSpecification, out var specification) ||
+                specification is not (ProductSpecification.S57 or ProductSpecification.S101 or ProductSpecification.S102))
+                return BadRequest("productSpecification must be S-57, S-101 or S-102.");
+            if (datasetNames is not { Length: <= 10_000 } || !datasetNames.All(specification == ProductSpecification.S102
+                    ? BathymetricSurfaceService.IsDatasetName : ScheduledEncWorkflow.ValidName))
                 return BadRequest("Provide up to 10,000 valid dataset names.");
 
-            await products.MarkChangesDetectedAsync(datasetNames.Distinct(StringComparer.OrdinalIgnoreCase).ToArray(),
-                User.Identity?.Name ?? "Authenticated worker", token);
-            return NoContent();
+            var names = datasetNames.Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+            var actor = User.Identity?.Name ?? "Authenticated worker";
+            if (specification == ProductSpecification.S102) {
+                await products.MarkBathymetricChangesDetectedAsync(names, actor, token);
+                return NoContent();
+            }
+            if (!_electronicProductManager.IsAvailable)
+                return StatusCode(StatusCodes.Status503ServiceUnavailable);
+            return await encWorkflow.MarkChangesDetectedAsync(names, specification.Value, actor, token)
+                ? NoContent() : Conflict("The selected ENC tracks changed during detection.");
         }
 
-        /// <summary>Discards of the exact current candidate or its owning pair.</summary>
+        /// <summary>Discards the exact current candidate or its owning pair.</summary>
+        /// <param name="productSpecification">Optional exact specification of the dataset.</param>
         [Authorize("productmanager:manage")]
         [HttpPut("{name}/discard")]
         public async Task<IActionResult> Discard(string name, [FromServices] CandidateDiscard discard, [FromServices] IEncPackageRepository packages, CancellationToken token,
-            [FromBody(EmptyBodyBehavior = Microsoft.AspNetCore.Mvc.ModelBinding.EmptyBodyBehavior.Allow)] CandidateDiscardRequest? request = null) {
-            var product = ExportProductResolver.Resolve(_electronicProductManager, name);
+            [FromBody(EmptyBodyBehavior = Microsoft.AspNetCore.Mvc.ModelBinding.EmptyBodyBehavior.Allow)] CandidateDiscardRequest? request = null,
+            [FromQuery, SwaggerAllowedValues(ProductSpecificationNames.S57, ProductSpecificationNames.S101, ProductSpecificationNames.S102)] string? productSpecification = null) {
+            if (!ProductSpecificationNames.TryParse(productSpecification, out var selectedSpecification) || selectedSpecification == ProductSpecification.S122)
+                return BadRequest("productSpecification must be S-57, S-101 or S-102.");
+            var product = ExportProductResolver.Resolve(_electronicProductManager, name, selectedSpecification);
             if (product is null)
                 return NotFound();
             var actor = User.Identity?.Name ?? "Authenticated operator";
@@ -1289,18 +1324,22 @@ namespace ProductCatalogueAPI.Controllers
         }
 
         /// <summary>Blocks new export work and publication while preserving the current candidate.</summary>
+        /// <param name="productSpecification">Optional exact specification of the dataset.</param>
         [Authorize("productmanager:manage")]
         [HttpPut("{name}/hold")]
         public Task<IActionResult> Hold(string name, [FromServices] IDatasetLockService locks, CancellationToken token,
-            [FromServices] EncPackageControls controls, [FromBody(EmptyBodyBehavior = Microsoft.AspNetCore.Mvc.ModelBinding.EmptyBodyBehavior.Allow)] PackageHoldRequest? request = null) =>
-            request is null ? SetHoldAsync(name, true, locks, token) : SetPackageHoldAsync(name, request, true, controls, token);
+            [FromServices] EncPackageControls controls, [FromBody(EmptyBodyBehavior = Microsoft.AspNetCore.Mvc.ModelBinding.EmptyBodyBehavior.Allow)] PackageHoldRequest? request = null,
+            [FromQuery, SwaggerAllowedValues(ProductSpecificationNames.S57, ProductSpecificationNames.S101, ProductSpecificationNames.S102)] string? productSpecification = null) =>
+            SetHoldAsync(name, true, locks, controls, request, productSpecification, token);
 
         /// <summary>Releases a manual hold so the persisted source replay can resume.</summary>
+        /// <param name="productSpecification">Optional exact specification of the dataset.</param>
         [Authorize("productmanager:manage")]
         [HttpDelete("{name}/hold")]
         public Task<IActionResult> Release(string name, [FromServices] IDatasetLockService locks, CancellationToken token,
-            [FromServices] EncPackageControls controls, [FromBody(EmptyBodyBehavior = Microsoft.AspNetCore.Mvc.ModelBinding.EmptyBodyBehavior.Allow)] PackageHoldRequest? request = null) =>
-            request is null ? SetHoldAsync(name, false, locks, token) : SetPackageHoldAsync(name, request, false, controls, token);
+            [FromServices] EncPackageControls controls, [FromBody(EmptyBodyBehavior = Microsoft.AspNetCore.Mvc.ModelBinding.EmptyBodyBehavior.Allow)] PackageHoldRequest? request = null,
+            [FromQuery, SwaggerAllowedValues(ProductSpecificationNames.S57, ProductSpecificationNames.S101, ProductSpecificationNames.S102)] string? productSpecification = null) =>
+            SetHoldAsync(name, false, locks, controls, request, productSpecification, token);
 
         /// <summary>Updates the exact package delivery pause using the operator's last observed version.</summary>
         private async Task<IActionResult> SetPackageHoldAsync(string name, PackageHoldRequest request, bool paused, EncPackageControls controls, CancellationToken token) {
@@ -1311,11 +1350,22 @@ namespace ProductCatalogueAPI.Controllers
                 : Conflict("The selected package changed or can no longer be paused or resumed.");
         }
 
-        private async Task<IActionResult> SetHoldAsync(string name, bool enabled, IDatasetLockService locks, CancellationToken token) {
+        /// <summary>Resolves the product specification before applying a track hold or a paired ENC pause.</summary>
+        private async Task<IActionResult> SetHoldAsync(string name, bool enabled, IDatasetLockService locks, EncPackageControls controls,
+            PackageHoldRequest? request, string? productSpecification, CancellationToken token) {
+            if (!ProductSpecificationNames.TryParse(productSpecification, out var selectedSpecification) || selectedSpecification == ProductSpecification.S122)
+                return BadRequest("productSpecification must be S-57, S-101 or S-102.");
             var catalogue = _electronicProductManager;
-            var product = ExportProductResolver.Resolve(catalogue, name);
+            if (request is not null && selectedSpecification is null)
+                return await SetPackageHoldAsync(name, request, enabled, controls, token);
+            var product = ExportProductResolver.Resolve(catalogue, name, selectedSpecification);
             if (product is null)
                 return NotFound();
+            if (request is not null) {
+                var source = ExportProductResolver.ResolveEncSource(catalogue, product);
+                return source is null ? Conflict("A package pause requires an ENC source.")
+                    : await SetPackageHoldAsync(source, request, enabled, controls, token);
+            }
             await using var gate = await locks.TryAcquireAsync(ProductTrackLockKey.For(product.DatasetName, product.ProductSpecification), token);
             if (gate is null)
                 return Conflict("The selected product is busy.");
