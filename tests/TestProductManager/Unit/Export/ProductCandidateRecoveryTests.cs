@@ -12,7 +12,7 @@ public sealed class ProductCandidateRecoveryTests
     [InlineData(ProductState.Rejected, false, true)]
     [InlineData(ProductState.Rejected, true, true)]
     [InlineData(ProductState.ReadyForDistribution, false, false)]
-    [InlineData(ProductState.ChangesDetected, true, true)]
+    [InlineData(ProductState.ChangesDetected, true, false)]
     [InlineData(ProductState.ChangesDetected, false, false)]
     [InlineData(ProductState.Exporting, true, false)]
     [InlineData(ProductState.Validating, true, false)]
@@ -21,6 +21,13 @@ public sealed class ProductCandidateRecoveryTests
     public void OnlyFinalUnsentCandidatesMayBeDiscarded(ProductState state, bool candidate, bool expected) {
         Assert.Equal(expected, ProductCandidateRecovery.CanDiscard(state, ProductState.Idle,
             candidate ? 5 : null, candidate ? 0 : null));
+    }
+
+    /// <summary>A pending candidate can be retired only as part of the verified replacement workflow.</summary>
+    [Fact]
+    public void SchedulerMayReplacePendingCandidate() {
+        Assert.True(ProductCandidateRecovery.CanDiscard(ProductState.ChangesDetected, ProductState.Idle, 5, 0,
+            allowPendingReplacement: true));
     }
 
     [Theory]

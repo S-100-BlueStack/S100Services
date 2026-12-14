@@ -26,6 +26,20 @@ public sealed class SchedulerHttpBoundaryTests
         Assert.Equal(job.Lease, result?.Lease);
     }
 
+    /// <summary>ENC submits the detected S-101 names to the product endpoint as a JSON array.</summary>
+    [Fact]
+    public async Task EncDetectionMarksSourceNamesBySpecification() {
+        string[] names = ["101DK005ESBJG"];
+        using var http = CreateClient(async message => {
+            Assert.Equal(HttpMethod.Put, message.Method);
+            Assert.Equal("/catalogue/products/changes-detected?productSpecification=S-101", message.RequestUri!.PathAndQuery);
+            Assert.Equal(names, await message.Content!.ReadFromJsonAsync<string[]>());
+            return new(HttpStatusCode.NoContent);
+        });
+
+        await new ProductCatalogueClient(http).MarkEncChangesDetectedAsync(names, default);
+    }
+
     /// <summary>ENC sends its archive evidence through the common job receipt.</summary>
     [Fact]
     public async Task EncDetectionReportsTheAffectedDatasets() {

@@ -1,3 +1,5 @@
+using ProductCatalogueAPI.OpenApi;
+using ProductCatalogueAPI.Contracts;
 using System.Security.Cryptography;
 using System.Text;
 using Microsoft.AspNetCore.Authorization;
@@ -25,15 +27,18 @@ public sealed class PublicationController(ScheduledPublication publication, IS12
     ScheduledJobRepository jobs, IOptionsMonitor<SendToIcEncOptions> options) : ControllerBase
 {
     /// <summary>Queues the current package only when every required member is ready for distribution.</summary>
-    /// <param name="datasetName">Name of either member of the current ENC package.</param>
+    /// <param name="datasetName">Name of either ENC member or the S-102 dataset.</param>
+    /// <param name="productSpecification">Optional exact specification of the requested dataset.</param>
     /// <param name="token">Cancels package and candidate reads before queue admission.</param>
     /// <returns>HTTP 202 with the publication job, or HTTP 409 when any member is unavailable.</returns>
     [HttpPut("{datasetName}")]
     public async Task<IActionResult> PublishAsync(string datasetName, CancellationToken token,
-        [FromBody(EmptyBodyBehavior = Microsoft.AspNetCore.Mvc.ModelBinding.EmptyBodyBehavior.Allow)] PublishDatasetRequest? request = null) {
+        [FromBody(EmptyBodyBehavior = Microsoft.AspNetCore.Mvc.ModelBinding.EmptyBodyBehavior.Allow)] PublishDatasetRequest? request = null, [FromQuery, SwaggerAllowedValues(ProductSpecificationNames.S57, ProductSpecificationNames.S101, ProductSpecificationNames.S102)] string? productSpecification = null) {
         if (!BathymetricSurfaceService.IsDatasetName(datasetName))
             return BadRequest("Provide a valid dataset name.");
-        var product = ExportProductResolver.Resolve(catalogue, datasetName);
+        if (!ProductSpecificationNames.TryParse(productSpecification, out var selectedSpecification) || selectedSpecification == ProductSpecification.S122)
+            return BadRequest("productSpecification must be S-57, S-101 or S-102.");
+        var product = ExportProductResolver.Resolve(catalogue, datasetName, selectedSpecification);
         if (product is null)
             return NotFound();
         var settings = Profile(product.ProductSpecification);
@@ -77,10 +82,10 @@ public sealed class PublicationController(ScheduledPublication publication, IS12
     [HttpPut("{datasetName}/decision")]
     public async Task<IActionResult> DecisionAsync(string datasetName, DeliveryDecisionRequest request, CancellationToken token) {
         if (!BathymetricSurfaceService.IsDatasetName(datasetName) ||
-            !Enum.TryParse<ProductSpecification>(request.ProductSpecification.Replace("-", "", StringComparison.Ordinal), true, out var specification) ||
+            !ProductSpecificationNames.TryParse(request.ProductSpecification, out var specification) ||
             specification is not (ProductSpecification.S57 or ProductSpecification.S101 or ProductSpecification.S102))
             return BadRequest();
-        var settings = Profile(specification);
+        var settings = Profile(specification.Value);
         if (AccessFailure(settings) is { } failure)
             return failure;
         if (settings.Mode == SendToIcEncMode.Simulation)
@@ -92,7 +97,7 @@ public sealed class PublicationController(ScheduledPublication publication, IS12
 
         var decision = Enum.Parse<IcEncDecision>(request.Decision, ignoreCase: true);
         try {
-            var result = await decisions.RecordAsync(new(datasetName, specification, request.Edition, request.Update,
+            var result = await decisions.RecordAsync(new(datasetName, specification.Value, request.Edition, request.Update,
                 decision, request.NoticeReference, IcEncAcknowledgementSource.Manual, Reason: request.Reason, DeliveryId: request.DeliveryId), token);
             return result is null ? Conflict("The exact delivered candidate cannot accept this decision.") : Ok(result);
         }
@@ -104,9 +109,10 @@ public sealed class PublicationController(ScheduledPublication publication, IS12
     /// <summary>Resolves an uncertain handoff after provider verification and confirmation that the original worker stopped.</summary>
     [HttpPut("{datasetName}/transfer")]
     public async Task<IActionResult> ResolveTransferAsync(string datasetName, TransferResolutionRequest request, CancellationToken token) {
-        var bathymetric = string.Equals(request.ProductSpecification?.Replace("-", "", StringComparison.Ordinal), "S102", StringComparison.OrdinalIgnoreCase);
-        var specification = bathymetric ? ProductSpecification.S102 : ProductSpecification.S101;
-        var settings = Profile(specification);
+        if (!ProductSpecificationNames.TryParse(request.ProductSpecification, out var specification) || specification == ProductSpecification.S122)
+            return BadRequest("productSpecification must be S-57, S-101 or S-102.");
+        var bathymetric = specification == ProductSpecification.S102;
+        var settings = Profile(specification ?? ProductSpecification.S101);
         if (AccessFailure(settings) is { } failure)
             return failure;
         if (!BathymetricSurfaceService.IsDatasetName(datasetName) || !request.WorkerStopped || request.Received is null ||
@@ -120,7 +126,7 @@ public sealed class PublicationController(ScheduledPublication publication, IS12
             return BadRequest("An interrupted simulation can only be reset as not delivered.");
         return await jobs.IsTerminalPublicationAsync(request.JobId, token) &&
             await deliveries.ReconcileOrphanedEncAsync(request.DeliveryId, request.RevisionId, request.JobId,
-                request.Received.Value, request.EvidenceReference, User.Identity?.Name, token, datasetName, settings.Mode, bathymetric)
+                request.Received.Value, request.EvidenceReference, User.Identity?.Name, token, datasetName, settings.Mode, bathymetric, specification)
             ? NoContent() : Conflict();
     }
 
@@ -145,8 +151,10 @@ public sealed class PublicationController(ScheduledPublication publication, IS12
 public sealed record PublishDatasetRequest(Guid? PackageId, Guid? RevisionId);
 
 /// <summary>Identifies a decision and its exact delivery and candidate version.</summary>
+/// <param name="ProductSpecification">The IHO designation: S-57, S-101 or S-102.</param>
 public sealed record DeliveryDecisionRequest(Guid DeliveryId, string ProductSpecification, int Edition, int Update,
     string Decision, string NoticeReference, string? Reason);
 
 /// <summary>Identifies an ambiguous transfer and the independently verified outcome.</summary>
+/// <param name="ProductSpecification">The IHO designation: S-57, S-101 or S-102.</param>
 public sealed record TransferResolutionRequest(Guid JobId, Guid DeliveryId, Guid RevisionId, bool? Received, bool WorkerStopped, string EvidenceReference, string? ProductSpecification = null);

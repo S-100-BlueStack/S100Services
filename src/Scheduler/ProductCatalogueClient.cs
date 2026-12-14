@@ -31,6 +31,13 @@ internal sealed class ProductCatalogueClient(HttpClient http, HttpClient? transf
         _ = await SendAsync<EnqueuedJob>(HttpMethod.Post, "jobs", new EnqueueRecurringJob(Guid.NewGuid(), type),
             HttpStatusCode.Conflict, token);
 
+    /// <summary>Marks the S-101 sources of a completed ENC scan before submitting its evidence receipt.</summary>
+    /// <param name="sourceNames">Canonical S-101 names observed by the archive scan.</param>
+    /// <param name="token">Cancels the API request or retry delay.</param>
+    internal async Task MarkEncChangesDetectedAsync(string[] sourceNames, CancellationToken token) =>
+        _ = await SendAsync<object>(HttpMethod.Put, "products/changes-detected?productSpecification=S-101",
+            sourceNames, HttpStatusCode.NoContent, token);
+
     /// <summary>Reports execution failure for the active attempt.</summary>
     internal Task<JobReceipt?> FailAsync(ClaimedJob job, JobFailureCode code, CancellationToken token) =>
         SendAsync<JobReceipt>(HttpMethod.Put, $"jobs/{job.JobId:D}/fail", new FailJobRequest(job.Lease, code), HttpStatusCode.Conflict, token);

@@ -15,6 +15,8 @@ import {
 const cases = [
   ["Idle", "Idle", statusColorConfig[1].header],
   ["Exporting", "Exporting", statusColorConfig[9].header],
+  ["ChangesDetected", "Changes detected", statusColorConfig[9].header],
+  ["Hold", "Hold", packageStatusColorConfig[5].header],
   ["Error", "Export failed", statusColorConfig[15].header],
   ["ReadyForDistribution", "Ready for distribution", statusColorConfig[11].header],
   ["Sending", "Sending", statusColorConfig[6].header],
@@ -55,7 +57,6 @@ test("unknown, malformed and foreign status values never acquire a known header 
     "idle",
     "Accepted",
     "Ready",
-    "Hold",
     "constructor",
     "__proto__",
     "toString",

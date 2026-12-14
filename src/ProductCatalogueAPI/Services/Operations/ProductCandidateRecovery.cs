@@ -5,9 +5,15 @@ namespace ProductCatalogueAPI.Services.Operations;
 public static class ProductCandidateRecovery
 {
     /// <summary>Final candidates may be discarded only after the repository also verifies their exact delivery outcome.</summary>
-    public static bool CanDiscard(ProductState state, ProductState? previousState, int? edition, int? update) =>
+    /// <param name="state">The candidate's current workflow state.</param>
+    /// <param name="previousState">The state that would be restored by discard.</param>
+    /// <param name="edition">The current candidate edition, if reserved.</param>
+    /// <param name="update">The current candidate update, if reserved.</param>
+    /// <param name="allowPendingReplacement">Allows the scheduler to retire a superseded candidate while replacing it.</param>
+    /// <returns>Whether the candidate can be retired in the requested workflow.</returns>
+    public static bool CanDiscard(ProductState state, ProductState? previousState, int? edition, int? update, bool allowPendingReplacement = false) =>
         edition.HasValue == update.HasValue &&
-        state is (ProductState.ReadyForDistribution or ProductState.Error or ProductState.Rejected or ProductState.ChangesDetected) &&
+        (state is (ProductState.ReadyForDistribution or ProductState.Error or ProductState.Rejected) || allowPendingReplacement && state == ProductState.ChangesDetected) &&
         (edition.HasValue || state is ProductState.Error or ProductState.Rejected) &&
         previousState is not (ProductState.Frozen or ProductState.Exporting or ProductState.Validating or
             ProductState.InTransit or ProductState.ReadyForDistribution or ProductState.AcceptedForDistribution or ProductState.Published);

@@ -139,10 +139,10 @@ public sealed partial class EncPackageRepository(DbConnectionFactory connectionF
                 track.Edition is null && track.Update is null &&
                 (track.State == ProductState.ChangesDetected || track.PreviousState is null) &&
                 ProductCandidateRecovery.CanDiscard(ProductState.Error, track.PreviousState, null, null);
-            if (track is null || track.State == ProductState.Rejected || track.IsFrozen ||
+            if (track is null || track.State == ProductState.Rejected || track.IsFrozen || !preserveScanBound && track.State == ProductState.ChangesDetected ||
                 (member.Discarded ? track.Edition.HasValue || track.Update.HasValue || track.PreviousState.HasValue ||
                     track.State is not (ProductState.Idle or ProductState.ChangesDetected or ProductState.Error or ProductState.Rejected) :
-                    !neverStarted && !ProductCandidateRecovery.CanDiscard(track.State, track.PreviousState, track.Edition, track.Update)))
+                    !neverStarted && !ProductCandidateRecovery.CanDiscard(track.State, track.PreviousState, track.Edition, track.Update, allowPendingReplacement: preserveScanBound)))
                 return new(EncPackageDiscardStatus.Conflict, []);
             track.Discarded = member.Discarded;
             track.DatasetName = member.DatasetName;
@@ -377,7 +377,7 @@ public sealed partial class EncPackageRepository(DbConnectionFactory connectionF
             var unstarted = track.State is (ProductState.Idle or ProductState.ChangesDetected) && track.Edition is null && track.Update is null &&
                 (track.State == ProductState.ChangesDetected || track.PreviousState is null) &&
                 ProductCandidateRecovery.CanDiscard(ProductState.Error, track.PreviousState, null, null);
-            if (track.State == ProductState.Rejected || track.IsFrozen || requireUnstarted && !unstarted || (!unstarted && !ProductCandidateRecovery.CanDiscard(track.State, track.PreviousState, track.Edition, track.Update)) ||
+            if (track.State == ProductState.Rejected || track.IsFrozen || requireUnstarted && !unstarted || (!unstarted && !ProductCandidateRecovery.CanDiscard(track.State, track.PreviousState, track.Edition, track.Update, allowPendingReplacement: true)) ||
                 await ProductCandidateDeliveryGuard.IsBlockedAsync(connection, transaction, track.Id, track.Edition, track.Update, track.State, cancellationToken))
                 return false;
         }

@@ -1,3 +1,5 @@
+using ProductCatalogueAPI.OpenApi;
+using ProductCatalogueAPI.Contracts;
 using System.Security.Cryptography;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -22,15 +24,18 @@ public sealed class ArtifactController(ProductArtifactQuery query) : ControllerB
     /// <param name="offset">Number of ordered items to skip.</param>
     /// <param name="limit">Maximum items to return, between 1 and 100.</param>
     /// <param name="token">Cancels the query.</param>
+    /// <param name="productSpecification">Optional exact specification filter for the product's artifact tracks.</param>
     /// <returns>A page of matching metadata, or HTTP 400 for invalid filters.</returns>
     [HttpGet]
     public async Task<ActionResult<IReadOnlyList<ArtifactMetadata>>> List(Guid? productId, Guid? revisionId,
-        CancellationToken token, int offset = 0, int limit = 50) {
+        CancellationToken token, int offset = 0, int limit = 50, [FromQuery, SwaggerAllowedValues(ProductSpecificationNames.S57, ProductSpecificationNames.S101, ProductSpecificationNames.S102, ProductSpecificationNames.S122)] string? productSpecification = null) {
         if ((productId is null && revisionId is null) || productId == Guid.Empty || revisionId == Guid.Empty ||
             offset < 0 || limit is < 1 or > 100)
             return BadRequest("Provide a product or revision identifier and a valid page.");
 
-        return Ok(await query.ListAsync(productId, revisionId, offset, limit, token));
+        if (!ProductSpecificationNames.TryParse(productSpecification, out var selectedSpecification))
+            return BadRequest("Invalid productSpecification.");
+        return Ok(await query.ListAsync(productId, revisionId, offset, limit, token, selectedSpecification));
     }
 
     /// <summary>Gets metadata for an exact artifact.</summary>

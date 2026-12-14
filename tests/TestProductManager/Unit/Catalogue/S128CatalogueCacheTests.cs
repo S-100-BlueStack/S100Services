@@ -38,7 +38,7 @@ public sealed class S128CatalogueCacheTests
             Assert.Equal(Source, Assert.Single(snapshot.Mapped(Target, "S101")).datasetName);
             Assert.Equal((new ElectronicProductVersion(Source, 3, 5), new ElectronicProductVersion(Target, 6, 2)), snapshot.EncVersions(Source));
             Assert.Equal("rectangle", snapshot.Aois("s-101")[Source]);
-            Assert.Equal("footprint", snapshot.Boundary(Source));
+            Assert.Equal("footprint", snapshot.Boundary(Source, "S-101"));
         }
         Assert.Equal(1, reads);
         var returnedAois = cache.Read().Aois("S101");
@@ -167,6 +167,19 @@ public sealed class S128CatalogueCacheTests
         Assert.Null(ambiguous.EncVersions(Source).S57);
         Assert.Equal(2, ambiguous.Mapped(Source, "S57").Count);
         Assert.Throws<ProductMappingIntegrityException>(() => new S128CatalogueSnapshot([source, Entry("F102", Source, "S-101", 4, 0)], []));
+    }
+
+    /// <summary>Each specification has its own Surface geometry even when dataset names overlap.</summary>
+    [Fact]
+    public void FootprintsAreScopedBySpecification() {
+        var snapshot = new S128CatalogueSnapshot([
+            Entry("F101", Source, "S-101", 3, 5), Entry("F102", Source, "S-102", 2, 0)
+        ], [new(Source, "S-101", "enc rectangle", "enc footprint"), new(Source, "S-102", "bathy rectangle", "bathy footprint")]);
+
+        Assert.Equal("enc footprint", snapshot.Boundary(Source, "S-101"));
+        Assert.Equal("bathy footprint", snapshot.Boundary(Source.ToLowerInvariant(), "S-102"));
+        Assert.Null(snapshot.Boundary(Source, "S-57"));
+        Assert.Null(snapshot.Boundary("UNKNOWN", "S-102"));
     }
 
     private static S128CatalogueSnapshot Snapshot(int sourceEdition, string target, int targetEdition) => new([

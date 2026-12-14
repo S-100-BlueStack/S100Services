@@ -87,9 +87,9 @@ internal sealed class S128SurfaceCatalogue : IS128Catalogue, IDisposable
     }
 
     /// <inheritdoc/>
-    public Task<string> GetDatasetBoundary(string datasetName, CancellationToken token = default) {
+    public Task<string?> GetDatasetBoundary(string datasetName, string specification, CancellationToken token = default) {
         token.ThrowIfCancellationRequested();
-        return Task.FromResult(_cache.Read().Boundary(datasetName));
+        return Task.FromResult(_cache.Read().Boundary(datasetName, specification));
     }
 
     /// <inheritdoc/>
@@ -168,7 +168,8 @@ internal sealed class S128SurfaceCatalogue : IS128Catalogue, IDisposable
     private static S128CatalogueSnapshot.DatasetGeometry ReadGeometry(ElectronicProduct product, Feature feature) {
         var specification = product.productSpecification?.name;
         var shape = feature.GetShape();
-        var boundary = S128CatalogueSnapshot.NormalizeSpecification(specification) == "S101" ? shape?.ToJson() : null;
+        var boundary = shape is { IsEmpty: false } && S128CatalogueSnapshot.NormalizeSpecification(specification) is ("S101" or "S102")
+            ? shape.ToJson() : null;
         string? aoi = null;
         if (shape is not null && !shape.IsEmpty && shape.SpatialReference is not null) {
             var wgs84 = shape.SpatialReference.Wkid == SpatialReferences.WGS84.Wkid ? shape : GeometryEngine.Instance.Project(shape, SpatialReferences.WGS84);

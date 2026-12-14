@@ -66,7 +66,7 @@ public static class DashboardReportingProjector
                 .OrderBy(g => g.Key, StringComparer.Ordinal)
                 .Select(g => new DashboardDistributionBreakdownResponse
                 {
-                    ProductSpecification = g.Key,
+                    ProductSpecification = ProductSpecificationNames.Format(g.Key),
                     Counts = CountDeliveries(g, fromUtc, toUtc)
                 })]
         };
@@ -77,7 +77,7 @@ public static class DashboardReportingProjector
             AsOfUtc = response.GeneratedAt.ToUniversalTime(),
             Tracks = tracks.Length,
             OpenErrors = tracks.Count(t => t.State is ProductState.Error or ProductState.Rejected),
-            Processing = tracks.Count(t => t.State is ProductState.Exporting or ProductState.Validating),
+            Processing = tracks.Count(t => t.State is ProductState.ChangesDetected or ProductState.Exporting or ProductState.Validating),
             AwaitingIcEnc = tracks.Count(t => t.State == ProductState.InTransit),
             Paused = tracks.Count(t => t.IsManuallyFrozen || t.State == ProductState.Frozen)
         };
@@ -96,7 +96,7 @@ public static class DashboardReportingProjector
                 Id = a.Id,
                 RevisionId = a.RevisionId,
                 DatasetName = a.DatasetName,
-                ProductSpecification = a.ProductSpecification,
+                ProductSpecification = ProductSpecificationNames.Format(a.ProductSpecification),
                 Kind = a.Kind,
                 FileName = a.FileName,
                 CreatedAtUtc = new DateTimeOffset(AsUtc(a.CreatedAtUtc)),

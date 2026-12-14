@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Routing;
 using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Logging.Abstractions;
+using ProductCatalogueAPI.Contracts;
 using ProductCatalogueAPI.Controllers;
 using ProductCatalogueAPI.Data.Models;
 using S100FC.S128.FeatureTypes;
@@ -57,7 +58,7 @@ public sealed class ProductArtifactHistoryControllerTests
             var owner = stored.TrackId == published.Id ? published : discarded;
             Assert.Equal(owner.Id, item.TrackId);
             Assert.Equal(owner.DatasetName, item.DatasetName);
-            Assert.Equal(owner.ProductSpecification.ToString(), item.ProductSpecification);
+            Assert.Equal(ProductSpecificationNames.Format(owner.ProductSpecification), item.ProductSpecification);
             Assert.Equal(stored.RevisionId, item.RevisionId);
             Assert.Equal(stored.Kind.ToString(), item.Kind);
             Assert.Equal(stored.FileName, item.FileName);
@@ -69,8 +70,8 @@ public sealed class ProductArtifactHistoryControllerTests
         var detail = await ReadDetailAsync(controller, requestedName);
         Assert.Null(detail.PackageId);
         Assert.Equal(2, detail.Members.Count);
-        var s101 = Assert.Single(detail.Members, member => member.ProductSpecification == "S101");
-        var s57 = Assert.Single(detail.Members, member => member.ProductSpecification == "S57");
+        var s101 = Assert.Single(detail.Members, member => member.ProductSpecification == "S-101");
+        var s57 = Assert.Single(detail.Members, member => member.ProductSpecification == "S-57");
         Assert.Equal(ProductState.Published, s101.Status);
         Assert.Equal(ProductState.Idle, s57.Status);
         Assert.All(detail.Members, member => {
@@ -92,7 +93,7 @@ public sealed class ProductArtifactHistoryControllerTests
         var controller = CreateController(cache, repository);
 
         var first = Assert.Single(await ReadHistoryAsync(controller, S101Name));
-        var firstExport = Assert.Single((await ReadDetailAsync(controller, S101Name)).Members, member => member.ProductSpecification == "S101");
+        var firstExport = Assert.Single((await ReadDetailAsync(controller, S101Name)).Members, member => member.ProductSpecification == "S-101");
         Assert.Equal(ProductState.ReadyForDistribution, firstExport.Status);
         Assert.Equal(5, firstExport.CandidateEdition);
         Assert.Equal(first.Id, Assert.Single(firstExport.ValidationArtifacts!).Id);
@@ -115,7 +116,7 @@ public sealed class ProductArtifactHistoryControllerTests
         Assert.Equal(first, history[1]);
         Assert.Equal(replacementRevision, history[0].RevisionId);
         Assert.NotEqual(first.Id, history[0].Id);
-        var replacementExport = Assert.Single((await ReadDetailAsync(controller, S101Name)).Members, member => member.ProductSpecification == "S101");
+        var replacementExport = Assert.Single((await ReadDetailAsync(controller, S101Name)).Members, member => member.ProductSpecification == "S-101");
         Assert.Equal(ProductState.ReadyForDistribution, replacementExport.Status);
         Assert.Equal(5, replacementExport.CandidateEdition);
         Assert.Equal(history[0].Id, Assert.Single(replacementExport.ValidationArtifacts!).Id);
@@ -135,7 +136,7 @@ public sealed class ProductArtifactHistoryControllerTests
         using var cache = new MemoryCache(new MemoryCacheOptions());
         var controller = CreateController(cache, repository);
         Assert.Single(await ReadHistoryAsync(controller, S101Name));
-        var export = Assert.Single((await ReadDetailAsync(controller, S101Name)).Members, member => member.ProductSpecification == "S101");
+        var export = Assert.Single((await ReadDetailAsync(controller, S101Name)).Members, member => member.ProductSpecification == "S-101");
         Assert.Equal(state, export.Status);
         Assert.Equal(4, export.CurrentEdition);
         Assert.Null(export.CandidateEdition);

@@ -21,7 +21,7 @@ namespace TestProductCatalogueAPI.Unit.Api
 
             var items = document.RootElement.EnumerateArray().ToArray();
             Assert.Equal(2, items.Length);
-            Assert.Equal(new[] { "S57", "S101" }, items.Select(item => item.GetProperty("Name").GetString()));
+            Assert.Equal(new[] { "S-57", "S-101" }, items.Select(item => item.GetProperty("Name").GetString()));
             foreach (var item in items) {
                 Assert.Single(item.EnumerateObject());
                 Assert.False(item.TryGetProperty("Id", out _));

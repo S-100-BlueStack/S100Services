@@ -31,6 +31,6 @@ public static class EncPackageFailureRules
 
     /// <summary>Acknowledgement must wait for active builds and manual Holds to clear.</summary>
     private static bool IsRetirable(ProductExportTrackRecord track) => !track.IsManuallyFrozen && track.State is
-        ProductState.Idle or ProductState.ChangesDetected or ProductState.Exported or ProductState.ReadyForDistribution or
+        ProductState.Idle or ProductState.Exported or ProductState.ReadyForDistribution or
         ProductState.InTransit or ProductState.AcceptedForDistribution or ProductState.Rejected or ProductState.Error;
 }

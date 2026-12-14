@@ -140,7 +140,7 @@ public sealed class BathymetricWorkflowSqlTests
         public Task<(ElectronicProductVersion? S101, ElectronicProductVersion? S57)> ReadFreshMappedEncVersionsAsync(string source, CancellationToken token) =>
             throw new NotSupportedException();
         public Task<Dictionary<string, string>> GetDatasetAOIs(string specification, CancellationToken token = default) => throw new NotSupportedException();
-        public Task<string> GetDatasetBoundary(string datasetName, CancellationToken token = default) => throw new NotSupportedException();
+        public Task<string?> GetDatasetBoundary(string datasetName, string specification, CancellationToken token = default) => throw new NotSupportedException();
         public IEnumerator<string> GetEnumerator() => Enumerable.Repeat(Dataset, 1).GetEnumerator();
         System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
     }

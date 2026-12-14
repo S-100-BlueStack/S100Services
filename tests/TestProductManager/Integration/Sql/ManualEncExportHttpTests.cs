@@ -53,6 +53,8 @@ public sealed class ManualEncExportHttpTests
 
         using var idle = await http.PostAsync(Export, null);
         Assert.Equal(HttpStatusCode.Conflict, idle.StatusCode);
+        using var wrongSpecification = await http.PostAsync(DryRun + "?productSpecification=S102", null);
+        Assert.Equal(HttpStatusCode.NotFound, wrongSpecification.StatusCode);
         using var accepted = await http.PostAsync(DryRun, null);
         var snapshotId = await ReadAcceptedJobAsync(accepted);
         Assert.Equal("/pc/jobs/" + snapshotId, accepted.Headers.Location?.AbsolutePath);
@@ -276,11 +278,11 @@ public sealed class ManualEncExportHttpTests
         Assert.Equal(0, await db.QueryAsync<int>("SELECT COUNT(*) FROM dbo.Job;"));
     }
 
-    /// <summary>The ENC scan receipt checks the lease before committing both paired states.</summary>
+    /// <summary>Marks both ENC tracks through the product endpoint and queues one export through the leased receipt.</summary>
     [DpcSqlFact]
     public async Task EncDetectionMarksBothMembersExactlyOnce() {
         await using var db = await DpcSqlDatabase.CreateAsync();
-        await using var api = await StartApiAsync(db, environment: "Production");
+        await using var api = await StartApiAsync(db);
         using var http = OpenClient(api);
         using var enqueue = await http.PostAsJsonAsync("jobs", new EnqueueRecurringJob(Guid.NewGuid(), ScheduledJobType.DetectENCChanges));
         var jobId = await ReadAcceptedJobAsync(enqueue);
@@ -296,26 +298,35 @@ public sealed class ManualEncExportHttpTests
         Assert.Equal(HttpStatusCode.Conflict, wrongLease.StatusCode);
         Assert.Equal(0, await db.QueryAsync<int>("SELECT COUNT(*) FROM dbo.ProductExportTrack;"));
 
-        using var receipt = await http.PutAsJsonAsync(route, batch);
-        Assert.Equal(ScheduledJobState.Succeeded, (await ReadAsync<JobReceipt>(receipt)).State);
+        using var mark = await http.PutAsJsonAsync("products/changes-detected?productSpecification=S-101", new[] { Source });
+        Assert.Equal(HttpStatusCode.NoContent, mark.StatusCode);
+        Assert.Equal(0, await db.QueryAsync<int>("SELECT COUNT(*) FROM dbo.Job WHERE job_type = 2;"));
         var s101 = (await db.Workflows.GetTrackAsync(Source, ProductSpecification.S101))!;
         var s57 = (await db.Workflows.GetTrackAsync(Mapped, ProductSpecification.S57))!;
         Assert.Equal(ProductState.ChangesDetected, s101.State);
         Assert.Equal(ProductState.ChangesDetected, s57.State);
         Assert.Equal(EncPackageStatus.ChangesDetected, EncPackageStatusResolver.Resolve(null, s57, s101));
+        using var hold = await http.PutAsync($"products/{Source}/hold?productSpecification=S-101", null);
+        Assert.Equal(HttpStatusCode.Conflict, hold.StatusCode);
+        Assert.False((await db.Workflows.GetTrackAsync(Source, ProductSpecification.S101))!.IsManuallyFrozen);
+        using var dryRun = await http.PostAsync(DryRun + "?productSpecification=S-101", null);
+        Assert.Equal(HttpStatusCode.Conflict, dryRun.StatusCode);
+        using var receipt = await http.PutAsJsonAsync(route, batch);
+        Assert.Equal(ScheduledJobState.Succeeded, (await ReadAsync<JobReceipt>(receipt)).State);
         using var replay = await http.PutAsJsonAsync(route, batch);
         Assert.Equal(ScheduledJobState.Succeeded, (await ReadAsync<JobReceipt>(replay)).State);
         Assert.Equal(1, await db.QueryAsync<int>("SELECT COUNT(*) FROM dbo.Job WHERE job_type = 2 AND work_key = @Source;", new { Source }));
     }
 
-    /// <summary>The product batch changes only eligible tracks and preserves existing candidates.</summary>
+    /// <summary>The product batch scopes updates to the selected specification and preserves existing candidates.</summary>
     [DpcSqlFact]
     public async Task ProductBatchMarksOnlyEligibleDatasetStates() {
         await using var db = await DpcSqlDatabase.CreateAsync();
         await using var api = await StartApiAsync(db, environment: "Production");
         using var http = OpenClient(api);
-        var idle = await db.Workflows.GetOrCreateTrackAsync(Source, ProductSpecification.S101, ExportEngineKind.IsoIec8211, 3, 5);
-        var failed = await db.Workflows.GetOrCreateTrackAsync(Mapped, ProductSpecification.S57, ExportEngineKind.IsoIec8211, 6, 2);
+        var enc = await db.Workflows.GetOrCreateTrackAsync(Bathymetric, ProductSpecification.S101, ExportEngineKind.IsoIec8211, 3, 5);
+        var idle = await db.Workflows.GetOrCreateTrackAsync("102DK00IDLE", ProductSpecification.S102, ExportEngineKind.Hdf5, 2, 0);
+        var failed = await db.Workflows.GetOrCreateTrackAsync("102DK00FAIL", ProductSpecification.S102, ExportEngineKind.Hdf5, 2, 0);
         var ready = await db.Workflows.GetOrCreateTrackAsync(Bathymetric, ProductSpecification.S102, ExportEngineKind.Hdf5, 2, 0);
         var held = await db.Workflows.GetOrCreateTrackAsync("102DK00HELD", ProductSpecification.S102, ExportEngineKind.Hdf5, 2, 0);
         var sending = await db.Workflows.GetOrCreateTrackAsync("102DK00SENT", ProductSpecification.S102, ExportEngineKind.Hdf5, 2, 0);
@@ -327,17 +338,18 @@ public sealed class ManualEncExportHttpTests
                 Failed = failed.Id, ReadyTrack = ready.Id, Sending = sending.Id });
         Assert.True(await db.Workflows.SetManualFreezeAsync(held.Id, "test", DateTime.UtcNow));
 
-        const string route = "products/changes-detected";
-        using var invalid = await http.PutAsJsonAsync(route, new[] { Source, "not/a/dataset" });
+        const string route = "products/changes-detected?productSpecification=S-102";
+        using var invalid = await http.PutAsJsonAsync(route, new[] { idle.DatasetName, "not/a/dataset" });
         Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
-        Assert.Equal(ProductState.Idle, (await db.Workflows.GetTrackAsync(idle.DatasetName, ProductSpecification.S101))!.State);
+        Assert.Equal(ProductState.Idle, (await db.Workflows.GetTrackAsync(idle.DatasetName, ProductSpecification.S102))!.State);
 
-        var names = new[] { Source, Mapped, Bathymetric, held.DatasetName, sending.DatasetName, Source };
+        var names = new[] { idle.DatasetName, failed.DatasetName, Bathymetric, held.DatasetName, sending.DatasetName, Source, Bathymetric };
         using var response = await http.PutAsJsonAsync(route, names);
         Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
         foreach (var track in new[] { idle, failed, ready })
             Assert.Equal(ProductState.ChangesDetected, (await db.Workflows.GetTrackAsync(track.DatasetName, track.ProductSpecification))!.State);
-        Assert.Equal(7, (await db.Workflows.GetTrackAsync(failed.DatasetName, ProductSpecification.S57))!.CandidateEdition);
+        Assert.Equal(7, (await db.Workflows.GetTrackAsync(failed.DatasetName, ProductSpecification.S102))!.CandidateEdition);
+        Assert.Equal(ProductState.Idle, (await db.Workflows.GetTrackAsync(enc.DatasetName, ProductSpecification.S101))!.State);
         Assert.Equal(3, (await db.Workflows.GetTrackAsync(ready.DatasetName, ProductSpecification.S102))!.CandidateEdition);
         var stillHeld = (await db.Workflows.GetTrackAsync(held.DatasetName, ProductSpecification.S102))!;
         Assert.True(stillHeld.IsManuallyFrozen);
@@ -374,6 +386,7 @@ public sealed class ManualEncExportHttpTests
         builder.Services.AddSingleton<IProductWorkflowRepository>(db.Workflows);
         builder.Services.AddSingleton<IEncPackageRepository>(db.Packages);
         builder.Services.AddSingleton<IDatasetLockService, DatasetLockService>();
+        builder.Services.AddSingleton<EncPackageControls>();
         builder.Services.AddSingleton(db.CreateArtifactQuery());
         builder.Services.AddSingleton<EncCatalogueVersionFence>();
         builder.Services.AddSingleton<ScheduledEncWorkflow>();

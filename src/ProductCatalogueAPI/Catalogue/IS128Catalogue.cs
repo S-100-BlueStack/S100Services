@@ -38,6 +38,6 @@ public interface IS128Catalogue : IEnumerable<string>
     /// <summary>Reads WGS84 AOI rectangles for the requested product specification.</summary>
     Task<Dictionary<string, string>> GetDatasetAOIs(string specification, CancellationToken token = default);
 
-    /// <summary>Returns the stored S-101 footprint as Esri JSON.</summary>
-    Task<string> GetDatasetBoundary(string datasetName, CancellationToken token = default);
+    /// <summary>Returns the stored S-128 footprint for the exact dataset and specification, or null when its Surface geometry is absent.</summary>
+    Task<string?> GetDatasetBoundary(string datasetName, string specification, CancellationToken token = default);
 }

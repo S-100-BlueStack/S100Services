@@ -41,8 +41,11 @@ public sealed partial class ScheduledJobRepository(DbConnectionFactory connectio
     /// <param name="activeOnly">Whether to exclude terminal jobs.</param>
     /// <param name="token">Cancels the SQL read.</param>
     /// <param name="packageId">Optional exact ENC package whose member jobs should be returned.</param>
+    /// <param name="datasetName">Optional dataset name.</param>
+    /// <param name="specification">Optional exact specification, using the source type for jobs without a revision.</param>
     /// <returns>Up to 100 jobs with the newest first.</returns>
-    public async Task<IReadOnlyList<ScheduledJobStatus>> ListAsync(bool activeOnly, CancellationToken token, Guid? packageId = null, string? datasetName = null) {
+    public async Task<IReadOnlyList<ScheduledJobStatus>> ListAsync(bool activeOnly, CancellationToken token, Guid? packageId = null,
+        string? datasetName = null, ProductSpecification? specification = null) {
         await using var db = (SqlConnection)connections.Create();
         var rows = await db.QueryAsync<JobRow>(new CommandDefinition($"""
             SELECT TOP (100) * FROM (
@@ -50,10 +53,14 @@ public sealed partial class ScheduledJobRepository(DbConnectionFactory connectio
                 {StatusJoins}
                 WHERE (@ActiveOnly = 0 OR j.finished_at_utc IS NULL)
                   AND (@PackageId IS NULL OR j.package_id = @PackageId)
+                  AND (@Specification IS NULL OR @Specification = COALESCE(t.product_specification, CASE
+                    WHEN j.job_type IN (1, 11, 12) THEN 'S102'
+                    WHEN j.job_type IN (2, 6, 7, 10) THEN 'S101'
+                  END))
             ) jobs
             WHERE @DatasetName IS NULL OR DatasetName = @DatasetName
             ORDER BY CreatedAtUtc DESC, JobId DESC;
-            """, new { ActiveOnly = activeOnly, PackageId = packageId, DatasetName = datasetName }, cancellationToken: token));
+            """, new { ActiveOnly = activeOnly, PackageId = packageId, DatasetName = datasetName, Specification = specification?.ToString() }, cancellationToken: token));
         return rows.Select(row => row.Status()).ToArray();
     }
 
