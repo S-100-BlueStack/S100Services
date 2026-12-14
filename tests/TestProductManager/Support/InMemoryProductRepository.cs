@@ -125,7 +125,7 @@ internal sealed class InMemoryProductRepository : IProductRepository, IProductWo
     public Task<bool> SetManualFreezeAsync(Guid trackId, string? owner, DateTime occurredAtUtc, CancellationToken cancellationToken = default) {
         lock (_gate) {
             var track = FindTrack(trackId);
-            if (track.IsManuallyFrozen)
+            if (track.ProductSpecification != ProductSpecification.S102 || track.IsManuallyFrozen)
                 return Task.FromResult(false);
 
             track.IsManuallyFrozen = true;
@@ -138,7 +138,7 @@ internal sealed class InMemoryProductRepository : IProductRepository, IProductWo
     public Task<bool> ClearManualFreezeAsync(Guid trackId, string? owner, DateTime occurredAtUtc, CancellationToken cancellationToken = default) {
         lock (_gate) {
             var track = FindTrack(trackId);
-            if (!track.IsManuallyFrozen)
+            if (track.ProductSpecification != ProductSpecification.S102 || !track.IsManuallyFrozen)
                 return Task.FromResult(false);
 
             track.IsManuallyFrozen = false;

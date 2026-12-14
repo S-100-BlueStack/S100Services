@@ -2,7 +2,6 @@ using Microsoft.Extensions.Options;
 using ProductCatalogue.Contracts;
 using ProductCatalogueAPI.Catalogue;
 using ProductCatalogueAPI.Data.Models;
-using ProductCatalogueAPI.Data.Database;
 using ProductCatalogueAPI.Services.Detection;
 using ProductCatalogueAPI.Services.Scheduling;
 using S100FC.ProductCatalogue;
@@ -21,7 +20,7 @@ public sealed class ScheduledJobSqlTests
     public async Task EnqueueClaimAndReceiptAreIdempotent() {
         await using var db = await DpcSqlDatabase.CreateAsync();
         var queue = db.CreateScheduledJobs();
-        var workflow = CreateWorkflow(queue, db.ConnectionFactory);
+        var workflow = CreateWorkflow(queue);
         var trigger = Guid.NewGuid();
         var ids = await Task.WhenAll(Enumerable.Repeat(0, 6).Select(_ => queue.EnqueueDetectionAsync(ScheduledJobType.DetectENCChanges, trigger, default)));
         Assert.Single(ids.Distinct());
@@ -54,7 +53,7 @@ public sealed class ScheduledJobSqlTests
     public async Task LeaseExpiryAndCancellationFenceOldReceipts() {
         await using var db = await DpcSqlDatabase.CreateAsync();
         var queue = db.CreateScheduledJobs();
-        var workflow = CreateWorkflow(queue, db.ConnectionFactory);
+        var workflow = CreateWorkflow(queue);
         var id = await queue.EnqueueDetectionAsync(ScheduledJobType.DetectENCChanges, Guid.NewGuid(), default);
         var claim = Assert.IsType<ClaimedJob>(await queue.ClaimAsync(Request(), Sid, default));
         var plan = await workflow.PlanScanAsync(id, claim.Lease, Sid, default);
@@ -74,37 +73,37 @@ public sealed class ScheduledJobSqlTests
         Assert.Equal(0, await db.QueryAsync<int>("SELECT COUNT(*) FROM dbo.JobRunState;"));
     }
 
-    /// <summary>A successful scan persists affected held datasets for replay after release.</summary>
+    /// <summary>A previously persisted ENC member hold must still fence detector work until an administrator resolves it.</summary>
     [DpcSqlFact]
-    public async Task HeldSourceReplaysAfterReleaseWithoutNewEdits() {
+    public async Task PreviouslyHeldSourceReplaysAfterAdministrativeCleanup() {
         const string datasetName = "101DK005ESBJG";
         await using var db = await DpcSqlDatabase.CreateAsync();
         var queue = db.CreateScheduledJobs();
         var workflow = new ScheduledEncWorkflow(queue, new EmptyCatalogue(datasetName),
-            new ConfigurationBuilder().Build(), TimeProvider.System, db.ConnectionFactory);
+            new ConfigurationBuilder().Build(), TimeProvider.System);
         var track = await db.Workflows.GetOrCreateTrackAsync(datasetName, ProductSpecification.S101, ExportEngineKind.IsoIec8211, 0, 0);
-        Assert.True(await db.Workflows.SetManualFreezeAsync(track.Id, "test", DateTime.UtcNow));
+        Assert.False(await db.Workflows.SetManualFreezeAsync(track.Id, "test", DateTime.UtcNow));
+        await db.ExecuteAsync("INSERT INTO dbo.ProductExportTrackFreezeHold (product_export_track_id, frozen_at_utc, frozen_by) VALUES (@Id, SYSUTCDATETIME(), 'test');", new { track.Id });
 
         var firstId = await queue.EnqueueDetectionAsync(ScheduledJobType.DetectENCChanges, Guid.NewGuid(), default);
         var first = Assert.IsType<ClaimedJob>(await queue.ClaimAsync(Request(), Sid, default));
         var firstPlan = Assert.IsType<EncScanPlan>(await workflow.PlanScanAsync(firstId, first.Lease, Sid, default));
         var changed = new EncFeatureChange(Guid.NewGuid().ToString("D"), "DepthArea", firstPlan.ThroughUtc, false, true, ["depthRangeMinimumValue"]);
         var source = new EncSourceChange(datasetName, firstPlan.AfterUtc, [], [changed]);
-        Assert.True(await workflow.MarkChangesDetectedAsync([datasetName], ProductSpecification.S101, "test detector", default));
-        Assert.Equal(ProductState.Idle, (await db.Workflows.GetTrackAsync(datasetName, ProductSpecification.S101))!.State);
         Assert.NotNull(await workflow.AcceptScanAsync(firstId, Sid, new(first.Lease, [source]), default));
+        Assert.Equal(ProductState.Idle, (await db.Workflows.GetTrackAsync(datasetName, ProductSpecification.S101))!.State);
         Assert.DoesNotContain(await queue.ListAsync(true, default), job => job.JobType == ScheduledJobType.ExportDataset);
-        Assert.True(await db.Workflows.ClearManualFreezeAsync(track.Id, "test", DateTime.UtcNow));
+        Assert.False(await db.Workflows.ClearManualFreezeAsync(track.Id, "test", DateTime.UtcNow));
+        await db.ExecuteAsync("DELETE FROM dbo.ProductExportTrackFreezeHold WHERE product_export_track_id = @Id;", new { track.Id });
 
         var secondId = await queue.EnqueueDetectionAsync(ScheduledJobType.DetectENCChanges, Guid.NewGuid(), default);
         var second = Assert.IsType<ClaimedJob>(await queue.ClaimAsync(Request(), Sid, default));
         var secondPlan = Assert.IsType<EncScanPlan>(await workflow.PlanScanAsync(secondId, second.Lease, Sid, default));
         Assert.Equal(firstPlan.AfterUtc, Assert.Single(secondPlan.Replay, window => window.DatasetName == datasetName).AfterUtc);
-        Assert.True(await workflow.MarkChangesDetectedAsync([datasetName], ProductSpecification.S101, "test detector", default));
         Assert.NotNull(await workflow.AcceptScanAsync(secondId, Sid, new(second.Lease, [source]), default));
         var queued = Assert.Single(await queue.ListAsync(true, default), job => job.JobType == ScheduledJobType.ExportDataset);
         Assert.Equal(ProductState.ChangesDetected, (await db.Workflows.GetTrackAsync(datasetName, ProductSpecification.S101))!.State);
-        Assert.Equal(queued.JobId, await workflow.QueueExportAsync(datasetName, null, manual: false, default));
+        Assert.Equal(queued.JobId, await workflow.QueueExportAsync(datasetName, manual: false, default));
         var export = Assert.IsType<ClaimedJob>(await queue.ClaimAsync(new(Guid.NewGuid(), Guid.NewGuid(), ScheduledJobType.ExportDataset), Sid, default));
         Assert.NotNull(await workflow.ReadSnapshotAsync(export.JobId, export.Lease, Sid, default));
         Assert.False(await db.Workflows.SetManualFreezeAsync(track.Id, "test", DateTime.UtcNow));
@@ -113,8 +112,8 @@ public sealed class ScheduledJobSqlTests
 
     private static ClaimJobRequest Request() => new(Guid.NewGuid(), Guid.NewGuid(), ScheduledJobType.DetectENCChanges);
 
-    private static ScheduledEncWorkflow CreateWorkflow(ScheduledJobRepository queue, DbConnectionFactory connections) =>
-        new(queue, new EmptyCatalogue(), new ConfigurationBuilder().Build(), TimeProvider.System, connections);
+    private static ScheduledEncWorkflow CreateWorkflow(ScheduledJobRepository queue) =>
+        new(queue, new EmptyCatalogue(), new ConfigurationBuilder().Build(), TimeProvider.System);
 
     private sealed class EmptyCatalogue(string? sourceName = null) : IS128Catalogue
     {

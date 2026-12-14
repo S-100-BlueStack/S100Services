@@ -1,7 +1,8 @@
-using ProductCatalogueAPI.OpenApi;
 using ProductCatalogueAPI.Contracts;
-using System.Security.Cryptography;
-using System.Text;
+using ProductCatalogueAPI.OpenApi;
+using Microsoft.AspNetCore.Mvc.ModelBinding;
+using System.ComponentModel.DataAnnotations;
+using ProductCatalogueAPI.Services.Operations;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Options;
@@ -26,39 +27,41 @@ public sealed class PublicationController(ScheduledPublication publication, IS12
     IProductWorkflowRepository products, IcEncAcknowledgementService decisions, IcEncDeliveryRepository deliveries,
     ScheduledJobRepository jobs, IOptionsMonitor<SendToIcEncOptions> options) : ControllerBase
 {
-    /// <summary>Queues the current package only when every required member is ready for distribution.</summary>
-    /// <param name="datasetName">Name of either ENC member or the S-102 dataset.</param>
-    /// <param name="productSpecification">Optional exact specification of the requested dataset.</param>
-    /// <param name="token">Cancels package and candidate reads before queue admission.</param>
-    /// <returns>HTTP 202 with the publication job, or HTTP 409 when any member is unavailable.</returns>
-    [HttpPut("{datasetName}")]
-    public async Task<IActionResult> PublishAsync(string datasetName, CancellationToken token,
-        [FromBody(EmptyBodyBehavior = Microsoft.AspNetCore.Mvc.ModelBinding.EmptyBodyBehavior.Allow)] PublishDatasetRequest? request = null, [FromQuery, SwaggerAllowedValues(ProductSpecificationNames.S57, ProductSpecificationNames.S101, ProductSpecificationNames.S102)] string? productSpecification = null) {
-        if (!BathymetricSurfaceService.IsDatasetName(datasetName))
-            return BadRequest("Provide a valid dataset name.");
-        if (!ProductSpecificationNames.TryParse(productSpecification, out var selectedSpecification) || selectedSpecification == ProductSpecification.S122)
-            return BadRequest("productSpecification must be S-57, S-101 or S-102.");
-        var product = ExportProductResolver.Resolve(catalogue, datasetName, selectedSpecification);
-        if (product is null)
-            return NotFound();
-        var settings = Profile(product.ProductSpecification);
+    /// <summary>Queues delivery of the current ready ENC package or standalone S-102 dataset.</summary>
+    /// <param name="datasetName">Canonical S-101 package name or exact S-102 dataset name.</param>
+    /// <param name="productSpecification">S-101 for the complete ENC package; S-102 for bathymetry.</param>
+    /// <param name="token">Cancels candidate reads before queue admission.</param>
+    /// <param name="request">Optional observed ENC package build; omit for S-102.</param>
+    /// <returns>HTTP 202 with the publication job, or HTTP 409 for a changed or ineligible candidate.</returns>
+    [HttpPost("~/datasets/{datasetName}/publications")]
+    public Task<IActionResult> PublishAsync(string datasetName, [FromQuery, Required, SwaggerAllowedValues(ProductSpecificationNames.S101, ProductSpecificationNames.S102)] string productSpecification, CancellationToken token,
+        [FromBody(EmptyBodyBehavior = EmptyBodyBehavior.Allow)] PublishPackageRequest? request = null) =>
+        ProductSpecificationNames.TryParse(productSpecification, out var specification) ? specification switch {
+            ProductSpecification.S101 => PublishPackageAsync(datasetName, token, request),
+            ProductSpecification.S102 when request is null => PublishDatasetAsync(productSpecification, datasetName, token),
+            ProductSpecification.S102 => Task.FromResult<IActionResult>(BadRequest("A standalone S-102 dataset has no package ID.")),
+            _ => Task.FromResult<IActionResult>(BadRequest("productSpecification must be S-101 or S-102."))
+        } : Task.FromResult<IActionResult>(BadRequest("productSpecification must be S-101 or S-102."));
+
+    /// <summary>Queues delivery for the current build of the canonical ENC package.</summary>
+    /// <param name="packageName">The S-101 source dataset name identifying the package.</param>
+    /// <param name="request">Optional precondition identifying the package build already observed by the caller.</param>
+    /// <param name="token">Cancels candidate reads before queue admission.</param>
+    /// <returns>HTTP 202 with the publication job, or HTTP 409 for a changed or ineligible build.</returns>
+    private async Task<IActionResult> PublishPackageAsync(string packageName, CancellationToken token,
+        PublishPackageRequest? request) {
+        if (request?.PackageId == Guid.Empty || !ScheduledEncWorkflow.ValidName(packageName))
+            return BadRequest("Provide a valid S-101 package name and, if supplied, a valid package ID.");
+        var settings = Profile(ProductSpecification.S101);
         if (AccessFailure(settings) is { } failure)
             return failure;
-        if (product.ProductSpecification == ProductSpecification.S102) {
-            var track = await products.GetTrackAsync(product.DatasetName, product.ProductSpecification, token);
-            if (track is not { IsManuallyFrozen: false, CandidateEdition: > 0, CandidateUpdate: 0, State: ProductState.ReadyForDistribution } ||
-                await products.GetLatestRevisionIdAsync(track.Id, token) is not Guid revision ||
-                request?.RevisionId is Guid expectedRevision && revision != expectedRevision)
-                return Conflict("The selected bathymetric candidate is unavailable.");
-            var id = await publication.QueueBathymetricAsync(new(product.DatasetName, product.ProductSpecification,
-                track.CandidateEdition.Value, 0, revision), track.PublishedEdition, settings.Mode, token);
-            return AcceptedAtRoute(JobsController.StatusRoute, new { id }, new { jobId = id });
-        }
-        if (product.ProductSpecification is not (ProductSpecification.S101 or ProductSpecification.S57))
-            return BadRequest("Publication is supported for ENC products.");
-        var package = await packages.GetCurrentForDatasetAsync(product.DatasetName, product.ProductSpecification, token);
-        if (package is null || request?.PackageId is Guid expectedPackage && package.Id != expectedPackage || package.IsPaused || package.S101Discarded || package.S57Discarded || !string.IsNullOrWhiteSpace(package.ErrorMessage))
-            return Conflict("The current source package is unavailable.");
+        if (!catalogue.IsAvailable)
+            return StatusCode(StatusCodes.Status503ServiceUnavailable);
+        if (ExportProductResolver.Resolve(catalogue, packageName, ProductSpecification.S101) is not { } source)
+            return NotFound();
+        var package = await packages.GetCurrentForDatasetAsync(source.DatasetName, ProductSpecification.S101, token);
+        if (package is null || request?.PackageId is Guid expectedPackage && package.Id != expectedPackage || !ProductActionService.PackageAllowsPublication(package))
+            return Conflict("The selected package build changed or is unavailable.");
 
         var members = new List<EncPackageSendMember>(2);
         foreach (var (name, specification) in new[] {
@@ -67,15 +70,45 @@ public sealed class PublicationController(ScheduledPublication publication, IS12
             if (name is null)
                 continue;
             var track = await products.GetTrackAsync(name, specification, token);
-            if (track is not { IsManuallyFrozen: false, CandidateEdition: > 0, CandidateUpdate: >= 0 and <= 999,
-                State: ProductState.ReadyForDistribution } ||
-                await products.GetLatestRevisionIdAsync(track.Id, token) is not Guid revisionId)
+            if (track is null || !ProductActionService.CanPublishMember(track) || track.LatestRevisionId is not Guid revisionId)
                 return Conflict("Every required package member must be ready for distribution.");
             members.Add(new(name, specification, track.CandidateEdition.Value, track.CandidateUpdate.Value, revisionId));
         }
         // The worker reservation repeats these checks under SQL locks before creating any delivery.
         var jobId = await publication.QueuePairAsync(package.SourceDatasetName, package.Id, members.ToArray(), token, settings.Mode);
-        return AcceptedAtRoute(JobsController.StatusRoute, new { id = jobId }, new { jobId });
+        if (jobId is null) return Conflict("The package changed or another operation is pending.");
+        return AcceptedAtRoute(JobsController.StatusRoute, new { id = jobId }, new { jobId, packageName = package.SourceDatasetName, packageId = package.Id });
+    }
+
+    /// <summary>Queues delivery of the current validated candidate for one standalone S-102 dataset.</summary>
+    /// <param name="productSpecification">The standalone publication specification, S-102.</param>
+    /// <param name="datasetName">The exact bathymetric dataset name in S-128.</param>
+    /// <param name="token">Cancels candidate reads before queue admission.</param>
+    /// <returns>HTTP 202 with the publication job, or HTTP 409 for an ineligible candidate.</returns>
+    private async Task<IActionResult> PublishDatasetAsync(string productSpecification,
+        string datasetName, CancellationToken token) {
+        if (!ProductSpecificationNames.TryParse(productSpecification, out var specification) ||
+            specification != ProductSpecification.S102 || !BathymetricSurfaceService.IsDatasetName(datasetName))
+            return BadRequest("Provide a valid S-102 dataset identity.");
+        var settings = Profile(ProductSpecification.S102);
+        if (AccessFailure(settings) is { } failure)
+            return failure;
+        if (!catalogue.IsAvailable)
+            return StatusCode(StatusCodes.Status503ServiceUnavailable);
+        if (ExportProductResolver.Resolve(catalogue, datasetName, ProductSpecification.S102) is not { } product)
+            return NotFound();
+
+        var track = await products.GetTrackAsync(product.DatasetName, ProductSpecification.S102, token);
+        if (track is null || !ProductActionService.CanPublishMember(track) || track.LatestRevisionId is not Guid revisionId)
+            return Conflict("The current S-102 candidate is unavailable for distribution.");
+
+        // The delivery job reserves the exact candidate and rechecks its ownership, version and state before handoff.
+        var id = await publication.QueueBathymetricAsync(new(product.DatasetName, ProductSpecification.S102,
+            track.CandidateEdition.Value, 0, revisionId), track.PublishedEdition, settings.Mode, token);
+        if (id is null) return Conflict("The dataset changed or another operation is pending.");
+        return AcceptedAtRoute(JobsController.StatusRoute, new { id }, new {
+            jobId = id, datasetName = product.DatasetName, productSpecification = ProductSpecificationNames.S102
+        });
     }
 
     /// <summary>Records the distributor's verified decision for an exact delivered revision.</summary>
@@ -116,16 +149,16 @@ public sealed class PublicationController(ScheduledPublication publication, IS12
         if (AccessFailure(settings) is { } failure)
             return failure;
         if (!BathymetricSurfaceService.IsDatasetName(datasetName) || !request.WorkerStopped || request.Received is null ||
-            request.JobId == Guid.Empty || request.DeliveryId == Guid.Empty || request.RevisionId == Guid.Empty ||
+            request.JobId == Guid.Empty || request.DeliveryId == Guid.Empty ||
             request.EvidenceReference is not { Length: > 0 and <= 128 } ||
             request.EvidenceReference.Any(ch => !char.IsAsciiLetterOrDigit(ch) && ch is not ('-' or '_' or '.' or '#' or '/')))
-            return BadRequest("Provide the stopped worker, original delivery and revision IDs, and a verified intake outcome.");
+            return BadRequest("Provide the stopped worker, original job and delivery IDs, and a verified intake outcome.");
 
         // A simulated handoff has no provider receipt. Only reset an interrupted attempt to ready.
         if (settings.Mode == SendToIcEncMode.Simulation && request.Received == true)
             return BadRequest("An interrupted simulation can only be reset as not delivered.");
         return await jobs.IsTerminalPublicationAsync(request.JobId, token) &&
-            await deliveries.ReconcileOrphanedEncAsync(request.DeliveryId, request.RevisionId, request.JobId,
+            await deliveries.ReconcileOrphanedEncAsync(request.DeliveryId, request.JobId,
                 request.Received.Value, request.EvidenceReference, User.Identity?.Name, token, datasetName, settings.Mode, bathymetric, specification)
             ? NoContent() : Conflict();
     }
@@ -141,14 +174,13 @@ public sealed class PublicationController(ScheduledPublication publication, IS12
         if (settings.Mode != SendToIcEncMode.Live)
             return StatusCode(StatusCodes.Status503ServiceUnavailable);
         var provided = Request.Headers["X-ICENC-Operator-Key"].ToString();
-        return !string.IsNullOrEmpty(settings.OperatorKey) && !string.IsNullOrEmpty(provided) &&
-            CryptographicOperations.FixedTimeEquals(SHA256.HashData(Encoding.UTF8.GetBytes(settings.OperatorKey)),
-                SHA256.HashData(Encoding.UTF8.GetBytes(provided))) ? null : Forbid();
+        return ProductActionService.PublicationAccess(settings, provided) ? null : Forbid();
     }
 }
 
-/// <summary>Pins an operator send to the exact package or standalone revision displayed.</summary>
-public sealed record PublishDatasetRequest(Guid? PackageId, Guid? RevisionId);
+/// <summary>Optionally pins a publication request to the exact package build displayed.</summary>
+/// <param name="PackageId">The active package snapshot ID observed by the operator.</param>
+public sealed record PublishPackageRequest(Guid PackageId);
 
 /// <summary>Identifies a decision and its exact delivery and candidate version.</summary>
 /// <param name="ProductSpecification">The IHO designation: S-57, S-101 or S-102.</param>
@@ -157,4 +189,4 @@ public sealed record DeliveryDecisionRequest(Guid DeliveryId, string ProductSpec
 
 /// <summary>Identifies an ambiguous transfer and the independently verified outcome.</summary>
 /// <param name="ProductSpecification">The IHO designation: S-57, S-101 or S-102.</param>
-public sealed record TransferResolutionRequest(Guid JobId, Guid DeliveryId, Guid RevisionId, bool? Received, bool WorkerStopped, string EvidenceReference, string? ProductSpecification = null);
+public sealed record TransferResolutionRequest(Guid JobId, Guid DeliveryId, bool? Received, bool WorkerStopped, string EvidenceReference, string? ProductSpecification = null);

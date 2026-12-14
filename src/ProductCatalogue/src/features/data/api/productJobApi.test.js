@@ -14,7 +14,7 @@ test("job status path URL encodes the Scheduler job id", () => {
 test("active jobs path URL encodes the dataset name", () => {
   assert.equal(
     buildActiveProductJobsPath("101 DK/001?"),
-    "jobs?active=true&datasetName=101+DK%2F001%3F"
+    "jobs?active=true&datasetName=101+DK%2F001%3F&includePackageJobs=true"
   );
 });
 

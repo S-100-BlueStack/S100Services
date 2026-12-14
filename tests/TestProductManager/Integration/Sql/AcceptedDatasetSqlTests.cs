@@ -56,14 +56,16 @@ public sealed class AcceptedDatasetSqlTests
             var artifacts = s101 ? new[] { Part("ExchangeSet"), Part("CompilerIndex"), Part("CatalogueSignature") } : [Part("ExchangeSet")];
             Assert.Equal(ScheduledJobState.Succeeded,
                 (await queue.SubmitEncAsync(export.JobId, export.Lease, Sid, true, null, artifacts, new byte[32], default))?.State);
-            if (s101) {
-                var validate = await ClaimAsync(queue, ScheduledJobType.ValidateDataset);
-                Assert.Equal(ScheduledJobState.Succeeded,
-                    (await queue.SubmitEncAsync(validate.JobId, validate.Lease, Sid, true, true, [], new byte[32], default))?.State);
-            }
+            var validate = await ClaimAsync(queue, ScheduledJobType.ValidateDataset);
+            Assert.Equal(member.RevisionId, validate.EncMember!.RevisionId);
+            Assert.Equal(ScheduledJobState.Succeeded,
+                (await queue.SubmitEncAsync(validate.JobId, validate.Lease, Sid, true, true, [], new byte[32], default))?.State);
             members.Add(new(member.DatasetName, Enum.Parse<ProductSpecification>(member.Specification), member.Edition, member.Update, member.RevisionId));
         }
-        var jobId = await publication.QueuePairAsync(Source, package.Id, members.ToArray(), default, mode);
+        var requests = await Task.WhenAll(publication.QueuePairAsync(Source, package.Id, members.ToArray(), default, mode),
+            publication.QueuePairAsync(Source, package.Id, members.ToArray(), default, mode));
+        var jobId = Assert.IsType<Guid>(Assert.Single(requests.Where(id => id.HasValue)));
+        Assert.Null(await publication.QueuePairAsync(Source, package.Id, members.ToArray(), default, mode));
         Assert.Equal(Source, (await queue.GetAsync(jobId, default))!.DatasetName);
         var delivery = await ClaimAsync(queue, ScheduledJobType.PublishDataset);
         Assert.Equal(jobId, delivery.JobId);

@@ -1,0 +1,67 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { createDatasetActionSession } from "./datasetActionSession.js";
+
+const name = "102DK00TEST";
+const status = (names, owner = name) => ({ success: true, data: { Data: { DatasetName: owner, Status: "ReadyForDistribution", AvailableActions: names } } });
+
+test("standalone actions are exact-owner server commands and refresh invalidates stale eligibility", async () => {
+  const calls = [];
+  let response = status(["Publish", "Hold"]);
+  let finish;
+  const session = createDatasetActionSession({ datasetName: name, specification: "S-102", request: async (path, options) => {
+    calls.push([path, options.method]);
+    if (path.includes("/status")) return response;
+    response = status([]);
+    return { success: true };
+  } });
+  assert.equal(session.available("Publish"), false);
+  await session.refresh();
+  assert.equal(session.available("Publish"), true);
+  response = new Promise((resolve) => { finish = resolve; });
+  const pending = session.refresh();
+  assert.equal(session.available("Publish"), false);
+  assert.equal(await session.invoke("Publish"), false);
+  finish(status(["Publish"]));
+  await pending;
+  assert.equal(await session.invoke("Publish"), true);
+  assert.deepEqual(calls[2], [`datasets/${name}/publications?productSpecification=S-102`, "POST"]);
+  assert.equal(session.available("Publish"), false);
+  session.destroy();
+});
+
+test("missing arrays and mismatched resource identities fail closed", async () => {
+  for (const response of [status(undefined), status(["Hold"], "OTHER"), status(["Unsupported"]), { success: false }]) {
+    const session = createDatasetActionSession({ datasetName: name, specification: "S-102", request: async () => response });
+    await session.refresh();
+    assert.equal(session.available("Hold"), false);
+    assert.equal(session.available("Publish"), false);
+    session.destroy();
+  }
+});
+
+
+test("S-102 retains its standalone hold and release endpoints", async () => {
+  const calls = [];
+  let response = status(["Hold"]);
+  const session = createDatasetActionSession({ datasetName: name, specification: "S-102", request: async (path, options) => {
+    if (path.includes("/status")) return response;
+    calls.push([path, options.method]);
+    response = status(options.method === "PUT" ? ["Release"] : ["Hold"]);
+    return { success: true };
+  } });
+  await session.refresh();
+  assert.equal(await session.invoke("Hold"), true);
+  assert.equal(await session.invoke("Release"), true);
+  assert.deepEqual(calls, [[`products/${name}/hold?productSpecification=S-102`, "PUT"], [`products/${name}/hold?productSpecification=S-102`, "DELETE"]]);
+  session.destroy();
+});
+
+test("standalone action session cannot dispatch ENC member holds", async () => {
+  for (const specification of ["S-101", "S-57"]) {
+    const session = createDatasetActionSession({ datasetName: name, specification, request: async () => { throw new Error("Unexpected request"); } });
+    assert.equal(await session.refresh(), false);
+    assert.equal(await session.invoke("Hold"), false);
+    session.destroy();
+  }
+});

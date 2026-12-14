@@ -1,4 +1,5 @@
 using ProductCatalogueAPI.Services.Operations;
+using ProductCatalogue.Contracts;
 using ProductCatalogueAPI.Services.Locking;
 using System.Diagnostics;
 using System.Globalization;
@@ -18,7 +19,6 @@ using ProductCatalogueAPI.Models;
 using ProductCatalogueAPI.OpenApi;
 using ProductCatalogueAPI.Services.BathymetricSurfaces;
 using ProductCatalogueAPI.Services.Dashboard;
-using ProductCatalogueAPI.Services.Detection;
 using ProductCatalogueAPI.Services.Export;
 using ProductCatalogueAPI.Services.History;
 using ProductCatalogueAPI.Catalogue;
@@ -332,8 +332,7 @@ namespace ProductCatalogueAPI.Controllers
         [HttpGet("{name}/status", Name = "GetElectronicProductPackageStatus")]
         [ResponseCache(NoStore = true)]
         public async Task<IActionResult> GetElectronicProductPackageStatus(string name, CancellationToken cancellationToken,
-            [FromServices] BathymetricSurfaceService? bathymetry = null, [FromServices] EncPackageControls? controls = null,
-            [FromServices] IAuthorizationService? authorization = null, [FromServices] IOptionsMonitor<SendToIcEncOptions>? distribution = null,
+            [FromServices] BathymetricSurfaceService? bathymetry = null, [FromServices] ProductActionService? actionService = null,
             [FromQuery, SwaggerAllowedValues(ProductSpecificationNames.S57, ProductSpecificationNames.S101, ProductSpecificationNames.S102)] string? productSpecification = null)
         {
             if (!ProductSpecificationNames.TryParse(productSpecification, out var selectedSpecification) || selectedSpecification == ProductSpecification.S122)
@@ -344,9 +343,10 @@ namespace ProductCatalogueAPI.Controllers
                 actual is not (ProductSpecification.S57 or ProductSpecification.S101 or ProductSpecification.S102))
                 return NotFound(new ApiResponse { Success = false, Message = "No matching product exists.", DurationMs = sw.ElapsedMilliseconds });
 
+            var permissions = actionService is null ? default : await actionService.PermissionsAsync(User, Request.Headers["X-ICENC-Operator-Key"].ToString());
             if (actual == ProductSpecification.S102) {
                 var status = await (bathymetry ?? throw new InvalidOperationException("Bathymetric surface service is unavailable."))
-                    .GetCurrentAsync(product.datasetName!, cancellationToken);
+                    .GetCurrentAsync(product.datasetName!, cancellationToken, permissions);
                 return status is null ? NotFound() : Ok(new ApiResponse<ExternalProductExportResponse> {
                     Data = status, TotalHits = 1, DurationMs = sw.ElapsedMilliseconds
                 });
@@ -356,32 +356,32 @@ namespace ProductCatalogueAPI.Controllers
             if (mapped is not { } pair)
                 return Conflict("The selected ENC product requires an unambiguous mapping.");
             var attributes = pair.Attributes;
-            if (pair.Package is not null && controls is not null && authorization is not null)
-                attributes.Actions = await ReadPackageActionsAsync(pair.Package, pair.S101, pair.S57, controls, authorization,
-                    distribution?.CurrentValue.Mode, cancellationToken);
-            if (pair.Package is null && attributes.Package?.S57 is null)
+            if (actionService is not null)
+                await PopulateActionsAsync(attributes, pair.Package, pair.S101, pair.S57, actionService, permissions, cancellationToken);
+            if (pair.Package is null && attributes.Package?.S57 is null) {
+                var actions = attributes.Package?.S101.AvailableActions ?? [];
                 attributes = CreateStandaloneAttributes(product, pair.S101);
+                attributes.AvailableActions = actions;
+            }
             return Ok(new ApiResponse<Attributes> { Data = attributes, TotalHits = 1, DurationMs = sw.ElapsedMilliseconds });
         }
 
-        /// <summary>Projects only actions allowed by the same pair state and policies used at mutation time.</summary>
-        private async Task<EncPackageActionsResponse> ReadPackageActionsAsync(EncPackage package, ProductExportTrackRecord? s101,
-            ProductExportTrackRecord? s57, EncPackageControls controls, IAuthorizationService permission, SendToIcEncMode? mode, CancellationToken token) {
-            var canManage = (await permission.AuthorizeAsync(User, "productmanager:manage")).Succeeded;
-            var canDistribute = mode == SendToIcEncMode.Simulation &&
-                (await permission.AuthorizeAsync(User, "productmanager:distribute")).Succeeded;
-            var pair = new[] { s101, s57 };
-            var canControl = canManage && !package.S101Discarded && !package.S57Discarded && pair.All(member =>
-                member is { IsManuallyFrozen: false, State: ProductState.ReadyForDistribution or ProductState.Error or ProductState.Rejected });
-            var canDiscard = canManage && pair.All(member => member is { IsManuallyFrozen: false } &&
-                member.State != ProductState.Rejected && ProductCandidateRecovery.CanDiscard(member.State, member.CandidatePreviousState,
-                    member.CandidateEdition, member.CandidateUpdate));
-            var rejected = canManage && EncPackageFailureRules.CanAcknowledge(package, s101, s57)
-                ? await controls.ReadRejectedDeliveriesAsync(package.Id, token) : [];
-            var canSend = canDistribute && !package.IsPaused && EncPackageStatusResolver.Resolve(package, s57, s101) == EncPackageStatus.Ready &&
-                pair.All(member => member is { CandidateEdition: > 0, CandidateUpdate: >= 0 });
-            return new(package.Id, package.IsPaused, package.ControlVersion, canControl && !package.IsPaused,
-                canControl && package.IsPaused, canDiscard, canSend, rejected);
+        /// <summary>Applies scoped action decisions to the same track observations already used for status and detail.</summary>
+        private static async Task PopulateActionsAsync(Attributes attributes, EncPackage? package, ProductExportTrackRecord? s101,
+            ProductExportTrackRecord? s57, ProductActionService service, ActionPermissions permissions, CancellationToken token) {
+            if (package is not null) {
+                var result = await service.PackageAsync(package, s101, s57, permissions, token);
+                attributes.AvailableActions = result.Actions;
+                attributes.PackageControl = result.Control;
+            }
+            if (attributes.Package is not { } pair) return;
+            var inPackage = package is not null;
+            attributes.Package = pair with {
+                S101 = pair.S101 with { AvailableActions = ProductActionService.DatasetActions(ProductSpecification.S101, s101, inPackage,
+                    ProductActionService.PeerBlocked(s57), permissions) },
+                S57 = pair.S57 is { } member ? member with { AvailableActions = ProductActionService.DatasetActions(ProductSpecification.S57, s57, inPackage,
+                    ProductActionService.PeerBlocked(s101), permissions) } : null
+            };
         }
 
         /// <summary>Gets one detail representation with each mapped product and its candidate shown once.</summary>
@@ -392,8 +392,10 @@ namespace ProductCatalogueAPI.Controllers
         [ProducesResponseType(typeof(ApiResponse<ProductResponse>), StatusCodes.Status200OK, "application/json")]
         [ProducesResponseType(typeof(ApiResponse), StatusCodes.Status404NotFound, "application/json")]
         [HttpGet("{name}", Name = "GetElectronicProduct")]
+        [ResponseCache(NoStore = true)]
         public async Task<IActionResult> GetElectronicProduct(string name, CancellationToken cancellationToken = default,
-            [FromQuery, SwaggerAllowedValues(ProductSpecificationNames.S57, ProductSpecificationNames.S101, ProductSpecificationNames.S102, ProductSpecificationNames.S122)] string? productSpecification = null) {
+            [FromQuery, SwaggerAllowedValues(ProductSpecificationNames.S57, ProductSpecificationNames.S101, ProductSpecificationNames.S102, ProductSpecificationNames.S122)] string? productSpecification = null,
+            [FromServices] ProductActionService? actionService = null) {
             if (!ProductSpecificationNames.TryParse(productSpecification, out var selectedSpecification))
                 return BadRequest("Invalid productSpecification.");
             var sw = Stopwatch.StartNew();
@@ -402,8 +404,12 @@ namespace ProductCatalogueAPI.Controllers
                 return NotFound(new ApiResponse { Success = false, Message = $"No electronic product with name '{name}' was found.", DurationMs = sw.ElapsedMilliseconds });
 
             var pair = await ReadPackageAttributesAsync(electronicProduct, cancellationToken);
+            var permissions = actionService is null ? default : await actionService.PermissionsAsync(User, Request.Headers["X-ICENC-Operator-Key"].ToString());
             ProductResponse detail;
-            if (pair is { } mapped && mapped.Attributes.Package is { } package) {
+            if (pair is { } mapped && mapped.Attributes.Package is not null) {
+                if (actionService is not null)
+                    await PopulateActionsAsync(mapped.Attributes, mapped.Package, mapped.S101, mapped.S57, actionService, permissions, cancellationToken);
+                var package = mapped.Attributes.Package!;
                 var members = new List<ProductDetailMemberResponse>(2) {
                     await CreateDetailMemberAsync(package.S101, mapped.S101, cancellationToken)
                 };
@@ -412,7 +418,8 @@ namespace ProductCatalogueAPI.Controllers
                 detail = new ProductResponse {
                     Name = package.SourceDatasetName, Status = mapped.Attributes.Status, ErrorMessage = package.ErrorMessage,
                     UsageBand = package.UsageBand, DisplayScale = package.DisplayScale, PackageId = package.PackageId,
-                    DetectedAtUtc = package.DetectedAtUtc, BuiltAtUtc = package.BuiltAtUtc, Members = members
+                    DetectedAtUtc = package.DetectedAtUtc, BuiltAtUtc = package.BuiltAtUtc, Members = members,
+                    AvailableActions = mapped.Attributes.AvailableActions, PackageControl = mapped.Attributes.PackageControl
                 };
             }
             else {
@@ -429,6 +436,8 @@ namespace ProductCatalogueAPI.Controllers
                     Name = canonicalName, UsageBand = electronicProduct.specificUsage, DisplayScale = electronicProduct.optimumDisplayScale,
                     Status = isEnc ? ProductStatus.Error : (ProductStatus)state,
                     ErrorMessage = isEnc ? error ?? "The ENC package mapping is unavailable." : error,
+                    AvailableActions = supported && !isEnc ? ProductActionService.DatasetActions(parsed, track, false, false, permissions,
+                        electronicProduct.editionNumber.HasValue) : [],
                     Members = [new(canonicalName, ProductSpecificationNames.Format(specification), electronicProduct.editionNumber, electronicProduct.updateNumber,
                         electronicProduct.issueDate, track?.CandidateEdition, track?.CandidateUpdate, state,
                         track?.IsManuallyFrozen == true || current?.IsManuallyFrozen == true, false, error, track?.UpdatedAtUtc,
@@ -447,7 +456,7 @@ namespace ProductCatalogueAPI.Controllers
         private async Task<ProductDetailMemberResponse> CreateDetailMemberAsync(EncPackageProductResponse member, ProductExportTrackRecord? track, CancellationToken token) => new(
             member.DatasetName, ProductSpecificationNames.Format(member.ProductSpecification), member.CurrentEdition, member.CurrentUpdate, member.IssueDate,
             member.CandidateEdition, member.CandidateUpdate, member.Status, member.Held, member.Discarded, member.ErrorMessage,
-            track?.UpdatedAtUtc, await ReadCurrentArtifactLinksAsync(track, member.Discarded, token));
+            track?.UpdatedAtUtc, await ReadCurrentArtifactLinksAsync(track, member.Discarded, token)) { AvailableActions = member.AvailableActions };
 
         /// <summary>Returns only artifacts for the current candidate, never artifacts belonging to a discarded or published version.</summary>
         /// <param name="track">Current member workflow track, if any.</param>
@@ -939,7 +948,6 @@ namespace ProductCatalogueAPI.Controllers
         private static Attributes CreateStandaloneAttributes(ElectronicProduct product, ProductExportTrackRecord? track) => new() {
             DatasetName = product.datasetName,
             ProductSpecification = ProductSpecificationNames.S101,
-            PairedActionsAvailable = false,
             DisplayScale = product.optimumDisplayScale,
             UsageBand = product.specificUsage,
             Edition = product.editionNumber,
@@ -972,7 +980,6 @@ namespace ProductCatalogueAPI.Controllers
             {
                 DatasetName = product.datasetName,
                 Package = package,
-                PairedActionsAvailable = s57 is not null,
                 Status = status switch
                 {
                     EncPackageStatus.Error => ProductStatus.Error,
@@ -1262,44 +1269,15 @@ namespace ProductCatalogueAPI.Controllers
             string Status,
             string Title,
             string Description);
-        /// <summary>Marks eligible tracks as ChangesDetected for the specified product type.</summary>
-        /// <param name="datasetNames">JSON array of dataset names of the selected type.</param>
-        /// <param name="productSpecification">Use S-101, S-57 or S-102.</param>
-        /// <param name="products">SQL repository for independently tracked bathymetric products.</param>
-        /// <param name="encWorkflow">Resolves and marks eligible ENC members together.</param>
-        /// <param name="token">Cancels the batch before it commits.</param>
-        /// <returns>HTTP 204 for a processed batch, HTTP 400 for invalid input, or HTTP 409 for conflicting changes.</returns>
-        [Authorize("productmanager:execute")]
-        [HttpPut("changes-detected")]
-        [Consumes("application/json")]
-        [RequestSizeLimit(4 * 1024 * 1024)]
-        public async Task<IActionResult> MarkChangesDetectedAsync([FromBody] string[] datasetNames, [FromQuery, SwaggerAllowedValues(ProductSpecificationNames.S57, ProductSpecificationNames.S101, ProductSpecificationNames.S102)] string productSpecification,
-            [FromServices] ProductRepository products, [FromServices] ScheduledEncWorkflow encWorkflow, CancellationToken token) {
-            if (!ProductSpecificationNames.TryParse(productSpecification, out var specification) ||
-                specification is not (ProductSpecification.S57 or ProductSpecification.S101 or ProductSpecification.S102))
-                return BadRequest("productSpecification must be S-57, S-101 or S-102.");
-            if (datasetNames is not { Length: <= 10_000 } || !datasetNames.All(specification == ProductSpecification.S102
-                    ? BathymetricSurfaceService.IsDatasetName : ScheduledEncWorkflow.ValidName))
-                return BadRequest("Provide up to 10,000 valid dataset names.");
-
-            var names = datasetNames.Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
-            var actor = User.Identity?.Name ?? "Authenticated worker";
-            if (specification == ProductSpecification.S102) {
-                await products.MarkBathymetricChangesDetectedAsync(names, actor, token);
-                return NoContent();
-            }
-            if (!_electronicProductManager.IsAvailable)
-                return StatusCode(StatusCodes.Status503ServiceUnavailable);
-            return await encWorkflow.MarkChangesDetectedAsync(names, specification.Value, actor, token)
-                ? NoContent() : Conflict("The selected ENC tracks changed during detection.");
-        }
-
-        /// <summary>Discards the exact current candidate or its owning pair.</summary>
+        /// <summary>Discards the latest standalone dataset candidate. ENC package candidates use the package route.</summary>
+        /// <param name="name">Name of the dataset.</param>
+        /// <param name="discard">Applies the candidate's transactional discard guards.</param>
+        /// <param name="token">Cancels the discard before it commits.</param>
         /// <param name="productSpecification">Optional exact specification of the dataset.</param>
+        /// <returns>HTTP 204 for a discarded candidate, or HTTP 409 when it is protected.</returns>
         [Authorize("productmanager:manage")]
         [HttpPut("{name}/discard")]
-        public async Task<IActionResult> Discard(string name, [FromServices] CandidateDiscard discard, [FromServices] IEncPackageRepository packages, CancellationToken token,
-            [FromBody(EmptyBodyBehavior = Microsoft.AspNetCore.Mvc.ModelBinding.EmptyBodyBehavior.Allow)] CandidateDiscardRequest? request = null,
+        public async Task<IActionResult> Discard(string name, [FromServices] CandidateDiscard discard, CancellationToken token,
             [FromQuery, SwaggerAllowedValues(ProductSpecificationNames.S57, ProductSpecificationNames.S101, ProductSpecificationNames.S102)] string? productSpecification = null) {
             if (!ProductSpecificationNames.TryParse(productSpecification, out var selectedSpecification) || selectedSpecification == ProductSpecification.S122)
                 return BadRequest("productSpecification must be S-57, S-101 or S-102.");
@@ -1307,70 +1285,51 @@ namespace ProductCatalogueAPI.Controllers
             if (product is null)
                 return NotFound();
             var actor = User.Identity?.Name ?? "Authenticated operator";
-            var package = await packages.GetCurrentForDatasetAsync(product.DatasetName, product.ProductSpecification, token);
-            if (request?.RejectedDeliveryIds is { Length: > 0 and <= 2 } rejected && request.PackageId is Guid expectedPackage) {
-                if (product.ProductSpecification != ProductSpecification.S101 || rejected.Any(id => id == Guid.Empty))
-                    return BadRequest();
-                var result = await packages.TryAcknowledgeFailureAsync(product.DatasetName, expectedPackage, rejected, actor,
-                    TimeProvider.System.GetUtcNow().UtcDateTime, token);
-                return result.Status is EncPackageFailureAcknowledgementStatus.Acknowledged or EncPackageFailureAcknowledgementStatus.AlreadyAcknowledged
-                    ? NoContent() : Conflict("The selected rejection cannot be retired.");
-            }
-            if (request is not null && request.PackageId != package?.Id)
-                return Conflict("The selected package changed.");
-            var discarded = package is null ? await discard.DiscardMemberAsync(product.DatasetName, product.ProductSpecification, actor, token)
-                : await discard.DiscardPackageAsync(package.Id, actor, token);
-            return discarded ? NoContent() : Conflict("There is no eligible candidate.");
+            return await discard.DiscardMemberAsync(product.DatasetName, product.ProductSpecification, actor, token)
+                ? NoContent() : Conflict("There is no eligible standalone candidate.");
         }
 
-        /// <summary>Blocks new export work and publication while preserving the current candidate.</summary>
-        /// <param name="productSpecification">Optional exact specification of the dataset.</param>
+        /// <summary>Places a manual hold on a standalone S-102 dataset while preserving its candidate.</summary>
+        /// <param name="name">Name of the dataset that owns the hold.</param>
+        /// <param name="locks">Coordinates mutations to the same track.</param>
+        /// <param name="token">Cancels the hold request.</param>
+        /// <param name="productSpecification">Optional specification; only S-102 supports a standalone hold.</param>
+        /// <returns>HTTP 204 when held, or HTTP 409 when a hold is blocked.</returns>
         [Authorize("productmanager:manage")]
         [HttpPut("{name}/hold")]
         public Task<IActionResult> Hold(string name, [FromServices] IDatasetLockService locks, CancellationToken token,
-            [FromServices] EncPackageControls controls, [FromBody(EmptyBodyBehavior = Microsoft.AspNetCore.Mvc.ModelBinding.EmptyBodyBehavior.Allow)] PackageHoldRequest? request = null,
-            [FromQuery, SwaggerAllowedValues(ProductSpecificationNames.S57, ProductSpecificationNames.S101, ProductSpecificationNames.S102)] string? productSpecification = null) =>
-            SetHoldAsync(name, true, locks, controls, request, productSpecification, token);
+            [FromQuery, SwaggerAllowedValues(ProductSpecificationNames.S102)] string? productSpecification = null) =>
+            SetHoldAsync(name, true, locks, productSpecification, token);
 
-        /// <summary>Releases a manual hold so the persisted source replay can resume.</summary>
-        /// <param name="productSpecification">Optional exact specification of the dataset.</param>
+        /// <summary>Releases the manual hold on a standalone S-102 dataset.</summary>
+        /// <param name="name">Name of the dataset that owns the hold.</param>
+        /// <param name="locks">Coordinates mutations to the same track.</param>
+        /// <param name="token">Cancels the release request.</param>
+        /// <param name="productSpecification">Optional specification; only S-102 supports a standalone hold.</param>
+        /// <returns>HTTP 204 when released, or HTTP 409 when a lease still protects the track.</returns>
         [Authorize("productmanager:manage")]
         [HttpDelete("{name}/hold")]
         public Task<IActionResult> Release(string name, [FromServices] IDatasetLockService locks, CancellationToken token,
-            [FromServices] EncPackageControls controls, [FromBody(EmptyBodyBehavior = Microsoft.AspNetCore.Mvc.ModelBinding.EmptyBodyBehavior.Allow)] PackageHoldRequest? request = null,
-            [FromQuery, SwaggerAllowedValues(ProductSpecificationNames.S57, ProductSpecificationNames.S101, ProductSpecificationNames.S102)] string? productSpecification = null) =>
-            SetHoldAsync(name, false, locks, controls, request, productSpecification, token);
+            [FromQuery, SwaggerAllowedValues(ProductSpecificationNames.S102)] string? productSpecification = null) =>
+            SetHoldAsync(name, false, locks, productSpecification, token);
 
-        /// <summary>Updates the exact package delivery pause using the operator's last observed version.</summary>
-        private async Task<IActionResult> SetPackageHoldAsync(string name, PackageHoldRequest request, bool paused, EncPackageControls controls, CancellationToken token) {
-            if (request.PackageId == Guid.Empty || request.ExpectedControlVersion < 0)
-                return BadRequest();
-            return await controls.SetPausedAsync(name, request.PackageId, request.ExpectedControlVersion, paused, token) is long controlVersion
-                ? Ok(new { request.PackageId, Paused = paused, ControlVersion = controlVersion })
-                : Conflict("The selected package changed or can no longer be paused or resumed.");
-        }
-
-        /// <summary>Resolves the product specification before applying a track hold or a paired ENC pause.</summary>
-        private async Task<IActionResult> SetHoldAsync(string name, bool enabled, IDatasetLockService locks, EncPackageControls controls,
-            PackageHoldRequest? request, string? productSpecification, CancellationToken token) {
-            if (!ProductSpecificationNames.TryParse(productSpecification, out var selectedSpecification) || selectedSpecification == ProductSpecification.S122)
-                return BadRequest("productSpecification must be S-57, S-101 or S-102.");
+        /// <summary>Resolves a standalone bathymetric dataset before acquiring its track hold.</summary>
+        private async Task<IActionResult> SetHoldAsync(string name, bool enabled, IDatasetLockService locks, string? productSpecification, CancellationToken token) {
+            if (!ProductSpecificationNames.TryParse(productSpecification, out var selectedSpecification) ||
+                selectedSpecification is not (null or ProductSpecification.S102))
+                return BadRequest("Dataset holds are only supported for S-102. Use the ENC package pause control for ENC products.");
             var catalogue = _electronicProductManager;
-            if (request is not null && selectedSpecification is null)
-                return await SetPackageHoldAsync(name, request, enabled, controls, token);
             var product = ExportProductResolver.Resolve(catalogue, name, selectedSpecification);
             if (product is null)
                 return NotFound();
-            if (request is not null) {
-                var source = ExportProductResolver.ResolveEncSource(catalogue, product);
-                return source is null ? Conflict("A package pause requires an ENC source.")
-                    : await SetPackageHoldAsync(source, request, enabled, controls, token);
-            }
+            if (product.ProductSpecification != ProductSpecification.S102)
+                return BadRequest("Dataset holds are only supported for S-102. Use the ENC package pause control for ENC products.");
             await using var gate = await locks.TryAcquireAsync(ProductTrackLockKey.For(product.DatasetName, product.ProductSpecification), token);
             if (gate is null)
                 return Conflict("The selected product is busy.");
             var track = await _workflowRepository.GetTrackAsync(product.DatasetName, product.ProductSpecification, token);
             if (!enabled) {
+                if (track?.HasLiveExecutionLease == true) return Conflict("The previous execution lease must expire before this hold can be released.");
                 if (track is { IsManuallyFrozen: true } &&
                     !await _workflowRepository.ClearManualFreezeAsync(track.Id, User.Identity?.Name, TimeProvider.System.GetUtcNow().UtcDateTime, token))
                     return Conflict("The previous execution lease must expire before this hold can be released.");
@@ -1380,20 +1339,13 @@ namespace ProductCatalogueAPI.Controllers
                 var version = await catalogue.ReadElectronicProductVersionAsync(product.DatasetName, product.ProductSpecification.ToString(), token);
                 if (version?.Edition is not int edition || version.Update is not int update)
                     return Conflict("No current published version is available.");
-                var engine = product.ProductSpecification == ProductSpecification.S102 ? ExportEngineKind.Hdf5 : ExportEngineKind.IsoIec8211;
-                track = await _workflowRepository.GetOrCreateTrackAsync(product.DatasetName, product.ProductSpecification, engine, edition, update, token);
+                track = await _workflowRepository.GetOrCreateTrackAsync(product.DatasetName, product.ProductSpecification, ExportEngineKind.Hdf5, edition, update, token);
             }
             if (track.IsManuallyFrozen)
                 return NoContent();
-            if (track.State == ProductState.InTransit || !await _workflowRepository.SetManualFreezeAsync(track.Id, User.Identity?.Name, TimeProvider.System.GetUtcNow().UtcDateTime, token))
+            if (!ProductActionService.CanHold(track) || !await _workflowRepository.SetManualFreezeAsync(track.Id, User.Identity?.Name, TimeProvider.System.GetUtcNow().UtcDateTime, token))
                 return Conflict("The product state prevents a hold.");
             return NoContent();
         }
     }
 }
-
-/// <summary>Optionally pins a discard to a package or supplies exact rejected deliveries to retire.</summary>
-public sealed record CandidateDiscardRequest(Guid? PackageId, Guid[]? RejectedDeliveryIds);
-
-/// <summary>Identifies the exact package and its current delivery control version.</summary>
-public sealed record PackageHoldRequest(Guid PackageId, long ExpectedControlVersion);

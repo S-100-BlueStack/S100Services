@@ -313,12 +313,12 @@ namespace TestProductCatalogueAPI.Unit.Api
             var aoi = Assert.Single(aois);
             Assert.Equal(geometry, aoi.Geometry);
             Assert.NotNull(aoi.Attributes);
-            Assert.False(aoi.Attributes.PairedActionsAvailable);
+            Assert.Empty(aoi.Attributes.AvailableActions);
             Assert.Null(aoi.Attributes.Package);
             var status = Assert.IsType<ApiResponse<Attributes>>(
                 Assert.IsType<OkObjectResult>(await controller.GetElectronicProductPackageStatus(name, default)).Value).Data;
             Assert.Equal(name, status!.DatasetName);
-            Assert.False(status.PairedActionsAvailable);
+            Assert.Empty(status.AvailableActions);
         }
 
         [Fact]

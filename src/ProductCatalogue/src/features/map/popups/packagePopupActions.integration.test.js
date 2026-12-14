@@ -253,24 +253,26 @@ function createHarness({ diagnosticLookup = [] } = {}) {
               S101: { DatasetName: "PRIMARY" },
               S57: { DatasetName: "SECONDARY" },
             },
-            Actions: {
+            AvailableActions: read("AvailableActions"),
+            PackageControl: {
               ...actionsSnapshot,
               PackageId: packageId,
               ControlVersion: 0,
               RejectedDeliveryIds:
-                read("CanAcknowledge") === true ? ["71ccb411-30f7-4b58-bb85-4af5f6c9872f"] : [],
+                read("AvailableActions")?.includes("Acknowledge") ? ["71ccb411-30f7-4b58-bb85-4af5f6c9872f"] : [],
             },
           },
         });
       }
-      if (url === "/publication/PRIMARY" && options.method === "PUT") {
+      if (url === "/datasets/PRIMARY/publications?productSpecification=S-101" && options.method === "POST") {
         sendHandler(options);
         return json({ jobId: "send-test" });
       }
       if (url === "/jobs/send-test") {
-        return json({ State: "Succeeded", JobType: "PublishDataset", DatasetName: "PRIMARY" });
+        return json({ State: "Succeeded", JobType: "PublishDataset", PackageName: "PRIMARY",
+          PackageId: actionsSnapshot?.PackageId ?? actionsSnapshot?.packageId });
       }
-      if (url === "/products/PRIMARY/discard" && options.method === "PUT") {
+      if (url === "/packages/PRIMARY/discard" && options.method === "PUT") {
         discardHandler();
         return new Response(null, { status: 204 });
       }
@@ -404,11 +406,8 @@ test("completed Discard updates current popup attributes without closing the pop
     packageId: "71ccb411-30f7-4b58-bb85-4af5f6c9872e",
     sourceDatasetName: "PRIMARY",
     paused: false,
-    canPause: true,
-    canResume: false,
-    canDiscard: true,
     eligibleMembers: [],
-  });
+   AvailableActions: ["Pause", "Discard"] });
   h.onDiscard(() => {
     discarded = true;
   });
@@ -448,7 +447,7 @@ test("completed Discard updates current popup attributes without closing the pop
     discardButton.click();
     await h.settle();
     assert.equal(discarded, false);
-    assert.equal(h.requests.filter((item) => item.url === "/products/PRIMARY/discard").length, 0);
+    assert.equal(h.requests.filter((item) => item.url === "/packages/PRIMARY/discard").length, 0);
     confirmation.cancelButton.click();
     await h.settle();
     h.frames();
@@ -488,7 +487,7 @@ test("completed Discard updates current popup attributes without closing the pop
     assert.equal(popup.querySelector(".popup-section"), section);
     assert.equal(popup.querySelectorAll(".popup-action-bar__action")[1], discardButton);
     assert.equal(h.requests.filter((item) => item.url === "/products/PRIMARY").length >= 2, true);
-    assert.equal(h.requests.filter((item) => item.url === "/products/PRIMARY/discard").length, 1);
+    assert.equal(h.requests.filter((item) => item.url === "/packages/PRIMARY/discard").length, 1);
   } finally {
     h.destroy();
   }
@@ -1150,26 +1149,22 @@ test("standalone Product with no active package does not probe package actions",
   }
 });
 
-test("PascalCase CanSend from product status enables the actual popup Send button", async () => {
+test("PascalCase AvailableActions from product status enables the actual popup Send button", async () => {
   const h = createHarness();
   h.actions({
     PackageId: "f2fa2ec0-3fe9-4dae-b2d4-bc9c44d518bd",
     SourceDatasetName: "PRIMARY",
     Paused: false,
     ControlVersion: null,
-    CanPause: true,
-    CanResume: false,
-    CanDiscard: true,
     EligibleMembers: [
       { Key: "s101", DatasetName: "PRIMARY" },
       { Key: "s57", DatasetName: "SECONDARY" },
     ],
     RestrictionCode: null,
-    CanSend: true,
     Status: 2,
     BuiltAtUtc: "2026-11-11T13:22:30.53Z",
     ErrorMessage: null,
-  });
+   AvailableActions: ["Pause", "Discard", "Publish"] });
   try {
     const popup = h.open();
     await h.settle();
@@ -1189,7 +1184,7 @@ test("PascalCase CanSend from product status enables the actual popup Send butto
         SourceDatasetName: "PRIMARY",
         Paused: false,
         EligibleMembers: [],
-        CanSend: false,
+        AvailableActions: [],
       });
     });
     button.click();
@@ -1203,20 +1198,17 @@ test("PascalCase CanSend from product status enables the actual popup Send butto
   }
 });
 
-test("refreshing an open popup reloads CanSend even when member metadata is unchanged", async () => {
+test("refreshing an open popup reloads AvailableActions even when member metadata is unchanged", async () => {
   const h = createHarness();
   const state = {
     PackageId: "f2fa2ec0-3fe9-4dae-b2d4-bc9c44d518bd",
     SourceDatasetName: "PRIMARY",
     Paused: false,
-    CanPause: true,
-    CanResume: false,
-    CanDiscard: true,
+    AvailableActions: ["Pause", "Discard"],
     EligibleMembers: [
       { Key: "s101", DatasetName: "PRIMARY" },
       { Key: "s57", DatasetName: "SECONDARY" },
     ],
-    CanSend: false,
     Status: 2,
   };
   h.actions(state);
@@ -1228,7 +1220,7 @@ test("refreshing an open popup reloads CanSend even when member metadata is unch
       .find((item) => item.dataset.popupActionId === "package-send-accept");
     assert.equal(button.getAttribute("aria-disabled"), "true");
     button.focus();
-    h.actions({ ...state, CanSend: true });
+    h.actions({ ...state, AvailableActions: ["Pause", "Discard", "Publish"] });
     await refreshOpenProductPopup("PRIMARY");
     await h.settle();
     assert.equal(button.getAttribute("aria-disabled"), "false");
@@ -1242,17 +1234,13 @@ test("refreshing an open popup reloads CanSend even when member metadata is unch
     h.destroy();
   }
 });
-test("CanAcknowledge switches the same focused popup action between Send and Accept", async () => {
+test("Acknowledge switches the same focused popup action between Send and Accept", async () => {
   const h = createHarness();
   const snapshot = {
     packageId: "71ccb411-30f7-4b58-bb85-4af5f6c9872e",
     sourceDatasetName: "PRIMARY",
     paused: false,
-    canPause: false,
-    canResume: false,
-    canDiscard: false,
-    canSend: false,
-    canAcknowledge: true,
+    AvailableActions: ["Acknowledge"],
     status: 4,
     eligibleMembers: [],
   };
@@ -1271,7 +1259,7 @@ test("CanAcknowledge switches the same focused popup action between Send and Acc
     assert.equal(accept.getAttribute("aria-label"), "Accept");
     const section = popup.querySelector(".popup-section");
     accept.focus();
-    h.actions({ ...snapshot, canAcknowledge: false });
+    h.actions({ ...snapshot, AvailableActions: [] });
     await refreshOpenProductPopup("PRIMARY");
     await h.settle();
     assert.equal(popup.querySelector(".popup-section"), section);
@@ -1318,12 +1306,8 @@ test("current popup diagnostics can clear and return without granting Send or ch
     sourceDatasetName: "PRIMARY",
     paused: false,
     status: 4,
-    canPause: true,
-    canDiscard: true,
-    canSend: false,
-    canAcknowledge: false,
     eligibleMembers: [],
-  });
+   AvailableActions: ["Pause", "Discard"] });
   try {
     await loadStatuses();
     const popup = h.open();

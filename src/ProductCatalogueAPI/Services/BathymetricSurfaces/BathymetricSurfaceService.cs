@@ -6,6 +6,8 @@ using Microsoft.Extensions.Options;
 using ProductCatalogueAPI.Contracts;
 using ProductCatalogueAPI.Data.Models;
 using ProductCatalogueAPI.Catalogue;
+using ProductCatalogueAPI.Data.Repositories;
+using ProductCatalogueAPI.Services.Operations;
 using static ProductCatalogueAPI.Contracts.ResponseTypes;
 
 namespace ProductCatalogueAPI.Services.BathymetricSurfaces;
@@ -38,17 +40,17 @@ public sealed class BathymetricSurfaceService(IS128Catalogue productManager, DbC
     }
 
     /// <summary>Reads the independent workflow state for one current bathymetric dataset.</summary>
-    internal async Task<ExternalProductExportResponse?> GetCurrentAsync(string name, CancellationToken token) {
+    internal async Task<ExternalProductExportResponse?> GetCurrentAsync(string name, CancellationToken token, ActionPermissions permissions = default) {
         if (ResolveDataset(name) is not { } product)
             return null;
         var states = await ReadStatesAsync(product.DatasetName, token);
-        return Project(product.DatasetName, product.PublishedEdition, states.GetValueOrDefault(product.DatasetName));
+        return Project(product.DatasetName, product.PublishedEdition, states.GetValueOrDefault(product.DatasetName), permissions);
     }
 
     /// <summary>Loads the latest independent candidate, delivery and active producer work in a single query.</summary>
     private async Task<Dictionary<string, SurfaceState>> ReadStatesAsync(string? name, CancellationToken token) {
         using var db = connections.Create();
-        var rows = await db.QueryAsync<SurfaceState>(new CommandDefinition("""
+        var rows = await db.QueryAsync<SurfaceState>(new CommandDefinition($$"""
             WITH names AS (
                 SELECT p.dataset_name FROM dbo.Product p JOIN dbo.ProductExportTrack t ON t.product_id = p.product_id
                 WHERE t.product_specification = 'S102' AND (@Name IS NULL OR p.dataset_name = @Name)
@@ -57,7 +59,12 @@ public sealed class BathymetricSurfaceService(IS128Catalogue productManager, DbC
                 WHERE job_type = @Export AND finished_at_utc IS NULL AND (@Name IS NULL OR work_key = @Name)
             )
             SELECT n.dataset_name AS DatasetName, r.product_revision_id AS RevisionId, t.candidate_edition AS Edition,
-                t.state AS State, COALESCE(t.updated_at_utc, CONVERT(datetime2(7), j.created_at_utc)) AS UpdatedAtUtc,
+                t.state AS State, t.product_export_track_id AS TrackId, t.candidate_update AS CandidateUpdate, t.candidate_previous_state AS PreviousState,
+                CONVERT(bit, CASE WHEN {{ProductRepository.ActiveWorkPredicate()}} THEN 1 ELSE 0 END) AS HasActiveWork,
+                CONVERT(bit, CASE WHEN EXISTS (SELECT 1 FROM dbo.ProductDelivery d1 WHERE d1.product_revision_id = r.product_revision_id AND d1.status <> 'NotDelivered') THEN 1 ELSE 0 END) AS HasProtectedDelivery,
+                CONVERT(bit, CASE WHEN EXISTS (SELECT 1 FROM dbo.ProductDelivery d1 WHERE d1.product_revision_id = r.product_revision_id AND d1.status <> 'NotDelivered' AND NOT (d1.status = 'Rejected' AND t.state = 7)) THEN 1 ELSE 0 END) AS HasProtectedDiscardDelivery,
+                CONVERT(bit, CASE WHEN EXISTS (SELECT 1 FROM dbo.ProductArtifact a1 WHERE a1.product_revision_id = r.product_revision_id AND a1.artifact_kind = 'ExchangeSet') THEN 1 ELSE 0 END) AS HasExchangeSet,
+                COALESCE(t.updated_at_utc, CONVERT(datetime2(7), j.created_at_utc)) AS UpdatedAtUtc,
                 a.product_artifact_id AS ValidationArtifactId, d.delivery_id AS DeliveryId, d.status AS DeliveryStatus,
                 TRY_CONVERT(int, JSON_VALUE(deliveryJob.payload, '$.Mode')) AS DeliveryMode,
                 j.job_id AS ActiveJobId, j.state AS JobState,
@@ -82,8 +89,7 @@ public sealed class BathymetricSurfaceService(IS128Catalogue productManager, DbC
     }
 
     /// <summary>Maps producer, validation and delivery state onto the independent map layer.</summary>
-    private ExternalProductExportResponse Project(string name, int? publishedEdition, SurfaceState? state) {
-        var mode = delivery.Get(SendToIcEncOptions.BathymetricSectionName).Mode;
+    private ExternalProductExportResponse Project(string name, int? publishedEdition, SurfaceState? state, ActionPermissions permissions = default) {
         var status = state switch {
             { DeliveryStatus: "Sending" } => ExternalProductExportStatus.Sending,
             { DeliveryStatus: "Uncertain" } => ExternalProductExportStatus.DeliveryNeedsReview,
@@ -101,8 +107,13 @@ public sealed class BathymetricSurfaceService(IS128Catalogue productManager, DbC
         return new(name, state?.RevisionId ?? state?.ActiveJobId, state?.Edition, status,
             state?.UpdatedAtUtc is DateTime updated ? DateTime.SpecifyKind(updated, DateTimeKind.Utc) : null,
             state?.ValidationArtifactId, state?.DeliveryId, state?.DeliveryMode) {
-            CanPublish = status == ExternalProductExportStatus.ReadyForDistribution &&
-                state is { Held: false, RevisionId: not null, ActiveJobId: null } && mode == SendToIcEncMode.Simulation
+            AvailableActions = state?.HasActiveWork == true || state?.ActiveJobId is not null ? [] :
+                ProductActionService.DatasetActions(Specification, state is { TrackId: not null, State: not null } ? new ProductExportTrackRecord {
+                    Id = state.TrackId.Value, DatasetName = name, ProductSpecification = Specification, State = state.State.Value,
+                    CandidateEdition = state.Edition, CandidateUpdate = state.CandidateUpdate, CandidatePreviousState = state.PreviousState,
+                    IsManuallyFrozen = state.Held, HasActiveWork = state.HasActiveWork, LatestRevisionId = state.RevisionId, HasExchangeSet = state.HasExchangeSet,
+                    HasProtectedDelivery = state.HasProtectedDelivery, HasProtectedDiscardDelivery = state.HasProtectedDiscardDelivery
+                } : null, false, false, permissions, publishedEdition.HasValue)
         };
     }
 
@@ -120,6 +131,13 @@ public sealed class BathymetricSurfaceService(IS128Catalogue productManager, DbC
         public Guid? ActiveJobId { get; set; }
         public ScheduledJobState? JobState { get; set; }
         public bool Held { get; set; }
+        public Guid? TrackId { get; set; }
+        public int? CandidateUpdate { get; set; }
+        public ProductState? PreviousState { get; set; }
+        public bool HasActiveWork { get; set; }
+        public bool HasProtectedDelivery { get; set; }
+        public bool HasProtectedDiscardDelivery { get; set; }
+        public bool HasExchangeSet { get; set; }
     }
 
     /// <summary>Resolves the canonical name of a dataset currently classified as a bathymetric surface.</summary>

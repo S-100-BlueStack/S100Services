@@ -64,8 +64,21 @@ public sealed class ProductExportTrackRecord
     /// <summary>Gets or sets the latest user-safe failure message recorded for this track.</summary>
     public string? ErrorMessage { get; set; }
 
-    /// <summary>Gets or sets whether an independent manual hold is active for this track.</summary>
+    /// <summary>Gets or sets whether a persisted manual hold is active for this track.</summary>
     public bool IsManuallyFrozen { get; set; }
+
+    /// <summary>Unfinished work for this track or its active package.</summary>
+    public bool HasActiveWork { get; set; }
+    /// <summary>Whether a held execution still has a live lease.</summary>
+    public bool HasLiveExecutionLease { get; set; }
+    /// <summary>Latest persisted revision, used only for eligibility and internal execution.</summary>
+    public Guid? LatestRevisionId { get; set; }
+    /// <summary>Whether the exact latest revision owns a compiled exchange set.</summary>
+    public bool HasExchangeSet { get; set; }
+    /// <summary>Whether delivery evidence protects the current candidate from a new handoff or discard.</summary>
+    public bool HasProtectedDelivery { get; set; }
+    /// <summary>Delivery evidence blocks discard unless it is the current terminal rejection.</summary>
+    public bool HasProtectedDiscardDelivery { get; set; }
 }
 
 /// <summary>

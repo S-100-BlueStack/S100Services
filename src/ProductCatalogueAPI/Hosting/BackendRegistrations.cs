@@ -29,6 +29,7 @@ public static class BackendRegistrations
         services.AddSingleton<DbConnectionFactory>();
         services.AddScoped<BathymetricSurfaceService>();
         services.AddScoped<EncPackageControls>();
+        services.AddScoped<ProductActionService>();
         services.AddScoped<ScheduledBathymetricWorkflow>();
         services.AddScoped<ProductRepository>();
         services.AddScoped<IProductRepository>(provider => provider.GetRequiredService<ProductRepository>());

@@ -34,6 +34,9 @@ public sealed class CandidateDiscard(DbConnectionFactory connections, IProductWo
             """, new { TrackId = trackId, RevisionId = revisionId }, tx, cancellationToken: token));
         if (exactStandalone != 1)
             return false;
+        var current = (await ProductRepository.ReadActionTracksAsync(db, tx, [name], token)).SingleOrDefault(t => t.Id == trackId);
+        if (current is null || current.LatestRevisionId != revisionId || !ProductActionService.CanDiscardMember(current))
+            return false;
         try {
             await ProductRepository.DiscardCandidateAsync(db, tx, trackId, actor, clock.GetUtcNow().UtcDateTime, token);
         }

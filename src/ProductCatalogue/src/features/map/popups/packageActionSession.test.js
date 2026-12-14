@@ -1,12 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createPackageActionSession, isPackageDemoEnabled } from "./packageActionSession.js";
+import { createPopupWorkflowActions } from "./popupWorkflowActions.js";
 
 const packageId = "71ccb411-30f7-4b58-bb85-4af5f6c9872e";
 const deliveryId = "f2fa2ec0-3fe9-4dae-b2d4-bc9c44d518bd";
 const base = "products/PRIMARY";
+const packagePath = "packages/PRIMARY";
 
-function fixture({ packageFields, actions }) {
+function fixture({ packageFields, actions, availableActions = ["Pause", "Discard"] }) {
   return {
     Data: {
       Package: {
@@ -17,14 +19,11 @@ function fixture({ packageFields, actions }) {
         Status: 2,
         ...packageFields,
       },
-      Actions: {
+      AvailableActions: availableActions,
+      PackageControl: {
         PackageId: packageId,
         Paused: false,
         ControlVersion: 0,
-        CanPause: true,
-        CanResume: false,
-        CanDiscard: true,
-        CanSend: false,
         RejectedDeliveryIds: [],
         ...actions,
       },
@@ -57,14 +56,13 @@ function harness({
         if (response) return response;
       }
       if (path === `${base}/status`) return { success: true, data: snapshot };
-      if (path === `${base}/hold`) {
+      if (path === `${packagePath}/pause`) {
         const paused = options.method === "PUT";
-        Object.assign(snapshot.Data.Actions, {
+        Object.assign(snapshot.Data.PackageControl, {
           Paused: paused,
           ControlVersion: body.expectedControlVersion + 1,
-          CanPause: !paused,
-          CanResume: paused,
         });
+        snapshot.Data.AvailableActions = [paused ? "Resume" : "Pause", "Discard"];
         return {
           success: true,
           data: {
@@ -74,7 +72,7 @@ function harness({
           },
         };
       }
-      if (path === `${base}/discard`) return { success: true, status: 204 };
+      if (path === `${packagePath}/discard`) return { success: true, status: 204 };
       throw new Error(`Unexpected request ${path}`);
     },
     notify: Object.fromEntries(
@@ -110,8 +108,8 @@ test("Pause and Resume use the same resource and exact successive control versio
   assert.deepEqual(
     h.calls.filter(({ method }) => method !== "GET"),
     [
-      { path: `${base}/hold`, method: "PUT", body: { packageId, expectedControlVersion: 0 } },
-      { path: `${base}/hold`, method: "DELETE", body: { packageId, expectedControlVersion: 1 } },
+      { path: `${packagePath}/pause`, method: "PUT", body: { packageId, expectedControlVersion: 0 } },
+      { path: `${packagePath}/pause`, method: "DELETE", body: { packageId, expectedControlVersion: 1 } },
     ]
   );
   h.session.destroy();
@@ -150,7 +148,7 @@ test("Discard waits for the server transaction and refreshes the popup before su
     h.notices.map(([level]) => level),
     ["success", "warning"]
   );
-  assert.deepEqual(h.calls[1], { path: `${base}/discard`, method: "PUT", body: { packageId } });
+  assert.deepEqual(h.calls[1], { path: `${packagePath}/discard`, method: "PUT", body: { packageId } });
   assert.equal(h.session.projection(), null);
   h.session.destroy();
 });
@@ -168,32 +166,33 @@ test("a stale pre-pause read cannot restore pre-pause eligibility", async () => 
   });
   await h.session.start();
   const old = h.session.refresh();
-  assert.equal(await h.session.invoke("pause"), true);
+  assert.equal(await h.session.invoke("pause"), false);
+  assert.equal(await h.session.refresh(), true);
   finishOldRead({ success: true, data: fixture({}) });
   assert.equal(await old, false);
-  assert.equal(h.session.projection().paused, true);
+  assert.equal(h.session.projection().paused, false);
   h.session.destroy();
 });
 
 test("publication pins the package and verifies job type, source and completion", async () => {
-  const snapshot = fixture({ actions: { CanSend: true } });
+  const snapshot = fixture({ availableActions: ["Publish"] });
   const h = harness({
     snapshot,
     respond: (path) => {
-      if (path === "publication/PRIMARY")
+      if (path === "datasets/PRIMARY/publications?productSpecification=S-101")
         return { success: true, status: 202, data: { jobId: "send-1" } };
       if (path === "jobs/send-1") {
-        snapshot.Data.Actions.CanSend = false;
+        snapshot.Data.AvailableActions = [];
         return {
           success: true,
-          data: { State: "Succeeded", JobType: "PublishDataset", DatasetName: "PRIMARY" },
+          data: { State: "Succeeded", JobType: "PublishDataset", PackageName: "PRIMARY", PackageId: packageId },
         };
       }
     },
   });
   await h.session.start();
   assert.equal(await h.session.invoke("send"), true);
-  assert.deepEqual(h.calls[1], { path: "publication/PRIMARY", method: "PUT", body: { packageId } });
+  assert.deepEqual(h.calls[1], { path: "datasets/PRIMARY/publications?productSpecification=S-101", method: "POST", body: { packageId } });
   assert.equal(h.calls[2].path, "jobs/send-1");
   assert.equal(h.session.projection().actionEligibility.send, false);
   h.session.destroy();
@@ -201,9 +200,9 @@ test("publication pins the package and verifies job type, source and completion"
 
 test("a hold, non-ready package or unknown status blocks publication", async () => {
   for (const snapshot of [
-    fixture({ actions: { Paused: true, CanSend: true } }),
+    fixture({ actions: { Paused: true }, availableActions: [] }),
     ...[0, 3, 4, 5, undefined].map((Status) =>
-      fixture({ packageFields: { Status }, actions: { CanSend: true } })
+      fixture({ packageFields: { Status }, availableActions: [] })
     ),
   ]) {
     const h = harness({ snapshot });
@@ -219,7 +218,7 @@ test("Accept retires only the exact rejected delivery and package", async () => 
   const h = harness({
     snapshot: fixture({
       packageFields: { Status: 4 },
-      actions: { RejectedDeliveryIds: [deliveryId] },
+      availableActions: ["Acknowledge"], actions: { RejectedDeliveryIds: [deliveryId] },
     }),
     onAcknowledgeSucceeded: () => {
       retired++;
@@ -229,7 +228,7 @@ test("Accept retires only the exact rejected delivery and package", async () => 
   assert.equal(h.session.projection().primaryAction, "accept");
   assert.equal(await h.session.invoke("accept"), true);
   assert.deepEqual(h.calls[1], {
-    path: `${base}/discard`,
+    path: `${packagePath}/discard`,
     method: "PUT",
     body: { packageId, rejectedDeliveryIds: [deliveryId] },
   });
@@ -241,7 +240,7 @@ test("Accept retires only the exact rejected delivery and package", async () => 
 test("Accept stays unavailable without a bounded list of rejected delivery IDs", async () => {
   for (const RejectedDeliveryIds of [undefined, [], [1], [deliveryId, deliveryId, deliveryId]]) {
     const h = harness({
-      snapshot: fixture({ packageFields: { Status: 4 }, actions: { RejectedDeliveryIds } }),
+      snapshot: fixture({ packageFields: { Status: 4 }, availableActions: ["Acknowledge"], actions: { RejectedDeliveryIds } }),
     });
     await h.session.start();
     assert.equal(await h.session.invoke("accept"), false);
@@ -256,7 +255,7 @@ test("a conflicting or late rejection write cannot retire another selection", as
   const h = harness({
     snapshot: fixture({
       packageFields: { Status: 4 },
-      actions: { RejectedDeliveryIds: [deliveryId] },
+      availableActions: ["Acknowledge"], actions: { RejectedDeliveryIds: [deliveryId] },
     }),
     respond: (path) =>
       path.endsWith("/discard")
@@ -275,4 +274,31 @@ test("a conflicting or late rejection write cannot retire another selection", as
   assert.equal(await action, false);
   assert.equal(retired, 0);
   assert.equal(h.notices.length, 0);
+});
+
+
+test("ENC member hold and release are ignored even if a stale server advertises them", async () => {
+  const h = harness({ snapshot: fixture({ packageFields: {
+    S101: { DatasetName: "PRIMARY", AvailableActions: ["Hold"] },
+    S57: { DatasetName: "SECONDARY", AvailableActions: ["Release"] },
+  } }) });
+  await h.session.start();
+  assert.equal(h.session.projection().actionEligibility.pause, true);
+  assert.equal(await h.session.invoke("s101:Hold"), false);
+  assert.equal(await h.session.invoke("s57:Release"), false);
+  assert.equal(h.calls.length, 1);
+  assert.equal(await h.session.invoke("pause"), true);
+  assert.equal(h.calls[1].path, `${packagePath}/pause`);
+  h.session.destroy();
+});
+
+
+test("package action bar renders one package-wide pause or resume and no member controls", () => {
+  for (const paused of [false, true]) {
+    const controls = createPopupWorkflowActions({
+      subject: "package", paused,
+      datasetActions: [{ operation: "s101:Hold", action: "Hold", specification: "S-101" }],
+    });
+    assert.deepEqual(controls.map(({ operation }) => operation), [paused ? "resume" : "pause", "discard", "send"]);
+  }
 });

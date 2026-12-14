@@ -279,30 +279,6 @@ public sealed class ProductRepository(DbConnectionFactory connectionFactory) : I
         return await connection.QuerySingleAsync<ProductExportTrackRecord>(new CommandDefinition(TrackSelectByIdSql, new { TrackId = trackId }, transaction, cancellationToken: cancellationToken));
     }
 
-    /// <summary>Marks eligible existing dataset tracks and their history in one SQL transaction.</summary>
-    /// <param name="datasetNames">Names of the tracks requested by the caller.</param>
-    /// <param name="owner">Authenticated actor recorded in history.</param>
-    /// <param name="token">Cancels the transaction before commit.</param>
-    internal async Task MarkBathymetricChangesDetectedAsync(string[] datasetNames, string owner, CancellationToken token) {
-        if (datasetNames.Length == 0)
-            return;
-
-        await using var connection = (SqlConnection)_connectionFactory.Create();
-        await connection.OpenAsync(token);
-        await using var transaction = await connection.BeginTransactionAsync(token);
-        var trackIds = new List<Guid>(datasetNames.Length);
-        foreach (var names in datasetNames.Chunk(1000)) {
-            trackIds.AddRange(await connection.QueryAsync<Guid>(new CommandDefinition("""
-                SELECT t.product_export_track_id
-                FROM dbo.ProductExportTrack t JOIN dbo.Product p ON p.product_id = t.product_id
-                WHERE t.product_specification = 'S102' AND p.dataset_name IN @Names;
-                """, new { Names = names }, transaction, cancellationToken: token)));
-        }
-        foreach (var ids in trackIds.Chunk(1000))
-            await MarkChangesDetectedAsync(connection, transaction, ids, owner, token);
-        await transaction.CommitAsync(CancellationToken.None);
-    }
-
     /// <summary>Checks whether the track can become ChangesDetected before a detector selects it for mutation.</summary>
     /// <param name="track">Current workflow track with its hold projection.</param>
     /// <returns>Whether the track is eligible for the detector transition.</returns>
@@ -576,27 +552,15 @@ public sealed class ProductRepository(DbConnectionFactory connectionFactory) : I
     /// <inheritdoc/>
     public async Task<bool> SetManualFreezeAsync(Guid trackId, string? owner, DateTime occurredAtUtc, CancellationToken cancellationToken = default) {
         using var connection = _connectionFactory.Create();
-        return await connection.QuerySingleAsync<bool>(new CommandDefinition("""
+        return await connection.QuerySingleAsync<bool>(new CommandDefinition($$"""
             INSERT INTO dbo.ProductExportTrackFreezeHold
                 (product_export_track_id, frozen_at_utc, frozen_by)
             SELECT @TrackId, @OccurredAtUtc, @Owner
             WHERE EXISTS (
                 SELECT 1
-                FROM dbo.ProductExportTrack WITH (UPDLOCK, HOLDLOCK)
-                WHERE product_export_track_id = @TrackId AND state NOT IN @BlockedStates
-            )
-              AND NOT EXISTS (
-                SELECT 1
-                FROM dbo.ProductExportTrack t
-                JOIN dbo.Product p ON p.product_id = t.product_id
-                JOIN dbo.EncPackage ep WITH (UPDLOCK, HOLDLOCK) ON
-                    (t.product_specification = 'S101' AND ep.source_dataset_name = p.dataset_name) OR
-                    (t.product_specification = 'S57' AND ep.s57_dataset_name = p.dataset_name)
-                JOIN dbo.Product peer ON peer.dataset_name = CASE t.product_specification
-                    WHEN 'S101' THEN ep.s57_dataset_name ELSE ep.source_dataset_name END
-                JOIN dbo.ProductExportTrack peerTrack WITH (UPDLOCK, HOLDLOCK) ON peerTrack.product_id = peer.product_id
-                    AND peerTrack.product_specification = CASE t.product_specification WHEN 'S101' THEN 'S57' ELSE 'S101' END
-                WHERE t.product_export_track_id = @TrackId AND peerTrack.state = @ChangesDetected
+                FROM dbo.ProductExportTrack t WITH (UPDLOCK, HOLDLOCK) JOIN dbo.Product p ON p.product_id = t.product_id
+                WHERE t.product_export_track_id = @TrackId AND t.product_specification = 'S102'
+                  AND t.state IN @AllowedStates AND NOT {{ActiveWorkPredicate(locked: true)}}
             )
               AND NOT EXISTS (
                 SELECT 1
@@ -605,8 +569,8 @@ public sealed class ProductRepository(DbConnectionFactory connectionFactory) : I
             );
 
             SELECT CONVERT(bit, CASE WHEN @@ROWCOUNT = 1 THEN 1 ELSE 0 END);
-            """, new { TrackId = trackId, Owner = owner, OccurredAtUtc = occurredAtUtc, ChangesDetected = ProductState.ChangesDetected,
-                BlockedStates = new[] { ProductState.ChangesDetected, ProductState.InTransit, ProductState.AcceptedForDistribution } }, cancellationToken: cancellationToken));
+            """, new { TrackId = trackId, Owner = owner, OccurredAtUtc = occurredAtUtc,
+                AllowedStates = ProductActionService.HoldStates }, cancellationToken: cancellationToken));
     }
 
     /// <inheritdoc/>
@@ -615,6 +579,7 @@ public sealed class ProductRepository(DbConnectionFactory connectionFactory) : I
         return await connection.QuerySingleAsync<bool>(new CommandDefinition("""
             DELETE FROM dbo.ProductExportTrackFreezeHold
             WHERE product_export_track_id = @TrackId
+              AND EXISTS (SELECT 1 FROM dbo.ProductExportTrack t WHERE t.product_export_track_id = @TrackId AND t.product_specification = 'S102')
               AND NOT EXISTS (
                 SELECT 1 FROM dbo.Job j
                 JOIN dbo.ProductRevision r ON r.product_revision_id = j.revision_id
@@ -769,7 +734,27 @@ public sealed class ProductRepository(DbConnectionFactory connectionFactory) : I
         LEFT JOIN dbo.ProductExportTrackFreezeHold freeze ON freeze.product_export_track_id = t.product_export_track_id
         """;
 
-    private const string TrackSelectBaseSql = """
+    /// <summary>Finds unfinished work for a track or its package, including pre-reservation publication jobs.</summary>
+    internal static string ActiveWorkPredicate(bool locked = false, string jobFilter = "1 = 1") => $$"""
+        EXISTS (SELECT 1 FROM dbo.Job j {{(locked ? "WITH (UPDLOCK, HOLDLOCK)" : "")}}
+            WHERE j.finished_at_utc IS NULL AND ({{jobFilter}}) AND (
+                (j.job_type = 2 AND t.product_specification IN ('S101','S57') AND
+                    (j.work_key = p.dataset_name OR JSON_VALUE(j.payload, '$.Mapped') = p.dataset_name)) OR
+                (j.job_type = 11 AND t.product_specification = 'S102' AND j.work_key = p.dataset_name) OR
+                (j.job_type = 12 AND t.product_specification = 'S102' AND JSON_VALUE(j.payload, '$.DatasetName') = p.dataset_name) OR
+                EXISTS (SELECT 1 FROM dbo.ProductRevision jr WHERE jr.product_export_track_id = t.product_export_track_id
+                    AND (jr.product_revision_id = j.revision_id OR jr.product_revision_id = j.related_revision_id)) OR
+                EXISTS (SELECT 1 FROM dbo.EncPackage ep WHERE j.package_id = ep.package_id AND
+                    ((t.product_specification = 'S101' AND ep.source_dataset_name = p.dataset_name) OR
+                     (t.product_specification = 'S57' AND ep.s57_dataset_name = p.dataset_name)))))
+        """;
+
+    /// <summary>Reads exact tracks with update locks for an operator mutation, including the unfinished-work range.</summary>
+    internal static async Task<ProductExportTrackRecord[]> ReadActionTracksAsync(IDbConnection db, IDbTransaction tx, string[] names, CancellationToken token) =>
+        (await db.QueryAsync<ProductExportTrackRecord>(new CommandDefinition(
+            BuildTrackSelect(locked: true) + " WHERE p.dataset_name IN @Names;", new { Names = names }, tx, cancellationToken: token))).ToArray();
+
+    private static string BuildTrackSelect(bool locked = false) => $$"""
         SELECT t.product_export_track_id AS Id, p.dataset_name AS DatasetName,
                t.product_specification AS ProductSpecification, t.export_engine AS Engine,
                t.state AS State, t.published_edition AS PublishedEdition, t.published_update AS PublishedUpdate,
@@ -777,11 +762,20 @@ public sealed class ProductRepository(DbConnectionFactory connectionFactory) : I
                t.candidate_previous_state AS CandidatePreviousState, t.updated_at_utc AS UpdatedAtUtc,
                CONVERT(bit, CASE WHEN freeze.product_export_track_id IS NULL THEN 0 ELSE 1 END) AS IsManuallyFrozen,
                h.error_code AS ErrorCode, h.error_message AS ErrorMessage,
+               CASE WHEN latest.edition_number = t.candidate_edition AND latest.update_number = t.candidate_update THEN latest.product_revision_id END AS LatestRevisionId,
+               CONVERT(bit, CASE WHEN {{ActiveWorkPredicate(locked)}} THEN 1 ELSE 0 END) AS HasActiveWork,
+               CONVERT(bit, CASE WHEN EXISTS (SELECT 1 FROM dbo.Job j JOIN dbo.ProductRevision r ON r.product_revision_id = j.revision_id WHERE r.product_export_track_id = t.product_export_track_id AND j.job_type IN (2,3) AND j.state = 1 AND j.lease_expires_at_utc > TODATETIMEOFFSET(SYSUTCDATETIME(), '+00:00')) THEN 1 ELSE 0 END) AS HasLiveExecutionLease,
+               CONVERT(bit, CASE WHEN EXISTS (SELECT 1 FROM dbo.ProductArtifact a WHERE a.product_revision_id = latest.product_revision_id AND a.artifact_kind = 'ExchangeSet') THEN 1 ELSE 0 END) AS HasExchangeSet,
+               CONVERT(bit, CASE WHEN EXISTS (SELECT 1 FROM dbo.ProductDelivery d WHERE d.product_revision_id = latest.product_revision_id AND latest.edition_number = t.candidate_edition AND latest.update_number = t.candidate_update AND d.status <> 'NotDelivered') THEN 1 ELSE 0 END) AS HasProtectedDelivery,
+               CONVERT(bit, CASE WHEN EXISTS (SELECT 1 FROM dbo.ProductDelivery d WHERE d.product_revision_id = latest.product_revision_id AND latest.edition_number = t.candidate_edition AND latest.update_number = t.candidate_update AND d.status <> 'NotDelivered' AND NOT (d.status = 'Rejected' AND t.state = 7)) THEN 1 ELSE 0 END) AS HasProtectedDiscardDelivery,
                (SELECT MAX(retired.edition_number) FROM dbo.ProductStateHistory retired
                 WHERE retired.product_export_track_id = t.product_export_track_id
                   AND retired.error_code = 'ENC_PACKAGE_ACKNOWLEDGED') AS AcknowledgedEdition
-        FROM dbo.ProductExportTrack t
+        FROM dbo.ProductExportTrack t {{(locked ? "WITH (UPDLOCK, HOLDLOCK)" : "")}}
         INNER JOIN dbo.Product p ON p.product_id = t.product_id
+        OUTER APPLY (SELECT TOP (1) r.product_revision_id, r.edition_number, r.update_number FROM dbo.ProductRevision r
+            WHERE r.product_export_track_id = t.product_export_track_id
+            ORDER BY r.created_at_utc DESC, r.product_revision_id DESC) latest
         LEFT JOIN dbo.ProductExportTrackFreezeHold freeze ON freeze.product_export_track_id = t.product_export_track_id
         OUTER APPLY (
             SELECT TOP 1 error_code, error_message
@@ -791,9 +785,10 @@ public sealed class ProductRepository(DbConnectionFactory connectionFactory) : I
         ) h
         """;
 
-    private const string TrackSelectSql = $"{TrackSelectBaseSql}\nWHERE p.dataset_name = @DatasetName AND t.product_specification = @ProductSpecification;";
+    private static readonly string TrackSelectBaseSql = BuildTrackSelect();
+    private static readonly string TrackSelectSql = $"{TrackSelectBaseSql}\nWHERE p.dataset_name = @DatasetName AND t.product_specification = @ProductSpecification;";
 
-    private const string TrackSelectByIdSql = $"{TrackSelectBaseSql}\nWHERE t.product_export_track_id = @TrackId;";
+    private static readonly string TrackSelectByIdSql = $"{TrackSelectBaseSql}\nWHERE t.product_export_track_id = @TrackId;";
 
     private sealed class CandidateCancellationState
     {

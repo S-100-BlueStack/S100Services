@@ -33,7 +33,7 @@ public sealed class EncPackage
     public bool S57Discarded { get; set; }
     /// <summary>Gets or sets whether the S-101 candidate was discarded.</summary>
     public bool S101Discarded { get; set; }
-    /// <summary>Blocks paired delivery for this snapshot while leaving member holds independent.</summary>
+    /// <summary>Holds the entire ENC package, blocking delivery and automatic replacement of this snapshot.</summary>
     public bool IsPaused { get; set; }
     /// <summary>Monotonic version of the active snapshot's delivery control.</summary>
     public long ControlVersion { get; set; }

@@ -2,6 +2,7 @@ using Dapper;
 using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.Options;
 using ProductCatalogue.Contracts;
+using ProductCatalogueAPI.Contracts;
 using ProductCatalogueAPI.Data.Database;
 using ProductCatalogueAPI.Data.Models;
 
@@ -24,17 +25,35 @@ public sealed partial class ScheduledJobRepository(DbConnectionFactory connectio
         j.lease_id AS LeaseId, j.lease_expires_at_utc AS LeaseExpiresAtUtc
         """;
 
-    // Snapshot jobs have no revision yet; publication payloads retain the source even after the package is retired.
-    private const string StatusDatasetName = """
-        COALESCE(p.dataset_name, CASE
+    // Package identity remains available from its original snapshot job even after the active package row is removed.
+    private const string StatusTarget = """
+        CASE
+            WHEN j.job_type IN (2, 3) AND j.revision_id IS NOT NULL THEN p.dataset_name
+            WHEN j.job_type IN (11, 12) THEN COALESCE(p.dataset_name, JSON_VALUE(j.payload, '$.DatasetName'))
+        END AS DatasetName,
+        CASE
+            WHEN j.job_type IN (2, 3) THEN t.product_specification
+            WHEN j.job_type IN (1, 11, 12) THEN 'S102'
+            WHEN j.job_type = 7 THEN 'S101'
+        END AS TargetSpecification,
+        CASE
             WHEN j.job_type = 2 AND j.revision_id IS NULL THEN j.work_key
-            WHEN j.job_type IN (10, 11, 12) THEN JSON_VALUE(j.payload, '$.DatasetName')
-        END) AS DatasetName
+            WHEN j.job_type IN (2, 3, 6, 10) THEN COALESCE(ep.source_dataset_name, snapshot.work_key,
+                JSON_VALUE(j.payload, '$.SourceDatasetName'),
+                CASE WHEN j.job_type = 10 THEN JSON_VALUE(j.payload, '$.DatasetName')
+                     WHEN t.product_specification = 'S101' THEN p.dataset_name END)
+        END AS PackageName,
+        j.package_id AS PackageId,
+        CASE WHEN j.job_type IN (2, 3, 11) THEN j.revision_id
+             WHEN j.job_type = 12 THEN TRY_CONVERT(uniqueidentifier, JSON_VALUE(j.payload, '$.Members[0].RevisionId'))
+        END AS TargetRevisionId
         """;
     private const string StatusJoins = """
         LEFT JOIN dbo.ProductRevision r ON r.product_revision_id = j.revision_id
         LEFT JOIN dbo.ProductExportTrack t ON t.product_export_track_id = r.product_export_track_id
         LEFT JOIN dbo.Product p ON p.product_id = t.product_id
+        LEFT JOIN dbo.EncPackage ep ON ep.package_id = j.package_id
+        LEFT JOIN dbo.Job snapshot ON snapshot.job_id = j.package_id AND snapshot.job_type = 2 AND snapshot.revision_id IS NULL
         """;
 
     /// <summary>Lists recent jobs and optionally restricts the result to queued or leased work.</summary>
@@ -42,25 +61,28 @@ public sealed partial class ScheduledJobRepository(DbConnectionFactory connectio
     /// <param name="token">Cancels the SQL read.</param>
     /// <param name="packageId">Optional exact ENC package whose member jobs should be returned.</param>
     /// <param name="datasetName">Optional dataset name.</param>
-    /// <param name="specification">Optional exact specification, using the source type for jobs without a revision.</param>
+    /// <param name="specification">Optional specification of the dataset or scan source.</param>
+    /// <param name="packageName">Optional canonical ENC package name.</param>
+    /// <param name="revisionId">Optional exact revision targeted by a dataset job.</param>
+    /// <param name="includePackageJobs">When filtering by dataset name, also includes package-level work whose S-101 source has that name.</param>
     /// <returns>Up to 100 jobs with the newest first.</returns>
     public async Task<IReadOnlyList<ScheduledJobStatus>> ListAsync(bool activeOnly, CancellationToken token, Guid? packageId = null,
-        string? datasetName = null, ProductSpecification? specification = null) {
+        string? datasetName = null, ProductSpecification? specification = null, string? packageName = null, Guid? revisionId = null, bool includePackageJobs = false) {
         await using var db = (SqlConnection)connections.Create();
         var rows = await db.QueryAsync<JobRow>(new CommandDefinition($"""
             SELECT TOP (100) * FROM (
-                SELECT {Columns}, {StatusDatasetName} FROM dbo.Job j
+                SELECT {Columns}, {StatusTarget} FROM dbo.Job j
                 {StatusJoins}
                 WHERE (@ActiveOnly = 0 OR j.finished_at_utc IS NULL)
                   AND (@PackageId IS NULL OR j.package_id = @PackageId)
-                  AND (@Specification IS NULL OR @Specification = COALESCE(t.product_specification, CASE
-                    WHEN j.job_type IN (1, 11, 12) THEN 'S102'
-                    WHEN j.job_type IN (2, 6, 7, 10) THEN 'S101'
-                  END))
             ) jobs
-            WHERE @DatasetName IS NULL OR DatasetName = @DatasetName
+            WHERE (@DatasetName IS NULL OR DatasetName = @DatasetName
+                OR (@IncludePackageJobs = 1 AND DatasetName IS NULL AND PackageName = @DatasetName))
+              AND (@Specification IS NULL OR TargetSpecification = @Specification)
+              AND (@PackageName IS NULL OR PackageName = @PackageName)
+              AND (@RevisionId IS NULL OR TargetRevisionId = @RevisionId)
             ORDER BY CreatedAtUtc DESC, JobId DESC;
-            """, new { ActiveOnly = activeOnly, PackageId = packageId, DatasetName = datasetName, Specification = specification?.ToString() }, cancellationToken: token));
+            """, new { ActiveOnly = activeOnly, PackageId = packageId, DatasetName = datasetName, Specification = specification?.ToString(), PackageName = packageName, RevisionId = revisionId, IncludePackageJobs = includePackageJobs }, cancellationToken: token));
         return rows.Select(row => row.Status()).ToArray();
     }
 
@@ -71,7 +93,7 @@ public sealed partial class ScheduledJobRepository(DbConnectionFactory connectio
     public async Task<ScheduledJobStatus?> GetAsync(Guid jobId, CancellationToken token) {
         await using var db = (SqlConnection)connections.Create();
         var row = await db.QuerySingleOrDefaultAsync<JobRow>(new CommandDefinition($"""
-            SELECT {Columns}, {StatusDatasetName} FROM dbo.Job j
+            SELECT {Columns}, {StatusTarget} FROM dbo.Job j
             {StatusJoins}
             WHERE j.job_id = @JobId;
             """, new { JobId = jobId }, cancellationToken: token));
@@ -378,6 +400,10 @@ public sealed partial class ScheduledJobRepository(DbConnectionFactory connectio
         public Guid? RevisionId { get; init; }
         /// <summary>Dataset identity projected only for operator status queries.</summary>
         public string? DatasetName { get; init; }
+        public string? TargetSpecification { get; init; }
+        public string? PackageName { get; init; }
+        public Guid? PackageId { get; init; }
+        public Guid? TargetRevisionId { get; init; }
 
         public bool CanUse(JobLease lease, DateTimeOffset now) =>
             State == ScheduledJobState.Running && !CancellationRequested && OperationId == lease.OperationId
@@ -388,7 +414,11 @@ public sealed partial class ScheduledJobRepository(DbConnectionFactory connectio
 
         public ScheduledJobStatus Status() =>
             new(JobId, OperationId, JobType, State, CreatedAtUtc, AvailableAtUtc, FinishedAtUtc, Attempt, MaxAttempts, CancellationRequested, LastFailure) {
-                DatasetName = this.DatasetName
+                DatasetName = DatasetName,
+                ProductSpecification = TargetSpecification is { } specification ? ProductSpecificationNames.Format(specification) : null,
+                PackageName = PackageName,
+                PackageId = PackageId,
+                RevisionId = TargetRevisionId
             };
     }
 

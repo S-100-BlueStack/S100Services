@@ -6,9 +6,8 @@ namespace ProductCatalogue.Scheduler.Jobs;
 
 /// <summary>Executes the recurring ENC archive scan for the exact API-issued UTC window.</summary>
 /// <param name="source">Shared initialized read-only ENC catalogue.</param>
-/// <param name="client">Submits source state changes to ProductCatalogue.</param>
 /// <param name="logger">Reports scan progress and affected dataset counts.</param>
-internal sealed class DetectENCChangesJob(EncSourceReader source, ProductCatalogueClient client, ILogger<DetectENCChangesJob> logger)
+internal sealed class DetectENCChangesJob(EncSourceReader source, ILogger<DetectENCChangesJob> logger)
 {
     /// <summary>Compares archive versions and prepares the change receipt without advancing a local checkpoint.</summary>
     /// <param name="job">The leased ENC detection attempt.</param>
@@ -43,12 +42,7 @@ internal sealed class DetectENCChangesJob(EncSourceReader source, ProductCatalog
                     changes.Add(new(name, lower, changesSinceSnapshot, observed));
             }
         }
-        var blocked = scan.BlockedDatasetNames.ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var eligible = changes.Select(change => change.DatasetName).Where(name => !blocked.Contains(name)).ToArray();
-        logger.LogInformation("ENC archive scan completed. JobId: {JobId}. DatasetCount: {DatasetCount}. StateUpdateCount: {StateUpdateCount}.",
-            job.JobId, changes.Count, eligible.Length);
-        if (eligible.Length > 0)
-            await client.MarkEncChangesDetectedAsync(eligible, token);
+        logger.LogInformation("ENC archive scan completed. JobId: {JobId}. DatasetCount: {DatasetCount}.", job.JobId, changes.Count);
         return new(Request: new(job.Lease, Changes: changes.ToArray()));
     }
 

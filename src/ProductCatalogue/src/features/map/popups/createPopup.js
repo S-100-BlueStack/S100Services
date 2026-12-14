@@ -283,7 +283,6 @@ export function createPopup({ readOnly = false, readOnlyActions = null } = {}) {
                 detail: result.data,
               })
             : null;
-        const hadMembers = Object.keys(currentAttributes.workUnitMetadata?.members ?? {}).length;
         currentAttributes = applyGraphicAttributes(
           graphic,
           mergePopupProductRefreshAttributes(productContext, result.data)
@@ -292,9 +291,7 @@ export function createPopup({ readOnly = false, readOnlyActions = null } = {}) {
         if (drift && !disposed && packageSnapshot?.isCurrent()) {
           void requestPopupSourceStatusRefresh(drift);
         }
-        if (!hadMembers && Object.keys(currentAttributes.workUnitMetadata?.members ?? {}).length) {
-          void packageActions?.refresh();
-        }
+        void packageActions?.refresh();
 
         return true;
       }

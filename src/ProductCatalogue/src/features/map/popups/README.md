@@ -141,17 +141,15 @@ used to implement Pause/Discard/Send, or treated as supported for an unrelated s
 
 ### Electronic Products
 
-S57 and S101 expose Edition and Update against the selected Product's own specification:
+The popup reads the current package status before enabling operations. Pause and Resume target
+`PUT` or `DELETE /packages/{packageName}/pause`. Discard and rejection acknowledgement use
+`PUT /packages/{packageName}/discard`. Send uses `POST /datasets/{packageName}/publications?productSpecification=S-101`.
+Each command pins the exact build returned by status. A send job is verified against the package
+name and build ID while it is polled.
 
-```text
-POST /export/{name}/newedition
-POST /export/{name}/newupdate
-POST /export/{name}/cancel-export
-```
-
-No target query or obsolete `/jobs` suffix is sent. Export creates an unverified candidate, not an
-S-128 publication. Backend mapping/version/candidate checks remain authoritative. S57 Freeze and
-Unfreeze remain disabled because the current upload routes explicitly write S-101.
+The retained export helper resolves the canonical package before posting to
+`/datasets/{packageName}/exports?productSpecification=S-101`. Standalone S-102 export uses
+`/datasets/{datasetName}/exports?productSpecification=S-102` and keeps its own workflow.
 
 ### Synthetic Paper Charts and S-102 fixtures
 
@@ -822,7 +820,10 @@ opens no action bar, workspace, report or compatibility backend session.
 ### Scheduler-backed package actions
 
 The selected S-101 product status includes the exact package identity, authorized controls,
-pause version and rejected delivery IDs. Pause and Resume use the product hold resource.
-Discard and Accept complete through the product discard resource. Send enqueues publication
-for the exact package and polls the shared job. The UI refreshes authoritative status after
-a command and keeps the selected popup session and focus.
+pause version and rejected delivery IDs. The package Pause/Resume control uses
+`PUT/DELETE /packages/{packageName}/pause`. S-101 and S-57 do not have individual
+hold or release controls. Discard and Accept use the package discard resource.
+Send enqueues publication for the exact package and polls the shared job.
+The UI refreshes authoritative status after a command and keeps the selected
+popup session and focus. S-102 uses its independent action session and retains
+`PUT/DELETE /products/{datasetName}/hold?productSpecification=S-102`.

@@ -144,8 +144,20 @@ public sealed record ScheduledJobStatus(Guid JobId, Guid OperationId, ScheduledJ
     DateTimeOffset CreatedAtUtc, DateTimeOffset AvailableAtUtc, DateTimeOffset? FinishedAtUtc, int Attempt,
     int MaxAttempts, bool CancellationRequested, JobFailureCode? LastFailure)
 {
-    /// <summary>Exact dataset for a member job, canonical S-101 source for package work, or null for catalogue-wide jobs.</summary>
+    /// <summary>Exact dataset targeted by member or standalone work.</summary>
     public string? DatasetName { get; init; }
+
+    /// <summary>IHO specification of the dataset or source scanned by the job.</summary>
+    public string? ProductSpecification { get; init; }
+
+    /// <summary>Canonical S-101 package name for package work and its member jobs.</summary>
+    public string? PackageName { get; init; }
+
+    /// <summary>Exact ENC snapshot when the job has been bound to a package build.</summary>
+    public Guid? PackageId { get; init; }
+
+    /// <summary>Exact revision for a job targeting one candidate, when assigned.</summary>
+    public Guid? RevisionId { get; init; }
 }
 
 /// <summary>Requests a scan tick. Only implemented recurring jobs are admitted.</summary>

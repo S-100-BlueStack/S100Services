@@ -1,4 +1,3 @@
-import { normalizeEncPackageStatus } from "../../dataSources/domain/encPackageStatus.js";
 import { apiRequest } from "../../../shared/api/apiClient.js";
 import { getApiResultErrorMessage } from "../../../shared/api/apiResult.js";
 import {
@@ -53,6 +52,7 @@ export function createPackageActionSession({
   let restrictionCode = null;
   const abort = new AbortController();
   const path = `products/${encodeURIComponent(sourceName)}`;
+  const packagePath = `packages/${encodeURIComponent(sourceName)}`;
 
   function current() {
     return !disposed && isCurrent?.() !== false;
@@ -64,7 +64,9 @@ export function createPackageActionSession({
   function validate(payload) {
     const data = payload?.Data ?? payload?.data;
     const pkg = data?.Package ?? data?.package;
-    const actions = data?.Actions ?? data?.actions;
+    const actions = data?.PackageControl ?? data?.packageControl;
+    const availableActions = data?.AvailableActions ?? data?.availableActions;
+    const allowed = (action) => Array.isArray(availableActions) && availableActions.includes(action);
     const read = (object, key) => object?.[key] ?? object?.[key[0].toLowerCase() + key.slice(1)];
     const packageId = read(pkg, "PackageId");
     const canonicalSource = read(pkg, "SourceDatasetName");
@@ -83,12 +85,12 @@ export function createPackageActionSession({
         read(read(pkg, key.toUpperCase()), "DatasetName") ?? read(pkg?.[key], "DatasetName");
       return datasetName && datasetName === resolved?.[key] ? [{ key, datasetName }] : [];
     });
-    if (eligibleMembers.length !== 2) return null;
+    if (!eligibleMembers.length || eligibleMembers.length !== [read(pkg, "S101"), read(pkg, "S57")].filter(Boolean).length) return null;
     const controlVersion = read(actions, "ControlVersion");
     const validVersion = Number.isSafeInteger(controlVersion) && controlVersion >= 0;
     const rejectedDeliveryIds = read(actions, "RejectedDeliveryIds");
     const canAcknowledge =
-      Array.isArray(rejectedDeliveryIds) &&
+      allowed("Acknowledge") && Array.isArray(rejectedDeliveryIds) &&
       rejectedDeliveryIds.length > 0 &&
       rejectedDeliveryIds.length <= 2 &&
       rejectedDeliveryIds.every((id) => /^[0-9a-f-]{36}$/i.test(id));
@@ -96,15 +98,12 @@ export function createPackageActionSession({
       packageId,
       paused,
       controlVersion,
-      canPause: validVersion && read(actions, "CanPause") === true,
-      canResume: validVersion && read(actions, "CanResume") === true,
-      canDiscard: read(actions, "CanDiscard") === true,
+      canPause: validVersion && allowed("Pause"),
+      canResume: validVersion && allowed("Resume"),
+      canDiscard: allowed("Discard"),
       canAcknowledge,
       rejectedDeliveryIds: canAcknowledge ? rejectedDeliveryIds : [],
-      canSend:
-        read(actions, "CanSend") === true &&
-        normalizeEncPackageStatus(read(pkg, "Status")) === 2 &&
-        !read(pkg, "ErrorMessage"),
+      canSend: allowed("Publish"),
       eligibleMembers,
     };
   }
@@ -121,6 +120,8 @@ export function createPackageActionSession({
       publish();
       return false;
     }
+    snapshot = null;
+    publish();
     try {
       const response = await request(`${path}/status`, {
         method: "GET",
@@ -174,7 +175,6 @@ export function createPackageActionSession({
           !busy &&
           snapshot?.canSend === true &&
           !simulatedAccept &&
-          !snapshot?.paused &&
           !hasRetiredPackage,
         accept: !busy && !hasRetiredPackage && snapshot?.canAcknowledge === true,
       },
@@ -184,15 +184,6 @@ export function createPackageActionSession({
   async function invoke(operation) {
     const state = projection();
     if (!state?.actionEligibility?.[operation] || !current()) return false;
-    if (operation === "send" && snapshot?.canSend !== true) {
-      simulatedAccept = true;
-      notify.info?.("Demo: Send", "Demo only — no products were sent to IC-ENC.", {
-        countAsUnread: false,
-        storeInCenter: false,
-      });
-      publish();
-      return true;
-    }
     if (!snapshot) return false;
     busy = true;
     requestId++; // A pending read must not overwrite a completed action.
@@ -201,20 +192,21 @@ export function createPackageActionSession({
     try {
       const command = {
         send: {
-          path: `publication/${encodeURIComponent(sourceName)}`,
+          path: `datasets/${encodeURIComponent(sourceName)}/publications?productSpecification=S-101`,
+          method: "POST",
           body: { packageId: currentPackageId },
         },
-        discard: { path: `${path}/discard`, body: { packageId: currentPackageId } },
+        discard: { path: `${packagePath}/discard`, body: { packageId: currentPackageId } },
         accept: {
-          path: `${path}/discard`,
+          path: `${packagePath}/discard`,
           body: { packageId: currentPackageId, rejectedDeliveryIds: snapshot.rejectedDeliveryIds },
         },
         pause: {
-          path: `${path}/hold`,
+          path: `${packagePath}/pause`,
           body: { packageId: currentPackageId, expectedControlVersion: snapshot.controlVersion },
         },
         resume: {
-          path: `${path}/hold`,
+          path: `${packagePath}/pause`,
           method: "DELETE",
           body: { packageId: currentPackageId, expectedControlVersion: snapshot.controlVersion },
         },
@@ -229,7 +221,7 @@ export function createPackageActionSession({
       if (!current()) return false;
       if (!result.success) {
         // An unsuccessful acceptance invalidates backend permission until a fresh snapshot.
-        if (operation === "accept") snapshot = null;
+        snapshot = null;
         notify.error?.(
           "Package action failed",
           getApiResultErrorMessage(result, "The package action was rejected.")
@@ -240,7 +232,7 @@ export function createPackageActionSession({
         const jobId = result.data?.jobId ?? result.data?.JobId;
         // A lost completion response must not leave another send enabled from the old snapshot.
         snapshot = null;
-        const completed = Boolean(jobId) && (await waitForSend(jobId));
+        const completed = Boolean(jobId) && (await waitForSend(jobId, currentPackageId));
         if (!current()) return completed;
         globalThis.window?.dispatchEvent?.(new CustomEvent("pc-package-action-refresh"));
         if (completed)
@@ -302,15 +294,8 @@ export function createPackageActionSession({
       }
       const responseId = result.data?.packageId ?? result.data?.PackageId;
       const paused = result.data?.paused ?? result.data?.Paused;
-      const version = result.data?.controlVersion ?? result.data?.ControlVersion;
       if (responseId !== currentPackageId || typeof paused !== "boolean") return false;
-      snapshot = {
-        ...snapshot,
-        paused,
-        controlVersion: version ?? null,
-        canPause: !paused,
-        canResume: paused,
-      };
+      snapshot = null;
       notify.success?.(
         paused ? "Package paused" : "Package resumed",
         paused ? "Delivery is paused; internal processing may continue." : "Delivery pause removed."
@@ -323,13 +308,13 @@ export function createPackageActionSession({
     } finally {
       busy = false;
       // Resume changes delivery eligibility even when product metadata and versions are unchanged.
-      if (["send", "resume"].includes(operation) && current()) await refresh();
+      if (current() && !hasRetiredPackage) await refresh();
       publish();
     }
   }
 
   /** Polls only this package session's send job and stops publishing after teardown. */
-  async function waitForSend(jobId) {
+  async function waitForSend(jobId, packageId) {
     for (let elapsed = 0; elapsed <= JOB_WAIT_MS; elapsed += JOB_POLL_MS) {
       if (!current()) return false;
       const response = await request(`jobs/${encodeURIComponent(jobId)}`, {
@@ -341,11 +326,13 @@ export function createPackageActionSession({
       if (!current()) return false;
       const status = response.data?.state ?? response.data?.State;
       const type = response.data?.jobType ?? response.data?.JobType;
-      const name = response.data?.datasetName ?? response.data?.DatasetName;
+      const name = response.data?.packageName ?? response.data?.PackageName;
+      const build = response.data?.packageId ?? response.data?.PackageId;
       if (
         !response.success ||
         type !== "PublishDataset" ||
         name?.toUpperCase() !== sourceName.toUpperCase() ||
+        build !== packageId ||
         ["Failed", "Cancelled", "Superseded"].includes(status)
       ) {
         notify.warning?.(

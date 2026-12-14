@@ -116,6 +116,19 @@ public sealed partial class EncPackageRepository(DbConnectionFactory connectionF
             """, new { package.SourceDatasetName }, transaction, cancellationToken: cancellationToken)))
             return new(EncPackageDiscardStatus.Conflict, []);
 
+        // Scheduler replacement may own an export job itself; publication is never replaceable once admitted.
+        var actionTracks = await ProductRepository.ReadActionTracksAsync(connection, transaction,
+            package.S57DatasetName is null ? [package.SourceDatasetName] : [package.SourceDatasetName, package.S57DatasetName], cancellationToken);
+        if (!preserveScanBound && !ProductActionService.PackageActions(package,
+            actionTracks.SingleOrDefault(t => t.ProductSpecification == ProductSpecification.S101 && t.DatasetName.Equals(package.SourceDatasetName, StringComparison.OrdinalIgnoreCase)),
+            actionTracks.SingleOrDefault(t => t.ProductSpecification == ProductSpecification.S57 && t.DatasetName.Equals(package.S57DatasetName, StringComparison.OrdinalIgnoreCase)),
+            new(true, false, false)).Contains(ProductCatalogue.Contracts.ProductAction.Discard))
+            return new(EncPackageDiscardStatus.Conflict, []);
+        if (await connection.ExecuteScalarAsync<int>(new CommandDefinition("""
+            SELECT COUNT(*) FROM dbo.Job WITH (UPDLOCK, HOLDLOCK)
+            WHERE package_id = @PackageId AND job_type = 10 AND finished_at_utc IS NULL;
+            """, new { PackageId = package.Id }, transaction, cancellationToken: cancellationToken)) != 0)
+            return new(EncPackageDiscardStatus.Conflict, []);
         var members = new (string? DatasetName, ProductSpecification Specification, bool Discarded)[] {
             (package.SourceDatasetName, ProductSpecification.S101, package.S101Discarded),
             (package.S57DatasetName, ProductSpecification.S57, package.S57Discarded)
@@ -436,7 +449,7 @@ public sealed partial class EncPackageRepository(DbConnectionFactory connectionF
         """, WithUtcTimes(new { SourceDatasetName = sourceDatasetName, ScanFromUtc = scanFromUtc }, ("ScanFromUtc", scanFromUtc)), transaction, cancellationToken: cancellationToken));
 
     /// <summary>Reads lightweight snapshot metadata together without loading source bytes.</summary>
-    private const string SelectHeaderSql = """
+    internal const string SelectHeaderSql = """
         SELECT package_id AS Id, source_dataset_name AS SourceDatasetName, s57_dataset_name AS S57DatasetName,
                scan_from_utc AS ScanFromUtc, detected_at_utc AS DetectedAtUtc, built_at_utc AS BuiltAtUtc,
                s57_discarded AS S57Discarded, s101_discarded AS S101Discarded,

@@ -75,7 +75,9 @@ public sealed partial class EncPackageRepository
             if (track is null) return new(EncPackageFailureAcknowledgementStatus.Conflict);
             tracks.Add(track);
         }
-        if (!EncPackageFailureRules.CanAcknowledge(package, tracks[0], tracks.Count == 2 ? tracks[1] : null))
+        var actionTracks = await ProductRepository.ReadActionTracksAsync(connection, transaction, tracks.Select(t => t.DatasetName).ToArray(), cancellationToken);
+        if (!ProductActionService.PackageActions(package, actionTracks.SingleOrDefault(t => t.Id == tracks[0].Id),
+            tracks.Count == 2 ? actionTracks.SingleOrDefault(t => t.Id == tracks[1].Id) : null, new(true, false, false)).Contains(ProductCatalogue.Contracts.ProductAction.Acknowledge))
             return new(EncPackageFailureAcknowledgementStatus.Conflict);
         var rejectedTracks = tracks.Where(t => t.State == ProductState.Rejected).ToArray();
         var rejected = (await connection.QueryAsync<RejectedDelivery>(new CommandDefinition(CurrentRejectionsSql,

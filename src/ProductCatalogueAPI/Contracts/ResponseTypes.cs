@@ -1,4 +1,5 @@
 using ProductCatalogueAPI.Models;
+using ProductCatalogue.Contracts;
 using System.Text.Json.Serialization;
 
 namespace ProductCatalogueAPI.Contracts
@@ -33,10 +34,9 @@ namespace ProductCatalogueAPI.Contracts
             public EncPackageResponse? Package { get; set; }
             /// <summary>Current authorized actions on the exact ENC package, when requested through status.</summary>
             [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-            public EncPackageActionsResponse? Actions { get; set; }
-            /// <summary>Whether the catalogue has a unique S-57 member for the S-101 footprint.</summary>
-            [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-            public bool? PairedActionsAvailable { get; set; }
+            public PackageControlResponse? PackageControl { get; set; }
+            /// <summary>Commands on the root package or standalone dataset; nested member commands have independent scope.</summary>
+            public ProductAction[] AvailableActions { get; set; } = [];
             /// <summary>Gets the independent workflow of a bathymetric AOI.</summary>
             [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
             public ExternalProductExportResponse? BathymetricSurface { get; set; }
@@ -81,6 +81,10 @@ namespace ProductCatalogueAPI.Contracts
             public DateTime? BuiltAtUtc { get; init; }
             /// <summary>Independently versioned members, with current candidate artifacts attached to their owner.</summary>
             public required IReadOnlyList<ProductDetailMemberResponse> Members { get; init; }
+            /// <summary>Commands scoped to the root resource.</summary>
+            public ProductAction[] AvailableActions { get; set; } = [];
+            /// <summary>Package mutation preconditions, independent of permissions.</summary>
+            public PackageControlResponse? PackageControl { get; set; }
         }
 
         /// <summary>Published catalogue version and independent current workflow state for one dataset.</summary>
@@ -99,7 +103,10 @@ namespace ProductCatalogueAPI.Contracts
         /// <param name="ValidationArtifacts">Links belonging only to the current candidate revision.</param>
         public sealed record ProductDetailMemberResponse(string DatasetName, string ProductSpecification, int? CurrentEdition, int? CurrentUpdate,
             DateOnly? IssueDate, int? CandidateEdition, int? CandidateUpdate, ProductCatalogueAPI.Data.Models.ProductState Status, bool Held,
-            bool Discarded, string? ErrorMessage, DateTime? UpdatedAtUtc, IReadOnlyList<ProductArtifactLinkResponse> ValidationArtifacts);
+            bool Discarded, string? ErrorMessage, DateTime? UpdatedAtUtc, IReadOnlyList<ProductArtifactLinkResponse> ValidationArtifacts) {
+            /// <summary>Commands scoped to this member dataset.</summary>
+            public ProductAction[] AvailableActions { get; init; } = [];
+        }
 
         public class ProductHistoryResponse
         {

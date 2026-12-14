@@ -18,14 +18,12 @@ public sealed class ScheduledPublication(ScheduledJobRepository jobs, IOptionsMo
     EncCatalogueVersionFence versions, TimeProvider clock, IS128Catalogue catalogue)
 {
     /// <summary>Persists the selected mode and candidate identities before assigning a lease.</summary>
-    internal Task<Guid> QueuePairAsync(string name, Guid packageId, EncPackageSendMember[] members, CancellationToken token, SendToIcEncMode mode = SendToIcEncMode.Live) =>
-        jobs.EnqueueWorkflowAsync(ScheduledJobType.PublishDataset, packageId.ToString("D"),
-            new PublicationWork(name, ProductSpecification.S101, mode, packageId, members), token, packageId);
+    internal Task<Guid?> QueuePairAsync(string name, Guid packageId, EncPackageSendMember[] members, CancellationToken token, SendToIcEncMode mode = SendToIcEncMode.Live) =>
+        jobs.QueuePublicationAsync(new PublicationWork(name, ProductSpecification.S101, mode, packageId, members), token);
 
     /// <summary>Queues a single independent bathymetric candidate on the common publication slot.</summary>
-    internal Task<Guid> QueueBathymetricAsync(EncPackageSendMember member, int publishedEdition, SendToIcEncMode mode, CancellationToken token) =>
-        jobs.EnqueueWorkflowAsync(ScheduledJobType.PublishBathymetricSurface, member.RevisionId.ToString("D"),
-            new PublicationWork(member.DatasetName, ProductSpecification.S102, mode, null, [member], publishedEdition), token);
+    internal Task<Guid?> QueueBathymetricAsync(EncPackageSendMember member, int publishedEdition, SendToIcEncMode mode, CancellationToken token) =>
+        jobs.QueuePublicationAsync(new PublicationWork(member.DatasetName, ProductSpecification.S102, mode, null, [member], publishedEdition), token);
 
     internal Task<PublicationInput[]?> PrepareAsync(Guid id, JobLease lease, string sid, CancellationToken token, ScheduledJobType type = ScheduledJobType.PublishDataset) =>
         jobs.UseWorkflowAsync<PublicationInput[]>(id, lease, sid, type, async (db, tx, payload) => {

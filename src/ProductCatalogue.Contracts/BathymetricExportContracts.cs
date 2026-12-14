@@ -38,8 +38,8 @@ public enum ExternalProductExportStatus
 public sealed record ExternalProductExportResponse(string DatasetName, Guid? ExportId, int? Edition, ExternalProductExportStatus Status,
     DateTime? UpdatedAtUtc, Guid? ValidationArtifactId, Guid? DeliveryId, SendToIcEncMode? DeliveryMode)
 {
-    /// <summary>Whether the exact validation-passed candidate is eligible for a browser-initiated simulated send.</summary>
-    public bool CanPublish { get; init; }
+    /// <summary>Operator commands scoped to this standalone dataset.</summary>
+    public ProductAction[] AvailableActions { get; init; } = [];
 }
 
 /// <summary>Identifies whether IC-ENC delivery is disabled, simulated or live.</summary>

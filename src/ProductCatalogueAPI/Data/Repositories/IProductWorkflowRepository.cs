@@ -34,10 +34,10 @@ public interface IProductWorkflowRepository
     Task<Guid> CompleteExportWithHistoryAsync(Guid trackId, string? owner, DateTime occurredAtUtc, CancellationToken cancellationToken = default)
         => throw new NotSupportedException("This workflow repository cannot capture export completion history.");
 
-    /// <summary>Creates an independent manual hold without changing the underlying workflow state.</summary>
+    /// <summary>Creates a standalone S-102 hold without changing the underlying workflow state.</summary>
     Task<bool> SetManualFreezeAsync(Guid trackId, string? owner, DateTime occurredAtUtc, CancellationToken cancellationToken = default);
 
-    /// <summary>Removes an independent manual hold and leaves the underlying workflow state unchanged.</summary>
+    /// <summary>Removes a standalone S-102 hold and leaves the underlying workflow state unchanged.</summary>
     Task<bool> ClearManualFreezeAsync(Guid trackId, string? owner, DateTime occurredAtUtc, CancellationToken cancellationToken = default);
 
     /// <summary>Clears an unverified candidate, or acknowledges a failed build that never received a candidate version.</summary>

@@ -1,11 +1,7 @@
 namespace ProductCatalogue.Contracts;
 
 /// <summary>Defines the source window and exact feature comparisons the Scheduler must read.</summary>
-public sealed record EncScanPlan(DateTime AfterUtc, DateTime ThroughUtc, EncSourceWindow[] Replay)
-{
-    /// <summary>Source names under hold, pause or delivery at planning time. Their edits still belong in the receipt for replay.</summary>
-    public string[] BlockedDatasetNames { get; init; } = [];
-}
+public sealed record EncScanPlan(DateTime AfterUtc, DateTime ThroughUtc, EncSourceWindow[] Replay);
 
 /// <summary>Requests a source-specific comparison against a retained replay bound.</summary>
 public sealed record EncSourceWindow(string DatasetName, DateTime AfterUtc, DateTime? SnapshotUtc);
