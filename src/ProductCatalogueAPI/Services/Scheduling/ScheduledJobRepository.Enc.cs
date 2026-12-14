@@ -131,7 +131,8 @@ public sealed partial class ScheduledJobRepository
         now = await UtcNowAsync(db, tx, token);
         if (!job.CanUse(lease, now))
             return null;
-        var needsValidation = compile;
+        // S-57 exports are distribution-ready without SevenCs validation.
+        var needsValidation = compile && member.Specification == "S101";
         var next = needsValidation ? ProductState.Exported
             : validationPassed == false ? ProductState.Error : ProductState.ReadyForDistribution;
         var stateHistory = await SetEncStateAsync(db, tx, member, next, validationPassed == false ? "SEVENCS_VALIDATION_FAILED" : null, token);

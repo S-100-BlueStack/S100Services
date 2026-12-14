@@ -39,7 +39,6 @@ namespace ProductCatalogue.Scheduler.Execution
             cancellationToken.ThrowIfCancellationRequested();
             var datasetPath = productSpecification switch {
                 ProductSpecification.S101 => ExportOutputPath.GetS101DatasetFilesDirectory(outputPath, datasetName, edition, update),
-                ProductSpecification.S57 => ExportOutputPath.GetS57DatasetFilesDirectory(outputPath, datasetName, edition, update),
                 _ => throw new NotSupportedException($"SevenCs validation is not supported for {productSpecification}.")
             };
 

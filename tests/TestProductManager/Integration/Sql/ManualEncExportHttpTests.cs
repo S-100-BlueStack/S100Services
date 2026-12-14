@@ -104,12 +104,8 @@ public sealed class ManualEncExportHttpTests
 
         var s57ExchangeSet = ExchangeSet(s57);
         Assert.Equal(ScheduledJobState.Succeeded, await SubmitAsync(http, s57, null, ("ExchangeSet", Mapped + ".zip", s57ExchangeSet)));
-        Assert.Equal(ProductState.Validating, (await db.Workflows.GetTrackAsync(Mapped, ProductSpecification.S57))!.State);
-        var s57Validation = await ClaimAsync(http, ScheduledJobType.ValidateDataset);
-        Assert.Equal(s57.EncMember.RevisionId, s57Validation.EncMember!.RevisionId);
-        Assert.Equal(s57ExchangeSet, await ReadInputAsync(http, s57Validation));
-        Assert.Equal(ScheduledJobState.Succeeded, await SubmitAsync(http, s57Validation, true,
-            ("ValidationDiagnostic", "s57.vld", [1])));
+        Assert.Equal(ProductState.ReadyForDistribution, (await db.Workflows.GetTrackAsync(Mapped, ProductSpecification.S57))!.State);
+        Assert.DoesNotContain((await http.GetFromJsonAsync<ScheduledJobStatus[]>("jobs"))!, job => job.JobType == ScheduledJobType.ValidateDataset);
 
         var exchangeSet = ExchangeSet(s101);
         using (var wrongSignature = await SubmitResultAsync(http, s101, null, ("ExchangeSet", Source + ".zip", exchangeSet),
