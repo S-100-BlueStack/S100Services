@@ -6,6 +6,7 @@ import {
 import { createPackageActionSession } from "./packageActionSession.js";
 import { updatePackagePopupWorkflow } from "./packagePopupWorkflow.js";
 import { createPackagePopupSnapshotSynchronization } from "./packagePopupSnapshot.js";
+import { projectEncPackageMapState } from "../../dataSources/domain/encPackageMapState.js";
 import { createPopupErrorDetails } from "./popupErrorDetails.js";
 import {
   getEncPackageStatusLabel,
@@ -432,7 +433,12 @@ function renderPopupContent(
   // Job/action updates must not replace focused error controls or selected error text
   // when the metadata itself has not changed.
   const columns = createPopupProductMetadataColumns(attributes, productContext);
+  const activity =
+    productContext?.workUnit?.kind === "package"
+      ? projectEncPackageMapState(graphic.attributes, productContext.workUnit).activity
+      : null;
   const signature = JSON.stringify({
+    activity,
     columns,
     statuses: columns.map((column) =>
       formatColumnProductStatus(column.item, column, productContext)
@@ -445,7 +451,7 @@ function renderPopupContent(
   section.replaceChildren();
   section.metadataSignature = null;
   if (shouldRenderProductContent(attributes)) {
-    renderProductRows(section, columns, errorDetails, attributes, productContext);
+    renderProductRows(section, columns, errorDetails, attributes, productContext, activity);
     section.metadataSignature = signature;
   } else {
     renderGenericRows(section, attributes);
@@ -474,9 +480,10 @@ function getDirectChildByClass(container, className) {
   });
 }
 
-function renderProductRows(section, columns, errorDetails, attributes, productContext) {
+function renderProductRows(section, columns, errorDetails, attributes, productContext, activity) {
   if (productContext?.workUnit?.kind === "package") {
     section.appendChild(createPackageStatusRow(attributes, errorDetails));
+    if (activity) section.appendChild(createRow("Activity", activity));
   }
   const table = createProductMetadataTable(columns, errorDetails, {
     datasetName: productContext?.datasetName,

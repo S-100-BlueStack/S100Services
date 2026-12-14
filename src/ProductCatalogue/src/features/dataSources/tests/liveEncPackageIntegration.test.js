@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { createDataSourceLifecycle } from "../services/dataSourceLifecycle.js";
 import {
   createDataSourceRegistry,
   getRuntimeSelectableDataSources,
@@ -221,7 +222,7 @@ test("live symbol depends on Package.Status, never candidate or workflow status"
   assert.equal(areCorrectionSymbolsEquivalent(resolveSymbol(first), resolveSymbol(held)), false);
 });
 
-test("live DTO feeds aggregate-status filtering, independent facet counts and Product search", () => {
+test("live DTO feeds map-state filtering, independent facet counts and Product search", () => {
   const payload = [
     createLiveEncAoi({ packageStatus: 4 }),
     createLiveEncAoi({
@@ -256,15 +257,15 @@ test("live DTO feeds aggregate-status filtering, independent facet counts and Pr
   const counts = () =>
     Object.fromEntries(
       service
-        .getValuesForField(source.id, "packageStatus")
+        .getValuesForField(source.id, "packageMapState")
         .map(({ value, count }) => [value, count])
     );
   assert.equal(counts()["4"], 1);
   assert.equal(counts()["2"], 1);
   assert.equal(service.getValuesForField(source.id, "status").length, 0);
   assert.equal(search.getEntries().length, 2);
-  const total = service.getValuesForField(source.id, "packageStatus").length;
-  service.setFilter(source.id, "packageStatus", ["4"], total);
+  const total = service.getValuesForField(source.id, "packageMapState").length;
+  service.setFilter(source.id, "packageMapState", ["4"], total);
   assert.equal(service.getLayerMetadata(source.id).visibleCount, 1);
   assert.equal(service.matchesGraphic(layer.graphics[0], layer), true);
   assert.equal(service.matchesGraphic(layer.graphics[1], layer), false);
@@ -272,7 +273,7 @@ test("live DTO feeds aggregate-status filtering, independent facet counts and Pr
   assert.equal(counts()["4"], 0);
   assert.equal(counts()["2"], 1);
   assert.equal(service.getLayerMetadata(source.id).visibleCount, 0);
-  service.setFilter(source.id, "packageStatus", ["2"], total);
+  service.setFilter(source.id, "packageMapState", ["2"], total);
   assert.equal(service.getLayerMetadata(source.id).visibleCount, 1);
   service.setRangeFilter(source.id, "displayScale", 25000, 25000, 25000, 50000);
   assert.equal(counts()["2"], 0);
@@ -548,4 +549,170 @@ test("targeted status rejects incomplete candidates even when Package.Status is 
       /incomplete/
     );
   }
+});
+
+test("only current identity-matched production refines aggregate Idle", () => {
+  const values = (attributes) => source.filtering.definitions[0].readValues({ attributes });
+  for (const [s101Status, s57Status] of [
+    [9, 1],
+    [13, 10],
+    [10, 9],
+    [9, 999],
+  ]) {
+    for (const packageStatus of [0, 2, 3, 4, 5, 8, 999]) {
+      const raw = createLiveEncAoi({ packageStatus, s101Status, s57Status });
+      raw.Attributes.Package.HasActivePackage = false;
+      const attributes = attributesOf(raw);
+      const expected = packageStatus === 999 ? "unknown" : String(packageStatus);
+      const result = [packageStatus === 0 ? "in-production" : expected];
+      assert.deepEqual(values(attributes), result);
+      attributes.workUnitStatus.members.reverse();
+      assert.deepEqual(values(attributes), result);
+      assert.deepEqual(resolveSymbol(attributes), getPackageCorrectionSymbol(packageStatus));
+    }
+  }
+  for (const mutate of [
+    (a) => delete a.workUnitStatus.members,
+    (a) => delete a.workUnitMetadata,
+    (a) => delete a.workUnitStatus.members[0].datasetName,
+    (a) => (a.workUnitStatus.members[0].datasetName = "OTHER"),
+    (a) => (a.workUnitStatus.members[0].key = "unknown"),
+    (a) => a.workUnitStatus.members.push(a.workUnitStatus.members[0]),
+    (a) => (a.workUnitStatus.members[0].status = 999),
+    (a) => (a.workUnitStatus.members[0].status = 13),
+  ]) {
+    const raw = createLiveEncAoi({ packageStatus: 0, s101Status: 9, s57Status: 14 });
+    raw.Attributes.Package.HasActivePackage = true;
+    const attributes = attributesOf(raw);
+    mutate(attributes);
+    assert.deepEqual(values(attributes), ["0"]);
+  }
+});
+
+for (const targeted of [false, true]) {
+  test(`${targeted ? "targeted" : "full"} refresh keeps production visible until Idle`, async () => {
+    const calls = [];
+    const lifecycle = createDataSourceLifecycle();
+    const filterService = createAttributeFilterService({ getUsages: () => [] });
+    const productSearchIndex = createSourceAwareProductSearchIndex();
+    const coordinator = createDataSourceDerivedStateCoordinator({
+      lifecycle,
+      filterService,
+      productSearchIndex,
+    });
+    let current;
+    const mapAdapter = createDataSourceMapAdapter({
+      map: {
+        layers: [],
+        add(layer) {
+          this.layers.push(layer);
+        },
+        remove(layer) {
+          this.layers.splice(this.layers.indexOf(layer), 1);
+        },
+      },
+      createLayer: async () => createLayer([current]),
+    });
+    const controller = createDataSourceController({
+      registry,
+      lifecycle,
+      mapAdapter,
+      persistence: {
+        read: () => ({ enabledSourceIds: [source.id], status: "valid" }),
+        write: () => true,
+      },
+      loadSource: createDataSourceLoader({
+        get: async (path) => {
+          calls.push(path);
+          return [current];
+        },
+      }),
+      loadTargetedStatus: createTargetedProductStatusLoader({
+        request: async (path) => {
+          calls.push(path);
+          return { success: true, data: { Success: true, Data: current.Attributes } };
+        },
+      }),
+      normalizeSource: normalizeDataSourcePayload,
+      normalizeTargetedStatus: normalizeTargetedElectronicStatus,
+    });
+    let original;
+    try {
+      for (const [packageStatus, s101Status, s57Status, value] of [
+        [8, 8, 1, "8"],
+        [0, 9, 1, "in-production"],
+        [0, 10, 9, "in-production"],
+        [2, 11, 11, "2"],
+        [0, 13, 14, "0"],
+      ]) {
+        current = createLiveEncAoi({ packageStatus, s101Status, s57Status });
+        current.Attributes.Package.HasActivePackage = packageStatus === 2;
+        const name = current.Attributes.DatasetName;
+        if (!original) await controller.initialize();
+        else if (targeted) {
+          const result = await controller.refreshProductStatus(source.id, name);
+          assert.equal(result.changed, true, JSON.stringify(result));
+        } else await controller.refreshActive();
+        const graphic = mapAdapter.getSourceLayers(source.id)[0].graphics[0];
+        original ??= graphic;
+        assert.equal(graphic, original);
+        assert.equal(graphic.attributes.workUnitStatus.packageStatus, packageStatus);
+        assert.deepEqual(graphic.symbol, getPackageCorrectionSymbol(packageStatus));
+        assert.equal(filterService.matchesGraphic(graphic), value !== "0");
+        const entries = filterService.getValuesForField(source.id, "packageMapState");
+        const counted = entries.filter((entry) => entry.count);
+        assert.deepEqual(
+          counted.map((entry) => entry.value),
+          [value]
+        );
+        assert.equal(
+          entries.reduce((sum, e) => sum + e.count, 0),
+          1
+        );
+        assert.equal(productSearchIndex.getEntries().length, 1);
+        assert.equal(productSearchIndex.getEntries()[0].graphic, graphic);
+      }
+      assert.equal(calls.length, 5);
+      assert.equal(calls.filter((path) => path.endsWith("/status")).length, targeted ? 4 : 0);
+    } finally {
+      coordinator.destroy();
+      controller.destroy();
+    }
+  });
+}
+
+test("production is one contextual option across Usage band and Display scale", () => {
+  const layer = createLayer([
+    createLiveEncAoi({ packageStatus: 0, s101Status: 9, s57Status: 10 }),
+    createLiveEncAoi({
+      datasetName: "OTHER",
+      s57DatasetName: "OTHER-MAPPING",
+      packageStatus: 0,
+      s101Status: 13,
+      s57Status: 14,
+      usageBand: 4,
+      displayScale: 50000,
+    }),
+  ]);
+  const service = createAttributeFilterService({ getUsages: () => [] });
+  service.replaceProvider({
+    providerId: source.id,
+    layers: [layer],
+    filterDefinitions: source.filtering.definitions,
+    defaultExcludedValues: source.filtering.defaultExcludedValues,
+  });
+  const count = (field, value) =>
+    service.getValuesForField(source.id, field).find((entry) => entry.value === value).count;
+  assert.equal(count("packageMapState", "in-production"), 1);
+  assert.equal(count("packageMapState", "0"), 1);
+  assert.equal(count("usageBand", "4"), 0);
+  assert.equal(count("displayScale", "25000"), 1);
+  service.setFilter(source.id, "usageBand", ["4"], 2);
+  assert.equal(count("packageMapState", "in-production"), 0);
+  service.clearAll();
+  service.setRangeFilter(source.id, "displayScale", 25000, 25000, 25000, 50000);
+  assert.equal(count("packageMapState", "0"), 0);
+  assert.equal(count("packageMapState", "in-production"), 1);
+  service.setFilter(source.id, "packageMapState", ["0"], 8);
+  assert.equal(service.getLayerMetadata(source.id).visibleCount, 0);
 });

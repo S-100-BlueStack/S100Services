@@ -1,3 +1,4 @@
+import { projectEncPackageMapState } from "../../dataSources/domain/encPackageMapState.js";
 import { getAllLayers } from "../core/layerRegistry.js";
 import { layerSupportsCapability } from "../config/layerDefinitions.js";
 import {
@@ -226,6 +227,9 @@ function getGraphicSubtitle(graphic) {
 
   if (presentation.isPackage) {
     values.push(`Package status: ${presentation.label}`);
+    const workUnit = graphic.layer?.appSourceDefinition?.workUnit;
+    const { activity } = projectEncPackageMapState(attributes, workUnit);
+    if (activity) values.push(`Activity: ${activity}`);
   } else if (presentation.label) {
     values.push(`Status: ${presentation.label}`);
   } else if (resolveProductContext({ graphic })?.capabilities?.backendProductRefresh) {

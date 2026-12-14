@@ -65,6 +65,11 @@ export const ATTRIBUTE_FILTER_CONFIG = Object.freeze({
 // shared Main Map field catalogue.
 const sourceFieldDefinitions = [
   Object.freeze({
+    fieldName: "packageMapState",
+    label: "Package status / activity",
+    mode: "values",
+  }),
+  Object.freeze({
     fieldName: "bathymetricSurfaceStatus",
     label: "Status",
     mode: "values",

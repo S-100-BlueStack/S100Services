@@ -9,6 +9,15 @@ const ENC_MEMBERS = [
   { key: "s57", field: "S57", specification: 0 },
 ];
 
+// The current detail DTO uses catalogue specification strings, which may include
+// a hyphen. Map only the two supported ENC member types, not generic export aliases.
+const ENC_DETAIL_MEMBER_KEYS = new Map([
+  ["S101", "s101"],
+  ["S-101", "s101"],
+  ["S57", "s57"],
+  ["S-57", "s57"],
+]);
+
 export function normalizeElectronicProductResponse(data, requestedDatasetName) {
   const payload = findElectronicProductPayload(data);
   const product = payload && adaptCurrentProduct(payload, requestedDatasetName);
@@ -78,7 +87,7 @@ function adaptCurrentProduct(product, requestedDatasetName) {
   for (const member of members) {
     const datasetName = read(member, "DatasetName");
     const specification = read(member, "ProductSpecification");
-    const key = { S101: "s101", S57: "s57" }[specification];
+    const key = ENC_DETAIL_MEMBER_KEYS.get(specification);
     if (!key || !datasetName) continue;
     normalized[key] = {
       name: datasetName,

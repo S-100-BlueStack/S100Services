@@ -266,10 +266,8 @@ controls are not exposed by the shared FI-029 popup row. Package actions are own
 Product-level compatibility routes are not substitutes. Package-aware Analyze/Review/History
 navigation was enabled by F6A-F6D, with supported destinations under Tools.
 
-November 2026 reconciliation: the package Status filter and map colors use aggregate
-`Package.Status` only; previous F1 member-status matching and F2 mixed-status CIM
-hatching are historical. F3 contextual facet counts remain, based on the current
-aggregate status dimension.
+Aggregate `Package.Status` owns map colors. F1 member-status matching and F2 mixed-status
+CIM hatching are historical. The Main Map uses one status/activity option per package.
 
 ## Export state
 
@@ -470,10 +468,16 @@ The current frontend contract does not depend on the Hangfire worker running ins
 
 An external worker migration must be coordinated with the planned atomic operation-registry work. The current local dataset lock and Hangfire monitoring lookup are not sufficient as a final distributed ownership model across independently deployed workers.
 
-## Current Package status and error presentation (2026-11)
+## Current Package status and error presentation
 
 The Main-map package popup renders a dedicated **Package status** row from the current source
 Graphic's normalized `workUnitStatus.packageStatus` (backend `Attributes.Package.Status`).
+When the [map projection](../../dataSources/domain/encPackageMapState.js) identifies production,
+the popup keeps **Package status** at Idle and adds **Activity** with the value In production.
+The overlap subtitle separates the same two facts. The metadata signature includes activity.
+Unrelated action changes leave the table and open diagnostics intact. Neither cue initiates
+a request or implies a running job. Analyze read-only rendering stays separate.
+
 `Ready` is the aggregate status, distinct from the S-101/S-57 Export Candidate state
 `ReadyForDistribution`. The two-member Product metadata table remains in registry order; its
 Status row contains the ProductState label, with `Unknown` for missing or unsupported electronic
@@ -545,7 +549,7 @@ identity, source visibility and Graphic membership using application state/publi
 collection APIs. An invalid local callback unregisters its session.
 
 The original F1 member-status filtering and F2 mixed-status hatching are superseded.
-The active Package-status filter and symbolization use backend aggregate `Package.Status`;
+The status/activity filter refines Idle while symbolization retains the aggregate.
 F3 contextual counts and normal source-refresh ownership remain.
 
 ### F5 v3: shared publication generation

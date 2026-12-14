@@ -26,6 +26,10 @@ This compact tracker replaces the accumulated implementation diary. For historic
 | Deployment and branding            | FI-017 environment-configurable logo/favicon is accepted; neutral repository fallback remains.                                                                                     | Local ignored `public/branding/` asset or reachable deployment URL may serve development branding. Never commit organization-specific assets or secrets inadvertently.                                                                    |
 | Demo-only scope                    | Stable existing functionality; **no new SDK, labels, Linked Annotations, Sonda, Vitest, FeatureEffect, React or broad refactoring**.                                               | Explore separately after freezing an accepted demonstration baseline.                                                                                                                                                                     |
 
+**PC-SCHEDULER-STATUS-01 (candidate, pending local acceptance).** The ENC Main Map filter
+now separates In production from Idle. Popup and overlap activity leave aggregate labels and
+colors intact. See [filter migration](../src/features/map/filters/README.md#supported-dimensions).
+
 **November 2026 reconciliation:** Aggregate `Package.Status` controls package AOI symbols,
 filters, popup header/overlap status and the Package-status row (`54436f7`); S-101/S-57
 Export Candidate statuses remain separate. Subsequent frontend work added Basemap Gallery

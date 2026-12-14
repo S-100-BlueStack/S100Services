@@ -2,7 +2,7 @@ import {
   BATHYMETRIC_SURFACE_STATUS_OPTIONS,
   readBathymetricSurfaceStatusHeaderColor,
 } from "../domain/bathymetricSurfaceStatus.js";
-import { readEncPackageStatusFilterValues } from "../domain/encPackageStatus.js";
+import { createEncPackageMapFilter } from "../domain/encPackageMapState.js";
 import { ATTRIBUTE_FILTER_CONFIG } from "../../map/filters/attributeFilterConfig.js";
 import { WORK_UNIT_PACKAGE_STATUS_SYMBOLIZATION } from "../../map/symbology/correctionSymbolResolver.js";
 import { createElectronicExportConfiguration } from "../../products/domain/electronicProductContract.js";
@@ -314,14 +314,10 @@ function createElectronicSource({
     filtering: {
       supported: true,
       definitions: workUnit
-        ? [
-            { fieldName: "packageStatus", readValues: readEncPackageStatusFilterValues },
-            "displayScale",
-            "usageBand",
-          ]
+        ? [createEncPackageMapFilter(workUnit), "displayScale", "usageBand"]
         : ["status", "displayScale", "usageBand"],
       defaultExcludedValues: workUnit
-        ? [{ fieldName: "packageStatus", values: ["0"] }]
+        ? [{ fieldName: "packageMapState", values: ["0"] }]
         : ATTRIBUTE_FILTER_CONFIG.global.defaultExcludedValues,
       useLookupOptions: true,
     },

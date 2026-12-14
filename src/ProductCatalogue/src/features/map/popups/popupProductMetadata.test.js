@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { createPopupProductMetadataColumns } from "./popupProductMetadata.js";
+import { normalizeElectronicProductResponse } from "../../data/normalizers/productResponse.js";
+import { mergePopupProductRefreshAttributes } from "./popupBackendSync.js";
 
 function exportMetadata(items) {
   const byStandard = Object.fromEntries(items.map((item) => [item.standard, item]));
@@ -205,4 +207,71 @@ test("package display never borrows status or diagnostics without a unique exact
   assert.equal(primary.item.errorMessage, undefined);
   assert.equal(secondary.item.status, undefined);
   assert.equal(secondary.item.errorMessage, null);
+});
+
+test("live hyphenated detail enriches the package table without replacing source status", () => {
+  const diagnostic = "The validator reported critical findings.";
+  const artifactId = "12345678-1234-1234-1234-123456789abc";
+  const attributes = {
+    ...packageAttributes,
+    workUnitStatus: {
+      packageStatus: 4,
+      members: [
+        { key: "s101", datasetName: "PRIMARY", status: 15, errorMessage: diagnostic },
+        { key: "s57", datasetName: "OTHER", status: 11, errorMessage: null },
+      ],
+    },
+  };
+  const detail = normalizeElectronicProductResponse({
+    Data: {
+      Name: "PRIMARY",
+      Status: 15,
+      ErrorMessage: diagnostic,
+      Members: [
+        {
+          DatasetName: "PRIMARY",
+          ProductSpecification: "S-101",
+          CurrentEdition: 0,
+          CurrentUpdate: 0,
+          CandidateEdition: 1,
+          CandidateUpdate: 0,
+          Status: 15,
+          ErrorMessage: diagnostic,
+          ValidationArtifacts: [
+            { Id: artifactId, FileName: "PRIMARY.vld", Url: `/artifact/${artifactId}/download` },
+          ],
+        },
+        {
+          DatasetName: "OTHER",
+          ProductSpecification: "S-57",
+          CurrentEdition: 1,
+          CurrentUpdate: 0,
+          CandidateEdition: 2,
+          CandidateUpdate: 0,
+          Status: 11,
+          ErrorMessage: null,
+          ValidationArtifacts: [],
+        },
+      ],
+    },
+  });
+  const refreshed = {
+    ...attributes,
+    ...mergePopupProductRefreshAttributes(packageContext, detail),
+  };
+  assert.equal(refreshed.workUnitStatus, attributes.workUnitStatus);
+  const columns = createPopupProductMetadataColumns(refreshed, packageContext);
+  assert.deepEqual(
+    columns.map(({ item }) => [item.datasetName, item.edition, item.update, item.status]),
+    [
+      ["PRIMARY", 1, 0, 15],
+      ["OTHER", 2, 0, 11],
+    ]
+  );
+  assert.equal(columns[0].item.errorMessage, diagnostic);
+  assert.deepEqual(
+    columns[0].item.validationArtifacts.map(({ id }) => id),
+    [artifactId]
+  );
+  assert.deepEqual(columns[1].item.validationArtifacts, []);
 });

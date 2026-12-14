@@ -398,9 +398,9 @@ test("retired mock filters cannot select production status facets", async (t) =>
   await runtime.controller.setSourceEnabled("s102", true);
   assert.equal(runtime.filterService.getSelectedValues("s102", "bathymetricSurfaceStatus"), null);
   assert.equal(runtime.filterService.getLayerMetadata("s102").visibleCount, 2);
-  assert.equal(runtime.filterService.getSelectedValues("s101", "packageStatus"), null);
+  assert.equal(runtime.filterService.getSelectedValues("s101", "packageMapState"), null);
   runtime.filterService.resetToDefaults();
-  assert.equal(runtime.filterService.getSelectedValues("s101", "packageStatus").has("0"), false);
+  assert.equal(runtime.filterService.getSelectedValues("s101", "packageMapState").has("0"), false);
 });
 
 test("active bulk refresh isolates failures and clears the committed source on empty success", async (t) => {

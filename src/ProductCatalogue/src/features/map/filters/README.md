@@ -29,29 +29,29 @@ service does not depend on layer titles or visible DOM state.
 
 ## Supported dimensions
 
-The shared field registry currently defines:
+The active fields across the shared and source-specific registries include the following.
 
 - `status` as the ProductState value filter for single-product sources;
-- `packageStatus` as the aggregate EncPackageStatus value filter for package sources;
+- `packageMapState` as the ENC-only **Package status / activity** filter;
 - `displayScale` as a numeric range filter;
 - `usageBand` as a value filter.
 
 A value-mode field definition may supply `readValues(graphic, readScalar)`. Its normalized
-values feed both matching and contextual facet counts. The ENC package supplies
-`readEncPackageStatusFilterValues()` for the dedicated `packageStatus` field: it reads only
-`graphic.attributes.workUnitStatus.packageStatus` as normalized from backend
-`Attributes.Package.Status`. Neither member ProductState nor top-level `Attributes.Status`
-can match a Package-status filter. Unknown/unsupported aggregate status uses a separate
-`unknown` value, never Idle. Product sources still read their scalar `status` field.
+values feed both matching and contextual facet counts. The ENC source declares one option per
+aggregate (Idle 0, Ready 2, InTransit 3, Error 4, Hold 5, Changes detected 8), plus
+`in-production` and `unknown`, including at zero count. Only aggregate Idle with a current
+identity-matched Exporting or Validating member contributes to In production. Missing or
+unsupported aggregate values stay Unknown. Defaults exclude only the remaining Idle option.
+Single Products keep their scalar ProductState domain and existing defaults.
 
-Aggregate lookup options are Idle (0), Ready (2), InTransit (3), Error (4), and Hold (5).
-These numeric IDs are **not** ProductState IDs. An older saved package `status` selection is
-sanitized out when its source activates because it is no longer a supported package field;
-no value conversion is attempted. Package source defaults exclude Idle (0); ordinary sources
-retain ProductState Idle (1) as their default exclusion.
-
-Selections remain provider/value based in schema version 2. No member key or package identity is
-stored in filter preferences beyond the existing provider identity.
+Storage remains `pc.attributeFilters.v3`, schema 2. After provider aliases resolve, the ENC
+definition migrates legacy `packageStatus` selections when saved fields meet their provider,
+including pending activation. Existing `packageMapState` wins. The exact sets {2,3,4,5} and
+{2,3,4,5,8}, with or without `unknown`, become the current default. This heuristic also
+expands identical manual selections because snapshots do not record their origin. Other
+selections keep their values and gain In production only if they included Idle. An empty
+selection still matches nothing. An empty field list stays unfiltered. Retired member
+`status` is discarded without conversion. Other fields and providers migrate independently.
 
 A source declares only the dimensions supported by its current data contract. Facets are built from
 normalized attributes. Missing optional attributes omit the unsupported field for that provider
@@ -68,9 +68,9 @@ Graphics and filters. The target field ignores its own active filter; all other 
 are ANDed using the same predicate as map matching. Alternatives within a value field remain ORed.
 No contextual cache or network request is involved.
 
-Counts for Status/Package status apply Usage band and Display scale; the other dimensions
-apply the active status dimension. A package contributes exactly one aggregate status value
-regardless of the number or state of its Export Candidates.
+Status and activity counts apply Usage band and Display scale. The other dimensions apply
+the active status or activity selection. Each package contributes to exactly one option,
+including when both candidates are in production.
 
 Zero-count options remain visible and selectable, including lookup options and unknown values with
 fallback labels. Contextual counts never remove fields or shrink the provider's option domain.

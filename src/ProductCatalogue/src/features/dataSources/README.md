@@ -24,8 +24,8 @@ retain their existing contracts. Analyze, Review and Dashboard remain product-ba
 
 The package layer uses the backend aggregate `Package.Status` (the `EncPackageStatus` enum)
 through `workUnitStatus.packageStatus` to determine its AOI color. Its polygon symbol has a thicker
-outline, low-opacity fill and **no member-status stripes**. The package Status filter matches that
-same aggregate only, independently of S-101, S-57 and the top-level Product workflow status.
+outline, low-opacity fill and **no member-status stripes**. The Main Map filter refines only Idle,
+using [the shared map projection](domain/encPackageMapState.js).
 Unknown or absent Package status renders a dashed neutral symbol rather than assuming Idle.
 Electronic single-Product sources retain their ProductState-based scalar symbols and Status
 filter. S-102 uses a neutral footprint and its own external export status.
@@ -40,7 +40,7 @@ explicit clear is distinct from omission for comparisons with corresponding Prod
 `packageStatus` comes only from `Package.Status`; `workflowStatus` comes from top-level
 `Attributes.Status`, and `members[].status` comes from each Export Candidate ProductState.
 Member keys/order and transport mapping remain registry-owned. Both candidate status and candidate
-error messages remain available to the popup, without influencing filtering or map colors.
+error messages remain available to the popup, without changing map colors.
 Contradictory package/member identity rejects the payload before publication. Geometry, source
 identity and GraphicsLayer/MapView remain unchanged; no duplicate package layer is created.
 The isolated compatibility layer adapter is not registered, persisted or used as a failed-source fallback.
@@ -97,14 +97,15 @@ that is still loading is not dropped; failed explicit activation is rolled back 
 ## Filters and Product search
 
 Each active provider has independent fields, facets, selections and counts. The package declares
-**Package status**, Display scale and Usage band; individual Product sources declare **Status**,
-Display scale and Usage band. The package filter uses Idle (0), Ready (2), InTransit (3),
-Error (4), Hold (5) and Changes detected (8). It reads the aggregate package state.
-The member table reads each candidate's separate ProductState.
+**Package status / activity**, Display scale and Usage band. Single Products keep **Status**,
+Display scale and Usage band. The ENC projection matches normalized member keys and dataset
+names against the current mapping. One valid Exporting (9) or Validating (10) observation
+under aggregate Idle (0) produces In production, even before an active snapshot exists.
+It can represent reserved work and gives no evidence of a running Scheduler. Other aggregates
+retain precedence. The top-level workflow state and detail overlays cannot establish activity.
 
-The package source excludes aggregate Idle (0) by default; ordinary Product sources retain their
-ProductState Idle (1) exclusion. Persisted old member-based `status` selections are not applied
-to the new package-status dimension. Explicit saved unfiltered state still takes precedence.
+Defaults exclude only the remaining Idle packages. Ordinary Products keep their ProductState
+Idle (1) exclusion. See [saved filter migration](../map/filters/README.md#supported-dimensions).
 The final AOI error-only preset remains deferred pending an authoritative classification/policy.
 Product search result identity is `[providerId, productKey]`; layer identity identifies the current
 representative Graphic, not a separate Product. Product search indexes committed active Graphics only. It does not fetch the workspace catalog or

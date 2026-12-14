@@ -84,8 +84,8 @@ the list does not claim complete backend or browser/deployment acceptance:
 - Separate, mutually exclusive Main-map navbar Search and Locator actions for Product lookup
   and geographic navigation, respectively (PC-UX-R03B).
 - Source-aware Data sources, Filter facets, contextual counts and persisted preferences.
-  ENC-package map colors and Package-status filters follow aggregate backend
-  `Package.Status`, not S-101/S-57 candidate statuses. Mixed-status hatches are retired.
+  ENC-package colors follow aggregate `Package.Status`. The Main Map filter separates
+  Idle packages with current export or validation activity. Mixed-status hatches are retired.
 - One popup row with Pause/Resume, Discard, Send/Accept and Tools for resolved Products;
   package actions require verified backend eligibility, and unsupported mutations fail closed.
   The former Freeze/Export/Cancel Export endpoints remain internal compatibility contracts,
@@ -241,13 +241,12 @@ source metadata may be shown secondarily when useful. Canonical route projection
 Main-map filters use provider-specific dimensions:
 
 - `displayScale` and `usageBand`, when supported by the source;
-- `packageStatus` for ENC packages, matching only aggregate backend `Package.Status`;
+- `packageMapState` for ENC packages, labelled **Package status / activity**;
 - `status` for single-product sources, matching their own ProductState.
 
-The package options are the backend aggregate enum Idle, Ready, InTransit, Error and Hold;
-these values are **not** Export Candidate ProductState values. Source-appropriate option
-lists remain visible with contextual counts, including zero-count choices, and the
-package's default exclusion applies to aggregate Idle. See [filter contracts](src/features/map/filters/README.md).
+The six aggregate options include Changes detected. Unknown and In production are separate
+choices, available even at zero count. Defaults hide Idle unless a current member is Exporting
+or Validating. See [filter contracts](src/features/map/filters/README.md).
 
 Product popup attribute rendering is hardened so first-load popup details do not fall back to showing all raw feature attributes when field metadata is not ready yet.
 

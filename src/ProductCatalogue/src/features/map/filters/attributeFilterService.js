@@ -588,6 +588,18 @@ export function createAttributeFilterService({
       return;
     }
 
+    // Pending and already active snapshots converge here after provider alias resolution.
+    // Let the owning definition translate legacy values before unsupported fields are removed.
+    for (const { fieldName, legacyField, migrateValues } of provider.definitions) {
+      const legacy = providerFilters.get(legacyField);
+      if (legacy?.mode === FILTER_MODE.VALUES && !providerFilters.has(fieldName) && migrateValues) {
+        providerFilters.set(fieldName, {
+          mode: FILTER_MODE.VALUES,
+          values: new Set(migrateValues(legacy.values)),
+        });
+      }
+    }
+
     const supportedFields = new Set(
       provider.definitions
         .filter((definition) => provider.facets.has(definition.fieldName))

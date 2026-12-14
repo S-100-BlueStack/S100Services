@@ -57,6 +57,11 @@ member was requested. Absent references remain allowed for members claimed by th
 The resolver uses
 `fetchProductPropertiesByDatasetName` and its normalized `workUnitMetadata.members` to obtain concrete
 identities. It never derives member names or source membership from dataset naming patterns.
+The current `GET products/{name}` detail response exposes `Members` with independent
+catalogue and candidate versions. Its normalizer accepts the explicit ENC specification
+strings `S101` / `S-101` and `S57` / `S-57`, preserves member-owned candidate artifacts,
+and maps the detail aggregate separately from member workflow states. Other specifications
+are not inferred to be ENC members. AOI status remains owned by the source refresh path.
 Both members are validated through exact targeted AOI resolution. The primary member is canonical;
 a mapped secondary entry must also agree with the primary Product detail's current mapping.
 The work-unit identity serializes package kind, primary source and case-normalized canonical dataset

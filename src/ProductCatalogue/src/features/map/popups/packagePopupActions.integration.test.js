@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { bindOverlapPicker } from "../interactions/overlapPicker.js";
+import { registerLayer, unregisterLayer } from "../core/layerRegistry.js";
+import { packageStatusColorConfig } from "../../../shared/config/colorsConfig.js";
 import { createDataSourceRegistry } from "../../dataSources/config/dataSourceRegistry.js";
 import { createPopup } from "./createPopup.js";
 import { registerConfirmDialog } from "../../../shared/ui/confirm/services/confirmService.js";
@@ -1448,6 +1451,93 @@ test("actual popup distinguishes nonfailure status details from verified member 
       assert.equal(h.doc.activeElement, trigger);
     }
   } finally {
+    h.destroy();
+  }
+});
+
+test("Main Map shows activity separately from Idle and preserves unchanged metadata", async () => {
+  const h = createHarness();
+  try {
+    const status = h.graphic.attributes.workUnitStatus;
+    status.packageStatus = 0;
+    status.members[0].status = 9;
+    status.members[1].status = 1;
+    const popup = h.open();
+    await h.settle();
+    const section = popup.querySelector(".popup-section");
+    const count = h.requests.length;
+    const rows = () => section.children.map((row) => row.children[1]?.textContent);
+    assert.deepEqual(rows().slice(0, 2), ["Idle", "In production"]);
+    const table = section.children[2];
+    const tools = popup.querySelector(".popup-action-bar__action");
+    tools.focus();
+    await refreshOpenProductPopup("PRIMARY");
+    assert.equal(section.children[2], table);
+    assert.equal(h.doc.activeElement, tools);
+    h.graphic.attributes.workUnitStatus.members[0].status = 10;
+    await refreshOpenProductPopup("PRIMARY");
+    assert.deepEqual(rows().slice(0, 2), ["Idle", "In production"]);
+    assert.notEqual(section.children[2], table);
+    h.graphic.attributes.workUnitStatus.members[0].status = 13;
+    await refreshOpenProductPopup("PRIMARY");
+    assert.equal(rows()[0], "Idle");
+    assert.equal(rows().includes("In production"), false);
+    // Each source publication already refreshes action eligibility once.
+    assert.deepEqual(
+      h.requests.slice(count),
+      Array(3).fill({ url: "/products/PRIMARY/status", method: "GET" })
+    );
+  } finally {
+    h.destroy();
+  }
+});
+
+test("overlap picker retains Idle marker and distinguishes the producing member", async () => {
+  const h = createHarness();
+  const layer = h.graphic.layer;
+  let cleanup;
+  try {
+    const status = h.graphic.attributes.workUnitStatus;
+    status.packageStatus = 0;
+    status.members[1].status = 10;
+    h.graphic.attributes.featureKey = "first";
+    const second = structuredClone(h.graphic.attributes);
+    second.featureKey = "second";
+    second.workUnitStatus.members[1].status = 14;
+    layer.graphics.push({ layer, attributes: second });
+    Object.assign(layer, {
+      type: "graphics",
+      layerType: "graphics",
+      appLayerCapabilities: { supportsOverlapPicker: true },
+      appSymbolization: layer.appSourceDefinition.layerDefinitions[0].symbolization,
+    });
+    registerLayer(layer);
+    const handlers = new Map();
+    const view = {
+      popup: { container: h.doc.body },
+      on(name, callback) {
+        handlers.set(name, callback);
+        return { remove: () => handlers.delete(name) };
+      },
+      hitTest: async () => ({ results: layer.graphics.map((graphic) => ({ graphic })) }),
+      openPopup(options) {
+        Object.assign(this.popup, options, { visible: true });
+      },
+    };
+    cleanup = bindOverlapPicker(view);
+    await handlers.get("click")({ mapPoint: {} });
+    const picker = view.popup.content;
+    const subtitles = picker.querySelectorAll(".overlap-picker__subtitle");
+    assert.equal(subtitles.length, 2);
+    assert.equal(subtitles[0].textContent, "Package status: Idle · Activity: In production");
+    assert.equal(subtitles[1].textContent, "Package status: Idle");
+    for (const marker of picker.querySelectorAll(".overlap-picker__status-marker")) {
+      assert.equal(marker.style.backgroundColor, packageStatusColorConfig[0].outline);
+    }
+    assert.equal(h.requests.length, 0);
+  } finally {
+    cleanup?.();
+    unregisterLayer(layer);
     h.destroy();
   }
 });
