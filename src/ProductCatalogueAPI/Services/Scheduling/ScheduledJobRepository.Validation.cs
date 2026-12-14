@@ -70,7 +70,7 @@ public sealed partial class ScheduledJobRepository
             FROM dbo.ProductExportTrack WHERE product_export_track_id = @TrackId;
             """, new { Id = id, Operation = Guid.NewGuid(), Type = (int)ScheduledJobType.ValidateDataset, Now = now,
                 member.SourceThroughUtc, Attempts = attempts, member.PackageId, member.RevisionId, ExchangeSet = exchangeSet, member.TrackId,
-                Payload = JsonSerializer.Serialize(new { member.PublishedEdition, member.PublishedUpdate }) }, tx, cancellationToken: token));
+                Payload = JsonSerializer.Serialize(new { member.PublishedEdition, member.PublishedUpdate, member.SourceDatasetName }) }, tx, cancellationToken: token));
         return id;
     }
 }

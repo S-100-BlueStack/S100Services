@@ -260,14 +260,15 @@ function createHarness({ diagnosticLookup = [] } = {}) {
           },
         });
       }
-      if (url === "/publication/PRIMARY" && options.method === "PUT") {
+      if (url === "/packages/PRIMARY/publications" && options.method === "POST") {
         sendHandler(options);
         return json({ jobId: "send-test" });
       }
       if (url === "/jobs/send-test") {
-        return json({ State: "Succeeded", JobType: "PublishDataset", DatasetName: "PRIMARY" });
+        return json({ State: "Succeeded", JobType: "PublishDataset", PackageName: "PRIMARY",
+          PackageId: actionsSnapshot?.PackageId ?? actionsSnapshot?.packageId });
       }
-      if (url === "/products/PRIMARY/discard" && options.method === "PUT") {
+      if (url === "/packages/PRIMARY/discard" && options.method === "PUT") {
         discardHandler();
         return new Response(null, { status: 204 });
       }
@@ -445,7 +446,7 @@ test("completed Discard updates current popup attributes without closing the pop
     discardButton.click();
     await h.settle();
     assert.equal(discarded, false);
-    assert.equal(h.requests.filter((item) => item.url === "/products/PRIMARY/discard").length, 0);
+    assert.equal(h.requests.filter((item) => item.url === "/packages/PRIMARY/discard").length, 0);
     confirmation.cancelButton.click();
     await h.settle();
     h.frames();
@@ -485,7 +486,7 @@ test("completed Discard updates current popup attributes without closing the pop
     assert.equal(popup.querySelector(".popup-section"), section);
     assert.equal(popup.querySelectorAll(".popup-action-bar__action")[1], discardButton);
     assert.equal(h.requests.filter((item) => item.url === "/products/PRIMARY").length >= 2, true);
-    assert.equal(h.requests.filter((item) => item.url === "/products/PRIMARY/discard").length, 1);
+    assert.equal(h.requests.filter((item) => item.url === "/packages/PRIMARY/discard").length, 1);
   } finally {
     h.destroy();
   }

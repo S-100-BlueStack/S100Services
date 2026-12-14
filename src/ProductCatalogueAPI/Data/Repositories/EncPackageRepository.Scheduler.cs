@@ -58,7 +58,7 @@ public sealed partial class EncPackageRepository
                     plan.TargetEdition, Pending = ProductState.ChangesDetected, Exporting = ProductState.Exporting, PackageId = package.Id,
                     reservation.MaxAttempts, RevisionId = Guid.NewGuid(), JobId = Guid.NewGuid(), OperationId = Guid.NewGuid(),
                     ExportJob = (int)ScheduledJobType.ExportDataset,
-                    Payload = JsonSerializer.Serialize(new { plan.PublishedEdition, plan.PublishedUpdate }) }, tx, cancellationToken: token));
+                    Payload = JsonSerializer.Serialize(new { plan.PublishedEdition, plan.PublishedUpdate, package.SourceDatasetName }) }, tx, cancellationToken: token));
             if (queued != 1)
                 return false;
         }

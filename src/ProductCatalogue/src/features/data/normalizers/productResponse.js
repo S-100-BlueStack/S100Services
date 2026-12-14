@@ -78,7 +78,7 @@ function adaptCurrentProduct(product, requestedDatasetName) {
   for (const member of members) {
     const datasetName = read(member, "DatasetName");
     const specification = read(member, "ProductSpecification");
-    const key = { S101: "s101", S57: "s57" }[specification];
+    const key = { "S-101": "s101", "S-57": "s57", S101: "s101", S57: "s57" }[specification];
     if (!key || !datasetName) continue;
     normalized[key] = {
       name: datasetName,

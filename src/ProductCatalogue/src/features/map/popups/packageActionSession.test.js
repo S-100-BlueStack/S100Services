@@ -5,6 +5,7 @@ import { createPackageActionSession, isPackageDemoEnabled } from "./packageActio
 const packageId = "71ccb411-30f7-4b58-bb85-4af5f6c9872e";
 const deliveryId = "f2fa2ec0-3fe9-4dae-b2d4-bc9c44d518bd";
 const base = "products/PRIMARY";
+const packagePath = "packages/PRIMARY";
 
 function fixture({ packageFields, actions }) {
   return {
@@ -57,7 +58,7 @@ function harness({
         if (response) return response;
       }
       if (path === `${base}/status`) return { success: true, data: snapshot };
-      if (path === `${base}/hold`) {
+      if (path === `${packagePath}/pause`) {
         const paused = options.method === "PUT";
         Object.assign(snapshot.Data.Actions, {
           Paused: paused,
@@ -74,7 +75,7 @@ function harness({
           },
         };
       }
-      if (path === `${base}/discard`) return { success: true, status: 204 };
+      if (path === `${packagePath}/discard`) return { success: true, status: 204 };
       throw new Error(`Unexpected request ${path}`);
     },
     notify: Object.fromEntries(
@@ -110,8 +111,8 @@ test("Pause and Resume use the same resource and exact successive control versio
   assert.deepEqual(
     h.calls.filter(({ method }) => method !== "GET"),
     [
-      { path: `${base}/hold`, method: "PUT", body: { packageId, expectedControlVersion: 0 } },
-      { path: `${base}/hold`, method: "DELETE", body: { packageId, expectedControlVersion: 1 } },
+      { path: `${packagePath}/pause`, method: "PUT", body: { packageId, expectedControlVersion: 0 } },
+      { path: `${packagePath}/pause`, method: "DELETE", body: { packageId, expectedControlVersion: 1 } },
     ]
   );
   h.session.destroy();
@@ -150,7 +151,7 @@ test("Discard waits for the server transaction and refreshes the popup before su
     h.notices.map(([level]) => level),
     ["success", "warning"]
   );
-  assert.deepEqual(h.calls[1], { path: `${base}/discard`, method: "PUT", body: { packageId } });
+  assert.deepEqual(h.calls[1], { path: `${packagePath}/discard`, method: "PUT", body: { packageId } });
   assert.equal(h.session.projection(), null);
   h.session.destroy();
 });
@@ -180,20 +181,20 @@ test("publication pins the package and verifies job type, source and completion"
   const h = harness({
     snapshot,
     respond: (path) => {
-      if (path === "publication/PRIMARY")
+      if (path === "packages/PRIMARY/publications")
         return { success: true, status: 202, data: { jobId: "send-1" } };
       if (path === "jobs/send-1") {
         snapshot.Data.Actions.CanSend = false;
         return {
           success: true,
-          data: { State: "Succeeded", JobType: "PublishDataset", DatasetName: "PRIMARY" },
+          data: { State: "Succeeded", JobType: "PublishDataset", PackageName: "PRIMARY", PackageId: packageId },
         };
       }
     },
   });
   await h.session.start();
   assert.equal(await h.session.invoke("send"), true);
-  assert.deepEqual(h.calls[1], { path: "publication/PRIMARY", method: "PUT", body: { packageId } });
+  assert.deepEqual(h.calls[1], { path: "packages/PRIMARY/publications", method: "POST", body: { packageId } });
   assert.equal(h.calls[2].path, "jobs/send-1");
   assert.equal(h.session.projection().actionEligibility.send, false);
   h.session.destroy();
@@ -229,7 +230,7 @@ test("Accept retires only the exact rejected delivery and package", async () => 
   assert.equal(h.session.projection().primaryAction, "accept");
   assert.equal(await h.session.invoke("accept"), true);
   assert.deepEqual(h.calls[1], {
-    path: `${base}/discard`,
+    path: `${packagePath}/discard`,
     method: "PUT",
     body: { packageId, rejectedDeliveryIds: [deliveryId] },
   });

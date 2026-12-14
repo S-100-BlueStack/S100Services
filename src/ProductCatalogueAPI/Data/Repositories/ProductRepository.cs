@@ -279,30 +279,6 @@ public sealed class ProductRepository(DbConnectionFactory connectionFactory) : I
         return await connection.QuerySingleAsync<ProductExportTrackRecord>(new CommandDefinition(TrackSelectByIdSql, new { TrackId = trackId }, transaction, cancellationToken: cancellationToken));
     }
 
-    /// <summary>Marks eligible existing dataset tracks and their history in one SQL transaction.</summary>
-    /// <param name="datasetNames">Names of the tracks requested by the caller.</param>
-    /// <param name="owner">Authenticated actor recorded in history.</param>
-    /// <param name="token">Cancels the transaction before commit.</param>
-    internal async Task MarkBathymetricChangesDetectedAsync(string[] datasetNames, string owner, CancellationToken token) {
-        if (datasetNames.Length == 0)
-            return;
-
-        await using var connection = (SqlConnection)_connectionFactory.Create();
-        await connection.OpenAsync(token);
-        await using var transaction = await connection.BeginTransactionAsync(token);
-        var trackIds = new List<Guid>(datasetNames.Length);
-        foreach (var names in datasetNames.Chunk(1000)) {
-            trackIds.AddRange(await connection.QueryAsync<Guid>(new CommandDefinition("""
-                SELECT t.product_export_track_id
-                FROM dbo.ProductExportTrack t JOIN dbo.Product p ON p.product_id = t.product_id
-                WHERE t.product_specification = 'S102' AND p.dataset_name IN @Names;
-                """, new { Names = names }, transaction, cancellationToken: token)));
-        }
-        foreach (var ids in trackIds.Chunk(1000))
-            await MarkChangesDetectedAsync(connection, transaction, ids, owner, token);
-        await transaction.CommitAsync(CancellationToken.None);
-    }
-
     /// <summary>Checks whether the track can become ChangesDetected before a detector selects it for mutation.</summary>
     /// <param name="track">Current workflow track with its hold projection.</param>
     /// <returns>Whether the track is eligible for the detector transition.</returns>

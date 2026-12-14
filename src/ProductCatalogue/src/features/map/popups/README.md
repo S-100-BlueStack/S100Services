@@ -141,17 +141,15 @@ used to implement Pause/Discard/Send, or treated as supported for an unrelated s
 
 ### Electronic Products
 
-S57 and S101 expose Edition and Update against the selected Product's own specification:
+The popup reads the current package status before enabling operations. Pause and Resume target
+`PUT` or `DELETE /packages/{packageName}/pause`. Discard and rejection acknowledgement use
+`PUT /packages/{packageName}/discard`. Send uses `POST /packages/{packageName}/publications`.
+Each command pins the exact build returned by status. A send job is verified against the package
+name and build ID while it is polled.
 
-```text
-POST /export/{name}/newedition
-POST /export/{name}/newupdate
-POST /export/{name}/cancel-export
-```
-
-No target query or obsolete `/jobs` suffix is sent. Export creates an unverified candidate, not an
-S-128 publication. Backend mapping/version/candidate checks remain authoritative. S57 Freeze and
-Unfreeze remain disabled because the current upload routes explicitly write S-101.
+The retained export helper resolves the canonical package before posting to
+`/packages/{packageName}/exports`. Standalone S-102 export uses
+`/datasets/{datasetName}/exports?productSpecification=S-102` and keeps its own workflow.
 
 ### Synthetic Paper Charts and S-102 fixtures
 

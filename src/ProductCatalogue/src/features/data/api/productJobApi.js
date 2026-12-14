@@ -33,15 +33,16 @@ export async function getActiveProductJobs(datasetName) {
     });
   }
 
-  const result = await apiRequest(buildActiveProductJobsPath(datasetName), {
-    timeoutMs: JOB_STATUS_TIMEOUT_MS,
-  });
+  const result = await apiRequest(buildActiveProductJobsPath(datasetName), { timeoutMs: JOB_STATUS_TIMEOUT_MS });
   return result.success && Array.isArray(result.data)
     ? {
         ...result,
         data: result.data
           .map(normalizeScheduledJob)
-          .filter((job) => !job?.jobType || job.operationType),
+          .filter((job) => !job?.jobType || job.operationType)
+          .map((job) => !job?.datasetName && job?.packageName?.toUpperCase() === datasetName.toUpperCase()
+            ? { ...job, datasetName: job.packageName }
+            : job),
       }
     : result;
 }
@@ -51,7 +52,7 @@ export function buildProductJobStatusPath(jobId) {
 }
 
 export function buildActiveProductJobsPath(datasetName) {
-  const query = new URLSearchParams({ active: "true", datasetName });
+  const query = new URLSearchParams({ active: "true", datasetName, includePackageJobs: "true" });
   return `jobs?${query.toString()}`;
 }
 
@@ -69,6 +70,9 @@ export function normalizeScheduledJob(job) {
   return {
     jobId: job.JobId ?? job.jobId,
     datasetName: job.DatasetName ?? job.datasetName,
+    packageName: job.PackageName ?? job.packageName,
+    packageId: job.PackageId ?? job.packageId,
+    revisionId: job.RevisionId ?? job.revisionId,
     jobType,
     operationType,
     status: status === "Pending" ? "Queued" : status,

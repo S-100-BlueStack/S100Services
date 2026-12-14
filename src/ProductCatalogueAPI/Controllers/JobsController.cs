@@ -40,14 +40,18 @@ public sealed class JobsController(ScheduledJobRepository jobs, EncCatalogueVers
     /// <param name="token">Cancels the queue read.</param>
     /// <param name="datasetName">Optional dataset name.</param>
     /// <param name="productSpecification">Optional specification for dataset or detector jobs.</param>
+    /// <param name="packageName">Optional canonical ENC package name.</param>
+    /// <param name="revisionId">Optional exact revision targeted by a dataset job.</param>
+    /// <param name="includePackageJobs">Includes package-level work anchored to the selected S-101 dataset.</param>
     /// <returns>Recent scheduled jobs.</returns>
     [Authorize("productmanager:access")]
     [HttpGet]
     public async Task<ActionResult<IReadOnlyList<ScheduledJobStatus>>> ListAsync([FromQuery] bool active, [FromQuery] Guid? packageId,
-        CancellationToken token, [FromQuery] string? datasetName = null, [FromQuery, SwaggerAllowedValues(ProductSpecificationNames.S57, ProductSpecificationNames.S101, ProductSpecificationNames.S102, ProductSpecificationNames.S122)] string? productSpecification = null) {
+        CancellationToken token, [FromQuery] string? datasetName = null, [FromQuery, SwaggerAllowedValues(ProductSpecificationNames.S57, ProductSpecificationNames.S101, ProductSpecificationNames.S102, ProductSpecificationNames.S122)] string? productSpecification = null,
+        [FromQuery] string? packageName = null, [FromQuery] Guid? revisionId = null, [FromQuery] bool includePackageJobs = false) {
         if (!ProductSpecificationNames.TryParse(productSpecification, out var selectedSpecification))
             return BadRequest("Invalid productSpecification.");
-        return Ok(await jobs.ListAsync(active, token, packageId, datasetName, selectedSpecification));
+        return Ok(await jobs.ListAsync(active, token, packageId, datasetName, selectedSpecification, packageName, revisionId, includePackageJobs));
     }
 
     /// <summary>Gets status for a stable API job ID.</summary>

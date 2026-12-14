@@ -1,76 +1,88 @@
-using ProductCatalogueAPI.OpenApi;
-using ProductCatalogueAPI.Contracts;
+using System.ComponentModel.DataAnnotations;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using ProductCatalogueAPI.Services.Detection;
-using ProductCatalogueAPI.Services.BathymetricSurfaces;
-using ProductCatalogueAPI.Services.Export;
 using ProductCatalogueAPI.Catalogue;
+using ProductCatalogueAPI.Contracts;
 using ProductCatalogueAPI.Data.Models;
+using ProductCatalogueAPI.OpenApi;
+using ProductCatalogueAPI.Services.BathymetricSurfaces;
+using ProductCatalogueAPI.Services.Detection;
+using ProductCatalogueAPI.Services.Export;
 
 namespace ProductCatalogueAPI.Controllers;
 
-/// <summary>Starts API-owned export workflows using the current S-128 mapping.</summary>
-/// <param name="products">Authoritative catalogue used to resolve the requested source.</param>
-/// <param name="exports">API-owned export admission workflow.</param>
-/// <param name="logger">Reports accepted export requests with their queue identifier.</param>
-[Authorize("productmanager:manage")]
+/// <summary>Starts export workflows for ENC packages and standalone bathymetric datasets.</summary>
+/// <param name="catalogue">Authoritative S-128 catalogue for resolving export identities.</param>
+/// <param name="enc">Admission workflow for shared ENC snapshots.</param>
+/// <param name="bathymetry">Admission workflow for standalone S-102 datasets.</param>
+/// <param name="environment">Host environment that controls Development-only test exports.</param>
 [ApiController]
-[Route("export")]
-public sealed class ExportController(IS128Catalogue products, ScheduledEncWorkflow exports, ILogger<ExportController> logger) : ControllerBase
+[Authorize("productmanager:manage")]
+public sealed class ExportController(IS128Catalogue catalogue, ScheduledEncWorkflow enc, ScheduledBathymetricWorkflow bathymetry,
+    IWebHostEnvironment environment) : ControllerBase
 {
-    /// <summary>Queues or returns an export backed by a detector observation for a dataset with changes pending.</summary>
-    /// <param name="datasetName">S-101 source, uniquely mapped S-57 member, or S-102 dataset.</param>
+    /// <summary>Queues or returns the detected export for the canonical S-101 package name.</summary>
+    /// <param name="packageName">The S-101 source dataset name identifying the package.</param>
     /// <param name="token">Cancels admission before it commits.</param>
-    /// <param name="bathymetry">Schedules work backed by a bathymetric detector receipt.</param>
-    /// <param name="productSpecification">Optional exact specification of the requested dataset.</param>
-    /// <returns>HTTP 202 with the job or HTTP 409 when detected work cannot be reserved.</returns>
-    [HttpPost("{datasetName}")]
-    public Task<IActionResult> NewExport(string datasetName, CancellationToken token, [FromServices] ScheduledBathymetricWorkflow bathymetry,
-        [FromQuery, SwaggerAllowedValues(ProductSpecificationNames.S57, ProductSpecificationNames.S101, ProductSpecificationNames.S102)] string? productSpecification = null) =>
-        QueueAsync(datasetName, productSpecification, bathymetry, manual: false, token);
+    /// <returns>The admitted job, or HTTP 409 when detected work cannot be reserved.</returns>
+    [HttpPost("packages/{packageName}/exports")]
+    public Task<IActionResult> ExportPackageAsync(string packageName, CancellationToken token) =>
+        QueuePackageAsync(packageName, manual: false, token);
 
-    /// <summary>Starts a test export without requiring a detector receipt in Development.</summary>
-    /// <remarks>Creates real candidates and artifacts in the configured test system. Holds and active or protected candidates still apply.</remarks>
-    /// <param name="datasetName">S-101 source, uniquely mapped S-57 member, or S-102 dataset.</param>
+    /// <summary>Starts a Development test export of the selected ENC package without detector evidence.</summary>
+    /// <param name="packageName">The S-101 source dataset name identifying the package.</param>
     /// <param name="token">Cancels admission before it commits.</param>
-    /// <param name="bathymetry">Schedules the external S-102 producer when applicable.</param>
-    /// <param name="environment">Host environment used to restrict this endpoint to Development.</param>
-    /// <param name="productSpecification">Optional exact specification of the requested dataset.</param>
-    /// <returns>HTTP 202 with the job or HTTP 404 outside Development.</returns>
-    [HttpPost("{datasetName}/dry-run")]
-    public Task<IActionResult> DryRun(string datasetName, CancellationToken token, [FromServices] ScheduledBathymetricWorkflow bathymetry,
-        [FromServices] IWebHostEnvironment environment, [FromQuery, SwaggerAllowedValues(ProductSpecificationNames.S57, ProductSpecificationNames.S101, ProductSpecificationNames.S102)] string? productSpecification = null) =>
-        environment.IsDevelopment() ? QueueAsync(datasetName, productSpecification, bathymetry, manual: true, token) : Task.FromResult<IActionResult>(NotFound());
+    /// <returns>The admitted job, or HTTP 404 outside Development.</returns>
+    [HttpPost("packages/{packageName}/exports/dry-run")]
+    public Task<IActionResult> DryRunPackageAsync(string packageName, CancellationToken token) =>
+        environment.IsDevelopment() ? QueuePackageAsync(packageName, manual: true, token) : Task.FromResult<IActionResult>(NotFound());
 
-    /// <summary>Resolves the canonical product before asking its workflow to admit the request.</summary>
-    private async Task<IActionResult> QueueAsync(string datasetName, string? productSpecification, ScheduledBathymetricWorkflow bathymetry, bool manual, CancellationToken token) {
-        if (!BathymetricSurfaceService.IsDatasetName(datasetName))
-            return BadRequest("Provide a valid dataset name.");
-        if (!ProductSpecificationNames.TryParse(productSpecification, out var selectedSpecification) || selectedSpecification == ProductSpecification.S122)
-            return BadRequest("productSpecification must be S-57, S-101 or S-102.");
-        if (!products.IsAvailable)
+    /// <summary>Queues or returns the detected export for one standalone S-102 dataset.</summary>
+    /// <param name="productSpecification">The standalone export specification, S-102.</param>
+    /// <param name="datasetName">The exact bathymetric dataset name in S-128.</param>
+    /// <param name="token">Cancels admission before it commits.</param>
+    /// <returns>The admitted job, or HTTP 409 when detected work cannot be reserved.</returns>
+    [HttpPost("datasets/{datasetName}/exports")]
+    public Task<IActionResult> ExportDatasetAsync([FromQuery, Required, SwaggerAllowedValues(ProductSpecificationNames.S102)] string productSpecification,
+        string datasetName, CancellationToken token) =>
+        QueueDatasetAsync(productSpecification, datasetName, manual: false, token);
+
+    /// <summary>Starts a Development test export of one standalone S-102 dataset without detector evidence.</summary>
+    /// <param name="productSpecification">The standalone export specification, S-102.</param>
+    /// <param name="datasetName">The exact bathymetric dataset name in S-128.</param>
+    /// <param name="token">Cancels admission before it commits.</param>
+    /// <returns>The admitted job, or HTTP 404 outside Development.</returns>
+    [HttpPost("datasets/{datasetName}/exports/dry-run")]
+    public Task<IActionResult> DryRunDatasetAsync([FromQuery, Required, SwaggerAllowedValues(ProductSpecificationNames.S102)] string productSpecification,
+        string datasetName, CancellationToken token) =>
+        environment.IsDevelopment() ? QueueDatasetAsync(productSpecification, datasetName, manual: true, token) : Task.FromResult<IActionResult>(NotFound());
+
+    /// <summary>Resolves the package from its canonical source without accepting member aliases.</summary>
+    private async Task<IActionResult> QueuePackageAsync(string packageName, bool manual, CancellationToken token) {
+        if (!ScheduledEncWorkflow.ValidName(packageName))
+            return BadRequest("Provide the S-101 source dataset name as the package name.");
+        if (!catalogue.IsAvailable)
             return StatusCode(StatusCodes.Status503ServiceUnavailable);
-        var product = ExportProductResolver.Resolve(products, datasetName, selectedSpecification);
-        if (product is null)
+        if (ExportProductResolver.Resolve(catalogue, packageName, ProductSpecification.S101) is not { } source)
             return NotFound();
-        if (product.ProductSpecification == ProductSpecification.S102) {
-            var exportId = await bathymetry.QueueExportAsync(product.DatasetName, manual, token);
-            return exportId is Guid jobId
-                ? AcceptedAtRoute(JobsController.StatusRoute, new { id = jobId }, new { jobId, datasetName = product.DatasetName })
-                : Conflict(manual ? "The bathymetric dataset is unavailable for a test export." : "No eligible detected bathymetric changes are pending.");
-        }
-        if (!ScheduledEncWorkflow.ValidName(datasetName))
-            return BadRequest("Provide a valid ENC dataset name.");
-        if (product.ProductSpecification is not (ProductSpecification.S101 or ProductSpecification.S57))
-            return BadRequest("Export execution is available for S-101 and its mapped S-57 products.");
-        var source = ExportProductResolver.ResolveEncSource(products, product);
-        if (source is null)
-            return Conflict("The selected S-57 product requires one exact S-101 source mapping.");
-        var job = await exports.QueueExportAsync(source, product.ProductSpecification == ProductSpecification.S57 ? product.DatasetName : null, manual, token);
-        if (job is not Guid id)
-            return Conflict(manual ? "The package is unavailable for a test export." : "No eligible detected ENC changes are pending.");
-        logger.LogInformation("API accepted export request. JobId: {JobId}. DatasetName: {DatasetName}.", id, source);
-        return AcceptedAtRoute(JobsController.StatusRoute, new { id }, new { jobId = id, datasetName = source, requestedDatasetName = datasetName });
+        var job = await enc.QueueExportAsync(source.DatasetName, manual, token);
+        return job is Guid id
+            ? AcceptedAtRoute(JobsController.StatusRoute, new { id }, new { jobId = id, packageName = source.DatasetName })
+            : Conflict(manual ? "The package is unavailable for a test export." : "No eligible detected ENC changes are pending.");
+    }
+
+    /// <summary>Admits independently tracked bathymetric work using the exact catalogue identity.</summary>
+    private async Task<IActionResult> QueueDatasetAsync(string productSpecification, string datasetName, bool manual, CancellationToken token) {
+        if (!ProductSpecificationNames.TryParse(productSpecification, out var specification) ||
+            specification != ProductSpecification.S102 || !BathymetricSurfaceService.IsDatasetName(datasetName))
+            return BadRequest("Provide a valid S-102 dataset identity.");
+        if (!catalogue.IsAvailable)
+            return StatusCode(StatusCodes.Status503ServiceUnavailable);
+        if (ExportProductResolver.Resolve(catalogue, datasetName, ProductSpecification.S102) is not { } product)
+            return NotFound();
+        var job = await bathymetry.QueueExportAsync(product.DatasetName, manual, token);
+        return job is Guid id
+            ? AcceptedAtRoute(JobsController.StatusRoute, new { id }, new { jobId = id, datasetName = product.DatasetName, productSpecification = ProductSpecificationNames.S102 })
+            : Conflict(manual ? "The bathymetric dataset is unavailable for a test export." : "No eligible detected bathymetric changes are pending.");
     }
 }

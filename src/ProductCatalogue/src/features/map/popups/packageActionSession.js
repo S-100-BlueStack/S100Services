@@ -53,6 +53,7 @@ export function createPackageActionSession({
   let restrictionCode = null;
   const abort = new AbortController();
   const path = `products/${encodeURIComponent(sourceName)}`;
+  const packagePath = `packages/${encodeURIComponent(sourceName)}`;
 
   function current() {
     return !disposed && isCurrent?.() !== false;
@@ -201,20 +202,21 @@ export function createPackageActionSession({
     try {
       const command = {
         send: {
-          path: `publication/${encodeURIComponent(sourceName)}`,
+          path: `${packagePath}/publications`,
+          method: "POST",
           body: { packageId: currentPackageId },
         },
-        discard: { path: `${path}/discard`, body: { packageId: currentPackageId } },
+        discard: { path: `${packagePath}/discard`, body: { packageId: currentPackageId } },
         accept: {
-          path: `${path}/discard`,
+          path: `${packagePath}/discard`,
           body: { packageId: currentPackageId, rejectedDeliveryIds: snapshot.rejectedDeliveryIds },
         },
         pause: {
-          path: `${path}/hold`,
+          path: `${packagePath}/pause`,
           body: { packageId: currentPackageId, expectedControlVersion: snapshot.controlVersion },
         },
         resume: {
-          path: `${path}/hold`,
+          path: `${packagePath}/pause`,
           method: "DELETE",
           body: { packageId: currentPackageId, expectedControlVersion: snapshot.controlVersion },
         },
@@ -240,7 +242,7 @@ export function createPackageActionSession({
         const jobId = result.data?.jobId ?? result.data?.JobId;
         // A lost completion response must not leave another send enabled from the old snapshot.
         snapshot = null;
-        const completed = Boolean(jobId) && (await waitForSend(jobId));
+        const completed = Boolean(jobId) && (await waitForSend(jobId, currentPackageId));
         if (!current()) return completed;
         globalThis.window?.dispatchEvent?.(new CustomEvent("pc-package-action-refresh"));
         if (completed)
@@ -329,7 +331,7 @@ export function createPackageActionSession({
   }
 
   /** Polls only this package session's send job and stops publishing after teardown. */
-  async function waitForSend(jobId) {
+  async function waitForSend(jobId, packageId) {
     for (let elapsed = 0; elapsed <= JOB_WAIT_MS; elapsed += JOB_POLL_MS) {
       if (!current()) return false;
       const response = await request(`jobs/${encodeURIComponent(jobId)}`, {
@@ -341,11 +343,13 @@ export function createPackageActionSession({
       if (!current()) return false;
       const status = response.data?.state ?? response.data?.State;
       const type = response.data?.jobType ?? response.data?.JobType;
-      const name = response.data?.datasetName ?? response.data?.DatasetName;
+      const name = response.data?.packageName ?? response.data?.PackageName;
+      const build = response.data?.packageId ?? response.data?.PackageId;
       if (
         !response.success ||
         type !== "PublishDataset" ||
         name?.toUpperCase() !== sourceName.toUpperCase() ||
+        build !== packageId ||
         ["Failed", "Cancelled", "Superseded"].includes(status)
       ) {
         notify.warning?.(
