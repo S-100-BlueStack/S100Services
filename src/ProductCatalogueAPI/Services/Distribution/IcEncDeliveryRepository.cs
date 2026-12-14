@@ -3,6 +3,7 @@ using System.Data;
 using Dapper;
 using ProductCatalogueAPI.Data.Database;
 using ProductCatalogueAPI.Data.Models;
+using ProductCatalogueAPI.Data.Repositories;
 using ProductCatalogueAPI.Services.Operations;
 using ProductCatalogue.Contracts;
 
@@ -60,6 +61,10 @@ public sealed class IcEncDeliveryRepository(DbConnectionFactory connectionFactor
         if (revisionId.HasValue && artifact?.RevisionId != revisionId) return null;
         if (artifact is null || artifact.ArtifactId is null)
             throw new InvalidOperationException("The candidate has no stored exchange set.");
+        if (specification == ProductSpecification.S102 && !await connection.ExecuteScalarAsync<bool>(new CommandDefinition($$"""
+            SELECT CONVERT(bit, CASE WHEN {{ProductRepository.VerifiedBathymetricValidationPredicate("@RevisionId", "@ArtifactId")}} THEN 1 ELSE 0 END);
+            """, new { artifact.RevisionId, artifact.ArtifactId }, transaction, cancellationToken: cancellationToken)))
+            return null;
 
         if (await connection.ExecuteScalarAsync<bool>(new CommandDefinition("""
             SELECT CONVERT(bit, CASE WHEN EXISTS (

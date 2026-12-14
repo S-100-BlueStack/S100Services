@@ -1337,9 +1337,9 @@ namespace ProductCatalogueAPI.Controllers
             }
             if (track is null) {
                 var version = await catalogue.ReadElectronicProductVersionAsync(product.DatasetName, product.ProductSpecification.ToString(), token);
-                if (version?.Edition is not int edition || version.Update is not int update)
-                    return Conflict("No current published version is available.");
-                track = await _workflowRepository.GetOrCreateTrackAsync(product.DatasetName, product.ProductSpecification, ExportEngineKind.Hdf5, edition, update, token);
+                if (version?.Edition is not int edition || edition < 0 || version.Update != 0)
+                    return Conflict("No current S-102 published version is available.");
+                track = await _workflowRepository.GetOrCreateTrackAsync(product.DatasetName, product.ProductSpecification, ExportEngineKind.Hdf5, edition, 0, token);
             }
             if (track.IsManuallyFrozen)
                 return NoContent();

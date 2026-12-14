@@ -95,7 +95,9 @@ public sealed class PublicationController(ScheduledPublication publication, IS12
             return NotFound();
 
         var track = await products.GetTrackAsync(product.DatasetName, ProductSpecification.S102, token);
-        if (track is null || !ProductActionService.CanPublishMember(track) || track.LatestRevisionId is not Guid revisionId)
+        if (track is null || !ProductActionService.CanPublishMember(track) || track.LatestRevisionId is not Guid revisionId ||
+            await catalogue.ReadElectronicProductVersionAsync(product.DatasetName, "S102", token) is not { } current ||
+            current.Edition != track.PublishedEdition || current.Update != 0)
             return Conflict("The current S-102 candidate is unavailable for distribution.");
 
         // The delivery job reserves the exact candidate and rechecks its ownership, version and state before handoff.

@@ -152,7 +152,7 @@ public sealed class ScheduledPublication(ScheduledJobRepository jobs, IOptionsMo
             var version = refreshCatalogue
                 ? await catalogue.ReadFreshElectronicProductVersionAsync(surface.DatasetName, "S102", token)
                 : await catalogue.ReadElectronicProductVersionAsync(surface.DatasetName, "S102", token);
-            return version is not null && (version.Edition ?? 0) == expected;
+            return version is not null && version.Edition == expected && version.Update == 0;
         }
 
         foreach (var member in work.Members) {

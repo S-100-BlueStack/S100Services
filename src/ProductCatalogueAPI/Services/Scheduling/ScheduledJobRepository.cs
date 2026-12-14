@@ -21,7 +21,7 @@ public sealed partial class ScheduledJobRepository(DbConnectionFactory connectio
         j.job_id AS JobId, j.operation_id AS OperationId, j.job_type AS JobType, j.state AS State,
         j.created_at_utc AS CreatedAtUtc, j.available_at_utc AS AvailableAtUtc, j.finished_at_utc AS FinishedAtUtc,
         j.attempt AS Attempt, j.max_attempts AS MaxAttempts, j.cancellation_requested AS CancellationRequested,
-        j.last_failure AS LastFailure, j.revision_id AS RevisionId,
+        j.last_failure AS LastFailure, j.revision_id AS RevisionId, j.package_id AS PackageId,
         j.lease_id AS LeaseId, j.lease_expires_at_utc AS LeaseExpiresAtUtc
         """;
 
@@ -29,22 +29,21 @@ public sealed partial class ScheduledJobRepository(DbConnectionFactory connectio
     private const string StatusTarget = """
         CASE
             WHEN j.job_type IN (2, 3) AND j.revision_id IS NOT NULL THEN p.dataset_name
-            WHEN j.job_type IN (11, 12) THEN COALESCE(p.dataset_name, JSON_VALUE(j.payload, '$.DatasetName'))
+            WHEN j.job_type IN (11, 12) OR (j.job_type = 6 AND j.package_id IS NULL AND t.product_specification = 'S102') THEN COALESCE(p.dataset_name, JSON_VALUE(j.payload, '$.DatasetName'))
         END AS DatasetName,
         CASE
             WHEN j.job_type IN (2, 3) THEN t.product_specification
-            WHEN j.job_type IN (1, 11, 12) THEN 'S102'
+            WHEN j.job_type IN (1, 11, 12) OR (j.job_type = 6 AND j.package_id IS NULL AND t.product_specification = 'S102') THEN 'S102'
             WHEN j.job_type = 7 THEN 'S101'
         END AS TargetSpecification,
         CASE
             WHEN j.job_type = 2 AND j.revision_id IS NULL THEN j.work_key
-            WHEN j.job_type IN (2, 3, 6, 10) THEN COALESCE(ep.source_dataset_name, snapshot.work_key,
+            WHEN j.job_type IN (2, 3, 10) OR (j.job_type = 6 AND j.package_id IS NOT NULL) THEN COALESCE(ep.source_dataset_name, snapshot.work_key,
                 JSON_VALUE(j.payload, '$.SourceDatasetName'),
                 CASE WHEN j.job_type = 10 THEN JSON_VALUE(j.payload, '$.DatasetName')
                      WHEN t.product_specification = 'S101' THEN p.dataset_name END)
         END AS PackageName,
-        j.package_id AS PackageId,
-        CASE WHEN j.job_type IN (2, 3, 11) THEN j.revision_id
+        CASE WHEN j.job_type IN (2, 3, 11) OR (j.job_type = 6 AND j.package_id IS NULL) THEN j.revision_id
              WHEN j.job_type = 12 THEN TRY_CONVERT(uniqueidentifier, JSON_VALUE(j.payload, '$.Members[0].RevisionId'))
         END AS TargetRevisionId
         """;
@@ -238,14 +237,16 @@ public sealed partial class ScheduledJobRepository(DbConnectionFactory connectio
             }
         }
         await tx.CommitAsync(CancellationToken.None);
-        return new(new JobLeaseStatus(expires - now), job.JobType, member?.Plan());
+        return new(new JobLeaseStatus(expires - now), job.JobType, member?.Plan(),
+            job.JobType == ScheduledJobType.ApplyAcceptedDataset && job.PackageId is null && job.RevisionId.HasValue);
     }
 
     /// <summary>Internal SQL verification context; not part of the HTTP contract.</summary>
     /// <param name="Status">Remaining lease lifetime.</param>
     /// <param name="JobType">Verified job type.</param>
     /// <param name="EncMember">Current member reservation, if this job operates on a revision.</param>
-    internal sealed record CheckedLease(JobLeaseStatus Status, ScheduledJobType JobType, EncMemberPlan? EncMember);
+    /// <param name="IsBathymetricApplication">Whether this application targets a standalone accepted revision rather than an ENC package.</param>
+    internal sealed record CheckedLease(JobLeaseStatus Status, ScheduledJobType JobType, EncMemberPlan? EncMember, bool IsBathymetricApplication = false);
 
     /// <summary>Records an exact failure or returns the original receipt for a matching replay.</summary>
     internal async Task<JobReceipt?> FailAsync(Guid jobId, JobLease lease, string workerSid, JobFailureCode failure, CancellationToken token) {
@@ -254,7 +255,8 @@ public sealed partial class ScheduledJobRepository(DbConnectionFactory connectio
         await using var tx = (SqlTransaction)await db.BeginTransactionAsync(token);
 
         var job = await LockJobAsync(db, tx, jobId, token);
-        if (job is null || job.OperationId != lease.OperationId || (failure == JobFailureCode.ResultRejected && !IsEncMember(job) && job.JobType != ScheduledJobType.ExportBathymetricSurface))
+        if (job is null || job.OperationId != lease.OperationId || (failure == JobFailureCode.ResultRejected && !IsEncMember(job) && job.JobType != ScheduledJobType.ExportBathymetricSurface) ||
+            ((int)failure >= (int)JobFailureCode.BathymetricInvalidSource && job.JobType != ScheduledJobType.ExportBathymetricSurface))
             return null;
 
         var attempt = await db.QuerySingleOrDefaultAsync<AttemptRow>(new CommandDefinition("""
@@ -283,7 +285,9 @@ public sealed partial class ScheduledJobRepository(DbConnectionFactory connectio
     /// <param name="failure">Worker-reported failure classification.</param>
     /// <returns>Failed for deterministic rejection or exhausted attempts, otherwise Pending.</returns>
     internal static ScheduledJobState GetFailureState(int attempt, int maxAttempts, JobFailureCode failure) =>
-        attempt >= maxAttempts || failure is JobFailureCode.ExecutionNotImplemented or JobFailureCode.ResultRejected
+        failure == JobFailureCode.BathymetricCancelled ? ScheduledJobState.Cancelled :
+        attempt >= maxAttempts || failure is JobFailureCode.ExecutionNotImplemented or JobFailureCode.ResultRejected or
+            JobFailureCode.BathymetricInvalidSource or JobFailureCode.BathymetricValidationFailed
             ? ScheduledJobState.Failed : ScheduledJobState.Pending;
 
     /// <summary>Stops a job from accepting further claims or results.</summary>

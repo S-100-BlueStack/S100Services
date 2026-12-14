@@ -26,7 +26,7 @@ export function createDatasetActionSession({ datasetName, specification, onChang
       const owner = data?.DatasetName ?? data?.datasetName;
       const names = data?.AvailableActions ?? data?.availableActions;
       if (response.success && owner?.toUpperCase() === datasetName.toUpperCase() && Array.isArray(names))
-        actions = names.filter((action) => ["Publish", "Discard", "Hold", "Release"].includes(action));
+        actions = names.filter((action) => ["Publish", "Discard", "Hold", "Release", "Export", "RetryRegistration"].includes(action));
       return response.success;
     } catch { return false; }
     finally { publish(); }
@@ -39,7 +39,9 @@ export function createDatasetActionSession({ datasetName, specification, onChang
     actions = [];
     publish();
     try {
-      const command = action === "Publish" ? [`datasets/${name}/publications${query}`, "POST"] :
+      const command = action === "Export" ? [`datasets/${name}/exports${query}`, "POST"] :
+        action === "RetryRegistration" ? [`datasets/${name}/registration/retry${query}`, "POST"] :
+        action === "Publish" ? [`datasets/${name}/publications${query}`, "POST"] :
         [`products/${name}/${action === "Discard" ? "discard" : "hold"}${query}`, action === "Release" ? "DELETE" : "PUT"];
       const result = await request(command[0], { method: command[1], signal: abort.signal });
       if (!result.success && current()) onError("Dataset action failed", getApiResultErrorMessage(result, "The action was rejected."));

@@ -24,10 +24,11 @@ namespace ProductCatalogueAPI.Controllers;
 /// <param name="source">ENC source workflow.</param>
 /// <param name="accepted">Accepted revision application workflow.</param>
 /// <param name="logger">Reports committed queue outcomes without logging payloads or credentials.</param>
+/// <param name="acceptedBathymetry">Standalone accepted S-102 application and finalization workflow.</param>
 [ApiController]
 [Route("jobs")]
 public sealed class JobsController(ScheduledJobRepository jobs, EncCatalogueVersionFence catalogue, ScheduledPublication publication,
-    ScheduledEncWorkflow source, AcceptedEncPublicationWorkflow accepted, ILogger<JobsController> logger) : ControllerBase
+    ScheduledEncWorkflow source, AcceptedEncPublicationWorkflow accepted, ILogger<JobsController> logger, AcceptedBathymetricPublicationWorkflow? acceptedBathymetry = null) : ControllerBase
 {
     /// <summary>Route name used for the Location of an accepted export.</summary>
     private const long MaximumRequestBytes = 512L * 1024 * 1024;
@@ -96,7 +97,9 @@ public sealed class JobsController(ScheduledJobRepository jobs, EncCatalogueVers
     [Authorize("productmanager:execute")]
     [HttpPut("{id:guid}/fail")]
     public async Task<ActionResult<JobReceipt>> FailAsync(Guid id, FailJobRequest request, CancellationToken token) {
-        if (!IsValid(request.Lease) || request.Code is not (JobFailureCode.ExecutionFailed or JobFailureCode.ExecutionNotImplemented or JobFailureCode.ResultRejected))
+        if (!IsValid(request.Lease) || request.Code is not (JobFailureCode.ExecutionFailed or JobFailureCode.ExecutionNotImplemented or JobFailureCode.ResultRejected or
+            JobFailureCode.BathymetricInvalidSource or JobFailureCode.BathymetricProductionFailed or JobFailureCode.BathymetricValidationFailed or
+            JobFailureCode.BathymetricValidatorUnavailable or JobFailureCode.BathymetricArtifactUploadFailed or JobFailureCode.BathymetricCancelled))
             return BadRequest();
 
         var receipt = await jobs.FailAsync(id, request.Lease, WorkerSid, request.Code, token);
@@ -164,7 +167,9 @@ public sealed class JobsController(ScheduledJobRepository jobs, EncCatalogueVers
             }
             if (checkedLease.JobType == ScheduledJobType.ApplyAcceptedDataset) {
                 stage = "CheckApplicationMode";
-                if (!await accepted.IsModeCurrentAsync(id, lease, WorkerSid, token))
+                if (!(checkedLease.IsBathymetricApplication
+                    ? acceptedBathymetry is not null && await acceptedBathymetry.IsCurrentAsync(id, lease, WorkerSid, token)
+                    : await accepted.IsModeCurrentAsync(id, lease, WorkerSid, token)))
                     return Conflict();
             }
             if (checkedLease.JobType == ScheduledJobType.ExportBathymetricSurface) {
@@ -222,7 +227,9 @@ public sealed class JobsController(ScheduledJobRepository jobs, EncCatalogueVers
                 }, token) ? new EmptyResult() : Conflict();
 
         if (checkedLease.JobType == ScheduledJobType.ApplyAcceptedDataset) {
-            var apply = await accepted.PrepareAsync(id, request.Lease, WorkerSid, token);
+            var apply = checkedLease.IsBathymetricApplication
+                ? acceptedBathymetry is null ? null : await acceptedBathymetry.PrepareAsync(id, request.Lease, WorkerSid, token)
+                : await accepted.PrepareAsync(id, request.Lease, WorkerSid, token);
             return apply is null ? Conflict() : File(apply, "application/zip");
         }
 
@@ -270,6 +277,9 @@ public sealed class JobsController(ScheduledJobRepository jobs, EncCatalogueVers
                     var export = await bathymetry.CompleteExportAsync(id, uploadLease, WorkerSid, passed.Value, form.Files, token);
                     return export is null ? Conflict() : Ok(export);
                 }
+                catch (BathymetricValidationUnavailableException) {
+                    return StatusCode(StatusCodes.Status503ServiceUnavailable, new ProblemDetails { Status = 503, Title = "S-102 technical validation verifier unavailable." });
+                }
                 catch (Exception error) when (error is InvalidDataException or System.Xml.XmlException) {
                     return BadRequest("Invalid bathymetric exchange set or validation output.");
                 }
@@ -302,7 +312,9 @@ public sealed class JobsController(ScheduledJobRepository jobs, EncCatalogueVers
                 && transfers.All(transfer => transfer is not null && transfer.DeliveryId != Guid.Empty) =>
                 await publication.SubmitAsync(id, WorkerSid, request.Lease, transfers, token, job!.JobType),
             ScheduledJobType.ApplyAcceptedDataset when request is { BathymetricChanges: null, Changes: null, Snapshot: null, Transfers: null } =>
-                await accepted.CompleteAsync(id, request.Lease, WorkerSid, token),
+                job.ProductSpecification == ProductSpecificationNames.S102
+                    ? acceptedBathymetry is null ? null : await acceptedBathymetry.CompleteAsync(id, request.Lease, WorkerSid, token)
+                    : await accepted.CompleteAsync(id, request.Lease, WorkerSid, token),
             _ => null
         };
         LogResultReceipt(id, receipt);

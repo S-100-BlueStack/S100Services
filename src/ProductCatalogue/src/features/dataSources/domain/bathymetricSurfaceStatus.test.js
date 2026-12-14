@@ -21,6 +21,9 @@ const cases = [
   ["ReadyForDistribution", "Ready for distribution", statusColorConfig[11].header],
   ["Sending", "Sending", statusColorConfig[6].header],
   ["Submitted", "Submitted", statusColorConfig[6].header],
+  ["AcceptedForDistribution", "Accepted - awaiting registration", statusColorConfig[6].header],
+  ["RegistrationFailed", "Registration needs recovery", statusColorConfig[15].header],
+  ["ValidationNeedsReview", "Validation needs review", packageStatusColorConfig[5].header],
   ["DeliveryNeedsReview", "Delivery needs review", packageStatusColorConfig[5].header],
   ["Unknown", "Unknown", null],
 ];

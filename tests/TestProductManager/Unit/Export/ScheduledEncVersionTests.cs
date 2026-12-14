@@ -61,6 +61,11 @@ public sealed class ScheduledEncArtifactIntegrityTests
     /// <summary>Only deterministic rejections and exhausted attempts are terminal.</summary>
     [Theory]
     [InlineData(1, JobFailureCode.ResultRejected, ScheduledJobState.Failed)]
+    [InlineData(1, JobFailureCode.BathymetricInvalidSource, ScheduledJobState.Failed)]
+    [InlineData(1, JobFailureCode.BathymetricValidationFailed, ScheduledJobState.Failed)]
+    [InlineData(1, JobFailureCode.BathymetricValidatorUnavailable, ScheduledJobState.Pending)]
+    [InlineData(3, JobFailureCode.BathymetricArtifactUploadFailed, ScheduledJobState.Failed)]
+    [InlineData(1, JobFailureCode.BathymetricCancelled, ScheduledJobState.Cancelled)]
     [InlineData(1, JobFailureCode.ExecutionNotImplemented, ScheduledJobState.Failed)]
     [InlineData(1, JobFailureCode.ExecutionFailed, ScheduledJobState.Pending)]
     [InlineData(3, JobFailureCode.ExecutionFailed, ScheduledJobState.Failed)]

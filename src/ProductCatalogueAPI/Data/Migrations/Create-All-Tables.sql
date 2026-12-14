@@ -287,7 +287,8 @@ CREATE TABLE dbo.Job (
         (job_type = 2 AND revision_id IS NULL AND package_id IS NULL AND work_key IS NOT NULL AND payload IS NOT NULL) OR
         (package_id IS NOT NULL AND revision_id IS NOT NULL AND expected_track_version IS NOT NULL AND payload IS NOT NULL
             AND ((job_type = 2 AND input_artifact_id IS NULL) OR (job_type = 3 AND input_artifact_id IS NOT NULL)))),
-    CONSTRAINT CK_Job_ApplicationTarget CHECK (job_type <> 6 OR (package_id IS NOT NULL AND revision_id IS NOT NULL)),
+    CONSTRAINT CK_Job_ApplicationTarget CHECK (job_type <> 6 OR (revision_id IS NOT NULL AND
+        (package_id IS NOT NULL OR (related_revision_id IS NULL AND work_key IS NOT NULL AND work_key LIKE 'S102/%' AND payload IS NOT NULL)))),
     CONSTRAINT CK_Job_Attempts CHECK (attempt BETWEEN 0 AND max_attempts AND max_attempts BETWEEN 1 AND 10),
     CONSTRAINT CK_Job_Lease CHECK (
         (state = 1 AND lease_id IS NOT NULL AND lease_expires_at_utc IS NOT NULL) OR

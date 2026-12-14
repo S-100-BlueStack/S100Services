@@ -31,6 +31,9 @@ public interface IS128Catalogue : IEnumerable<string>
     /// <summary>Whether the current catalogue observation is available and recent enough to admit new work, without starting a scan.</summary>
     bool IsAvailable { get; }
 
+    /// <summary>Confirms both the exact accepted S-102 application marker and current product metadata using a fresh read-only observation.</summary>
+    Task<bool> HasBathymetricRegistrationAsync(BathymetricRegistrationIdentity identity, CancellationToken token) => Task.FromResult(false);
+
     /// <summary>Reads both published ENC members from one catalogue observation.</summary>
     async Task<(ElectronicProductVersion? S101, ElectronicProductVersion? S57)> ReadPublicationVersionsAsync(string source, string target, CancellationToken token) =>
         (await ReadElectronicProductVersionAsync(source, "S101", token), await ReadElectronicProductVersionAsync(target, "S57", token));

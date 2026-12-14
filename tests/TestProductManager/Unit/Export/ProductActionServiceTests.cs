@@ -15,7 +15,7 @@ public sealed class ProductActionServiceTests
     [InlineData(ProductState.Idle, ProductAction.Hold)]
     [InlineData(ProductState.Exported, ProductAction.Hold)]
     [InlineData(ProductState.Frozen)]
-    [InlineData(ProductState.ChangesDetected)]
+    [InlineData(ProductState.ChangesDetected, ProductAction.Hold)]
     [InlineData(ProductState.Exporting)]
     [InlineData(ProductState.Validating)]
     [InlineData(ProductState.InTransit)]
@@ -28,6 +28,13 @@ public sealed class ProductActionServiceTests
     public void StandaloneMatrix(ProductState state, params ProductAction[] expected) {
         var track = Track(ProductSpecification.S102, "BATHY", state);
         Assert.Equal(expected, ProductActionService.DatasetActions(ProductSpecification.S102, track, false, false, Full));
+    }
+
+    [Fact]
+    public void UnverifiedBathymetricCandidateCannotPublish() {
+        var track = Track(ProductSpecification.S102, "BATHY", ProductState.ReadyForDistribution);
+        track.HasVerifiedBathymetricValidation = false;
+        Assert.DoesNotContain(ProductAction.Publish, ProductActionService.DatasetActions(ProductSpecification.S102, track, false, false, Full));
     }
 
     [Fact]
@@ -189,6 +196,6 @@ public sealed class ProductActionServiceTests
     private static ProductExportTrackRecord Track(ProductSpecification specification, string name, ProductState state) => new() {
         Id = Guid.NewGuid(), DatasetName = name, ProductSpecification = specification, State = state,
         CandidateEdition = 4, CandidateUpdate = 0, CandidatePreviousState = ProductState.Idle,
-        LatestRevisionId = Guid.NewGuid(), HasExchangeSet = true
+        LatestRevisionId = Guid.NewGuid(), HasExchangeSet = true, HasVerifiedBathymetricValidation = true
     };
 }

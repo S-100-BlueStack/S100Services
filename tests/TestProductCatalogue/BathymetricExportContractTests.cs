@@ -37,13 +37,14 @@ public sealed class BathymetricExportContractTests
     [InlineData(null, null, null, 0)]
     public void ResolvesOnlyUsableCanonicalBathymetricDatasets(string? catalogueName, int? edition, string? expectedName, int expectedEdition) {
         var products = DispatchProxy.Create<IS128Catalogue, BathymetricProductLookup>();
-        ((BathymetricProductLookup)(object)products).Product = new ElectronicProduct { datasetName = catalogueName, editionNumber = edition };
+        ((BathymetricProductLookup)(object)products).Product = new ElectronicProduct { datasetName = catalogueName, editionNumber = edition, updateNumber = 0 };
         var catalogue = new BathymetricSurfaceService(products, null!, null!);
 
         var resolved = catalogue.ResolveDataset("102dk00test");
 
         Assert.Equal(expectedName, resolved?.DatasetName);
         Assert.Equal(expectedName is null ? (int?)null : expectedEdition, resolved?.PublishedEdition);
+        Assert.Equal(expectedName is not null && edition is >= 0, resolved?.HasPublishedVersion == true);
     }
 
     /// <summary>Verifies that the lookup uses the exact bathymetric specification.</summary>

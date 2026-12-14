@@ -100,7 +100,7 @@ public sealed class ProductActionService(IAuthorizationService authorization, IO
     /// <summary>Checks the shared pre-send state and candidate requirements.</summary>
     public static bool CanPublishMember(ProductExportTrackRecord track) => !track.IsManuallyFrozen && !track.HasActiveWork && !track.HasProtectedDelivery &&
         track.State == ProductState.ReadyForDistribution && track.CandidateEdition > 0 && track.CandidateUpdate is >= 0 and <= 999 &&
-        (track.ProductSpecification != ProductSpecification.S102 || track.CandidateUpdate == 0) && track.LatestRevisionId.HasValue && track.HasExchangeSet;
+        (track.ProductSpecification != ProductSpecification.S102 || track.CandidateUpdate == 0 && track.HasVerifiedBathymetricValidation) && track.LatestRevisionId.HasValue && track.HasExchangeSet;
 
     /// <summary>Allows a standalone S-102 hold only in stable workflow states without unfinished work.</summary>
     public static bool CanHold(ProductExportTrackRecord track) => track.ProductSpecification == ProductSpecification.S102 &&
@@ -108,7 +108,7 @@ public sealed class ProductActionService(IAuthorizationService authorization, IO
 
     /// <summary>States eligible for a standalone S-102 hold, used by the SQL mutation as well.</summary>
     internal static readonly ProductState[] HoldStates = [ProductState.Idle, ProductState.Exported, ProductState.ReadyForDistribution,
-        ProductState.Error, ProductState.Rejected, ProductState.Published, ProductState.Cancelled];
+        ProductState.Error, ProductState.Rejected, ProductState.Published, ProductState.Cancelled, ProductState.ChangesDetected];
 
     /// <summary>Checks the pre-send member states that permit pausing or resuming delivery.</summary>
     public static bool CanPauseMember(ProductExportTrackRecord track) => !track.IsManuallyFrozen && !track.HasActiveWork && PauseStates.Contains(track.State);

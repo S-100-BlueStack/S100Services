@@ -75,6 +75,8 @@ public sealed class ProductExportTrackRecord
     public Guid? LatestRevisionId { get; set; }
     /// <summary>Whether the exact latest revision owns a compiled exchange set.</summary>
     public bool HasExchangeSet { get; set; }
+    /// <summary>Whether the exact S-102 revision has API-verified evidence bound to its stored exchange set and report.</summary>
+    public bool HasVerifiedBathymetricValidation { get; set; }
     /// <summary>Whether delivery evidence protects the current candidate from a new handoff or discard.</summary>
     public bool HasProtectedDelivery { get; set; }
     /// <summary>Exact current revision has a confirmed handoff awaiting a decision.</summary>

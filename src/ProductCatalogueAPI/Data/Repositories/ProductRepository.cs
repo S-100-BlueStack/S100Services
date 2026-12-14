@@ -754,6 +754,20 @@ public sealed class ProductRepository(DbConnectionFactory connectionFactory) : I
         (await db.QueryAsync<ProductExportTrackRecord>(new CommandDefinition(
             BuildTrackSelect(locked: true, excludeOwnJob: ownJobId.HasValue) + " WHERE p.dataset_name IN @Names;", new { Names = names, OwnJobId = ownJobId }, tx, cancellationToken: token))).ToArray();
 
+    /// <summary>Checks evidence created by the trusted validator adapter, including exact artifact hashes.</summary>
+    /// <param name="revisionExpression">Internal SQL expression identifying a candidate revision; never user input.</param>
+    /// <param name="exchangeArtifactExpression">Optional exact exchange artifact selected for delivery; never user input.</param>
+    internal static string VerifiedBathymetricValidationPredicate(string revisionExpression, string? exchangeArtifactExpression = null) => $$"""
+        EXISTS (SELECT 1 FROM dbo.Job v
+            JOIN dbo.ProductArtifact x ON x.product_revision_id = v.revision_id AND x.artifact_kind = 'ExchangeSet'
+            JOIN dbo.ProductArtifact q ON q.product_revision_id = v.revision_id AND q.artifact_kind = 'ValidationReport'
+            WHERE v.job_type = 11 AND v.state = 2 AND v.revision_id = {{revisionExpression}}
+              {{(exchangeArtifactExpression is null ? "" : "AND x.product_artifact_id = " + exchangeArtifactExpression)}}
+              AND JSON_VALUE(v.payload, '$.Registration.Metadata.IssueDate') IS NOT NULL
+              AND CONVERT(varchar(64), x.sha256, 2) = JSON_VALUE(v.payload, '$.Registration.ExchangeSha256')
+              AND CONVERT(varchar(64), q.sha256, 2) = JSON_VALUE(v.payload, '$.Registration.ReportSha256'))
+        """;
+
     private static string BuildTrackSelect(bool locked = false, bool excludeOwnJob = false) => $$"""
         SELECT t.product_export_track_id AS Id, p.dataset_name AS DatasetName,
                t.product_specification AS ProductSpecification, t.export_engine AS Engine,
@@ -766,6 +780,7 @@ public sealed class ProductRepository(DbConnectionFactory connectionFactory) : I
                CONVERT(bit, CASE WHEN {{ActiveWorkPredicate(locked, excludeOwnJob ? "j.job_id <> @OwnJobId" : "1 = 1")}} THEN 1 ELSE 0 END) AS HasActiveWork,
                CONVERT(bit, CASE WHEN EXISTS (SELECT 1 FROM dbo.Job j JOIN dbo.ProductRevision r ON r.product_revision_id = j.revision_id WHERE r.product_export_track_id = t.product_export_track_id AND j.job_type IN (2,3) AND j.state = 1 AND j.lease_expires_at_utc > TODATETIMEOFFSET(SYSUTCDATETIME(), '+00:00')) THEN 1 ELSE 0 END) AS HasLiveExecutionLease,
                CONVERT(bit, CASE WHEN EXISTS (SELECT 1 FROM dbo.ProductArtifact a WHERE a.product_revision_id = latest.product_revision_id AND a.artifact_kind = 'ExchangeSet') THEN 1 ELSE 0 END) AS HasExchangeSet,
+               CONVERT(bit, CASE WHEN t.product_specification = 'S102' AND {{VerifiedBathymetricValidationPredicate("latest.product_revision_id")}} THEN 1 ELSE 0 END) AS HasVerifiedBathymetricValidation,
                CONVERT(bit, CASE WHEN EXISTS (SELECT 1 FROM dbo.ProductDelivery d WHERE d.product_revision_id = latest.product_revision_id AND latest.edition_number = t.candidate_edition AND latest.update_number = t.candidate_update AND d.status <> 'NotDelivered') THEN 1 ELSE 0 END) AS HasProtectedDelivery,
                CONVERT(bit, CASE WHEN EXISTS (SELECT 1 FROM dbo.ProductDelivery d WHERE d.product_revision_id = latest.product_revision_id AND latest.edition_number = t.candidate_edition AND latest.update_number = t.candidate_update AND d.status <> 'NotDelivered' AND NOT (d.status = 'Rejected' AND t.state = 7)) THEN 1 ELSE 0 END) AS HasProtectedDiscardDelivery,
                CONVERT(bit, CASE WHEN confirmed.status = 'Delivered' THEN 1 ELSE 0 END) AS HasDeliveredEvidence,

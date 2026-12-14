@@ -1,4 +1,6 @@
 using System.IO.Compression;
+using System.Security.Cryptography;
+using ProductCatalogueAPI.Services.BathymetricSurfaces;
 using System.Text.Json;
 using ArcGIS.Core.Data;
 using ProductCatalogue.Contracts;
@@ -6,7 +8,7 @@ using S100FC.ProductCatalogue;
 
 namespace ProductCatalogue.Scheduler.Jobs;
 
-/// <summary>Writes accepted ENC pairs to S-128 using the Scheduler's dedicated writer account.</summary>
+/// <summary>Writes accepted ENC pairs and standalone bathymetric products to S-128 using the Scheduler's dedicated writer account.</summary>
 internal sealed class ApplyAcceptedDatasetJob(ProductCatalogueClient client, IConfiguration configuration, ILogger<ApplyAcceptedDatasetJob> logger, IHostEnvironment environment) : IDisposable
 {
     private IProductManager? _manager;
@@ -33,6 +35,8 @@ internal sealed class ApplyAcceptedDatasetJob(ProductCatalogueClient client, ICo
             logger.LogInformation("Downloading accepted publication input. JobId: {JobId}.", job.JobId);
             await client.DownloadInputAsync(job, path, token);
             using var zip = ZipFile.OpenRead(path);
+            if (zip.GetEntry("bathymetric-plan.json") is not null)
+                return await ApplyBathymetryAsync(job, writer, zip, token);
             AcceptedEncPublication plan;
             await using (var metadata = OpenEntry(zip, "plan.json", 64 * 1024))
                 plan = await JsonSerializer.DeserializeAsync<AcceptedEncPublication>(metadata, cancellationToken: token)
@@ -63,6 +67,42 @@ internal sealed class ApplyAcceptedDatasetJob(ProductCatalogueClient client, ICo
                     job.JobId, exception.GetType().Name);
             }
         }
+    }
+
+    /// <summary>Checks the exact accepted S-102 inputs before writing authoritative catalogue metadata.</summary>
+    private async Task<JobExecutionResult?> ApplyBathymetryAsync(ClaimedJob job, IElectronicProductManager writer, ZipArchive zip, CancellationToken token) {
+        if (zip.Entries.Count != 3 || zip.Entries.Select(e => e.FullName).Distinct(StringComparer.Ordinal).Count() != 3)
+            throw new InvalidDataException("Invalid S-102 application bundle.");
+        AcceptedBathymetricPublication plan;
+        await using (var metadata = OpenEntry(zip, "bathymetric-plan.json", 64 * 1024))
+            plan = await JsonSerializer.DeserializeAsync<AcceptedBathymetricPublication>(metadata, cancellationToken: token)
+                ?? throw new InvalidDataException("The S-102 application plan is missing.");
+        if (plan.Evidence?.Metadata is not { } registration)
+            throw new InvalidDataException("Verified S-102 registration metadata is missing.");
+        var identity = new BathymetricRegistrationIdentity(plan.RevisionId, plan.DeliveryId, plan.DatasetName, plan.PublishedEdition,
+            plan.Edition, plan.ThroughUtc, (int)plan.Mode, registration.IssueDate, registration.NotForNavigation,
+            plan.Evidence.ExchangeSha256, plan.Evidence.ReportSha256);
+        if (!identity.IsValid()) throw new InvalidDataException("Invalid S-102 application identity.");
+        var mode = configuration.GetValue<SendToIcEncMode>("BathymetricSurfaceDelivery:Mode");
+        if (plan.Mode == SendToIcEncMode.Simulation || mode == SendToIcEncMode.Simulation)
+            PublicationJob.EnsureMode(plan.Mode, mode, environment.IsDevelopment());
+        await using var exchange = new MemoryStream();
+        await using (var input = OpenEntry(zip, "exchange.zip", 256L * 1024 * 1024))
+            await input.CopyToAsync(exchange, token);
+        exchange.Position = 0;
+        if (Convert.ToHexString(await SHA256.HashDataAsync(exchange, token)) != identity.ExchangeSha256)
+            throw new InvalidDataException("S-102 exchange set integrity check failed.");
+        exchange.Position = 0;
+        using (var exchangeZip = new ZipArchive(exchange, ZipArchiveMode.Read, leaveOpen: true))
+            if (await BathymetricExchangeSet.ReadEditionAsync(exchangeZip, plan.DatasetName, token) != plan.Edition)
+                throw new InvalidDataException("S-102 application edition differs from the accepted edition.");
+        await using (var report = OpenEntry(zip, "validation.vld", 32L * 1024 * 1024))
+            if (Convert.ToHexString(await SHA256.HashDataAsync(report, token)) != identity.ReportSha256)
+                throw new InvalidDataException("S-102 validation evidence integrity check failed.");
+        if (await client.CheckAsync(job, renew: false, token) is not { LeaseLifetime.Ticks: > 0 }) return null;
+        logger.LogInformation("Applying accepted S-102 revision. JobId: {JobId}. DatasetName: {DatasetName}. Edition: {Edition}.", job.JobId, plan.DatasetName, plan.Edition);
+        await writer.PublishAcceptedBathymetricAsync(identity, token);
+        return new(Request: new(job.Lease));
     }
 
     private static Stream OpenEntry(ZipArchive zip, string name, long limit) =>

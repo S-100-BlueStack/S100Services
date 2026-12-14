@@ -110,6 +110,11 @@ namespace S100FC.ProductCatalogue
         /// <summary>Atomically publishes both accepted ENC versions and their shared YAML attachment; repeating the same package is safe.</summary>
         Task PublishAcceptedEncPackageAsync(EncPackagePublication publication, CancellationToken cancellationToken = default) =>
             throw new NotSupportedException("This product manager does not support publishing accepted ENC packages.");
+        /// <summary>Atomically registers the exact accepted standalone S-102 revision and its application evidence in S-128.</summary>
+        /// <param name="identity">Verified accepted revision, delivery, metadata and artifact hashes.</param>
+        /// <param name="cancellationToken">Cancels before dispatch or between ArcGIS operations.</param>
+        Task PublishAcceptedBathymetricAsync(BathymetricRegistrationIdentity identity, CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException("This product manager does not support publishing accepted S-102 datasets.");
         //Task CreateElectronicProductAsync(string name, productSpecification productSpecification, string boundary, int? optimumDisplayScale, string ProductMapping);
 
         string OutputFolder { get; }

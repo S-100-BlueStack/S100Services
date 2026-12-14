@@ -1,6 +1,7 @@
 using Microsoft.Data.SqlClient;
 using ProductCatalogueAPI.Services.Scheduling;
 using ProductCatalogueAPI.Services.Distribution;
+using ProductCatalogueAPI.Services.BathymetricSurfaces;
 using Dapper;
 using ProductCatalogueAPI.Data.Database;
 using ProductCatalogueAPI.Data.Models;
@@ -68,7 +69,8 @@ public sealed class EncPackageAcknowledgementRepository(DbConnectionFactory conn
         var status = acknowledgement.Decision.ToString();
         var expectedState = acknowledgement.Decision == IcEncDecision.Accepted ? ProductState.AcceptedForDistribution : ProductState.Rejected;
         if (delivery.Status == status &&
-            (delivery.PackageId is null || delivery.Edition != delivery.RevisionEdition || delivery.Update != delivery.RevisionUpdate)) {
+            (delivery.PackageId is null && (acknowledgement.Specification != ProductSpecification.S102 || delivery.State != expectedState) ||
+             delivery.Edition != delivery.RevisionEdition || delivery.Update != delivery.RevisionUpdate)) {
             return new IcEncAcknowledgementResult(delivery.DeliveryId, null, false, true);
         }
         if ((delivery.PackageId is null && acknowledgement.Specification != ProductSpecification.S102) || delivery.S57Discarded || delivery.S101Discarded ||
@@ -136,6 +138,9 @@ public sealed class EncPackageAcknowledgementRepository(DbConnectionFactory conn
                 applicationJob = await jobs.EnqueueWorkflowAsync(connection, transaction, ScheduledJobType.ApplyAcceptedDataset,
                     packageId.ToString("D"), work, cancellationToken, packageId, s101.RevisionId, s57?.RevisionId);
         }
+        if (acknowledgement.Decision == IcEncDecision.Accepted && acknowledgement.Specification == ProductSpecification.S102 && delivery.PackageId is null)
+            applicationJob = await AcceptedBathymetricPublicationWorkflow.QueueAcceptedAsync(connection, transaction, jobs,
+                acknowledgement.DatasetName, delivery.RevisionId, delivery.DeliveryId, cancellationToken);
         return new IcEncAcknowledgementResult(delivery.DeliveryId, delivery.PackageId, applicationJob.HasValue, alreadyRecorded) {
             PackageName = delivery.PackageName,
             ApplicationJobId = applicationJob

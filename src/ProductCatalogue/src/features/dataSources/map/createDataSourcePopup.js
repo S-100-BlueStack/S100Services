@@ -177,9 +177,9 @@ function mountDatasetActions(container, graphic, datasetName) {
   const session = createDatasetActionSession({ datasetName, specification: "S-102", isCurrent: current, onChange: render });
   datasetSessions.set(graphic, session);
   function descriptors() {
-    return ["Hold", "Release", "Discard", "Publish"].map((action) => ({
-      id: `dataset-${action}`, operation: action, label: action === "Publish" ? "Send" : action,
-      icon: action === "Publish" ? "send" : action === "Discard" ? "x-circle" : action === "Release" ? "play" : "pause",
+    return ["Hold", "Release", "Discard", "Export", "Publish", "RetryRegistration"].map((action) => ({
+      id: `dataset-${action}`, operation: action, label: action === "Publish" ? "Send" : action === "RetryRegistration" ? "Retry registration" : action,
+      icon: action === "Publish" ? "send" : action === "Discard" ? "x-circle" : action === "Release" || action === "Export" || action === "RetryRegistration" ? "play" : "pause",
       ariaLabel: action, helpText: `${action} this S-102 dataset.`, disabled: !session.available(action),
       disabledReason: "This action is unavailable right now.", controlKind: "live-package",
       isCurrent: current, onClick: async ({ anchorElement } = {}) => {
