@@ -36,7 +36,8 @@ public sealed partial class ScheduledJobRepository
                 track.PublishedUpdate != (version.Update ?? (version.Edition == 0 ? 0 : null))) return null;
             members.Add(track);
         }
-        foreach (var track in members) {
+        // Both published bases fence recovery. Only S-101 can own a validation job.
+        foreach (var track in members.Where(t => t.ProductSpecification == ProductSpecification.S101)) {
             if (track.State != ProductState.Error || track.HasProtectedDelivery || !track.HasExchangeSet || track.LatestRevisionId is not Guid revision) continue;
             var prior = await db.QuerySingleOrDefaultAsync<JobRow>(new CommandDefinition($"""
                 SELECT TOP (1) {Columns} FROM dbo.Job j WITH (UPDLOCK,HOLDLOCK)
@@ -80,6 +81,8 @@ public sealed partial class ScheduledJobRepository
     /// <returns>The new validation job ID.</returns>
     private static async Task<Guid> CreateValidationAsync(SqlConnection db, SqlTransaction tx, EncRow member,
         Guid exchangeSet, DateTimeOffset now, int attempts, CancellationToken token) {
+        if (member.Specification != "S101")
+            throw new InvalidOperationException("Only an S-101 exchange set can be queued for validation.");
         var id = Guid.NewGuid();
         await db.ExecuteAsync(new CommandDefinition("""
             INSERT dbo.Job(job_id, operation_id, job_type, state, created_at_utc, available_at_utc,

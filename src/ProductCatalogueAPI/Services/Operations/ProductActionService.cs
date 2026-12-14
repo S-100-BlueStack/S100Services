@@ -39,7 +39,7 @@ public sealed class ProductActionService(IAuthorizationService authorization, IO
         var actions = PackageActions(package, s101, s57, permissions, distribution.CurrentValue.Mode).ToList();
         if (actions.Contains(ProductAction.RetryRegistration) && !await registration.CanRetryAsync(package.SourceDatasetName, package.Id, token))
             actions.Remove(ProductAction.RetryRegistration);
-        if (permissions.Manage && (s101?.State == ProductState.Error || s57?.State == ProductState.Error) &&
+        if (permissions.Manage && s101?.State == ProductState.Error &&
             await versions.RecoverValidationAsync(package.SourceDatasetName, package.Id, false, token) is not null)
             actions.Add(ProductAction.RetryValidation);
         var rejected = actions.Contains(ProductAction.Acknowledge) ? await packages.GetCurrentRejectedDeliveryIdsAsync(package.Id, token) : [];

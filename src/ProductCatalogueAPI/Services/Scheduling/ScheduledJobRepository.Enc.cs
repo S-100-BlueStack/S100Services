@@ -111,7 +111,7 @@ public sealed partial class ScheduledJobRepository
             return null;
 
         var compile = job.JobType == ScheduledJobType.ExportDataset;
-        if ((compile && validationPassed.HasValue) || (!compile && !validationPassed.HasValue))
+        if ((compile && validationPassed.HasValue) || (!compile && (member.Specification != "S101" || !validationPassed.HasValue)))
             return null;
         var requiredKinds = member.Specification == "S101"
             ? new[] { "CatalogueSignature", "CompilerIndex", "ExchangeSet" } : ["ExchangeSet"];
@@ -131,7 +131,8 @@ public sealed partial class ScheduledJobRepository
         now = await UtcNowAsync(db, tx, token);
         if (!job.CanUse(lease, now))
             return null;
-        var needsValidation = compile;
+        // Only the S-101 member needs a SevenCs verdict. A compiled S-57 exchange set is ready.
+        var needsValidation = compile && member.Specification == "S101";
         var next = needsValidation ? ProductState.Exported
             : validationPassed == false ? ProductState.Error : ProductState.ReadyForDistribution;
         var stateHistory = await SetEncStateAsync(db, tx, member, next, validationPassed == false ? "SEVENCS_VALIDATION_FAILED" : null, token);
@@ -155,7 +156,8 @@ public sealed partial class ScheduledJobRepository
         if (!IsEncMember(job))
             return response;
         var member = await ReadEncRowAsync(db, tx, job.JobId, requireCurrent: true, token);
-        return member is null ? null : response with { EncMember = member.Plan() };
+        return member is null || job.JobType == ScheduledJobType.ValidateDataset && member.Specification != "S101"
+            ? null : response with { EncMember = member.Plan() };
     }
 
     private static Task<EncRow?> ReadEncRowAsync(SqlConnection db, SqlTransaction? tx, Guid jobId, bool requireCurrent, CancellationToken token, bool ignoreHold = false, bool ignoreWorkflowVersion = false) =>

@@ -91,6 +91,38 @@ public sealed class ScheduledEncExportSqlTests
         Assert.Single((await queue.ListAsync(false, default, package.Id)).Where(job => job.JobType == ScheduledJobType.ValidateDataset));
     }
 
+    /// <summary>A pending S-57 validation from an old API must never reach the worker or record a validator verdict.</summary>
+    [DpcSqlFact]
+    public async Task ObsoleteS57ValidationIsSupersededBeforeClaim() {
+        await using var db = await DpcSqlDatabase.CreateAsync();
+        await SeedTracksAsync(db);
+        var queue = db.CreateScheduledJobs();
+        Assert.True(await db.CreateEncPackageRepository().TryCreateScheduledAsync(Package(), Expected(), default));
+        var first = Assert.IsType<ClaimedJob>(await queue.ClaimAsync(Request(ScheduledJobType.ExportDataset), Sid, default));
+        var mapped = first.EncMember!.Specification == "S57" ? first :
+            Assert.IsType<ClaimedJob>(await queue.ClaimAsync(Request(ScheduledJobType.ExportDataset), Sid, default));
+        Assert.Equal(ScheduledJobState.Succeeded, (await queue.SubmitEncAsync(mapped.JobId, mapped.Lease, Sid, true, null,
+            [Part("ExchangeSet")], new byte[32], default))?.State);
+        var obsolete = Guid.NewGuid();
+        await db.ExecuteAsync("""
+            UPDATE t SET state = @Validating FROM dbo.ProductExportTrack t
+            JOIN dbo.ProductRevision r ON r.product_export_track_id = t.product_export_track_id WHERE r.product_revision_id = @RevisionId;
+            INSERT dbo.Job(job_id, operation_id, job_type, state, created_at_utc, available_at_utc, scan_through_utc, attempt, max_attempts,
+                package_id, revision_id, expected_track_version, input_artifact_id, payload)
+            SELECT @Id, NEWID(), 3, 0, SYSUTCDATETIME(), SYSUTCDATETIME(), e.scan_through_utc, 0, 3,
+                e.package_id, e.revision_id, t.row_version, a.product_artifact_id, e.payload
+            FROM dbo.Job e JOIN dbo.ProductRevision r ON r.product_revision_id = e.revision_id
+            JOIN dbo.ProductExportTrack t ON t.product_export_track_id = r.product_export_track_id
+            JOIN dbo.ProductArtifact a ON a.product_revision_id = e.revision_id AND a.artifact_kind = 'ExchangeSet'
+            WHERE e.job_id = @JobId;
+            """, new { Id = obsolete, mapped.JobId, RevisionId = mapped.EncMember!.RevisionId, Validating = ProductState.Validating });
+        Assert.Null(await queue.ClaimAsync(Request(ScheduledJobType.ValidateDataset), Sid, default));
+        var status = Assert.IsType<ScheduledJobStatus>(await queue.GetAsync(obsolete, default));
+        Assert.Equal(ScheduledJobState.Superseded, status.State);
+        Assert.Equal(0, status.Attempt);
+        Assert.Equal(ProductState.ReadyForDistribution, (await db.Workflows.GetTrackAsync(Mapped, ProductSpecification.S57))!.State);
+    }
+
     /// <summary>Lease expiry, cancellation and a different workflow token each reject output for that attempt.</summary>
     [DpcSqlFact]
     public async Task StaleExecutionsCannotWriteArtifacts() {

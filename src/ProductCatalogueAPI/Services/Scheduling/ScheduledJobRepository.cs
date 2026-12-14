@@ -205,6 +205,26 @@ public sealed partial class ScheduledJobRepository(DbConnectionFactory connectio
             return null;
         }
 
+        // Older API builds queued validation for S-57. Retire that work before issuing a lease.
+        if (job.JobType == ScheduledJobType.ValidateDataset && encPlan is { Specification: "S57" }) {
+            var compiled = await db.ExecuteScalarAsync<bool>(new CommandDefinition("""
+                SELECT CONVERT(bit, CASE WHEN EXISTS (
+                    SELECT 1 FROM dbo.Job e JOIN dbo.ProductArtifact a ON a.product_revision_id = e.revision_id
+                    WHERE e.job_type = 2 AND e.state = 2 AND e.package_id = @PackageId AND e.revision_id = @RevisionId
+                      AND a.product_artifact_id = @ExchangeSetId AND a.artifact_kind = 'ExchangeSet' AND DATALENGTH(a.content) > 0
+                      AND NOT EXISTS (SELECT 1 FROM dbo.ProductDelivery d WITH (UPDLOCK,HOLDLOCK)
+                          WHERE d.product_revision_id = e.revision_id AND d.status <> 'NotDelivered')
+                ) THEN 1 ELSE 0 END);
+                """, new { encPlan.PackageId, encPlan.RevisionId, encPlan.ExchangeSetId }, tx, cancellationToken: token));
+            await SetEncStateAsync(db, tx, encPlan, compiled ? ProductState.ReadyForDistribution : ProductState.Error,
+                compiled ? null : "ENC_SCHEDULED_ATTEMPT_ENDED", token);
+            await db.ExecuteAsync(new CommandDefinition("""
+                UPDATE dbo.Job SET state = @Superseded, finished_at_utc = @Now WHERE job_id = @JobId AND state = 0;
+                """, new { job.JobId, Superseded = ScheduledJobState.Superseded, Now = now }, tx, cancellationToken: token));
+            await tx.CommitAsync(CancellationToken.None);
+            return null;
+        }
+
         var leaseId = Guid.NewGuid();
         var expires = now.AddSeconds(options.Value.LeaseSeconds);
         await db.ExecuteAsync(new CommandDefinition("""
@@ -249,7 +269,7 @@ public sealed partial class ScheduledJobRepository(DbConnectionFactory connectio
         if (!job.CanUse(lease, now))
             return null;
         var member = IsEncMember(job) ? await ReadEncRowAsync(db, tx, jobId, requireCurrent: true, token) : null;
-        if (IsEncMember(job) && member is null)
+        if (IsEncMember(job) && (member is null || job.JobType == ScheduledJobType.ValidateDataset && member.Specification != "S101"))
             return null;
 
         var expires = job.LeaseExpiresAtUtc!.Value;
