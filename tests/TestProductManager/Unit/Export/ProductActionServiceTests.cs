@@ -15,7 +15,7 @@ public sealed class ProductActionServiceTests
     [InlineData(ProductState.Idle, ProductAction.Hold)]
     [InlineData(ProductState.Exported, ProductAction.Hold)]
     [InlineData(ProductState.Frozen)]
-    [InlineData(ProductState.ChangesDetected)]
+    [InlineData(ProductState.ChangesDetected, ProductAction.Hold)]
     [InlineData(ProductState.Exporting)]
     [InlineData(ProductState.Validating)]
     [InlineData(ProductState.InTransit)]
@@ -28,6 +28,13 @@ public sealed class ProductActionServiceTests
     public void StandaloneMatrix(ProductState state, params ProductAction[] expected) {
         var track = Track(ProductSpecification.S102, "BATHY", state);
         Assert.Equal(expected, ProductActionService.DatasetActions(ProductSpecification.S102, track, false, false, Full));
+    }
+
+    [Fact]
+    public void UnverifiedBathymetricCandidateCannotPublish() {
+        var track = Track(ProductSpecification.S102, "BATHY", ProductState.ReadyForDistribution);
+        track.HasVerifiedBathymetricValidation = false;
+        Assert.DoesNotContain(ProductAction.Publish, ProductActionService.DatasetActions(ProductSpecification.S102, track, false, false, Full));
     }
 
     [Fact]
@@ -49,6 +56,52 @@ public sealed class ProductActionServiceTests
         package.IsPaused = true;
         Assert.Equal(new[] { ProductAction.Resume, ProductAction.Discard }, ProductActionService.PackageActions(package, source, mapped, Full));
         mapped.IsManuallyFrozen = true;
+        Assert.Empty(ProductActionService.PackageActions(package, source, mapped, Full));
+    }
+
+    /// <summary>Retains accepted and confirmed delivered peers while reserving only the outstanding revision.</summary>
+    [Theory]
+    [InlineData(true, ProductState.AcceptedForDistribution)]
+    [InlineData(false, ProductState.AcceptedForDistribution)]
+    [InlineData(true, ProductState.InTransit)]
+    [InlineData(false, ProductState.InTransit)]
+    public void PartialPublicationSelectsOnlyOutstandingMember(bool retainSource, ProductState retainedState) {
+        var package = new EncPackage { Id = Guid.NewGuid(), SourceDatasetName = "SOURCE", S57DatasetName = "MAPPED" };
+        var source = Track(ProductSpecification.S101, "SOURCE", ProductState.ReadyForDistribution);
+        var mapped = Track(ProductSpecification.S57, "MAPPED", ProductState.ReadyForDistribution);
+        var retained = retainSource ? source : mapped;
+        var outstanding = retainSource ? mapped : source;
+        retained.State = retainedState;
+        retained.HasProtectedDelivery = true;
+        retained.HasAcceptedEvidence = retainedState == ProductState.AcceptedForDistribution;
+        retained.HasDeliveredEvidence = retainedState == ProductState.InTransit;
+        retained.ConfirmedDeliveryMode = SendToIcEncMode.Live;
+        Assert.Same(outstanding, Assert.Single(ProductActionService.PublicationMembers(package, source, mapped, SendToIcEncMode.Live)));
+        Assert.Contains(ProductAction.Publish, ProductActionService.PackageActions(package, source, mapped, Full));
+        Assert.Empty(ProductActionService.PublicationMembers(package, source, mapped, SendToIcEncMode.Simulation));
+        outstanding.HasProtectedDelivery = true;
+        Assert.Empty(ProductActionService.PublicationMembers(package, source, mapped, SendToIcEncMode.Live));
+        outstanding.HasProtectedDelivery = false;
+        retained.HasAcceptedEvidence = retained.HasDeliveredEvidence = false;
+        Assert.DoesNotContain(ProductAction.Publish, ProductActionService.PackageActions(package, source, mapped, Full));
+    }
+
+    /// <summary>Registration is never a distribution operation and requires management permission.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AcceptedPackageRegistrationCandidateRequiresManageAndNoActiveWork(bool paired) {
+        var package = new EncPackage { Id = Guid.NewGuid(), SourceDatasetName = "SOURCE", S57DatasetName = paired ? "MAPPED" : null };
+        var source = Track(ProductSpecification.S101, "SOURCE", ProductState.AcceptedForDistribution);
+        var mapped = paired ? Track(ProductSpecification.S57, "MAPPED", ProductState.AcceptedForDistribution) : null;
+        foreach (var member in mapped is null ? new[] { source } : new[] { source, mapped }) {
+            member.HasAcceptedEvidence = true;
+            member.HasProtectedDelivery = true;
+            member.ConfirmedDeliveryMode = SendToIcEncMode.Live;
+        }
+        Assert.Equal(new[] { ProductAction.RetryRegistration }, ProductActionService.PackageActions(package, source, mapped, Full));
+        Assert.Empty(ProductActionService.PackageActions(package, source, mapped, new(false, true, true)));
+        source.HasActiveWork = true;
         Assert.Empty(ProductActionService.PackageActions(package, source, mapped, Full));
     }
 
@@ -143,6 +196,6 @@ public sealed class ProductActionServiceTests
     private static ProductExportTrackRecord Track(ProductSpecification specification, string name, ProductState state) => new() {
         Id = Guid.NewGuid(), DatasetName = name, ProductSpecification = specification, State = state,
         CandidateEdition = 4, CandidateUpdate = 0, CandidatePreviousState = ProductState.Idle,
-        LatestRevisionId = Guid.NewGuid(), HasExchangeSet = true
+        LatestRevisionId = Guid.NewGuid(), HasExchangeSet = true, HasVerifiedBathymetricValidation = true
     };
 }

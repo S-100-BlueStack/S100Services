@@ -23,7 +23,13 @@ public enum ExternalProductExportStatus
     /// <summary>Source changes are recorded and the dataset is waiting for export.</summary>
     ChangesDetected = 7,
     /// <summary>An operator has put the dataset on hold.</summary>
-    Hold = 8
+    Hold = 8,
+    /// <summary>The distributor accepted the exact candidate; authoritative registration is incomplete.</summary>
+    AcceptedForDistribution = 9,
+    /// <summary>Acceptance is preserved but registration requires recovery or reconciliation.</summary>
+    RegistrationFailed = 10,
+    /// <summary>The candidate lacks trusted technical validation evidence.</summary>
+    ValidationNeedsReview = 11
 }
 
 /// <summary>Reports an external product export without returning binary artifacts.</summary>
@@ -40,6 +46,12 @@ public sealed record ExternalProductExportResponse(string DatasetName, Guid? Exp
 {
     /// <summary>Operator commands scoped to this standalone dataset.</summary>
     public ProductAction[] AvailableActions { get; init; } = [];
+    /// <summary>A durable source observation exists; it may already be included in the active production attempt.</summary>
+    public bool HasPendingObservation { get; init; }
+    /// <summary>Independent operator hold, even when another lifecycle status is shown.</summary>
+    public bool Held { get; init; }
+    /// <summary>Persisted handoff state, independent of production and registration.</summary>
+    public string? DeliveryStatus { get; init; }
 }
 
 /// <summary>Identifies whether IC-ENC delivery is disabled, simulated or live.</summary>

@@ -34,6 +34,15 @@ public sealed class EncCatalogueVersionFence(ScheduledJobRepository jobs, IS128C
         }
     }
 
+    /// <summary>Checks the full mapping before offering or admitting exceptional validation recovery.</summary>
+    internal async Task<Guid?> RecoverValidationAsync(string source, Guid packageId, bool enqueue, CancellationToken token) {
+        if (!IsAvailable) return null;
+        var (primary, mapped) = enqueue ? await products.ReadFreshMappedEncVersionsAsync(source, token)
+            : await products.ReadMappedEncVersionsAsync(source, token);
+        if (primary is null || !source.Equals(primary.DatasetName, StringComparison.OrdinalIgnoreCase)) return null;
+        return await jobs.RecoverValidationAsync(packageId, primary, mapped, enqueue, token);
+    }
+
     private static bool Matches(ElectronicProductVersion? observed, EncMemberPlan expected) =>
         observed is not null && string.Equals(observed.DatasetName, expected.DatasetName, StringComparison.OrdinalIgnoreCase) &&
         observed.Edition == expected.PublishedEdition && (observed.Update ?? (observed.Edition == 0 ? 0 : null)) == expected.PublishedUpdate;

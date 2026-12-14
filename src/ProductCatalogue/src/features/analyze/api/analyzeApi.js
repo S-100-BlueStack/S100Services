@@ -123,7 +123,7 @@ async function fetchResolvedAnalyzeProduct(datasetName, resolution, get, reuseDe
       const primary = members.find(
         (member) => member.memberKey === resolution.workUnit.primaryMemberKey
       );
-      if (!primary || members.length < 2) throw new Error("Package Analyze model is incomplete.");
+      if (!primary || members.length < 1) throw new Error("Package Analyze model is incomplete.");
       return {
         ...primary,
         productContext: representative,

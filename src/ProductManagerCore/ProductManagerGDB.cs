@@ -2017,7 +2017,7 @@ namespace S100FC.ProductCatalogue
                                     !document.RootElement.TryGetProperty("SignatureSha256", out var signatureHash) || signatureHash.GetString() != signatureSha256 ||
                                     !document.RootElement.TryGetProperty("DatasetName", out var name) ||
                                     !string.Equals(name.GetString(), publication.S101DatasetName, StringComparison.OrdinalIgnoreCase))
-                                    throw new InvalidOperationException("Conflicting S-128 attachment metadata exists for this package.");
+                                    throw new CatalogueVersionConflictException("Conflicting S-128 attachment metadata exists for this package.");
                                 existingAttachment = true;
                             }
                         }
@@ -2043,11 +2043,11 @@ namespace S100FC.ProductCatalogue
                     var s101Published = s101.editionNumber == publication.S101Edition && s101.updateNumber.GetValueOrDefault() == publication.S101Update;
                     if (existingAttachment) {
                         if ((s57 is not null && !s57Published) || !s101Published)
-                            throw new InvalidOperationException("The package attachment exists but S-128 product versions do not match; manual repair is required.");
+                            throw new CatalogueVersionConflictException("The package attachment exists but S-128 product versions do not match; manual repair is required.");
                         return;
                     }
                     if (s57Published || s101Published || s57?.editionNumber > publication.S57Edition || s101.editionNumber > publication.S101Edition)
-                        throw new InvalidOperationException("An S-128 product version changed outside package finalization; manual review is required.");
+                        throw new CatalogueVersionConflictException("An S-128 product version changed outside package finalization; manual review is required.");
 
                     var publishedAtUtc = DateTime.UtcNow;
                     using var cursor = surface.Search(new QueryFilter { WhereClause = "upper(ps) = 'S-128' AND code = 'ElectronicProduct'" }, false);
@@ -2059,14 +2059,14 @@ namespace S100FC.ProductCatalogue
                         if (specification == "S57" && publication.S57DatasetName is not null && string.Equals(product.datasetName, publication.S57DatasetName, StringComparison.OrdinalIgnoreCase)) {
                             if (product.editionNumber.GetValueOrDefault() != publication.ExpectedBase.S57Edition ||
                                 product.updateNumber.GetValueOrDefault() != publication.ExpectedBase.S57Update)
-                                throw new InvalidOperationException("The published S-57 version no longer matches the reserved base.");
+                                throw new CatalogueVersionConflictException("The published S-57 version no longer matches the reserved base.");
                             product.editionNumber = publication.S57Edition;
                             product.updateNumber = publication.S57Update;
                         }
                         else if (specification == "S101" && string.Equals(product.datasetName, publication.S101DatasetName, StringComparison.OrdinalIgnoreCase)) {
                             if (product.editionNumber.GetValueOrDefault() != publication.ExpectedBase.S101Edition ||
                                 product.updateNumber.GetValueOrDefault() != publication.ExpectedBase.S101Update)
-                                throw new InvalidOperationException("The published S-101 version no longer matches the reserved base.");
+                                throw new CatalogueVersionConflictException("The published S-101 version no longer matches the reserved base.");
                             product.editionNumber = publication.S101Edition;
                             product.updateNumber = publication.S101Update;
                         }

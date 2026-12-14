@@ -9,7 +9,7 @@ public sealed class ScheduledJobOptions
     /// <summary>Number of seconds a worker owns an execution unless it renews the lease.</summary>
     public int LeaseSeconds { get; set; } = 120;
 
-    /// <summary>Maximum execution attempts before a scan is failed and left for the next tick.</summary>
+    /// <summary>Attempt budget for safe work including snapshot, compilation, validation and registration. Publication always has one attempt.</summary>
     public int MaxAttempts { get; set; } = 3;
 
     /// <summary>Maximum number of seconds between recoverable attempts.</summary>

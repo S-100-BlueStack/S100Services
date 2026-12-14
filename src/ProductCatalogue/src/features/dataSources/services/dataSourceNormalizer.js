@@ -302,9 +302,11 @@ function normalizeElectronicPackage(attributes, source, datasetName) {
     throw new Error(`${source.label} returned contradictory package identity.`);
   }
 
-  const members = (source.workUnit.members ?? []).map((declaration) => {
+  const members = (source.workUnit.members ?? []).flatMap((declaration) => {
     const transport = source.normalizer.packageMembers[declaration.key];
-    const member = transport ? readFirstDefined(pkg, [transport.field]) : null;
+    const member = transport ? readFirstDefined(pkg, [transport.field], { includeNull: true }) : undefined;
+    // An explicit null secondary member is a valid S-101-only package, not an incomplete response.
+    if (member === null && declaration.key !== source.workUnit.primaryMemberKey) return [];
     const memberDatasetName = normalizeText(readFirstDefined(member, ["datasetName"]));
     const specification = readFirstDefined(member, ["productSpecification"]);
     if (
@@ -316,12 +318,12 @@ function normalizeElectronicPackage(attributes, source, datasetName) {
     ) {
       throw new Error(`${source.label} returned contradictory package member identity.`);
     }
-    return {
+    return [{
       key: declaration.key,
       datasetName: memberDatasetName,
       status: normalizeElectronicProductStatus(readFirstDefined(member, ["status"])),
       errorMessage: readPackageStatusMessage(member),
-    };
+    }];
   });
 
   // Package.Status is authoritative even when a member track is incomplete.
@@ -366,13 +368,15 @@ export function normalizeTargetedElectronicStatus(payload, source, requestedData
     { aoi: true }
   );
   const names = workUnitMetadata.members ?? {};
+  const requiredMembers = source.workUnit.members.filter(({ key }) => key === source.workUnit.primaryMemberKey ||
+    readFirstDefined(pkg, [source.normalizer.packageMembers[key]?.field ?? key], { includeNull: true }) !== null);
   if (
     status === undefined ||
     !workUnitStatus ||
     typeof hasActivePackage !== "boolean" ||
-    workUnitStatus.members.length !== source.workUnit.members.length ||
+    workUnitStatus.members.length !== requiredMembers.length ||
     workUnitStatus.members.some((member) => !member.datasetName || member.status === undefined) ||
-    source.workUnit.members.some(({ key }) => !names[key]?.datasetName) ||
+    requiredMembers.some(({ key }) => !names[key]?.datasetName) ||
     names[source.workUnit.primaryMemberKey]?.datasetName?.toUpperCase() !==
       datasetName.toUpperCase()
   ) {

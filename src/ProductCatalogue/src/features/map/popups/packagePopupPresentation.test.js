@@ -128,7 +128,7 @@ test("presentation fixtures support Resume, exact eligible Send counts and Accep
       outcomeText: "S-101 will be committed; the failed S-57 candidate will not be committed.",
     }),
   });
-  assert.equal(accept.actions[2].helpText, "Close the package after an IC-ENC rejection.");
+  assert.equal(accept.actions[2].helpText, "Acknowledge rejected candidates without retiring accepted peers.");
   assert.equal(accept.actions[2].id, first.actions[2].id);
   assert.equal(accept.actions[2].label, "Accept");
   assert.equal(accept.actions[2].icon, "check");
@@ -403,8 +403,8 @@ test("unavailable package tooltips are specific without exposing backend details
     ...options,
     packageActions: { projection: () => state, invoke: () => assert.fail("Should not dispatch") },
   }).flat();
-  assert.equal(actions[0].disabledReason, "No S-101 and S-57 package is available to pause.");
-  assert.equal(actions[1].disabledReason, "No S-101 and S-57 package is available to discard.");
+  assert.equal(actions[0].disabledReason, "No ENC package is available to pause.");
+  assert.equal(actions[1].disabledReason, "No ENC package is available to discard.");
   assert.equal(actions[1].onClick, undefined);
   assert.equal(actions[1].disabled, true);
   assert.equal(actions[2].disabled, false);
@@ -461,7 +461,7 @@ test("the existing Accept slot requires verified backend permission and current 
   assert.deepEqual(calls, ["accept"]);
   assert.equal(confirmations[0].title, "Accept IC-ENC results?");
   assert.equal(confirmations[0].confirmText, "Accept");
-  assert.match(confirmations[0].message, /Both current candidates will be retired/);
+  assert.match(confirmations[0].message, /Rejected candidates will be retired; accepted and delivered peers remain protected/);
   state.actionEligibility.accept = false;
   assert.equal(await accept.onClick(), false);
   assert.deepEqual(calls, ["accept"]);

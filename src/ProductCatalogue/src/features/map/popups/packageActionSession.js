@@ -39,6 +39,7 @@ export function createPackageActionSession({
   let snapshot = null;
   let simulatedAccept = false;
   let hasRetiredPackage = false;
+  const acknowledgedDeliveries = new Set();
   let restrictionCode = null;
   const abort = new AbortController();
   const path = `products/${encodeURIComponent(sourceName)}`;
@@ -103,7 +104,7 @@ export function createPackageActionSession({
       return null;
 
     const resolved = typeof memberNames === "function" ? memberNames() : memberNames;
-    const eligibleMembers = ["s101", "s57"].flatMap((key) => {
+    const members = ["s101", "s57"].flatMap((key) => {
       const datasetName =
         read(read(pkg, key.toUpperCase()), "DatasetName") ?? read(pkg?.[key], "DatasetName");
       return datasetName && datasetName === resolved?.[key] ? [{ key, datasetName }] : [];
@@ -127,7 +128,7 @@ export function createPackageActionSession({
       Array.isArray(rejectedDeliveryIds) &&
       rejectedDeliveryIds.length > 0 &&
       rejectedDeliveryIds.length <= 2 &&
-      rejectedDeliveryIds.every((id) => /^[0-9a-f-]{36}$/i.test(id));
+      rejectedDeliveryIds.every((id) => /^[0-9a-f-]{36}$/i.test(id) && !acknowledgedDeliveries.has(id));
     return {
       packageId,
       owner: {
@@ -145,7 +146,10 @@ export function createPackageActionSession({
       canDiscard: allowed("Discard"),
       canAcknowledge,
       rejectedDeliveryIds: canAcknowledge ? rejectedDeliveryIds : [],
-      canSend: allowed("Publish"),
+      canSend,
+      canExport: allowed("Export"),
+      canRetryValidation: allowed("RetryValidation"),
+      canRetryRegistration: allowed("RetryRegistration"),
       eligibleMembers,
     };
   }
@@ -210,7 +214,7 @@ export function createPackageActionSession({
       liveVerified: Boolean(snapshot),
       identityKey,
       paused: snapshot?.paused ?? false,
-      primaryAction: snapshot?.canAcknowledge === true || simulatedAccept ? "accept" : "send",
+      primaryAction: snapshot?.canAcknowledge === true || simulatedAccept ? "accept" : snapshot?.canExport ? "export" : snapshot?.canRetryValidation ? "retryValidation" : snapshot?.canRetryRegistration ? "retryRegistration" : "send",
       eligibleMembers: snapshot?.eligibleMembers ?? [],
       restrictionCode,
       actionEligibility: {
@@ -224,6 +228,9 @@ export function createPackageActionSession({
           !simulatedAccept &&
           !hasRetiredPackage,
         accept: !busy && !hasRetiredPackage && snapshot?.canAcknowledge === true,
+        export: !busy && !hasRetiredPackage && snapshot?.canExport === true,
+        retryValidation: !busy && !hasRetiredPackage && snapshot?.canRetryValidation === true,
+        retryRegistration: !busy && !hasRetiredPackage && snapshot?.canRetryRegistration === true,
       },
     };
   }
@@ -248,6 +255,20 @@ export function createPackageActionSession({
       const command = {
         send: {
           path: `datasets/${encodeURIComponent(sourceName)}/publications?productSpecification=S-101`,
+          method: "POST",
+          body: { packageId: currentPackageId },
+        },
+        export: {
+          path: `datasets/${encodeURIComponent(sourceName)}/exports?productSpecification=S-101`,
+          method: "POST",
+        },
+        retryValidation: {
+          path: `${packagePath}/validation/retry`,
+          method: "POST",
+          body: { packageId: currentPackageId },
+        },
+        retryRegistration: {
+          path: `${packagePath}/registration/retry`,
           method: "POST",
           body: { packageId: currentPackageId },
         },
@@ -290,6 +311,15 @@ export function createPackageActionSession({
         if (!accepted) notify.warning?.(unavailable, "Refresh the package before retrying.");
         return accepted;
       }
+      if (["retryRegistration", "retryValidation", "export"].includes(operation)) {
+        snapshot = null;
+        if (result.status !== 202 || !(result.data?.jobId ?? result.data?.JobId)) return false;
+        if (operation === "export") notify.info?.("Export queued", "The retained source observation will be retried.");
+        else if (operation === "retryValidation") notify.info?.("Validation queued", "The stored exchange set will be checked again.");
+        else notify.info?.("Registration queued", "The accepted candidates will be registered without redistribution.");
+        globalThis.window?.dispatchEvent?.(new CustomEvent("pc-package-action-refresh"));
+        return true;
+      }
       if (operation === "accept") {
         if (result.status !== 204) {
           snapshot = null;
@@ -307,8 +337,8 @@ export function createPackageActionSession({
         }
         if (!current()) return true;
         notify.success?.(
-          "Package closed",
-          "The package was returned to Idle. The received IC-ENC decisions remain in history."
+          "Rejection acknowledged",
+          "Rejected candidates were retired. Existing delivery decisions remain in history."
         );
         if (!detailsRefreshed) {
           notify.warning?.(

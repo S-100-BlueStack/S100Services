@@ -23,7 +23,7 @@ public sealed class BathymetricWorkflowSqlTests
         var queue = db.CreateScheduledJobs();
         var catalogue = new TestCatalogue();
         var surfaces = new BathymetricSurfaceService(catalogue, db.ConnectionFactory, null!);
-        var workflow = new ScheduledBathymetricWorkflow(queue, surfaces, catalogue);
+        var workflow = new ScheduledBathymetricWorkflow(queue, surfaces, catalogue, validation: new TestBathymetricValidationVerifier());
         Assert.Null(await workflow.QueueExportAsync(Dataset, manual: false, default));
         var scanType = ScheduledJobType.DetectBathymetricSurfaceChanges;
         var exportType = ScheduledJobType.ExportBathymetricSurface;
@@ -35,7 +35,7 @@ public sealed class BathymetricWorkflowSqlTests
         var scanPlan = Assert.IsType<BathymetricScanPlan>(await workflow.PlanScanAsync(scanId, scan.Lease, Sid, default));
         Assert.Equal(baseline, scanPlan.AfterUtc);
         Assert.Null(await workflow.AcceptScanAsync(scanId, scan.Lease, Sid, ["unknown"], default));
-        Assert.Equal(1, await db.QueryAsync<int>("SELECT COUNT(*) FROM dbo.JobRunState;"));
+        Assert.Equal(1, await db.QueryAsync<int>("SELECT COUNT(*) FROM dbo.JobRunState WHERE job_name IS NULL OR job_name NOT LIKE 'Capability:%';"));
         var receipt = await workflow.AcceptScanAsync(scanId, scan.Lease, Sid, [Dataset], default);
         Assert.Equal(ScheduledJobState.Succeeded, receipt?.State);
         Assert.Equal(receipt, await workflow.AcceptScanAsync(scanId, scan.Lease, Sid, [Dataset], default));
@@ -53,6 +53,10 @@ public sealed class BathymetricWorkflowSqlTests
         using var wrong = ExchangeSet(4);
         Assert.Null(await workflow.CompleteExportAsync(export.JobId, export.Lease, Sid, true, Files(wrong), default));
         using var valid = ExchangeSet(3);
+        await Assert.ThrowsAsync<InvalidDataException>(() => workflow.CompleteExportAsync(export.JobId, export.Lease, Sid, true,
+            new FormFileCollection { new FormFile(valid, 0, valid.Length, "exchangeSet", "exchange.zip") }, default));
+        await Assert.ThrowsAsync<BathymetricValidationUnavailableException>(() => new ScheduledBathymetricWorkflow(queue, surfaces, catalogue)
+            .CompleteExportAsync(export.JobId, export.Lease, Sid, true, Files(valid), default));
         var completed = await workflow.CompleteExportAsync(export.JobId, export.Lease, Sid, true, Files(valid), default);
         Assert.Equal(ScheduledJobState.Succeeded, completed?.State);
         Assert.Equal(completed, await workflow.CompleteExportAsync(export.JobId, export.Lease, Sid, true, Files(valid), default));
@@ -60,7 +64,35 @@ public sealed class BathymetricWorkflowSqlTests
         Assert.Equal(1, await db.QueryAsync<int>("SELECT COUNT(*) FROM dbo.ProductArtifact WHERE artifact_kind = 'ExchangeSet';"));
         Assert.Equal(ProductState.ReadyForDistribution, (await db.Workflows.GetTrackAsync(Dataset, ProductSpecification.S102))!.State);
         Assert.Null(await workflow.QueueExportAsync(Dataset, manual: false, default));
-        Assert.Equal(0, await db.QueryAsync<int>("SELECT COUNT(*) FROM dbo.JobRunState WHERE job_name LIKE 'DetectBathymetricSurfaceChanges/%';"));
+        Assert.Equal(1, await db.QueryAsync<int>("SELECT COUNT(*) FROM dbo.JobRunState WHERE job_name LIKE 'DetectBathymetricSurfaceChanges/%';"));
+    }
+
+    /// <summary>Initial production is explicit; a failed observation remains retryable without changing the source.</summary>
+    [DpcSqlFact]
+    public async Task InitialProductionAndExplicitRetryRetainTheSameObservation() {
+        await using var db = await DpcSqlDatabase.CreateAsync();
+        var queue = db.CreateScheduledJobs();
+        var catalogue = new TestCatalogue { Edition = 0 };
+        var workflow = new ScheduledBathymetricWorkflow(queue, new BathymetricSurfaceService(catalogue, db.ConnectionFactory, null!), catalogue);
+        Assert.Null(await workflow.QueueExportAsync(Dataset, false, default));
+        var baseline = await EstablishBaselineAsync(queue, workflow);
+        Assert.DoesNotContain(await queue.ListAsync(true, default), job => job.JobType == ScheduledJobType.ExportBathymetricSurface);
+        Assert.NotNull(await workflow.QueueExportAsync(Dataset, false, default));
+        var export = Assert.IsType<ClaimedJob>(await queue.ClaimAsync(new(Guid.NewGuid(), Guid.NewGuid(), ScheduledJobType.ExportBathymetricSurface), Sid, default));
+        var plan = await workflow.GetExportPlanAsync(export.JobId, export.Lease, Sid, default);
+        Assert.Equal(new BathymetricExportPlan(Dataset, 0, 1, baseline), plan);
+        Assert.NotNull(await workflow.CompleteExportAsync(export.JobId, export.Lease, Sid, false, new FormFileCollection(), default));
+        Assert.Equal(ProductState.Error, (await db.Workflows.GetTrackAsync(Dataset, ProductSpecification.S102))!.State);
+        var scanType = ScheduledJobType.DetectBathymetricSurfaceChanges;
+        var scanId = await queue.EnqueueDetectionAsync(scanType, Guid.NewGuid(), default);
+        var scan = Assert.IsType<ClaimedJob>(await queue.ClaimAsync(new(Guid.NewGuid(), Guid.NewGuid(), scanType), Sid, default));
+        Assert.NotNull(await workflow.PlanScanAsync(scanId, scan.Lease, Sid, default));
+        Assert.NotNull(await workflow.AcceptScanAsync(scanId, scan.Lease, Sid, [], default));
+        Assert.DoesNotContain(await queue.ListAsync(true, default), job => job.JobType == ScheduledJobType.ExportBathymetricSurface);
+        Assert.NotNull(await workflow.QueueExportAsync(Dataset, false, default));
+        var retry = Assert.IsType<ClaimedJob>(await queue.ClaimAsync(new(Guid.NewGuid(), Guid.NewGuid(), ScheduledJobType.ExportBathymetricSurface), Sid, default));
+        Assert.NotEqual(export.JobId, retry.JobId);
+        Assert.Equal(plan, await workflow.GetExportPlanAsync(retry.JobId, retry.Lease, Sid, default));
     }
 
     /// <summary>A hold leaves detector evidence pending without blocking the global scan watermark.</summary>
@@ -106,7 +138,7 @@ public sealed class BathymetricWorkflowSqlTests
     }
 
     /// <summary>Constructs the minimal signed-layout fixture for one declared S-102 edition.</summary>
-    private static MemoryStream ExchangeSet(int edition) {
+    internal static MemoryStream ExchangeSet(int edition) {
         var stream = new MemoryStream();
         using (var zip = new ZipArchive(stream, ZipArchiveMode.Create, leaveOpen: true)) {
             Add("S100_ROOT/CATALOG.XML", $"<catalogue><S100_DatasetDiscoveryMetadata><fileName>{Dataset}.H5</fileName><editionNumber>{edition}</editionNumber></S100_DatasetDiscoveryMetadata></catalogue>");
@@ -123,18 +155,22 @@ public sealed class BathymetricWorkflowSqlTests
     }
 
     /// <summary>Creates a producer multipart file backed by the local fixture.</summary>
-    private static FormFileCollection Files(MemoryStream zip) =>
-        [new FormFile(zip, 0, zip.Length, "exchangeSet", "exchange.zip")];
+    private static FormFileCollection Files(MemoryStream zip) {
+        var report = new MemoryStream(TestBathymetricValidationVerifier.Report(zip.ToArray()));
+        return [new FormFile(zip, 0, zip.Length, "exchangeSet", "exchange.zip"),
+            new FormFile(report, 0, report.Length, "validationReport", "validation.vld")];
+    }
 
     private sealed class TestCatalogue : IS128Catalogue
     {
         public bool IsAvailable => true;
+        public int Edition { get; set; } = 2;
         public ElectronicProduct? ElectronicProduct(string name, string? specification = null) =>
-            specification == "S102" && name == Dataset ? new ElectronicProduct { datasetName = Dataset, editionNumber = 2 } : null;
+            specification == "S102" && name == Dataset ? new ElectronicProduct { datasetName = Dataset, editionNumber = Edition, updateNumber = 0 } : null;
         public ElectronicProduct? ResolveExportProduct(string name) => ElectronicProduct(name, "S102");
         public IReadOnlyList<ElectronicProduct> GetMappedElectronicProducts(string name, string specification) => [];
         public Task<ElectronicProductVersion?> ReadElectronicProductVersionAsync(string datasetName, string specification, CancellationToken token) =>
-            Task.FromResult<ElectronicProductVersion?>(ElectronicProduct(datasetName, specification) is null ? null : new(Dataset, 2, 0));
+            Task.FromResult<ElectronicProductVersion?>(ElectronicProduct(datasetName, specification) is null ? null : new(Dataset, Edition, 0));
         public Task<(ElectronicProductVersion? S101, ElectronicProductVersion? S57)> ReadMappedEncVersionsAsync(string source, CancellationToken token) =>
             throw new NotSupportedException();
         public Task<(ElectronicProductVersion? S101, ElectronicProductVersion? S57)> ReadFreshMappedEncVersionsAsync(string source, CancellationToken token) =>

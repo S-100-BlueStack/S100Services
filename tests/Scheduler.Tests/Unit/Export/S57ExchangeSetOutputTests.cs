@@ -124,7 +124,7 @@ public sealed class S57ExchangeSetOutputTests : IDisposable
         await File.WriteAllBytesAsync(Path.Combine(output, DatasetName + ".000"), [1]);
         if (empty)
             await File.WriteAllBytesAsync(Path.Combine(output, DatasetName + ".001"), []);
-        await Assert.ThrowsAsync<InvalidOperationException>(() => IsoIec8211ExportEngine.ReadS57ExportResultAsync(request));
+        await Assert.ThrowsAsync<CompilerOutputException>(() => IsoIec8211ExportEngine.ReadS57ExportResultAsync(request));
     }
 
     /// <summary>Normalization never substitutes a different cell or chooses an arbitrary duplicate base file.</summary>
@@ -144,7 +144,7 @@ public sealed class S57ExchangeSetOutputTests : IDisposable
             Directory.CreateDirectory(duplicate);
             await File.WriteAllBytesAsync(Path.Combine(duplicate, DatasetName + ".000"), [2]);
         }
-        await Assert.ThrowsAsync<InvalidOperationException>(() => IsoIec8211ExportEngine.ReadS57ExportResultAsync(request));
+        await Assert.ThrowsAsync<CompilerOutputException>(() => IsoIec8211ExportEngine.ReadS57ExportResultAsync(request));
     }
 
     /// <summary>The completed ZIP must satisfy send rules before storage, rather than deferring a wrong-cell failure until Send.</summary>

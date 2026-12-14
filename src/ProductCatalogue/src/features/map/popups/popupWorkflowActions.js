@@ -11,11 +11,17 @@ export function createPopupWorkflowActions({
   subject = "product",
 } = {}) {
   const pauseOperation = paused ? "resume" : "pause";
-  const primaryOperation = primaryAction === "accept" ? "accept" : "send";
+  const primaryOperation = ["accept", "retryRegistration", "retryValidation", "export"].includes(primaryAction) ? primaryAction : "send";
   const primaryLabel =
     primaryOperation === "accept"
       ? "Accept"
-      : eligibleMembers?.length
+      : primaryOperation === "export"
+        ? "Retry export"
+      : primaryOperation === "retryValidation"
+        ? "Retry validation"
+      : primaryOperation === "retryRegistration"
+        ? "Retry registration"
+        : eligibleMembers?.length
         ? `Send (${eligibleMembers.length})`
         : "Send";
   const isPackage = subject === "package";
@@ -64,9 +70,15 @@ export function createPopupWorkflowActions({
       primaryOperation === "accept" ? "check" : "send",
       primaryOperation === "accept"
         ? isPackage
-          ? "Close the package after an IC-ENC rejection."
+          ? "Acknowledge rejected candidates without retiring accepted peers."
           : `Accept the ${subject} results.`
-        : `Send the ${subject} to IC-ENC.`
+        : primaryOperation === "export"
+          ? "Retry the retained source observation."
+        : primaryOperation === "retryValidation"
+          ? "Retry validation of the stored exchange set."
+        : primaryOperation === "retryRegistration"
+          ? "Retry S-128 registration of the accepted candidates."
+          : `Send the ${subject} to IC-ENC.`
     ),
   ];
 }

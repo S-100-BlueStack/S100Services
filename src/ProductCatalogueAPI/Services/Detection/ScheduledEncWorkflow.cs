@@ -20,8 +20,9 @@ public sealed class ScheduledEncWorkflow(ScheduledJobRepository jobs, IS128Catal
     /// <param name="name">Canonical S-101 source dataset name.</param>
     /// <param name="manual">Whether the Development-only test override was requested.</param>
     /// <param name="token">Cancels admission before commit.</param>
-    /// <returns>The admitted job ID, or null when no eligible work exists.</returns>
-    internal Task<Guid?> QueueExportAsync(string name, bool manual, CancellationToken token) =>
+    /// <param name="inspectOnly">Check exceptional recovery eligibility and roll back all changes.</param>
+    /// <returns>The admitted job ID, an empty ID for an eligible probe, or null when no eligible work exists.</returns>
+    internal Task<Guid?> QueueExportAsync(string name, bool manual, CancellationToken token, bool inspectOnly = false) =>
         jobs.QueueExportAsync<SnapshotWork>(ScheduledJobType.ExportDataset, name, manual, token, async (db, tx) => {
             if (!manual) {
                 var detected = await db.QuerySingleOrDefaultAsync<string>(new CommandDefinition("""
@@ -45,7 +46,7 @@ public sealed class ScheduledEncWorkflow(ScheduledJobRepository jobs, IS128Catal
             var after = replay ?? stored ?? effectiveBaseline ?? EncChangeSummary.GetCopenhagenDayStartUtc(through);
             after = DpcArchiveBaseline.Clamp(after, effectiveBaseline);
             return await PrepareAsync(db, tx, name, after, through, [], [], true, token);
-        });
+        }, inspectOnly);
 
     internal async Task<EncScanPlan?> PlanScanAsync(Guid id, JobLease lease, string sid, CancellationToken token) {
         var status = await jobs.GetAsync(id, token);
@@ -81,9 +82,21 @@ public sealed class ScheduledEncWorkflow(ScheduledJobRepository jobs, IS128Catal
                 ?? baseline ?? EncChangeSummary.GetCopenhagenDayStartUtc(through), baseline);
             var replay = await db.QueryAsync<EncSourceWindow>(new CommandDefinition("""
                 SELECT COALESCE(r.source_dataset_name, p.source_dataset_name) AS DatasetName,
-                    COALESCE(p.scan_from_utc, r.scan_from_utc) AS AfterUtc, p.detected_at_utc AS SnapshotUtc
-                FROM (SELECT * FROM dbo.JobRunState WHERE source_dataset_name IS NOT NULL) r FULL JOIN dbo.EncPackage p ON p.source_dataset_name = r.source_dataset_name;
-                """, transaction: tx, cancellationToken: token));
+                    COALESCE(p.scan_from_utc, r.scan_from_utc) AS AfterUtc, COALESCE(repair.SnapshotUtc, p.detected_at_utc) AS SnapshotUtc
+                FROM (SELECT * FROM dbo.JobRunState WHERE source_dataset_name IS NOT NULL) r FULL JOIN dbo.EncPackage p ON p.source_dataset_name = r.source_dataset_name
+                OUTER APPLY (
+                    SELECT MIN(CONVERT(datetime2(7), j.scan_through_utc)) AS SnapshotUtc
+                    FROM dbo.ProductExportTrack t JOIN dbo.Product product ON product.product_id = t.product_id
+                    CROSS APPLY (SELECT TOP (1) revision.product_revision_id FROM dbo.ProductRevision revision
+                        WHERE revision.product_export_track_id = t.product_export_track_id
+                        ORDER BY revision.created_at_utc DESC, revision.product_revision_id DESC) revision
+                    JOIN dbo.Job j ON j.revision_id = revision.product_revision_id AND j.package_id = p.package_id AND j.job_type = 2
+                    WHERE t.state = @Pending AND t.candidate_edition IS NULL
+                      AND ((product.dataset_name = p.source_dataset_name AND t.product_specification = 'S101') OR
+                           (product.dataset_name = p.s57_dataset_name AND t.product_specification = 'S57'))
+                      AND EXISTS (SELECT 1 FROM dbo.ProductDelivery d WHERE d.product_revision_id = revision.product_revision_id AND d.status = 'Rejected')
+                ) repair;
+                """, new { Pending = ProductState.ChangesDetected }, tx, cancellationToken: token));
             var plan = new EncScanPlan(after, through, replay.Select(w => w with {
                 AfterUtc = DpcArchiveBaseline.Clamp(Utc(w.AfterUtc), baseline),
                 SnapshotUtc = w.SnapshotUtc.HasValue ? Utc(w.SnapshotUtc.Value) : null
@@ -126,6 +139,18 @@ public sealed class ScheduledEncWorkflow(ScheduledJobRepository jobs, IS128Catal
                 var work = await PrepareAsync(db, tx, source.DatasetName, source.AfterUtc, plan.ThroughUtc,
                     source.Changes, source.SinceSnapshot, false, token);
                 if (work is null)
+                    continue;
+                // A replayed detector window must not silently grant a fresh budget for the same failed observation.
+                // A newer edit or reconciled base creates new work. Operators can explicitly retry the retained payload.
+                var previousPayload = await db.QuerySingleOrDefaultAsync<string>(new CommandDefinition("""
+                    SELECT TOP (1) CASE WHEN state IN (3,4) THEN payload END FROM dbo.Job
+                    WHERE job_type=2 AND work_key=@Source AND revision_id IS NULL AND JSON_VALUE(payload,'$.Manual')='false'
+                    ORDER BY created_at_utc DESC, job_id DESC;
+                    """, new { work.Source }, tx, cancellationToken: token));
+                if (previousPayload is not null && JsonSerializer.Deserialize<SnapshotWork>(previousPayload) is { } prior &&
+                    prior.ThroughUtc >= newest && prior.AfterUtc == work.AfterUtc && prior.PreviousPackage == work.PreviousPackage &&
+                    prior.Mapped == work.Mapped && prior.Repair == work.Repair && prior.Published101 == work.Published101 &&
+                    prior.Update101 == work.Update101 && prior.Published57 == work.Published57 && prior.Update57 == work.Update57)
                     continue;
                 if (work.TracksToMark.Length != 0 &&
                     await ProductRepository.MarkChangesDetectedAsync(db, tx, work.TracksToMark, "ENC detector", token) != work.TracksToMark.Length)
@@ -214,7 +239,7 @@ public sealed class ScheduledEncWorkflow(ScheduledJobRepository jobs, IS128Catal
                 SummaryYaml = EncChangeSummary.SerializeManual(work.Source, work.AfterUtc, work.ThroughUtc, changes)
             };
             var reservation = new EncQueueReservation(new(work.Published101, work.Update101, work.Edition101),
-                new(work.Published57, work.Update57, work.Edition57), 1);
+                new(work.Published57, work.Update57, work.Edition57), jobs.AttemptBudget);
             if (work.Repair is { } repaired) {
                 await db.ExecuteAsync(new CommandDefinition("""
                     UPDATE dbo.EncPackage SET dataset_yaml = @DatasetYaml, summary_yaml = @SummaryYaml,
@@ -279,8 +304,9 @@ public sealed class ScheduledEncWorkflow(ScheduledJobRepository jobs, IS128Catal
             return null;
 
         var acknowledged = await db.ExecuteScalarAsync<DateTime?>(new CommandDefinition("""
-            SELECT MAX(occurred_at_utc) FROM dbo.ProductStateHistory WHERE product_export_track_id IN @Ids AND error_code = 'ENC_PACKAGE_ACKNOWLEDGED';
-            """, new { Ids = s57 is null ? new[] { s101.Id } : new[] { s101.Id, s57.Id } }, tx, cancellationToken: token));
+            SELECT MAX(TRY_CONVERT(datetime2(7), error_message, 127)) FROM dbo.ProductStateHistory
+            WHERE product_export_track_id = @Id AND error_code = 'ENC_REPLAY_RETIRED';
+            """, new { Id = s101.Id }, tx, cancellationToken: token));
         if (acknowledged is { } cutoff && cutoff > after) {
             after = Utc(cutoff);
             changes = changes.Where(c => c.EditedAtUtc > cutoff).ToArray();

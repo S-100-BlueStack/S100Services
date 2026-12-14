@@ -63,19 +63,15 @@ public sealed class PublicationController(ScheduledPublication publication, IS12
         if (package is null || request?.PackageId is Guid expectedPackage && package.Id != expectedPackage || !ProductActionService.PackageAllowsPublication(package))
             return Conflict("The selected package build changed or is unavailable.");
 
-        var members = new List<EncPackageSendMember>(2);
-        foreach (var (name, specification) in new[] {
-            (package.SourceDatasetName, ProductSpecification.S101), (package.S57DatasetName, ProductSpecification.S57)
-        }) {
-            if (name is null)
-                continue;
-            var track = await products.GetTrackAsync(name, specification, token);
-            if (track is null || !ProductActionService.CanPublishMember(track) || track.LatestRevisionId is not Guid revisionId)
-                return Conflict("Every required package member must be ready for distribution.");
-            members.Add(new(name, specification, track.CandidateEdition.Value, track.CandidateUpdate.Value, revisionId));
-        }
+        var s101 = await products.GetTrackAsync(package.SourceDatasetName, ProductSpecification.S101, token);
+        var s57 = package.S57DatasetName is { } mapped ? await products.GetTrackAsync(mapped, ProductSpecification.S57, token) : null;
+        var outstanding = ProductActionService.PublicationMembers(package, s101, s57, settings.Mode);
+        if (outstanding.Length == 0)
+            return Conflict("The package has no eligible outstanding members or requires reconciliation or repair.");
+        var members = outstanding.Select(track => new EncPackageSendMember(track.DatasetName, track.ProductSpecification,
+            track.CandidateEdition!.Value, track.CandidateUpdate!.Value, track.LatestRevisionId!.Value)).ToArray();
         // The worker reservation repeats these checks under SQL locks before creating any delivery.
-        var jobId = await publication.QueuePairAsync(package.SourceDatasetName, package.Id, members.ToArray(), token, settings.Mode);
+        var jobId = await publication.QueuePairAsync(package.SourceDatasetName, package.Id, members, token, settings.Mode);
         if (jobId is null) return Conflict("The package changed or another operation is pending.");
         return AcceptedAtRoute(JobsController.StatusRoute, new { id = jobId }, new { jobId, packageName = package.SourceDatasetName, packageId = package.Id });
     }
@@ -99,7 +95,9 @@ public sealed class PublicationController(ScheduledPublication publication, IS12
             return NotFound();
 
         var track = await products.GetTrackAsync(product.DatasetName, ProductSpecification.S102, token);
-        if (track is null || !ProductActionService.CanPublishMember(track) || track.LatestRevisionId is not Guid revisionId)
+        if (track is null || !ProductActionService.CanPublishMember(track) || track.LatestRevisionId is not Guid revisionId ||
+            await catalogue.ReadElectronicProductVersionAsync(product.DatasetName, "S102", token) is not { } current ||
+            current.Edition != track.PublishedEdition || current.Update != 0)
             return Conflict("The current S-102 candidate is unavailable for distribution.");
 
         // The delivery job reserves the exact candidate and rechecks its ownership, version and state before handoff.

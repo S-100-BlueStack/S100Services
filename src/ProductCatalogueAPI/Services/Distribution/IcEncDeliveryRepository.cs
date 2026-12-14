@@ -3,6 +3,7 @@ using System.Data;
 using Dapper;
 using ProductCatalogueAPI.Data.Database;
 using ProductCatalogueAPI.Data.Models;
+using ProductCatalogueAPI.Data.Repositories;
 using ProductCatalogueAPI.Services.Operations;
 using ProductCatalogue.Contracts;
 
@@ -60,6 +61,10 @@ public sealed class IcEncDeliveryRepository(DbConnectionFactory connectionFactor
         if (revisionId.HasValue && artifact?.RevisionId != revisionId) return null;
         if (artifact is null || artifact.ArtifactId is null)
             throw new InvalidOperationException("The candidate has no stored exchange set.");
+        if (specification == ProductSpecification.S102 && !await connection.ExecuteScalarAsync<bool>(new CommandDefinition($$"""
+            SELECT CONVERT(bit, CASE WHEN {{ProductRepository.VerifiedBathymetricValidationPredicate("@RevisionId", "@ArtifactId")}} THEN 1 ELSE 0 END);
+            """, new { artifact.RevisionId, artifact.ArtifactId }, transaction, cancellationToken: cancellationToken)))
+            return null;
 
         if (await connection.ExecuteScalarAsync<bool>(new CommandDefinition("""
             SELECT CONVERT(bit, CASE WHEN EXISTS (
@@ -68,6 +73,10 @@ public sealed class IcEncDeliveryRepository(DbConnectionFactory connectionFactor
                 WHERE newer.product_export_track_id = @TrackId AND (newer.created_at_utc > reserved.created_at_utc OR
                     (newer.created_at_utc = reserved.created_at_utc AND newer.product_revision_id > reserved.product_revision_id))) THEN 1 ELSE 0 END);
             """, new { artifact.RevisionId, TrackId = track.Id }, transaction, cancellationToken: cancellationToken))) return null;
+        if (await connection.ExecuteScalarAsync<int>(new CommandDefinition("""
+            SELECT COUNT(*) FROM dbo.ProductDelivery WITH (UPDLOCK, HOLDLOCK)
+            WHERE product_revision_id = @RevisionId AND status <> 'NotDelivered';
+            """, new { artifact.RevisionId }, transaction, cancellationToken: cancellationToken)) != 0) return null;
         var deliveryId = Guid.NewGuid();
         await connection.ExecuteAsync(new CommandDefinition("""
             INSERT INTO dbo.ProductDelivery

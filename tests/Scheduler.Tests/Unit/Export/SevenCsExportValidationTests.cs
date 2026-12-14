@@ -15,12 +15,10 @@ public sealed class SevenCsExportValidationTests : IDisposable
     private string? _diagnosticsDirectory;
 
     [Theory]
-    [InlineData(ProductSpecification.S57, false, false)]
-    [InlineData(ProductSpecification.S57, true, false)]
     [InlineData(ProductSpecification.S101, false, false)]
     [InlineData(ProductSpecification.S101, false, true)]
     public async Task CandidateUploadsOnlyItsOwnCellInOrderAndReturnsBothDiagnostics(ProductSpecification specification, bool nested, bool legacyOverload) {
-        var name = specification == ProductSpecification.S57 ? S57Name : S101Name;
+        var name = S101Name;
         var directory = CreateDatasetDirectory(specification, name, update: 2, nested);
         // Write updates out of order and add names that a prefix match would incorrectly upload.
         await File.WriteAllBytesAsync(Path.Combine(directory, name + ".002"), [2]);
@@ -30,11 +28,6 @@ public sealed class SevenCsExportValidationTests : IDisposable
         await File.WriteAllBytesAsync(Path.Combine(directory, name + "OTHER.003"), [99]);
         await File.WriteAllTextAsync(Path.Combine(directory, name + ".yaml"), "staging YAML");
         await File.WriteAllBytesAsync(Path.Combine(directory, "CATALOG.031"), [99]);
-        if (specification == ProductSpecification.S57) {
-            var previous = CreateDatasetDirectory(specification, name, update: 1, nested);
-            await File.WriteAllBytesAsync(Path.Combine(previous, name + ".000"), [99]);
-            await File.WriteAllBytesAsync(Path.Combine(previous, name + ".099"), [99]);
-        }
         using var handler = new ValidationHandler();
         using var client = new HttpClient(handler);
         var service = CreateService(client);
@@ -63,10 +56,9 @@ public sealed class SevenCsExportValidationTests : IDisposable
     }
 
     [Theory]
-    [InlineData(ProductSpecification.S57)]
     [InlineData(ProductSpecification.S101)]
     public async Task SuccessfulUploadRetryIsIncludedInTheAnalysisRequest(ProductSpecification specification) {
-        var name = specification == ProductSpecification.S57 ? S57Name : S101Name;
+        var name = S101Name;
         var directory = CreateDatasetDirectory(specification, name, 0, nested: true);
         await File.WriteAllBytesAsync(Path.Combine(directory, name + ".000"), [1]);
         using var handler = new ValidationHandler { RejectFirstUpload = true };
@@ -82,51 +74,38 @@ public sealed class SevenCsExportValidationTests : IDisposable
     }
 
     [Fact]
-    public async Task MissingDiagnosticDownloadsDoNotHideAnS57ValidationSummary() {
-        var directory = CreateDatasetDirectory(ProductSpecification.S57, S57Name, 0, nested: true);
-        await File.WriteAllBytesAsync(Path.Combine(directory, S57Name + ".000"), [1]);
+    public async Task MissingDiagnosticDownloadsDoNotHideAnS101ValidationSummary() {
+        var directory = CreateDatasetDirectory(ProductSpecification.S101, S101Name, 0, nested: true);
+        await File.WriteAllBytesAsync(Path.Combine(directory, S101Name + ".000"), [1]);
         using var handler = new ValidationHandler { DiagnosticStatus = HttpStatusCode.NotFound };
         using var client = new HttpClient(handler);
 
-        var result = await CreateService(client).ValidateDatasetAsync(S57Name, ProductSpecification.S57, 5, 0, _root);
+        var result = await CreateService(client).ValidateDatasetAsync(S101Name, ProductSpecification.S101, 5, 0, _root);
         RememberDiagnosticsDirectory(handler);
 
         Assert.Equal(3, result.Summary.Errors);
         Assert.Empty(result.Diagnostics);
     }
 
-    [Theory]
-    [InlineData("missing")]
-    [InlineData("empty")]
-    [InlineData("ambiguous")]
-    public async Task InvalidS57OutputCannotUploadAnotherCellOrPickAnArbitraryBase(string scenario) {
-        var directory = CreateDatasetDirectory(ProductSpecification.S57, S57Name, 0, nested: false);
-        await File.WriteAllBytesAsync(Path.Combine(directory, "OTHER.000"), [99]);
-        if (scenario != "missing")
-            await File.WriteAllBytesAsync(Path.Combine(directory, S57Name + ".000"), scenario == "empty" ? [] : [1]);
-        if (scenario == "ambiguous") {
-            var duplicate = Path.Combine(directory, "duplicate");
-            Directory.CreateDirectory(duplicate);
-            await File.WriteAllBytesAsync(Path.Combine(duplicate, S57Name + ".000"), [2]);
-        }
+    /// <summary>S-57 must never contact the validation provider.</summary>
+    [Fact]
+    public async Task S57ValidationIsNotSupported() {
         using var handler = new ValidationHandler();
         using var client = new HttpClient(handler);
-
-        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+        await Assert.ThrowsAsync<NotSupportedException>(() =>
             CreateService(client).ValidateDatasetAsync(S57Name, ProductSpecification.S57, 5, 0, _root));
-
         Assert.Equal(0, handler.RequestCount);
     }
 
     [Fact]
-    public async Task CancelledS57ValidationStopsBeforeLookingForOutputOrSendingRequests() {
+    public async Task CancelledS101ValidationStopsBeforeLookingForOutputOrSendingRequests() {
         using var handler = new ValidationHandler();
         using var client = new HttpClient(handler);
         using var cancellation = new CancellationTokenSource();
         cancellation.Cancel();
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
-            CreateService(client).ValidateDatasetAsync(S57Name, ProductSpecification.S57, 5, 0, _root, cancellation.Token));
+            CreateService(client).ValidateDatasetAsync(S101Name, ProductSpecification.S101, 5, 0, _root, cancellation.Token));
 
         Assert.Equal(0, handler.RequestCount);
     }

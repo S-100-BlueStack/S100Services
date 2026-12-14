@@ -14,6 +14,15 @@ namespace ProductCatalogueAPI.Services.Distribution;
 /// <summary>Reads exact accepted revisions and finalizes SQL after observing the authoritative S-128 write.</summary>
 public sealed class AcceptedEncPublicationWorkflow(ScheduledJobRepository jobs, IS128Catalogue catalogue, TimeProvider clock, IOptionsMonitor<SendToIcEncOptions> options)
 {
+    /// <summary>Checks whether the exact accepted package can recover an exhausted registration job.</summary>
+    internal async Task<bool> CanRetryAsync(string name, Guid packageId, CancellationToken token) => catalogue.IsAvailable &&
+        await jobs.RecoverRegistrationAsync(name, packageId, options.CurrentValue.Mode == SendToIcEncMode.Simulation, enqueue: false, token) is not null;
+
+    /// <summary>Queues a new registration attempt budget without changing accepted candidates or contacting the distributor.</summary>
+    internal Task<Guid?> RetryAsync(string name, Guid packageId, CancellationToken token) => catalogue.IsAvailable
+        ? jobs.RecoverRegistrationAsync(name, packageId, options.CurrentValue.Mode == SendToIcEncMode.Simulation, enqueue: true, token)
+        : Task.FromResult<Guid?>(null);
+
     /// <summary>Packages the leased publication metadata and binary inputs without JSON-encoding artifacts.</summary>
     internal async Task<Stream?> PrepareAsync(Guid id, JobLease lease, string sid, CancellationToken token) {
         var plan = await jobs.UseWorkflowAsync<AcceptedEncPublication>(id, lease, sid, ScheduledJobType.ApplyAcceptedDataset,

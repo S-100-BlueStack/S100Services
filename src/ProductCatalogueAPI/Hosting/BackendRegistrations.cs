@@ -24,6 +24,7 @@ public static class BackendRegistrations
         services.AddScoped<IcEncDeliveryRepository>();
         services.AddScoped<ScheduledPublication>();
         services.AddScoped<AcceptedEncPublicationWorkflow>();
+        services.AddScoped<AcceptedBathymetricPublicationWorkflow>();
         services.AddScoped<ScheduledEncWorkflow>();
         services.AddScoped<CandidateDiscard>();
         services.AddSingleton<DbConnectionFactory>();

@@ -5,8 +5,11 @@ namespace ProductCatalogueAPI.Services.Operations;
 /// <summary>Failure retirement rules shared by action discovery and the transaction's final eligibility check.</summary>
 public static class EncPackageFailureRules
 {
-    /// <summary>History marker for a retired candidate and its exclusive per-source detection cutoff.</summary>
+    /// <summary>History marker for an acknowledged rejected candidate and its retired edition.</summary>
     public const string HistoryCode = "ENC_PACKAGE_ACKNOWLEDGED";
+
+    /// <summary>History marker storing the immutable source boundary only when the entire package is retired.</summary>
+    public const string ReplayCutoffCode = "ENC_REPLAY_RETIRED";
 
     /// <summary>Whether a rejected candidate can be retired without interrupting active builds.</summary>
     /// <param name="package">Exact current shared snapshot.</param>
@@ -14,7 +17,7 @@ public static class EncPackageFailureRules
     /// <param name="s57">Current mapped S-57 track.</param>
     /// <returns>True when the pair contains a current rejection and neither member has work that prevents acknowledgement.</returns>
     public static bool CanAcknowledge(EncPackage package, ProductExportTrackRecord? s101, ProductExportTrackRecord? s57) =>
-        s101 is not null &&
+        !package.IsPaused && s101 is not null &&
         s101.ProductSpecification == ProductSpecification.S101 &&
         string.Equals(s101.DatasetName, package.SourceDatasetName, StringComparison.OrdinalIgnoreCase) &&
         (package.S57DatasetName is null ? s57 is null :
@@ -30,7 +33,8 @@ public static class EncPackageFailureRules
     public static string Receipt(Guid packageId, string sourceName, Guid deliveryId) => $"ENC rejection acknowledgement {packageId:D}/{sourceName}/{deliveryId:D}";
 
     /// <summary>Acknowledgement must wait for active builds and manual Holds to clear.</summary>
-    private static bool IsRetirable(ProductExportTrackRecord track) => !track.IsManuallyFrozen && track.State is
-        ProductState.Idle or ProductState.Exported or ProductState.ReadyForDistribution or
-        ProductState.InTransit or ProductState.AcceptedForDistribution or ProductState.Rejected or ProductState.Error;
+    private static bool IsRetirable(ProductExportTrackRecord track) => !track.IsManuallyFrozen && !track.HasActiveWork &&
+        (track.State is ProductState.Idle or ProductState.Exported or ProductState.ReadyForDistribution or
+            ProductState.InTransit or ProductState.AcceptedForDistribution or ProductState.Rejected or ProductState.Error ||
+         track.State == ProductState.ChangesDetected && track.CandidateEdition is null && track.AcknowledgedEdition.HasValue);
 }

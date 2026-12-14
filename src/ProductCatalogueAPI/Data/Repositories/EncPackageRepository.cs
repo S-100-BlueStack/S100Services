@@ -278,13 +278,6 @@ public sealed partial class EncPackageRepository(DbConnectionFactory connectionF
             throw new ArgumentException("Replay retirement requires a normalized UTC cursor.", nameof(expectedScanFromUtc));
         using var connection = _connectionFactory.Create();
         await connection.ExecuteAsync(new CommandDefinition("""
-            DECLARE @AcknowledgedThroughUtc datetime2(7) = (
-                SELECT MAX(h.occurred_at_utc) FROM dbo.ProductStateHistory h
-                JOIN dbo.ProductExportTrack t ON t.product_export_track_id = h.product_export_track_id
-                JOIN dbo.Product p ON p.product_id = t.product_id
-                WHERE p.dataset_name = @SourceDatasetName AND t.product_specification = 'S101'
-                  AND h.error_code = 'ENC_PACKAGE_ACKNOWLEDGED');
-            IF @AcknowledgedThroughUtc > @ExpectedScanFromUtc SET @ExpectedScanFromUtc = @AcknowledgedThroughUtc;
             DELETE FROM dbo.JobRunState
             WHERE source_dataset_name = @SourceDatasetName AND scan_from_utc = @ExpectedScanFromUtc;
             """, WithUtcTimes(new { SourceDatasetName = sourceDatasetName, ExpectedScanFromUtc = expectedScanFromUtc }, ("ExpectedScanFromUtc", expectedScanFromUtc)), cancellationToken: cancellationToken));
@@ -328,8 +321,9 @@ public sealed partial class EncPackageRepository(DbConnectionFactory connectionF
                   JOIN dbo.ProductExportTrack t ON t.product_export_track_id = h.product_export_track_id
                   JOIN dbo.Product p ON p.product_id = t.product_id
                   WHERE p.dataset_name = @SourceDatasetName AND t.product_specification = 'S101'
-                    AND h.error_code = 'ENC_PACKAGE_ACKNOWLEDGED'
-                    AND (h.occurred_at_utc > @ScanFromUtc OR h.occurred_at_utc > @DetectedAtUtc));
+                    AND h.error_code = 'ENC_REPLAY_RETIRED'
+                    AND (TRY_CONVERT(datetime2(7), h.error_message, 127) > @ScanFromUtc OR
+                         TRY_CONVERT(datetime2(7), h.error_message, 127) > @DetectedAtUtc));
             """, WithUtcTimes(package, ("ScanFromUtc", package.ScanFromUtc), ("DetectedAtUtc", package.DetectedAtUtc), ("BuiltAtUtc", package.BuiltAtUtc)), transaction, cancellationToken: cancellationToken));
         if (affected == 1 && queueMembers && !await QueueMissingMembersAsync(connection, transaction, package, package.DetectedAtUtc, cancellationToken, requireUnstarted: true))
             return false;
@@ -433,11 +427,11 @@ public sealed partial class EncPackageRepository(DbConnectionFactory connectionF
     /// <inheritdoc/>
     internal static Task UpsertReplayAsync(IDbConnection connection, IDbTransaction transaction, string sourceDatasetName, DateTime scanFromUtc, CancellationToken cancellationToken) => connection.ExecuteAsync(new CommandDefinition("""
         DECLARE @AcknowledgedThroughUtc datetime2(7) = (
-            SELECT MAX(h.occurred_at_utc) FROM dbo.ProductStateHistory h
+            SELECT MAX(TRY_CONVERT(datetime2(7), h.error_message, 127)) FROM dbo.ProductStateHistory h
             JOIN dbo.ProductExportTrack t ON t.product_export_track_id = h.product_export_track_id
             JOIN dbo.Product p ON p.product_id = t.product_id
             WHERE p.dataset_name = @SourceDatasetName AND t.product_specification = 'S101'
-              AND h.error_code = 'ENC_PACKAGE_ACKNOWLEDGED');
+              AND h.error_code = 'ENC_REPLAY_RETIRED');
         IF @AcknowledgedThroughUtc > @ScanFromUtc SET @ScanFromUtc = @AcknowledgedThroughUtc;
         UPDATE dbo.JobRunState WITH (UPDLOCK, HOLDLOCK)
         SET scan_from_utc = CASE WHEN scan_from_utc < @AcknowledgedThroughUtc THEN @AcknowledgedThroughUtc

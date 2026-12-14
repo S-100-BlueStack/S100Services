@@ -51,7 +51,7 @@ public sealed partial class ScheduledJobRepository
         var now = await UtcNowAsync(db, tx, token);
         if (job.State != ScheduledJobState.Running || job.LeaseExpiresAtUtc > now)
             return false;
-        await ResolveAttemptAsync(db, tx, job, now, ScheduledJobState.Failed, ExpiredReceipt, JobFailureCode.LeaseExpired, token);
+        await ResolveAttemptAsync(db, tx, job, now, ExpiryState(job), ExpiredReceipt, JobFailureCode.LeaseExpired, token);
         await tx.CommitAsync(CancellationToken.None);
         return true;
     }
@@ -87,7 +87,7 @@ public sealed partial class ScheduledJobRepository
                 scan_through_utc, attempt, max_attempts, work_key, payload, enqueue_request_id, package_id, revision_id, related_revision_id)
             VALUES (@Id, @Operation, @Type, 0, @Now, @Now, @Now, 0, @Attempts, @Key, @Payload, @RequestId, @PackageId, @RevisionId, @RelatedRevisionId);
             """, new { Id = id, Operation = Guid.NewGuid(), Type = (int)type, Key = key, Payload = payload is null ? null : JsonSerializer.Serialize(payload), RequestId = requestId, PackageId = packageId, RevisionId = revisionId, RelatedRevisionId = relatedRevisionId,
-                Attempts = type is ScheduledJobType.PublishDataset or ScheduledJobType.PublishBathymetricSurface or ScheduledJobType.ExportDataset ? 1 : options.Value.MaxAttempts },
+                Attempts = type is ScheduledJobType.PublishDataset or ScheduledJobType.PublishBathymetricSurface ? 1 : options.Value.MaxAttempts },
             tx, cancellationToken: token));
         return id;
     }
@@ -98,10 +98,11 @@ public sealed partial class ScheduledJobRepository
     /// <param name="source">Canonical dataset name.</param>
     /// <param name="manual">Whether to coalesce only with an active Development test export.</param>
     /// <param name="token">Cancels SQL admission before commit.</param>
+    /// <param name="inspectOnly">Probe eligibility without committing any admission work.</param>
     /// <param name="prepare">Checks the catalogue, evidence and workflow state under the admission locks.</param>
     /// <returns>The job ID, or null when export is ineligible or conflicting work is active.</returns>
     internal async Task<Guid?> QueueExportAsync<T>(ScheduledJobType type, string source, bool manual, CancellationToken token,
-        Func<SqlConnection, SqlTransaction, Task<T?>> prepare) where T : class {
+        Func<SqlConnection, SqlTransaction, Task<T?>> prepare, bool inspectOnly = false) where T : class {
         var started = Stopwatch.GetTimestamp();
         var stage = "OpenSystemDatabase";
         try {
@@ -116,6 +117,7 @@ public sealed partial class ScheduledJobRepository
             logger.LogInformation("Export admission preparation ended. DatasetName: {DatasetName}. PrepareMs: {PrepareMs:F1}.", source, Stopwatch.GetElapsedTime(prepareStarted).TotalMilliseconds);
             if (work is null)
                 return null;
+            if (inspectOnly) return active.HasValue ? null : Guid.Empty;
             // Coalesce concurrent clicks without reusing a terminal job or its receipt.
             if (active.HasValue)
                 return await db.ExecuteScalarAsync<Guid?>(new CommandDefinition("""

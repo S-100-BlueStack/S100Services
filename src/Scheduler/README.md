@@ -91,31 +91,133 @@ footprints to the current S-102 AOIs. The API commits each scan's producer reser
 checkpoint with the receipt. An active producer retains its fixed cutoff. The API retains
 newer observations and defers busy or held datasets while letting the scan advance.
 
-### External S-102 producer
+### External S-102 producer and standalone registration (Batch 2)
 
-The HDF5 producer and validator run outside the API. An authorized producer uses the existing
-`productmanager:execute` policy and job protocol. Operators can also use `POST /datasets/{datasetName}/exports?productSpecification=S-102`
-for detected S-102 changes or `POST /datasets/{datasetName}/exports/dry-run?productSpecification=S-102` for a test export in Development.
+The actual S-102 HDF5 engine and technical validator are **not included**. The producer is an
+independent execution host using Windows authentication and the API's `productmanager:execute`
+policy (authenticated Windows SID). It must not connect to the ProductCatalogue System database.
+The Scheduler still owns detection, delivery and authoritative application, not HDF5 production.
 
-1. Use `PUT /jobs/claim` with capability `ExportBathymetricSurface` and stable claim request
-   and instance IDs. Read the resulting lease.
-2. Use `PUT /jobs/{id}/verify` with `prepare: true` to read `BathymetricExport`. It includes
-   the exact dataset, published edition, reserved edition and UTC source cutoff. Renew the
-   lease with the existing verify heartbeat during production. Verify again before sending.
-3. Build and validate the exchange set for that plan. Submit `PUT /jobs/{id}/receipt` as
-   multipart with `instanceId`, `operationId`, `leaseId`, and `validationPassed`. A pass requires
-   an `exchangeSet` ZIP (up to 256 MiB). Either result can include one `validationReport` VLD
-   (up to 32 MiB). The API verifies the signed exchange-set layout and declared edition, then
-   stores the exact revision and artifacts. On execution failure, send the shared failure receipt.
-4. Queue transfer with `POST /datasets/{datasetName}/publications?productSpecification=S-102`. The API pins the current validated S-102 candidate.
-   Inspect the current candidate at `GET /products/{datasetName}/status`, report history at
-   `GET /products/{datasetName}/artifacts/history`, and the transfer at `GET /jobs/{id}`.
-   The generic publication decision and transfer reconciliation routes accept the S-102
-   specification. Live approval requires the S-102 API operator key.
+#### Producer HTTP protocol
 
-Enable `Scheduler:PublicationEnabled` and configure `BathymetricSurfaceDelivery:Mode` on both
-hosts to claim S-102 transfer jobs. For Live mode, set `OperatorKey` on the API. Set `Host`, `Port`,
-`Username`, `Password`, `StagingRoot`, and `IntakeRoot` on Scheduler. Use an existing staging
-directory outside the intake. Simulation is restricted to Development and records a synthetic
-acceptance without FTPS. An accepted S-102 edition becomes current when the external S-128
-catalogue publishing process updates its record. The ENC catalogue writer owns ENC pairs.
+Use the API base URL over HTTPS. JSON property names are case-insensitive on input; use the
+shared `ProductCatalogue.Contracts` types for enum spellings and response parsing. Each process
+keeps its instance GUID stable; reuse a claim request GUID if its HTTP response is lost.
+
+| Request | Body / result |
+| --- | --- |
+| `PUT /jobs/claim` | `{"instanceId":"<guid>","requestId":"<guid>","capability":"ExportBathymetricSurface"}`. HTTP 200 `ClaimedJob` with `JobId`, `Lease`, `Attempt`, `LeaseLifetime`; 204 no eligible job; 503 catalogue unavailable. |
+| `PUT /jobs/{id}/verify` | `{"lease":<lease>,"prepare":true}`. 200 `JobLeaseStatus.BathymetricExport` includes `DatasetName`, `ProductSpecification`, `PublishedEdition`, `PublishedUpdate`, `Edition`, `Update`, `ThroughUtc`. S-102 uses new editions and update zero. A 409 means stop executing. |
+| `PUT /jobs/{id}/verify` | `{"lease":<lease>,"renew":true}`. 200 remaining `LeaseLifetime`; renew before expiry, and stop on rejection. Do not combine `prepare` and `renew`. |
+| `PUT /jobs/{id}/verify` | `{"lease":<lease>}`. Recheck exact reserved plan before submitting a result. |
+| `PUT /jobs/{id}/receipt` | Multipart fields described below; 200 `JobReceipt`, 400 malformed/unverified evidence, 409 stale/conflicting lease or reservation, 503 trusted verifier unavailable. |
+| `PUT /jobs/{id}/fail` | `{"lease":<lease>,"code":"BathymetricValidatorUnavailable"}` (or another permitted code). 200 `JobReceipt` with the next state; 409 stale/conflicting lease. |
+
+`<lease>` is the exact JSON object returned by claim, with `InstanceId`, `OperationId` and
+`LeaseId`; do not generate replacements. Keep all result bytes until the API confirms receipt.
+A lost HTTP response must be retried with the identical lease and identical file names and bytes.
+Do not treat a conflict as authorization to upload another result for that lease. A lease retry
+may reuse the reserved plan but has a new attempt identity.
+
+Multipart form (`PUT /jobs/{id}/receipt`):
+
+| Field | Requirement |
+| --- | --- |
+| `instanceId`, `operationId`, `leaseId` | Three exact lease GUID strings. |
+| `validationPassed` | `true` or `false`. A boolean alone is never technical validation. |
+| `exchangeSet` | One `.zip`, maximum 256 MiB, required for `true`, omitted for `false`. |
+| `validationReport` | One `.vld`, maximum 32 MiB, required for `true`; optional failure diagnostic for `false`. |
+
+The ZIP must contain `S100_ROOT/CATALOG.XML`, `S100_ROOT/CATALOG.SIGN`, exactly one named HDF5
+file under `S100_ROOT/S-102/DATASET_FILES/`, and any permitted catalogues under
+`S100_ROOT/S-102/CATALOGUES/`. Discovery metadata must name that file and declare the exact
+reserved edition. Expansion, path, count and size limits apply. Structural validation does not
+establish authentic signatures, HDF5 compliance or real technical validation.
+
+**Deployment blocker:** install a trusted implementation of the API's
+`IBathymetricValidationVerifier` via DI (`BackendRegistrations` composition root). It must
+validate the actual provider format, trustworthy report provenance, association with the exact
+ZIP and HDF5 bytes, S-102 specification/version/update, and derive the issue date and navigation
+suitability from the accepted metadata. The current source archive provides no validator API,
+report samples or complete producer metadata specification; the API deliberately has no default
+success adapter. A passing receipt returns 503 when no adapter is installed and 400 for evidence
+that the adapter rejects. The integration-test adapter is synthetic and must never be deployed.
+Review the provider's registration metadata against the actual S-128 catalogue and FC before
+installing the adapter. Existing AOI geometry and configured product metadata are preserved;
+the writer sets edition, update zero, issue date, clears the obsolete update date, HDF-5 format
+(code 7 in the supplied S-128 FC), and the verified not-for-navigation value.
+
+A successful producer receipt creates the exact revision and persists exchange and report hashes.
+A completed receipt with `validationPassed=false` records a domain Error (the receipt itself is
+Succeeded because it committed). For a failure without a result use the following classifications:
+
+- `BathymetricInvalidSource`, `BathymetricValidationFailed`, `ResultRejected`: terminal;
+- `BathymetricProductionFailed`, `BathymetricValidatorUnavailable`, `BathymetricArtifactUploadFailed`,
+  `ExecutionFailed`: bounded retry using the existing attempt budget;
+- `BathymetricCancelled`: terminal cancelled; `ExecutionNotImplemented`: terminal failed.
+- `LeaseExpired` is server-generated, never a worker-supplied result.
+
+The detector does not reset a terminal budget for the same observation. A newer observation can
+queue new work. A manager can explicitly start initial production for an edition-zero dataset
+once the historical baseline exists, or retry a retained failed/discarded observation using
+`POST /datasets/{datasetName}/exports?productSpecification=S-102`. Do not use the Development-only
+`/exports/dry-run` as a production recovery path. Holds defer production; release lets the detector
+process pending work on its next successful scan. Successful global scans retain per-dataset
+observations through production, handoff and registration. Only normal successful registration
+consumes observations through the original cutoff; later observations survive. Historical reads
+compare actual object IDs, grouping values and geometries, including overlapping rows. Upstream
+must guarantee that any production-relevant survey-content edit changes a detectable field or
+footprint; the supplied source contract exposes only `surveyid`, `depth`, OID and geometry.
+An in-place HDF5/depth-content change with unchanged source row evidence is not detectable here.
+
+#### Distribution and registration
+
+A distributor with the required policy and (live mode) operator key requests
+`POST /datasets/{datasetName}/publications?productSpecification=S-102`. Only an exact ready,
+verified candidate can be reserved. The shared transfer receipt and decision paths retain existing
+uncertain-transfer and rejection safeguards. Acceptance automatically queues standalone
+`ApplyAcceptedDataset`, with no ENC package. The Scheduler downloads the leased immutable bundle
+(`bathymetric-plan.json`, `exchange.zip`, `validation.vld`), checks exact hashes and edition,
+verifies the lease again and applies the accepted version with its dedicated writer connection.
+The S-128 update and exact revision/delivery marker are one geodatabase edit; the API independently
+reads that marker and product metadata before SQL finalization. A matching edition without the
+marker is a conflict, not a successful retry. SQL finalization retires the candidate and preserves
+artifacts, accepted delivery, history, and later observations. Geodatabase and SQL commits are
+separate consistency boundaries. A manager can use
+`POST /datasets/{datasetName}/registration/retry?productSpecification=S-102` if the exact current
+acceptance is recoverable and no conflicting execution is active. The action does not export or
+redistribute. A lost receipt can be retried using the marker. A conflicting authoritative version
+requires manual reconciliation; never reset an edition to force the application.
+
+Configure `Scheduler:PublicationEnabled`, `Scheduler:CataloguePublicationEnabled` and
+`Connections:S128PublicationConnection`, and matching `BathymetricSurfaceDelivery:Mode` profiles.
+The API read-only S-128 account must be able to read the existing attachment table as well as
+surface; the Scheduler writer must be able to edit both. For live mode use the existing API
+`OperatorKey` and Scheduler `Host`, `Port`, `Username`, `Password`, `StagingRoot`, `IntakeRoot`.
+Simulation is Development-only, with synthetic acceptance and no provider handoff; registration
+still writes S-128, so configure an isolated test catalogue. Do not test against shared/live data.
+
+#### System schema deployment and old data
+
+`Create-All-Tables.sql` now permits an explicit standalone S-102 application target. Fresh
+isolated System databases must use that script. For an existing System database, an authorized
+DBA must replace `CK_Job_ApplicationTarget` before enabling the new application path; no data
+needs to be deleted. Apply the following in a transaction **only to the confirmed System database**:
+
+```sql
+BEGIN TRANSACTION;
+ALTER TABLE dbo.Job DROP CONSTRAINT CK_Job_ApplicationTarget;
+ALTER TABLE dbo.Job WITH CHECK ADD CONSTRAINT CK_Job_ApplicationTarget CHECK (
+    job_type <> 6 OR (revision_id IS NOT NULL AND
+        (package_id IS NOT NULL OR (related_revision_id IS NULL AND work_key IS NOT NULL
+            AND work_key LIKE 'S102/%' AND payload IS NOT NULL))));
+COMMIT;
+```
+
+Pre-Batch-2 ready candidates without verified evidence must not be sent; accepted legacy
+candidates without the exact evidence and authoritative marker require operator reconciliation,
+not automatic redistributing, fabricated evidence, or version-number-based finalization. Do not
+clear a live database or reset editions. Before enabling production, execute the isolated API SQL
+and Scheduler ArcGIS tests, verify stable historical OIDs, confirm the registration marker with
+actual ArcGIS enterprise transaction behavior and read permissions, and test the actual provider
+and report adapter end-to-end.

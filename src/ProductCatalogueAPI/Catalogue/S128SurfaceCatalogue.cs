@@ -81,6 +81,20 @@ internal sealed class S128SurfaceCatalogue : IS128Catalogue, IDisposable
         (await RefreshAsync(token)).EncVersions(source);
 
     /// <inheritdoc/>
+    public Task<bool> HasBathymetricRegistrationAsync(BathymetricRegistrationIdentity identity, CancellationToken token) => Dispatch(() => {
+        token.ThrowIfCancellationRequested();
+        if (!identity.IsValid()) return false;
+        using var database = _connect();
+        var surfaceName = FindSurface(database);
+        var separator = surfaceName.LastIndexOf('.');
+        var attachmentName = separator < 0 ? "attachment" : surfaceName[..(separator + 1)] + "attachment";
+        using var surface = database.OpenDataset<FeatureClass>(surfaceName);
+        using var attachment = database.OpenDataset<Table>(attachmentName);
+        var products = ElectronicProductSurfaceRows.Read(surface, token).Where(row => identity.IsTarget(row.Product)).ToArray();
+        return products is [var row] && identity.Matches(row.Product) && identity.HasMarker(attachment, token);
+    }, token);
+
+    /// <inheritdoc/>
     public Task<Dictionary<string, string>> GetDatasetAOIs(string specification, CancellationToken token = default) {
         token.ThrowIfCancellationRequested();
         return Task.FromResult(_cache.Read().Aois(specification));

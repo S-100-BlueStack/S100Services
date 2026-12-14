@@ -1,6 +1,7 @@
 using Microsoft.Data.SqlClient;
 using ProductCatalogueAPI.Services.Scheduling;
 using ProductCatalogueAPI.Services.Distribution;
+using ProductCatalogueAPI.Services.BathymetricSurfaces;
 using Dapper;
 using ProductCatalogueAPI.Data.Database;
 using ProductCatalogueAPI.Data.Models;
@@ -68,7 +69,8 @@ public sealed class EncPackageAcknowledgementRepository(DbConnectionFactory conn
         var status = acknowledgement.Decision.ToString();
         var expectedState = acknowledgement.Decision == IcEncDecision.Accepted ? ProductState.AcceptedForDistribution : ProductState.Rejected;
         if (delivery.Status == status &&
-            (delivery.PackageId is null || delivery.Edition != delivery.RevisionEdition || delivery.Update != delivery.RevisionUpdate)) {
+            (delivery.PackageId is null && (acknowledgement.Specification != ProductSpecification.S102 || delivery.State != expectedState) ||
+             delivery.Edition != delivery.RevisionEdition || delivery.Update != delivery.RevisionUpdate)) {
             return new IcEncAcknowledgementResult(delivery.DeliveryId, null, false, true);
         }
         if ((delivery.PackageId is null && acknowledgement.Specification != ProductSpecification.S102) || delivery.S57Discarded || delivery.S101Discarded ||
@@ -129,14 +131,36 @@ public sealed class EncPackageAcknowledgementRepository(DbConnectionFactory conn
         if (acknowledgement.Decision == IcEncDecision.Accepted && delivery.PackageId is Guid packageId &&
             await ReadAcceptedMembersAsync(connection, transaction, packageId, includeYaml: false, cancellationToken) is { } revisions) {
             var (s101, s57) = revisions;
-            applicationJob = await jobs.EnqueueWorkflowAsync(connection, transaction, ScheduledJobType.ApplyAcceptedDataset,
-                packageId.ToString("D"), new AcceptedEncWork(packageId, s101.RevisionId, s57?.RevisionId) { Mode = s101.Mode }, cancellationToken, packageId, s101.RevisionId, s57?.RevisionId);
+            var work = new AcceptedEncWork(packageId, s101.RevisionId, s57?.RevisionId) { Mode = s101.Mode };
+            // Duplicate provider decisions must not silently reset an exhausted application budget.
+            applicationJob = await LatestApplicationJobAsync(connection, transaction, work, cancellationToken);
+            if (applicationJob is null)
+                applicationJob = await jobs.EnqueueWorkflowAsync(connection, transaction, ScheduledJobType.ApplyAcceptedDataset,
+                    packageId.ToString("D"), work, cancellationToken, packageId, s101.RevisionId, s57?.RevisionId);
         }
+        if (acknowledgement.Decision == IcEncDecision.Accepted && acknowledgement.Specification == ProductSpecification.S102 && delivery.PackageId is null)
+            applicationJob = await AcceptedBathymetricPublicationWorkflow.QueueAcceptedAsync(connection, transaction, jobs,
+                acknowledgement.DatasetName, delivery.RevisionId, delivery.DeliveryId, cancellationToken);
         return new IcEncAcknowledgementResult(delivery.DeliveryId, delivery.PackageId, applicationJob.HasValue, alreadyRecorded) {
             PackageName = delivery.PackageName,
             ApplicationJobId = applicationJob
         };
     }
+
+    /// <summary>Reads the exact accepted revision identities and their original transport mode.</summary>
+    internal static async Task<AcceptedEncWork?> ReadAcceptedWorkAsync(IDbConnection connection, IDbTransaction transaction, Guid packageId, CancellationToken token) {
+        var members = await ReadAcceptedMembersAsync(connection, transaction, packageId, includeYaml: false, token);
+        return members is { } pair ? new AcceptedEncWork(packageId, pair.S101.RevisionId, pair.S57?.RevisionId) { Mode = pair.S101.Mode } : null;
+    }
+
+    /// <summary>Finds the latest application for the exact accepted candidates, including exhausted attempts.</summary>
+    internal static Task<Guid?> LatestApplicationJobAsync(IDbConnection connection, IDbTransaction transaction, AcceptedEncWork work, CancellationToken token) =>
+        connection.QuerySingleOrDefaultAsync<Guid?>(new CommandDefinition("""
+            SELECT TOP (1) job_id FROM dbo.Job WITH (UPDLOCK, HOLDLOCK)
+            WHERE job_type = @Type AND package_id = @PackageId AND revision_id = @S101RevisionId
+              AND (related_revision_id = @S57RevisionId OR related_revision_id IS NULL AND @S57RevisionId IS NULL)
+            ORDER BY created_at_utc DESC, job_id DESC;
+            """, new { Type = ScheduledJobType.ApplyAcceptedDataset, work.PackageId, work.S101RevisionId, work.S57RevisionId }, transaction, cancellationToken: token));
 
     private static async Task<(PublicationRow S101, PublicationRow? S57)?> ReadAcceptedMembersAsync(IDbConnection connection,
         IDbTransaction transaction, Guid packageId, bool includeYaml, CancellationToken cancellationToken) {

@@ -37,13 +37,14 @@ function harness({
   onAcknowledgeSucceeded,
   respond,
   demoEnabled,
+  memberNames = { s101: "PRIMARY", s57: "SECONDARY" },
 } = {}) {
   const calls = [];
   const notices = [];
   const session = createPackageActionSession({
     sourceName: "PRIMARY",
     identityKey: "identity",
-    memberNames: { s101: "PRIMARY", s57: "SECONDARY" },
+    memberNames,
     demoEnabled,
     onDiscardSucceeded,
     onAcknowledgeSucceeded,
@@ -350,4 +351,53 @@ test("package action bar renders one package-wide pause or resume and no member 
       [paused ? "resume" : "pause", "discard", "send"]
     );
   }
+});
+
+
+test("publication count reflects only the outstanding API-selected member", async () => {
+  const h = harness({ snapshot: fixture({ availableActions: ["Publish"], actions: { PublicationDatasetNames: ["SECONDARY"] } }) });
+  await h.session.start();
+  const state = h.session.projection();
+  assert.equal(state.actionEligibility.send, true);
+  assert.deepEqual(state.eligibleMembers, [{ key: "s57", datasetName: "SECONDARY" }]);
+  h.session.destroy();
+});
+
+test("registration recovery queues the exact single-member package without publication", async () => {
+  const h = harness({ memberNames: { s101: "PRIMARY" },
+    snapshot: fixture({ packageFields: { S57: null }, availableActions: ["RetryRegistration"], actions: { PublicationDatasetNames: [] } }),
+    respond: (path) => path.endsWith("/registration/retry") ? { success: true, status: 202, data: { jobId: deliveryId } } : undefined,
+  });
+  await h.session.start();
+  assert.equal(h.session.projection().primaryAction, "retryRegistration");
+  assert.equal(h.session.projection().actionEligibility.send, false);
+  assert.equal(await h.session.invoke("retryRegistration"), true);
+  assert.deepEqual(h.calls[1], { path: `${packagePath}/registration/retry`, method: "POST", body: { packageId } });
+  h.session.destroy();
+});
+
+test("validation recovery queues the exact single-member package without publication", async () => {
+  const h = harness({ memberNames: { s101: "PRIMARY" },
+    snapshot: fixture({ packageFields: { S57: null }, availableActions: ["RetryValidation"], actions: { PublicationDatasetNames: [] } }),
+    respond: (path) => path.endsWith("/validation/retry") ? { success: true, status: 202, data: { jobId: deliveryId } } : undefined,
+  });
+  await h.session.start();
+  assert.equal(h.session.projection().primaryAction, "retryValidation");
+  assert.equal(h.session.projection().actionEligibility.send, false);
+  assert.equal(await h.session.invoke("retryValidation"), true);
+  assert.deepEqual(h.calls[1], { path: `${packagePath}/validation/retry`, method: "POST", body: { packageId } });
+  h.session.destroy();
+});
+
+test("snapshot retry uses the canonical S-101 export command", async () => {
+  const path = "datasets/PRIMARY/exports?productSpecification=S-101";
+  const h = harness({
+    snapshot: fixture({ availableActions: ["Export"], actions: { PublicationDatasetNames: [] } }),
+    respond: (url) => url === path ? { success: true, status: 202, data: { jobId: deliveryId } } : undefined,
+  });
+  await h.session.start();
+  assert.equal(h.session.projection().primaryAction, "export");
+  assert.equal(await h.session.invoke("export"), true);
+  assert.deepEqual(h.calls[1], { path, method: "POST", body: undefined });
+  h.session.destroy();
 });

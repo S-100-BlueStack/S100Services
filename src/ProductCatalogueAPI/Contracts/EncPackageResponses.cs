@@ -41,7 +41,11 @@ public sealed record EncPackageResponse(PackageLayer Layer, string SourceDataset
 }
 
 /// <summary>Projects operator actions tied to the exact package observation and rejected deliveries.</summary>
-public sealed record PackageControlResponse(Guid PackageId, bool Paused, long ControlVersion, Guid[] RejectedDeliveryIds);
+public sealed record PackageControlResponse(Guid PackageId, bool Paused, long ControlVersion, Guid[] RejectedDeliveryIds)
+{
+    /// <summary>Exact outstanding dataset names authorized for the current publication action.</summary>
+    public string[] PublicationDatasetNames { get; init; } = [];
+}
 
 /// <summary>Computes a package status from both tracks so send and acceptance changes are visible immediately.</summary>
 public static class EncPackageStatusResolver

@@ -9,12 +9,9 @@ namespace TestProductCatalogueAPI.Unit.Export;
 /// <summary>Checks lease-local input restoration without contacting the validation provider.</summary>
 public sealed class ValidationJobTests
 {
-    /// <summary>Restores only the exact reserved cell from either supported exchange-set layout.</summary>
+    /// <summary>Restores only the exact reserved S-101 cell.</summary>
     [Theory]
     [InlineData("S101", "101DK0041335E", "S100_ROOT/S-101/DATASET_FILES/101DK0041335E.000")]
-    [InlineData("S57", "DK41335E", "ENC_ROOT/DK41335E.000")]
-    [InlineData("S57", "DK41335E", "ENC_ROOT/nested/DK41335E.000")]
-    [InlineData("S57", "DK41335E", "ENC_ROOT\\nested\\DK41335E.000")]
     public async Task RestoresExactBaseCell(string specification, string datasetName, string archivePath) {
         var root = Path.Combine(Path.GetTempPath(), $"pc-validation-{Guid.NewGuid():N}");
         Directory.CreateDirectory(root);
@@ -26,19 +23,18 @@ public sealed class ValidationJobTests
             }
             var plan = new EncMemberPlan(Guid.NewGuid(), "101DK0041335E", datasetName, specification, Guid.NewGuid(), 1, 0, 2, 0, "version", DateTimeOffset.UtcNow, Guid.NewGuid());
             await ValidationJob.RestoreValidationDatasetAsync(plan, root, input, default);
-            var target = specification == "S101" ? ExportOutputPath.GetS101DatasetFilesDirectory(root, datasetName, 2, 0)
-                : ExportOutputPath.GetS57DatasetFilesDirectory(root, datasetName, 2, 0);
+            var target = ExportOutputPath.GetS101DatasetFilesDirectory(root, datasetName, 2, 0);
             Assert.Equal("base cell"u8.ToArray(), await File.ReadAllBytesAsync(Path.Combine(target, datasetName + ".000")));
         }
         finally { Directory.Delete(root, recursive: true); }
     }
 
-    /// <summary>Rejects missing, duplicate and unsafe S-57 cell entries instead of validating an arbitrary file.</summary>
+    /// <summary>Rejects missing, duplicate and unsafe S-101 cell entries instead of validating an arbitrary file.</summary>
     [Theory]
-    [InlineData("OTHER/DK41335E.000", null)]
-    [InlineData("ENC_ROOT/../DK41335E.000", null)]
-    [InlineData("ENC_ROOT/DK41335E.000", "ENC_ROOT/nested/DK41335E.000")]
-    public async Task RejectsInvalidS57Input(string first, string? second) {
+    [InlineData("OTHER/101DK0041335E.000", null)]
+    [InlineData("S100_ROOT/S-101/DATASET_FILES/../101DK0041335E.000", null)]
+    [InlineData("S100_ROOT/S-101/DATASET_FILES/101DK0041335E.000", "S100_ROOT/S-101/DATASET_FILES/101DK0041335E.000")]
+    public async Task RejectsInvalidS101Input(string first, string? second) {
         var root = Path.Combine(Path.GetTempPath(), $"pc-validation-{Guid.NewGuid():N}");
         Directory.CreateDirectory(root);
         try {
@@ -49,9 +45,15 @@ public sealed class ValidationJobTests
                     content.Write("base cell"u8);
                 }
             }
-            var plan = new EncMemberPlan(Guid.NewGuid(), "101DK0041335E", "DK41335E", "S57", Guid.NewGuid(), 1, 0, 2, 0, "version", DateTimeOffset.UtcNow, Guid.NewGuid());
+            var plan = new EncMemberPlan(Guid.NewGuid(), "101DK0041335E", "101DK0041335E", "S101", Guid.NewGuid(), 1, 0, 2, 0, "version", DateTimeOffset.UtcNow, Guid.NewGuid());
             await Assert.ThrowsAsync<InvalidDataException>(() => ValidationJob.RestoreValidationDatasetAsync(plan, root, input, default));
         }
         finally { Directory.Delete(root, recursive: true); }
+    }
+    /// <summary>Rejects S-57 before restoring or opening an exchange set.</summary>
+    [Fact]
+    public async Task RejectsS57Validation() {
+        var plan = new EncMemberPlan(Guid.NewGuid(), "101DK0041335E", "DK41335E", "S57", Guid.NewGuid(), 1, 0, 2, 0, "version", DateTimeOffset.UtcNow, Guid.NewGuid());
+        await Assert.ThrowsAsync<InvalidDataException>(() => ValidationJob.RestoreValidationDatasetAsync(plan, "unused", "unused", default));
     }
 }

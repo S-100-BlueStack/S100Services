@@ -54,7 +54,7 @@ public sealed partial class ScheduledJobRepository
             return;
         if (member is not null)
             await SetEncStateAsync(db, tx, member, ProductState.Error, "ENC_SCHEDULED_CATALOGUE_CHANGED", token);
-        await ResolveAttemptAsync(db, tx, job, now, ScheduledJobState.Superseded, FailedReceipt, JobFailureCode.ExecutionFailed, token);
+        await ResolveAttemptAsync(db, tx, job, now, ScheduledJobState.Superseded, FailedReceipt, JobFailureCode.VersionConflict, token);
         await tx.CommitAsync(CancellationToken.None);
     }
 
@@ -139,7 +139,7 @@ public sealed partial class ScheduledJobRepository
         if (needsValidation && exchangeSet is Guid artifactId) {
             // Reserve validation only after recording the exact candidate as Exported in this transaction.
             await SetEncStateAsync(db, tx, member, ProductState.Validating, null, token);
-            await CreateValidationAsync(db, tx, member, artifactId, now, 1, token);
+            await CreateValidationAsync(db, tx, member, artifactId, now, AttemptBudget, token);
         }
 
         now = await UtcNowAsync(db, tx, token);

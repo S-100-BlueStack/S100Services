@@ -14,6 +14,9 @@ const STATUS_HEADER_COLORS = new Map([
   ["ReadyForDistribution", statusColorConfig[11].header],
   ["Sending", statusColorConfig[6].header],
   ["Submitted", statusColorConfig[6].header],
+  ["AcceptedForDistribution", statusColorConfig[6].header],
+  ["RegistrationFailed", statusColorConfig[15].header],
+  ["ValidationNeedsReview", packageStatusColorConfig[5].header],
   ["DeliveryNeedsReview", packageStatusColorConfig[5].header],
 ]);
 
@@ -26,6 +29,9 @@ const STATUS_LABELS = Object.freeze({
   ReadyForDistribution: "Ready for distribution",
   Sending: "Sending",
   Submitted: "Submitted",
+  AcceptedForDistribution: "Accepted - awaiting registration",
+  RegistrationFailed: "Registration needs recovery",
+  ValidationNeedsReview: "Validation needs review",
   DeliveryNeedsReview: "Delivery needs review",
   Unknown: "Unknown",
 });
