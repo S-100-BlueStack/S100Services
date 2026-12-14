@@ -87,6 +87,31 @@ public sealed partial class EncPackageRepository
 
         var retirePair = rejectedTracks.Length == tracks.Count ||
             tracks.Any(t => t.State == ProductState.ChangesDetected && t.CandidateEdition is null);
+        DateTime? retiredThroughUtc = null;
+        if (retirePair) {
+            // Repairs can give the members different snapshot times. Only edits covered by every
+            // retired member may be suppressed; the original acknowledgement time is audit only.
+            var boundaries = (await connection.QueryAsync<DateTime>(new CommandDefinition("""
+                SELECT CONVERT(datetime2(7), j.scan_through_utc)
+                FROM dbo.ProductExportTrack t
+                CROSS APPLY (SELECT TOP (1) r.product_revision_id FROM dbo.ProductRevision r
+                    WHERE r.product_export_track_id = t.product_export_track_id
+                    ORDER BY r.created_at_utc DESC, r.product_revision_id DESC) r
+                JOIN dbo.Job j ON j.revision_id = r.product_revision_id AND j.package_id = @PackageId AND j.job_type = 2
+                WHERE t.product_export_track_id IN @TrackIds;
+                """, new { PackageId = packageId, TrackIds = tracks.Select(t => t.Id).ToArray() }, transaction, cancellationToken: cancellationToken))).ToArray();
+            if (boundaries.Length != tracks.Count || boundaries.Any(boundary => boundary == default || boundary > nowUtc))
+                return new(EncPackageFailureAcknowledgementStatus.Conflict);
+            retiredThroughUtc = DateTime.SpecifyKind(boundaries.Min(), DateTimeKind.Utc);
+            await connection.ExecuteAsync(new CommandDefinition("""
+                INSERT dbo.ProductStateHistory (product_state_history_id, product_export_track_id, state,
+                    edition_number, update_number, owner, occurred_at_utc, error_code, error_message)
+                VALUES (NEWID(), @TrackId, @State, @Edition, @Update, @Actor, @NowUtc, @CutoffCode, @Cutoff);
+                """, WithUtcTimes(new { TrackId = tracks[0].Id, State = tracks[0].State,
+                    Edition = tracks[0].CandidateEdition ?? tracks[0].PublishedEdition, Update = tracks[0].CandidateUpdate ?? tracks[0].PublishedUpdate,
+                    Actor = actor, CutoffCode = EncPackageFailureRules.ReplayCutoffCode,
+                    Cutoff = retiredThroughUtc.Value.ToString("yyyy-MM-ddTHH:mm:ss.fffffff", System.Globalization.CultureInfo.InvariantCulture) }, ("NowUtc", nowUtc)), transaction, cancellationToken: cancellationToken));
+        }
         foreach (var track in rejectedTracks) {
             // The other member keeps its revision and can still receive a late provider decision.
             var changed = await connection.ExecuteScalarAsync<int>(new CommandDefinition("""
@@ -109,22 +134,24 @@ public sealed partial class EncPackageRepository
         }
         if (retirePair) {
             await connection.ExecuteAsync(new CommandDefinition("""
-                UPDATE t SET state = @Idle, updated_at_utc = @NowUtc
+                DECLARE @Retired TABLE (TrackId uniqueidentifier, State int, Edition int, UpdateNumber int);
+                UPDATE t SET state = @Idle, updated_at_utc = @NextAtUtc
+                OUTPUT inserted.product_export_track_id, inserted.state, inserted.published_edition, inserted.published_update INTO @Retired
                 FROM dbo.ProductExportTrack t JOIN dbo.Product p ON p.product_id = t.product_id
                 WHERE t.state = @ChangesDetected AND t.candidate_edition IS NULL
                   AND ((p.dataset_name = @SourceName AND t.product_specification = 'S101')
                     OR (p.dataset_name = @MappedName AND t.product_specification = 'S57'));
-                DELETE FROM dbo.JobRunState WHERE source_dataset_name = @SourceName;
+                INSERT dbo.ProductStateHistory (product_state_history_id, product_export_track_id, state, edition_number, update_number, owner, occurred_at_utc)
+                SELECT NEWID(), TrackId, State, Edition, UpdateNumber, @Actor, @NextAtUtc FROM @Retired;
                 DELETE FROM dbo.EncPackage WHERE package_id = @PackageId AND source_dataset_name = @SourceName;
-                """, new { SourceName = sourceName, MappedName = package.S57DatasetName, PackageId = packageId, NowUtc = nowUtc, Idle = ProductState.Idle, ChangesDetected = ProductState.ChangesDetected }, transaction, cancellationToken: cancellationToken));
-        } else {
-            // Start the retained pair's comparison at the acknowledgement, preserving new edits while the other delivery is pending.
-            await connection.ExecuteAsync(new CommandDefinition("""
-                DELETE FROM dbo.JobRunState WHERE source_dataset_name = @SourceName AND scan_from_utc < @At
-                    AND (observed_through_utc IS NULL OR observed_through_utc <= @At);
-                """, WithUtcTimes(new { PackageId = packageId, SourceName = sourceName }, ("At", nowUtc)), transaction,
-                cancellationToken: cancellationToken));
+                """, WithUtcTimes(new { SourceName = sourceName, MappedName = package.S57DatasetName, PackageId = packageId,
+                    Idle = ProductState.Idle, ChangesDetected = ProductState.ChangesDetected, Actor = actor }, ("NextAtUtc", nowUtc.AddTicks(1))), transaction, cancellationToken: cancellationToken));
+            // Reopen the exclusive snapshot boundary even if DPC has already advanced globally.
+            // Upsert retains observed_through_utc and clamps stale in-flight scans to the durable retirement marker.
+            await UpsertReplayAsync(connection, transaction, sourceName, retiredThroughUtc!.Value, cancellationToken);
         }
+        // Partial retirement leaves the peer and all pending observations untouched. The detector
+        // compares the retired member's immutable snapshot rather than the acknowledgement timestamp.
         cancellationToken.ThrowIfCancellationRequested();
         transaction.Commit();
         return new(EncPackageFailureAcknowledgementStatus.Acknowledged, nowUtc);

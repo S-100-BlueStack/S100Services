@@ -72,8 +72,8 @@ export function createPopupActionGroups({
           const confirmed = await (acceptingResults ? confirmAcknowledge : confirmDiscard)({
             title: acceptingResults ? "Accept IC-ENC results?" : "Discard package?",
             message: acceptingResults
-              ? "Close this package after the IC-ENC rejection? Both current candidates will be retired, while the received decisions remain in history. This cannot be undone."
-              : "Discard the S-101 and S-57 package candidates? This cannot be undone.",
+              ? "Acknowledge the IC-ENC rejection? Rejected candidates will be retired; accepted and delivered peers remain protected. This cannot be undone."
+              : "Discard the package candidates? This cannot be undone.",
             confirmText: acceptingResults ? "Accept" : "Discard",
             anchorElement,
           });
@@ -106,7 +106,7 @@ export function createPopupActionGroups({
 function getUnavailableActionReason(operation, state) {
   if (!state.liveVerified) {
     return state.restrictionCode === "PACKAGE_NOT_FOUND"
-      ? `No S-101 and S-57 package is available to ${operation}.`
+      ? `No ENC package is available to ${operation}.`
       : `Unable to ${operation} this package right now.`;
   }
   if (state.primaryAction === "accept" && operation !== "accept") {

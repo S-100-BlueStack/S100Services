@@ -52,6 +52,52 @@ public sealed class ProductActionServiceTests
         Assert.Empty(ProductActionService.PackageActions(package, source, mapped, Full));
     }
 
+    /// <summary>Retains accepted and confirmed delivered peers while reserving only the outstanding revision.</summary>
+    [Theory]
+    [InlineData(true, ProductState.AcceptedForDistribution)]
+    [InlineData(false, ProductState.AcceptedForDistribution)]
+    [InlineData(true, ProductState.InTransit)]
+    [InlineData(false, ProductState.InTransit)]
+    public void PartialPublicationSelectsOnlyOutstandingMember(bool retainSource, ProductState retainedState) {
+        var package = new EncPackage { Id = Guid.NewGuid(), SourceDatasetName = "SOURCE", S57DatasetName = "MAPPED" };
+        var source = Track(ProductSpecification.S101, "SOURCE", ProductState.ReadyForDistribution);
+        var mapped = Track(ProductSpecification.S57, "MAPPED", ProductState.ReadyForDistribution);
+        var retained = retainSource ? source : mapped;
+        var outstanding = retainSource ? mapped : source;
+        retained.State = retainedState;
+        retained.HasProtectedDelivery = true;
+        retained.HasAcceptedEvidence = retainedState == ProductState.AcceptedForDistribution;
+        retained.HasDeliveredEvidence = retainedState == ProductState.InTransit;
+        retained.ConfirmedDeliveryMode = SendToIcEncMode.Live;
+        Assert.Same(outstanding, Assert.Single(ProductActionService.PublicationMembers(package, source, mapped, SendToIcEncMode.Live)));
+        Assert.Contains(ProductAction.Publish, ProductActionService.PackageActions(package, source, mapped, Full));
+        Assert.Empty(ProductActionService.PublicationMembers(package, source, mapped, SendToIcEncMode.Simulation));
+        outstanding.HasProtectedDelivery = true;
+        Assert.Empty(ProductActionService.PublicationMembers(package, source, mapped, SendToIcEncMode.Live));
+        outstanding.HasProtectedDelivery = false;
+        retained.HasAcceptedEvidence = retained.HasDeliveredEvidence = false;
+        Assert.DoesNotContain(ProductAction.Publish, ProductActionService.PackageActions(package, source, mapped, Full));
+    }
+
+    /// <summary>Registration is never a distribution operation and requires management permission.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AcceptedPackageRegistrationCandidateRequiresManageAndNoActiveWork(bool paired) {
+        var package = new EncPackage { Id = Guid.NewGuid(), SourceDatasetName = "SOURCE", S57DatasetName = paired ? "MAPPED" : null };
+        var source = Track(ProductSpecification.S101, "SOURCE", ProductState.AcceptedForDistribution);
+        var mapped = paired ? Track(ProductSpecification.S57, "MAPPED", ProductState.AcceptedForDistribution) : null;
+        foreach (var member in mapped is null ? new[] { source } : new[] { source, mapped }) {
+            member.HasAcceptedEvidence = true;
+            member.HasProtectedDelivery = true;
+            member.ConfirmedDeliveryMode = SendToIcEncMode.Live;
+        }
+        Assert.Equal(new[] { ProductAction.RetryRegistration }, ProductActionService.PackageActions(package, source, mapped, Full));
+        Assert.Empty(ProductActionService.PackageActions(package, source, mapped, new(false, true, true)));
+        source.HasActiveWork = true;
+        Assert.Empty(ProductActionService.PackageActions(package, source, mapped, Full));
+    }
+
     [Theory]
     [InlineData(ProductSpecification.S101)]
     [InlineData(ProductSpecification.S57)]

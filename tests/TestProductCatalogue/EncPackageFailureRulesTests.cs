@@ -62,6 +62,19 @@ public sealed class EncPackageFailureRulesTests
         Assert.False(EncPackageFailureRules.CanAcknowledge(Package(), s101, null));
     }
 
+    /// <summary>A second rejection can close an already acknowledged pair, but pausing must not strand repair work.</summary>
+    [Fact]
+    public void PendingRetiredPeerDoesNotPreventAcknowledgingSecondRejection() {
+        var package = Package();
+        var source = Track(ProductSpecification.S101, ProductState.ChangesDetected);
+        source.CandidateEdition = source.CandidateUpdate = null;
+        source.AcknowledgedEdition = 2;
+        var mapped = Track(ProductSpecification.S57, ProductState.Rejected);
+        Assert.True(EncPackageFailureRules.CanAcknowledge(package, source, mapped));
+        package.IsPaused = true;
+        Assert.False(EncPackageFailureRules.CanAcknowledge(package, source, mapped));
+    }
+
     /// <summary>The next edition exceeds an abandoned candidate without promoting it to a published S-128 version.</summary>
     [Theory]
     [InlineData(0, 1, 2)]

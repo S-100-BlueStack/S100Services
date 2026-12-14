@@ -127,7 +127,7 @@ function validateWorkflowPresentation(projection, context, attributes) {
     projection?.verified !== true ||
     projection.identityKey !== context.identityKey ||
     typeof projection.paused !== "boolean" ||
-    !["send", "accept"].includes(projection.primaryAction)
+    !["send", "accept", "retryRegistration"].includes(projection.primaryAction)
   ) {
     return null;
   }

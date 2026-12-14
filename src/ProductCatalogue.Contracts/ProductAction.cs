@@ -19,5 +19,7 @@ public enum ProductAction
     /// <summary>Release the package hold for all ENC members.</summary>
     Resume,
     /// <summary>Retire the exact rejected delivery evidence.</summary>
-    Acknowledge
+    Acknowledge,
+    /// <summary>Retry registration of the exact accepted package without another distributor handoff.</summary>
+    RetryRegistration
 }

@@ -167,7 +167,7 @@ export function createAnalyzePackageActions({
         title: acceptingResults ? "Accept IC-ENC results?" : "Discard package?",
         message: acceptingResults
           ? "The backend will process the received IC-ENC results for this package, including any mix of approved and rejected members. This cannot be undone."
-          : "Discard the S-101 and S-57 package candidates? This cannot be undone.",
+          : "Discard the package candidates? This cannot be undone.",
         confirmText: acceptingResults ? "Accept" : "Discard",
         anchorElement,
       });
@@ -183,7 +183,7 @@ export function createAnalyzePackageActions({
       return false;
     const succeeded = await entry.session.invoke(operation);
     if (!succeeded || !isEntryCurrent(entry)) return succeeded;
-    if (["pause", "resume", "discard", "send", "accept"].includes(operation)) {
+    if (["pause", "resume", "discard", "send", "accept", "retryRegistration"].includes(operation)) {
       const refreshed = await refreshProduct?.(entry.product.datasetName);
       if (refreshed === false && !destroyed) {
         warn("Analyze refresh pending", "Refresh Analyze to see the latest package state.");
@@ -214,7 +214,7 @@ export function resolvePackageIdentity(product) {
     context.workUnit?.kind !== "package" ||
     !Array.isArray(unit.members) ||
     !Array.isArray(product.members) ||
-    unit.members.length < 2 ||
+    unit.members.length < 1 ||
     unit.members.length !== product.members.length
   )
     return null;

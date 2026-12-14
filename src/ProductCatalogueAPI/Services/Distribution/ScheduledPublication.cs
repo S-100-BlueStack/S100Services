@@ -105,16 +105,16 @@ public sealed class ScheduledPublication(ScheduledJobRepository jobs, IOptionsMo
                 member.Edition, member.Update, jobId, clock.GetUtcNow().UtcDateTime, token, revisionId: member.RevisionId, mode: work.Mode);
             return reserved is null ? null : [reserved];
         }
-        var s101 = members.SingleOrDefault(m => m.Specification == ProductSpecification.S101);
-        var s57 = members.SingleOrDefault(m => m.Specification == ProductSpecification.S57);
-        if (s101 is null || members.Length != (s57 is null ? 1 : 2))
+        if (work.Specification != ProductSpecification.S101 || packageId is null)
             return null;
-        var active = await db.ExecuteScalarAsync<int>(new CommandDefinition("""
-            SELECT COUNT(*) FROM dbo.EncPackage p WITH (UPDLOCK, HOLDLOCK)
-            WHERE p.package_id = @PackageId AND p.source_dataset_name = @S101 AND (p.s57_dataset_name = @S57 OR p.s57_dataset_name IS NULL AND @S57 IS NULL)
-              AND p.s101_discarded = 0 AND p.s57_discarded = 0 AND p.is_paused = 0 AND NULLIF(LTRIM(RTRIM(p.error_message)), '') IS NULL;
-            """, new { PackageId = packageId, S101 = s101.DatasetName, S57 = s57?.DatasetName }, tx, cancellationToken: token));
-        if (active != 1)
+        var package = await db.QuerySingleOrDefaultAsync<EncPackage>(new CommandDefinition(EncPackageRepository.SelectHeaderSql +
+            " WITH (UPDLOCK, HOLDLOCK) WHERE package_id = @PackageId AND source_dataset_name = @Name;",
+            new { PackageId = packageId, Name = work.DatasetName }, tx, cancellationToken: token));
+        if (package is null)
+            return null;
+        // Ignore only this lease's own publication job; all other unfinished work still blocks admission.
+        var tracks = await ProductRepository.ReadActionTracksAsync(db, tx, ScheduledJobRepository.PackageNames(package), token, jobId);
+        if (!ScheduledJobRepository.MatchesPublicationMembers(package, tracks, work))
             return null;
         var jobKey = jobId;
         // Prepare is one-time even when the response was lost. The operator owns uncertain provider recovery.

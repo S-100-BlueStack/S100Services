@@ -35,6 +35,7 @@ export function normalizeElectronicProductResponse(data, requestedDatasetName) {
     ? normalizePackageDetailStatus(packagePayload, packageStatus)
     : product.packageStatusObservation;
   return {
+    ...(product.singleMemberEncPackage === true ? { singleMemberEncPackage: true } : {}),
     ...(packageStatus !== undefined ? { packageStatus } : {}),
     ...(packageStatusObservation ? { packageStatusObservation } : {}),
     datasetName: readFirstDefined(product, ["datasetName", "DatasetName", "name", "Name"]),
@@ -113,7 +114,8 @@ function adaptCurrentProduct(product, requestedDatasetName) {
       });
     }
   }
-  if (observations.s101 && observations.s57) {
+  normalized.singleMemberEncPackage = Boolean(observations.s101 && members.length === 1);
+  if (observations.s101 && (observations.s57 || normalized.singleMemberEncPackage)) {
     const status = { 1: 0, 5: 5, 6: 3, 8: 8, 11: 2, 15: 4 }[read(product, "Status")];
     normalized.packageStatusObservation = {
       sourceDatasetName: source,

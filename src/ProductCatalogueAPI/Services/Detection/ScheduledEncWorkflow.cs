@@ -81,9 +81,21 @@ public sealed class ScheduledEncWorkflow(ScheduledJobRepository jobs, IS128Catal
                 ?? baseline ?? EncChangeSummary.GetCopenhagenDayStartUtc(through), baseline);
             var replay = await db.QueryAsync<EncSourceWindow>(new CommandDefinition("""
                 SELECT COALESCE(r.source_dataset_name, p.source_dataset_name) AS DatasetName,
-                    COALESCE(p.scan_from_utc, r.scan_from_utc) AS AfterUtc, p.detected_at_utc AS SnapshotUtc
-                FROM (SELECT * FROM dbo.JobRunState WHERE source_dataset_name IS NOT NULL) r FULL JOIN dbo.EncPackage p ON p.source_dataset_name = r.source_dataset_name;
-                """, transaction: tx, cancellationToken: token));
+                    COALESCE(p.scan_from_utc, r.scan_from_utc) AS AfterUtc, COALESCE(repair.SnapshotUtc, p.detected_at_utc) AS SnapshotUtc
+                FROM (SELECT * FROM dbo.JobRunState WHERE source_dataset_name IS NOT NULL) r FULL JOIN dbo.EncPackage p ON p.source_dataset_name = r.source_dataset_name
+                OUTER APPLY (
+                    SELECT MIN(CONVERT(datetime2(7), j.scan_through_utc)) AS SnapshotUtc
+                    FROM dbo.ProductExportTrack t JOIN dbo.Product product ON product.product_id = t.product_id
+                    CROSS APPLY (SELECT TOP (1) revision.product_revision_id FROM dbo.ProductRevision revision
+                        WHERE revision.product_export_track_id = t.product_export_track_id
+                        ORDER BY revision.created_at_utc DESC, revision.product_revision_id DESC) revision
+                    JOIN dbo.Job j ON j.revision_id = revision.product_revision_id AND j.package_id = p.package_id AND j.job_type = 2
+                    WHERE t.state = @Pending AND t.candidate_edition IS NULL
+                      AND ((product.dataset_name = p.source_dataset_name AND t.product_specification = 'S101') OR
+                           (product.dataset_name = p.s57_dataset_name AND t.product_specification = 'S57'))
+                      AND EXISTS (SELECT 1 FROM dbo.ProductDelivery d WHERE d.product_revision_id = revision.product_revision_id AND d.status = 'Rejected')
+                ) repair;
+                """, new { Pending = ProductState.ChangesDetected }, tx, cancellationToken: token));
             var plan = new EncScanPlan(after, through, replay.Select(w => w with {
                 AfterUtc = DpcArchiveBaseline.Clamp(Utc(w.AfterUtc), baseline),
                 SnapshotUtc = w.SnapshotUtc.HasValue ? Utc(w.SnapshotUtc.Value) : null
@@ -279,8 +291,9 @@ public sealed class ScheduledEncWorkflow(ScheduledJobRepository jobs, IS128Catal
             return null;
 
         var acknowledged = await db.ExecuteScalarAsync<DateTime?>(new CommandDefinition("""
-            SELECT MAX(occurred_at_utc) FROM dbo.ProductStateHistory WHERE product_export_track_id IN @Ids AND error_code = 'ENC_PACKAGE_ACKNOWLEDGED';
-            """, new { Ids = s57 is null ? new[] { s101.Id } : new[] { s101.Id, s57.Id } }, tx, cancellationToken: token));
+            SELECT MAX(TRY_CONVERT(datetime2(7), error_message, 127)) FROM dbo.ProductStateHistory
+            WHERE product_export_track_id = @Id AND error_code = 'ENC_REPLAY_RETIRED';
+            """, new { Id = s101.Id }, tx, cancellationToken: token));
         if (acknowledged is { } cutoff && cutoff > after) {
             after = Utc(cutoff);
             changes = changes.Where(c => c.EditedAtUtc > cutoff).ToArray();

@@ -5,6 +5,7 @@ using ProductCatalogueAPI.Data.Models;
 using ProductCatalogueAPI.Data.Repositories;
 using ProductCatalogueAPI.Services.Detection;
 using ProductCatalogueAPI.Services.Operations;
+using ProductCatalogueAPI.Services.Distribution;
 
 namespace ProductCatalogueAPI.Controllers;
 
@@ -13,11 +14,12 @@ namespace ProductCatalogueAPI.Controllers;
 /// <param name="discard">Retires the exact active candidate pair.</param>
 /// <param name="controls">Applies versioned package delivery controls.</param>
 /// <param name="clock">Provides UTC timestamps for operator history.</param>
+/// <param name="registration">Recovers the exact accepted revisions after terminal registration failure.</param>
 [ApiController]
 [Route("packages/{packageName}")]
 [Authorize("productmanager:access")]
 [Authorize("productmanager:manage")]
-public sealed class PackagesController(IEncPackageRepository packages, CandidateDiscard discard, EncPackageControls controls, TimeProvider clock) : ControllerBase
+public sealed class PackagesController(IEncPackageRepository packages, CandidateDiscard discard, EncPackageControls controls, TimeProvider clock, AcceptedEncPublicationWorkflow registration) : ControllerBase
 {
     /// <summary>Discards the current package build, or retires it after acknowledging exact rejection evidence.</summary>
     /// <param name="packageName">The S-101 source dataset name identifying the package.</param>
@@ -49,6 +51,25 @@ public sealed class PackagesController(IEncPackageRepository packages, Candidate
             return Conflict("The selected package build is unavailable or changed.");
         return await discard.DiscardPackageAsync(package.Id, actor, token)
             ? NoContent() : Conflict("The selected package cannot be discarded.");
+    }
+
+    /// <summary>Retries failed S-128 registration for the current accepted package, without redistributing any member.</summary>
+    /// <param name="packageName">Canonical S-101 package name.</param>
+    /// <param name="token">Cancels recovery admission before commit.</param>
+    /// <param name="request">Optional observed build precondition.</param>
+    /// <returns>HTTP 202 with the new application job, or HTTP 409 when recovery is not safe.</returns>
+    [HttpPost("registration/retry")]
+    public async Task<IActionResult> RetryRegistrationAsync(string packageName, CancellationToken token,
+        [FromBody(EmptyBodyBehavior = EmptyBodyBehavior.Allow)] PublishPackageRequest? request = null) {
+        if (!ScheduledEncWorkflow.ValidName(packageName) || request?.PackageId == Guid.Empty)
+            return BadRequest("Provide a valid S-101 package name and, if supplied, a valid package ID.");
+        var package = await packages.GetCurrentForDatasetAsync(packageName, ProductSpecification.S101, token);
+        if (package is null || request?.PackageId is Guid expected && package.Id != expected)
+            return Conflict("The selected package build changed or is unavailable.");
+        var jobId = await registration.RetryAsync(package.SourceDatasetName, package.Id, token);
+        return jobId is Guid id
+            ? AcceptedAtRoute(JobsController.StatusRoute, new { id }, new { jobId = id, packageName = package.SourceDatasetName, packageId = package.Id })
+            : Conflict("Registration is not eligible for recovery or another operation is active.");
     }
 
     /// <summary>Places the entire ENC package build on hold, including all its members.</summary>
