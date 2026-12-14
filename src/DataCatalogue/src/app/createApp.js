@@ -1,3 +1,4 @@
+import { createArchivePackageService } from "../shared/api/archivePackageCreation.js";
 import { createPackageGeometryReceipts } from "../features/map/packages/createPackageGeometryReceipts.js";
 import { createCatalogueClient } from "../shared/api/catalogueClient.js";
 import { createManualPackageService } from "../shared/api/manualPackageCreation.js";
@@ -448,6 +449,7 @@ export async function createApp(rootElement) {
           createPackageCreatorPage({
             basemapSettings,
             service: createManualPackageService({ client: catalogueClient, catalogue }),
+            archiveService: createArchivePackageService({ client: catalogueClient, catalogue }),
             readCategories: catalogue.categories,
             createMap: (options) =>
               createPackageCreatorMap({ ...options, runtimeConfig, catalogue, basemapSettings }),

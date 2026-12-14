@@ -230,6 +230,26 @@ the existing binding and map owners. See the
 [Assignment README](../src/features/assignmentPage/README.md) for user-facing
 draft and comparison behavior.
 
+## WorkZone import in Package Creator
+
+Live composition supplies the archive service beside manual creation. One
+category request and one creation session serve both modes. The WorkZone
+descriptor in `archiveDraft.js` defines the supported category, guidance
+and preflight. New categories require separate verified mappings and tests.
+The session retains the File, upload receipt, creation evidence and read
+error in memory. A pending stage owns its continuation. Deactivation retires
+unfinished archive work and disposal cancels reconciliation. A dispatched
+write may still commit. Only explicit confirmation discards a dirty selection
+or abandons uncertainty.
+
+The shared client sends multipart or exact JSON. The archive service checks
+receipts and normalizes Package data. The page renders text and sanitized
+descriptions, disables Sketch and reuses the same basemap and stored
+geometry overlay. No map readiness dependency applies to import. One
+catalogue revision follows a confirmed or uncertain Package attempt.
+Returned bindings drive membership invalidation, with conservative refresh
+for incomplete evidence. Upload and recovery reads never increment it.
+
 ## DC-CREATOR-EDITOR-02 - Manual Package Creator
 
 The shared navigation owner mounts Creator lazily and applies the existing

@@ -22,6 +22,7 @@ import {
   PACKAGE_STATUS_LABELS,
 } from "./packageComments.js";
 import { normalizeSeverity } from "../domain/severity.js";
+import { isDescriptionSnapshot } from "../domain/packageDescriptions.js";
 import { normalizePackageGeometry } from "./packageGeometry.js";
 import { normalizePackageAssignmentSummary } from "./packageAssignmentSummary.js";
 import { normalizePackageAoiItem } from "./packageAoiPage.js";
@@ -58,6 +59,30 @@ export function requiredId(value) {
   if (typeof value !== "string" || !value.trim())
     throw new Error("API returned a missing identifier.");
   return value;
+}
+
+function validateArchiveReadback(raw) {
+  const metadata = raw?.metaData;
+  // Validate the response before the ordinary display projection can fill in
+  // missing metadata or filter invalid description entries out of the result.
+  if (
+    typeof raw?.fileName !== "string" ||
+    !raw.fileName.trim() ||
+    !metadata ||
+    typeof metadata !== "object" ||
+    Array.isArray(metadata) ||
+    ["title", "type", "source", "refId"].some(
+      (key) => metadata[key] !== null && typeof metadata[key] !== "string"
+    ) ||
+    !isDescriptionSnapshot(raw.descriptions)
+  ) {
+    throw new CatalogueApiError(
+      "The API returned incomplete or invalid archive Package metadata.",
+      {
+        kind: "contract",
+      }
+    );
+  }
 }
 
 export function normalizePackage(value) {
@@ -317,9 +342,21 @@ export function createCatalogueService(client) {
         normalizePackageAoiItem
       );
     },
-    async package(id, { signal, includeSource = false } = {}) {
-      const raw = await client.request(`/v1/packages/${segment(id)}`, { signal });
+    async package(id, { signal, includeSource = false, archiveReadback = false } = {}) {
+      const raw = await client.request(`/v1/packages/${segment(id)}`, {
+        signal,
+        ...(archiveReadback && { exactSeverityResponse: true }),
+      });
+      if (archiveReadback) validateArchiveReadback(raw);
       const item = packageDetail(raw, id);
+      if (archiveReadback) {
+        return {
+          ...item,
+          sourceReadback: raw.absoluteUri,
+          title: raw.metaData.title,
+          fileName: raw.fileName,
+        };
+      }
       return includeSource
         ? { ...item, sourceReadback: raw.absoluteUri, title: raw.metaData?.title ?? null }
         : item;

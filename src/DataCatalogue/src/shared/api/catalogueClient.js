@@ -26,17 +26,22 @@ export function parseExactJson(text) {
   );
 }
 
-function parseEditorJson(text) {
-  const envelope = JSON.parse(text);
-  if (!Object.hasOwn(envelope ?? {}, "editContext")) return parseExactJson(text);
-  // JSON.parse exposes the original primitive token to the reviver, before a
-  // fractional or exponential token rounded by Number can pass uint64 validation.
+function parseSeverityJson(text, { allowStrings = false } = {}) {
+  // Only Severity needs exact integer tokens here. Other numeric fields must
+  // retain their JSON type so strict metadata validation cannot accept them as text.
   return JSON.parse(text, (key, value, context) => {
     if (key !== "severity" || value === null) return value;
+    if (allowStrings && typeof value === "string") return normalizeSeverity(value);
     const token = context?.source ?? "";
     if (!/^(0|[1-9]\d{0,19})$/.test(token)) throw new Error("Invalid Severity token.");
     return normalizeSeverity(token);
   });
+}
+
+function parseEditorJson(text) {
+  const envelope = JSON.parse(text);
+  if (!Object.hasOwn(envelope ?? {}, "editContext")) return parseExactJson(text);
+  return parseSeverityJson(text);
 }
 
 export function createCatalogueClient({
@@ -74,10 +79,12 @@ export function createCatalogueClient({
       query = {},
       method = "GET",
       json,
+      form,
       signal,
       onResponse,
       includeEmptyQuery = [],
       editResponse = false,
+      exactSeverityResponse = false,
       strictJsonTypes = false,
       cache,
     } = {}
@@ -102,7 +109,7 @@ export function createCatalogueClient({
           Accept: "application/json",
           ...(json === undefined ? {} : { "Content-Type": "application/json" }),
         },
-        ...(json === undefined ? {} : { body: json }),
+        ...(form ? { body: form } : json === undefined ? {} : { body: json }),
       });
     } catch (error) {
       if (signal?.aborted || error.name === "AbortError") throw error;
@@ -120,12 +127,13 @@ export function createCatalogueClient({
     let data = null;
     if (text && isJson) {
       try {
-        data =
-          editResponse && response.ok
-            ? parseEditorJson(text)
-            : strictJsonTypes
-              ? JSON.parse(text)
-              : parseExactJson(text);
+        if (editResponse && response.ok) {
+          data = parseEditorJson(text);
+        } else if (exactSeverityResponse && response.ok) {
+          data = parseSeverityJson(text, { allowStrings: true });
+        } else {
+          data = strictJsonTypes ? JSON.parse(text) : parseExactJson(text);
+        }
       } catch {
         throw new CatalogueApiError("API returned invalid JSON.", {
           status: response.status,
@@ -159,7 +167,17 @@ export function createCatalogueClient({
   return {
     async request(
       path,
-      { query, method, body, signal, includeEmptyQuery, editResponse, strictJsonTypes, cache } = {}
+      {
+        query,
+        method,
+        body,
+        signal,
+        includeEmptyQuery,
+        editResponse,
+        exactSeverityResponse,
+        strictJsonTypes,
+        cache,
+      } = {}
     ) {
       return request(path, {
         query,
@@ -167,6 +185,7 @@ export function createCatalogueClient({
         signal,
         includeEmptyQuery,
         editResponse,
+        exactSeverityResponse,
         strictJsonTypes,
         cache,
         json: JSON.stringify(body),
@@ -180,6 +199,15 @@ export function createCatalogueClient({
         signal,
         editResponse: true,
       });
+    },
+    uploadPackageArchive(file, { signal, onResponse }) {
+      const form = new FormData();
+      form.append("File", file, file.name);
+      return request("/v1/packages/repository", { method: "POST", form, signal, onResponse });
+    },
+    postArchivePackage({ category, absoluteUri }, { signal, onResponse }) {
+      const json = JSON.stringify({ category, absoluteUri, importFromArchive: true });
+      return request("/v1/packages", { method: "POST", json, signal, onResponse });
     },
     postManualPackage({ severity, ...body }, { signal, onResponse } = {}) {
       let json = JSON.stringify(body);

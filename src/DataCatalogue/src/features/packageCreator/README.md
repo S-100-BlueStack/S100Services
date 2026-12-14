@@ -1,7 +1,7 @@
 # Package Creator
 
-The live `packages/create` route offers manual Package creation in the same
-shell as Main Map and Package Assignment. **General submission** is fixed.
+The live `packages/create` route defaults to manual Package creation in the same
+shell as Main Map and Package Assignment. **General submission** is fixed in manual mode.
 Creation requires its exact catalogue ID, an absolute Source URI and valid
 coverage. Draw Simplified AOI or supply valid detailed geometry for
 automatic calculation. Retry the category read if General submission is missing
@@ -99,3 +99,27 @@ insufficient. **Abandon reconciliation** requires confirmation that the Package
 may exist. An aborted or lost response may arrive after the server has written
 geometry or committed the event. See the [gap register](../../../docs/DC_API_BACKEND_GAPS.md)
 for operating limits and the delivered Review for acceptance steps.
+
+### Import archive
+
+Choose **Import archive** and a fictional DataCatalogue WorkZone ZIP (up to
+16 MiB compressed). Retry the category read if WorkZone is missing. Include
+root `workzone.json` and `aoi.geojson` and declare any files under
+`documents/`. Selection stays local until **Import Package**. Clear the
+selection to replace it. The server validates contents during creation,
+assigns priority and Processes and supplies metadata and stored geometry.
+Import requires no drawing or map initialization.
+
+After a definite creation rejection, correct server conditions or access
+before **Retry creation only**. This reuses the uploaded bytes. Replace
+invalid contents or an unavailable upload. Clearing a receipt does not delete
+the attachment. An interrupted upload may have stored a file. An interrupted
+create may have created a Package. If offered, **Check Package by ID** reads
+metadata without repeating either write. The check requires the server's
+archive filename and a valid current metadata and ordered description
+projection (including explicit null or empty descriptions). Incomplete or
+malformed metadata keeps the acknowledgement and receipt available for another
+read-only check. Acknowledged creation survives metadata and map errors.
+Retry stored geometry separately. Consult an operator
+before abandoning an uncertain attempt because repeating it can create
+duplicates. Receipts and file selections are local to the active session.

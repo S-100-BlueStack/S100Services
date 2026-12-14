@@ -35,6 +35,13 @@ button. A secondary reorder action exposes keyboard-accessible move buttons
 only while arranging the list. The persistent footer keeps the existing native
 Cancel and Save behaviors.
 
+## WorkZone archive controls
+
+Native pressed buttons reuse the Creator switch and visible focus treatment.
+The labelled native file input preserves the browser picker, keyboard and
+Escape behavior. Live status text, native confirmation and existing theme
+tokens keep both modes consistent without a custom upload widget.
+
 ## DC-CREATOR-EDITOR-02 - Native form and sketch controls
 
 The compact Creator uses labelled native form controls, buttons and status

@@ -189,7 +189,8 @@
   color: var(--dc-text);
   font: inherit;
 }
-.dc-package-creator [data-creator="submit"] {
+.dc-package-creator [data-creator="submit"],
+.dc-package-creator [data-creator="import"] {
   background: var(--calcite-color-brand, #005e95);
   color: var(--calcite-color-text-inverse, #fff);
 }

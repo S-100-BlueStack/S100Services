@@ -651,6 +651,41 @@ of omitted and retained entries. An invalid or interrupted response
 triggers one read-only review attempt. Reapply can reuse description
 indices only when both raw preimages still match.
 
+## WorkZone archive creation
+
+Use the existing category catalogue and exact ID `WorkZone`. The client
+checks a nonempty .zip name and size up to 16 MiB compressed. The repository
+accepts one multipart `File` with its filename at `POST /v1/packages/repository`.
+The browser sets the boundary. HTTP 201 supplies `absoluteUri`, a database
+authority with one nonzero GUID and optional root slash. Upload stores bytes.
+Creation validates the DataCatalogue archive with root `workzone.json`,
+`aoi.geojson` and optional declared `documents/` entries.
+
+Send only `category`, the issued `absoluteUri` and `importFromArchive: true`
+as JSON to `POST /v1/packages`. The server derives metadata, descriptions,
+identifiers, detailed surfaces, projected coverage and automatic bindings.
+Severity defaults to 18446744073709551615. Complete 201 metadata suffices.
+Compare canonical IDs, exact category and the same database UUID ignoring
+case and root slash. Location can be hidden by CORS. Conflicting evidence
+prevents ID selection. With a single trusted endpoint Location or a body ID
+associated with the expected category and upload, verify incomplete results
+via `GET /v1/packages/{id}`. Archive readback validates the original response
+projection before display normalization, retaining the server's `fileName`.
+The current metadata fields may be null or edited; `descriptions` must be
+explicitly null or a valid ordered array with nullable language and string
+HTML. Invalid or absent required projections keep recovery read-only. Exact
+uint64 Severity is preserved independently of other JSON field types. Manual
+and ordinary Package reads keep their existing projections.
+Stored display uses only `GET /v1/packages/{id}/geometry`.
+
+A definite upload rejection allows correction. An uncertain upload blocks
+creation and reupload. Create 400, 401, 403 or 409 retains the receipt for
+explicit creation retry after correction. Replace invalid contents. Create
+404 requires replacement. Timeouts, 5xx, unexpected success and unusable
+receipts block replay. A trusted partial 201 retains its acknowledgement
+across read failures. Neither a subsequent 404 nor list absence proves
+failure. Geometry retry repeats only the stored read.
+
 ## DC-CREATOR-EDITOR-02 - Manual Package creation
 
 - `GET /v1/dispatcher/categories` returns the complete catalogue page. The
