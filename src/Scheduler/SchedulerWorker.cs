@@ -126,7 +126,8 @@ internal sealed class SchedulerWorker(ProductCatalogueClient client, IServicePro
         using var stopHeartbeat = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
         Task heartbeat = Task.CompletedTask;
         JobExecutionResult? result = null;
-        var failure = JobFailureCode.ExecutionFailed;
+        var publication = job.JobType is ScheduledJobType.PublishDataset or ScheduledJobType.PublishBathymetricSurface;
+        var failure = publication ? JobFailureCode.TransferUncertain : JobFailureCode.ExecutionFailed;
         var stage = "Verify";
         var terminate = false;
         var receiptInProgress = 0;
@@ -166,11 +167,13 @@ internal sealed class SchedulerWorker(ProductCatalogueClient client, IServicePro
                 logger.LogWarning("Job execution returned no result. JobId: {JobId}.", job.JobId);
         }
         catch (OperationCanceledException) when (lifetime.IsCancellationRequested) {
+            if (!publication && deadline.IsCancellationRequested && !stoppingToken.IsCancellationRequested)
+                failure = JobFailureCode.ExecutionTimeout;
             logger.LogWarning("Job cancelled. JobId: {JobId}. Stage: {Stage}. Reason: {Reason}. Elapsed: {Elapsed}.", job.JobId, stage,
                 stoppingToken.IsCancellationRequested ? "Shutdown" : deadline.IsCancellationRequested ? "Execution timeout" : "Lease lost or expired", Stopwatch.GetElapsedTime(started));
         }
         catch (Exception exception) {
-            failure = exception is NotImplementedException ? JobFailureCode.ExecutionNotImplemented : JobFailureCode.ExecutionFailed;
+            failure = ClassifyFailure(job.JobType, exception);
             logger.LogError("Job execution failed. JobId: {JobId}. JobType: {JobType}. Attempt: {Attempt}. Stage: {Stage}. Diagnostic: {Diagnostic}. StackTrace: {StackTrace}.",
                 job.JobId, job.JobType, job.Attempt, stage, DescribeFailure(exception), exception.StackTrace);
         }
@@ -195,6 +198,21 @@ internal sealed class SchedulerWorker(ProductCatalogueClient client, IServicePro
         }
     }
 
+    /// <summary>Classifies execution failures without depending on localized tool messages.</summary>
+    internal static JobFailureCode ClassifyFailure(ScheduledJobType type, Exception error) => (type, error) switch {
+        (ScheduledJobType.PublishDataset or ScheduledJobType.PublishBathymetricSurface, _) => JobFailureCode.TransferUncertain,
+        (_, NotImplementedException or NotSupportedException) => JobFailureCode.ExecutionNotImplemented,
+        (_, S100FC.ProductCatalogue.CatalogueVersionConflictException or S100FC.ProductCatalogue.ProductMappingIntegrityException) => JobFailureCode.VersionConflict,
+        (_, TimeoutException or OperationCanceledException) => JobFailureCode.ExecutionTimeout,
+        (_, HttpRequestException or SocketException) => JobFailureCode.TransferInterrupted,
+        (ScheduledJobType.ExportDataset, Execution.CompilerOutputException) => JobFailureCode.ProductionFailed,
+        (_, InvalidDataException or ArgumentException or S100FC.ProductCatalogue.ProductDataIntegrityException) => JobFailureCode.InvalidSource,
+        (ScheduledJobType.ExportDataset, IOException or Execution.S100CompilerPrerequisiteException or System.ComponentModel.Win32Exception) => JobFailureCode.CompilerUnavailable,
+        (ScheduledJobType.ValidateDataset, _) => JobFailureCode.ValidatorUnavailable,
+        (ScheduledJobType.ApplyAcceptedDataset, _) => JobFailureCode.RegistrationUnavailable,
+        _ => JobFailureCode.ExecutionFailed
+    };
+
     /// <summary>Finalizes the exact attempt even when execution failed or its cancellation token has expired.</summary>
     /// <param name="job">The API-issued execution identity.</param>
     /// <param name="result">Completed work, or null when no success receipt can be submitted.</param>
@@ -215,16 +233,17 @@ internal sealed class SchedulerWorker(ProductCatalogueClient client, IServicePro
             catch (ProductCatalogueClient.EncReceiptRejectedException exception) {
                 // Only a confirmed content rejection is terminal. Transport and read failures still use the configured retry policy.
                 var permanent = EncReceiptRejection.IsPermanent(exception.Reason);
-                if (permanent)
-                    failure = JobFailureCode.ResultRejected;
+                failure = permanent ? JobFailureCode.ResultRejected : JobFailureCode.TransferInterrupted;
                 logger.LogError("API rejected ENC result. JobId: {JobId}. DatasetName: {DatasetName}. Specification: {Specification}. Edition: {Edition}. Update: {Update}. Reason: {Reason}. Inspect the API verification log. RetryPolicy: {RetryPolicy}.",
                     job.JobId, job.EncMember?.DatasetName, job.EncMember?.Specification, job.EncMember?.Edition, job.EncMember?.Update, exception.Reason,
                     permanent ? "No automatic retry" : "Configured retry policy");
             }
             catch (HttpRequestException exception) when (exception.StatusCode == System.Net.HttpStatusCode.BadRequest) {
-                logger.LogError("API returned HTTP 400 for job result without a recognized rejection code. JobId: {JobId}. Inspect API request logs. Existing retry policy applies.", job.JobId);
+                if (failure != JobFailureCode.TransferUncertain) failure = JobFailureCode.ResultRejected;
+                logger.LogError("API returned HTTP 400 for job result without a recognized rejection code. JobId: {JobId}. Inspect API request logs.", job.JobId);
             }
             catch (Exception exception) {
+                if (failure != JobFailureCode.TransferUncertain) failure = JobFailureCode.TransferInterrupted;
                 logger.LogError("Job result receipt could not be confirmed. JobId: {JobId}. Diagnostic: {Diagnostic}.", job.JobId, DescribeFailure(exception));
             }
         }

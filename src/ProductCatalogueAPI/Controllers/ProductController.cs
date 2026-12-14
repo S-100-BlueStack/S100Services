@@ -376,9 +376,14 @@ namespace ProductCatalogueAPI.Controllers
             }
             if (attributes.Package is not { } pair) return;
             var inPackage = package is not null;
+            var primaryActions = ProductActionService.DatasetActions(ProductSpecification.S101, s101, inPackage,
+                ProductActionService.PeerBlocked(s57), permissions);
+            if (await service.CanRecoverSnapshotAsync(s101, s57, permissions, token)) {
+                attributes.AvailableActions = [.. attributes.AvailableActions, ProductAction.Export];
+                if (!inPackage) primaryActions = [.. primaryActions, ProductAction.Export];
+            }
             attributes.Package = pair with {
-                S101 = pair.S101 with { AvailableActions = ProductActionService.DatasetActions(ProductSpecification.S101, s101, inPackage,
-                    ProductActionService.PeerBlocked(s57), permissions) },
+                S101 = pair.S101 with { AvailableActions = primaryActions },
                 S57 = pair.S57 is { } member ? member with { AvailableActions = ProductActionService.DatasetActions(ProductSpecification.S57, s57, inPackage,
                     ProductActionService.PeerBlocked(s101), permissions) } : null
             };

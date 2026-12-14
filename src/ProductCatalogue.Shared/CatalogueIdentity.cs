@@ -17,3 +17,6 @@ public sealed class ProductDataIntegrityException(
 }
 
 public sealed class ProductMappingIntegrityException(string message) : Exception(message);
+
+/// <summary>Signals a changed authoritative base or conflicting application evidence that needs operator review.</summary>
+public sealed class CatalogueVersionConflictException(string message) : InvalidOperationException(message);

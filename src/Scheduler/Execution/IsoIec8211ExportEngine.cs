@@ -120,13 +120,13 @@ public class IsoIec8211ExportEngine(ILogger<IsoIec8211ExportEngine> logger, stri
         var datasetPath = Path.Combine(datasetFilesDirectory, $"{request.DatasetName}.{request.Update:000}");
         var datasetFile = new FileInfo(datasetPath);
         if (!datasetFile.Exists || datasetFile.Length == 0)
-            throw new InvalidOperationException($"The S-101 compiler did not create a non-empty dataset for '{request.DatasetName}'.");
+            throw new CompilerOutputException($"The S-101 compiler did not create a non-empty dataset for '{request.DatasetName}'.");
         // An update must not archive only its .NNN while the existing edition's
         // .000 remains in an older compiler layout outside this exchange set.
         if (request.Update > 0) {
             var baseDataset = new FileInfo(Path.Combine(datasetFilesDirectory, $"{request.DatasetName}.000"));
             if (!baseDataset.Exists || baseDataset.Length == 0)
-                throw new InvalidOperationException($"The S-101 exchange set is missing a non-empty base dataset for '{request.DatasetName}'.");
+                throw new CompilerOutputException($"The S-101 exchange set is missing a non-empty base dataset for '{request.DatasetName}'.");
         }
 
         var s100Root = ExportOutputPath.GetS101ExchangeSetDirectory(request.OutputRoot, request.DatasetName, request.Edition, request.Update);
@@ -174,7 +174,7 @@ public class IsoIec8211ExportEngine(ILogger<IsoIec8211ExportEngine> logger, stri
             await RunProcessAsync(_s100MapperExecutablePath, mapperArguments, Path.GetDirectoryName(pipeline)!, request.DatasetName, toolOutput, cancellationToken);
             _logger.LogInformation("Verifying S-57 mapper output. DatasetName: {DatasetName}. ExpectedYamlPath: {ExpectedYamlPath}.", request.DatasetName, s57Yaml);
             if (!File.Exists(s57Yaml) || new FileInfo(s57Yaml).Length == 0)
-                throw new InvalidOperationException($"The S-57 mapper did not create a non-empty YAML file for '{request.DatasetName}'.");
+                throw new CompilerOutputException($"The S-57 mapper did not create a non-empty YAML file for '{request.DatasetName}'.");
 
             var (rawMapperOutput, editionChanged) = await PrepareS57CompilerInputAsync(request, s57Yaml, cancellationToken);
             _logger.LogInformation("S-57 target edition assigned. DatasetName: {DatasetName}. Edition: {Edition}. Update: {Update}. MapperOutputPath: {MapperOutputPath}. CompilerInputPath: {CompilerInputPath}. EditionChanged: {EditionChanged}.",
@@ -271,7 +271,7 @@ public class IsoIec8211ExportEngine(ILogger<IsoIec8211ExportEngine> logger, stri
         var datasetDirectory = Path.GetFullPath(ExportOutputPath.GetS57DatasetFilesDirectory(request.OutputRoot, request.DatasetName, request.Edition, request.Update));
         var datasetFile = new FileInfo(Path.Combine(datasetDirectory, $"{request.DatasetName}.{request.Update:000}"));
         if (!datasetFile.Exists || datasetFile.Length == 0)
-            throw new InvalidOperationException($"The S-57 compiler did not create a non-empty outgoing dataset for '{request.DatasetName}'.");
+            throw new CompilerOutputException($"The S-57 compiler did not create a non-empty outgoing dataset for '{request.DatasetName}'.");
 
         // SevenCs accepts flat and nested output. Preserve an existing exchange-set
         // root; otherwise wrap the compiler output rather than losing auxiliary files.
@@ -393,7 +393,7 @@ public class IsoIec8211ExportEngine(ILogger<IsoIec8211ExportEngine> logger, stri
         toolOutput.Add(new(compilerName, output[0], output[1]));
 
         if (exitCode != 0)
-            throw new InvalidOperationException($"The export compiler failed for '{datasetName}' with exit code {exitCode}.");
+            throw new CompilerOutputException($"The export compiler failed for '{datasetName}' with exit code {exitCode}.");
     }
 
     /// <summary>Archives compiler output with portable paths and an optional canonical exchange-set root.</summary>
@@ -446,3 +446,6 @@ public class IsoIec8211ExportEngine(ILogger<IsoIec8211ExportEngine> logger, stri
     }
 
 }
+
+/// <summary>A completed compiler invocation rejected its input or produced unusable artifacts.</summary>
+internal sealed class CompilerOutputException(string message) : InvalidOperationException(message);

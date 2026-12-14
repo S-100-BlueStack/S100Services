@@ -97,9 +97,7 @@ public sealed class JobsController(ScheduledJobRepository jobs, EncCatalogueVers
     [Authorize("productmanager:execute")]
     [HttpPut("{id:guid}/fail")]
     public async Task<ActionResult<JobReceipt>> FailAsync(Guid id, FailJobRequest request, CancellationToken token) {
-        if (!IsValid(request.Lease) || request.Code is not (JobFailureCode.ExecutionFailed or JobFailureCode.ExecutionNotImplemented or JobFailureCode.ResultRejected or
-            JobFailureCode.BathymetricInvalidSource or JobFailureCode.BathymetricProductionFailed or JobFailureCode.BathymetricValidationFailed or
-            JobFailureCode.BathymetricValidatorUnavailable or JobFailureCode.BathymetricArtifactUploadFailed or JobFailureCode.BathymetricCancelled))
+        if (!IsValid(request.Lease) || !Enum.IsDefined(request.Code) || request.Code == JobFailureCode.LeaseExpired)
             return BadRequest();
 
         var receipt = await jobs.FailAsync(id, request.Lease, WorkerSid, request.Code, token);

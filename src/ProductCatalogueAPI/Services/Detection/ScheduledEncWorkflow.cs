@@ -20,8 +20,9 @@ public sealed class ScheduledEncWorkflow(ScheduledJobRepository jobs, IS128Catal
     /// <param name="name">Canonical S-101 source dataset name.</param>
     /// <param name="manual">Whether the Development-only test override was requested.</param>
     /// <param name="token">Cancels admission before commit.</param>
-    /// <returns>The admitted job ID, or null when no eligible work exists.</returns>
-    internal Task<Guid?> QueueExportAsync(string name, bool manual, CancellationToken token) =>
+    /// <param name="inspectOnly">Check exceptional recovery eligibility and roll back all changes.</param>
+    /// <returns>The admitted job ID, an empty ID for an eligible probe, or null when no eligible work exists.</returns>
+    internal Task<Guid?> QueueExportAsync(string name, bool manual, CancellationToken token, bool inspectOnly = false) =>
         jobs.QueueExportAsync<SnapshotWork>(ScheduledJobType.ExportDataset, name, manual, token, async (db, tx) => {
             if (!manual) {
                 var detected = await db.QuerySingleOrDefaultAsync<string>(new CommandDefinition("""
@@ -45,7 +46,7 @@ public sealed class ScheduledEncWorkflow(ScheduledJobRepository jobs, IS128Catal
             var after = replay ?? stored ?? effectiveBaseline ?? EncChangeSummary.GetCopenhagenDayStartUtc(through);
             after = DpcArchiveBaseline.Clamp(after, effectiveBaseline);
             return await PrepareAsync(db, tx, name, after, through, [], [], true, token);
-        });
+        }, inspectOnly);
 
     internal async Task<EncScanPlan?> PlanScanAsync(Guid id, JobLease lease, string sid, CancellationToken token) {
         var status = await jobs.GetAsync(id, token);
@@ -139,6 +140,18 @@ public sealed class ScheduledEncWorkflow(ScheduledJobRepository jobs, IS128Catal
                     source.Changes, source.SinceSnapshot, false, token);
                 if (work is null)
                     continue;
+                // A replayed detector window must not silently grant a fresh budget for the same failed observation.
+                // A newer edit or reconciled base creates new work. Operators can explicitly retry the retained payload.
+                var previousPayload = await db.QuerySingleOrDefaultAsync<string>(new CommandDefinition("""
+                    SELECT TOP (1) CASE WHEN state IN (3,4) THEN payload END FROM dbo.Job
+                    WHERE job_type=2 AND work_key=@Source AND revision_id IS NULL AND JSON_VALUE(payload,'$.Manual')='false'
+                    ORDER BY created_at_utc DESC, job_id DESC;
+                    """, new { work.Source }, tx, cancellationToken: token));
+                if (previousPayload is not null && JsonSerializer.Deserialize<SnapshotWork>(previousPayload) is { } prior &&
+                    prior.ThroughUtc >= newest && prior.AfterUtc == work.AfterUtc && prior.PreviousPackage == work.PreviousPackage &&
+                    prior.Mapped == work.Mapped && prior.Repair == work.Repair && prior.Published101 == work.Published101 &&
+                    prior.Update101 == work.Update101 && prior.Published57 == work.Published57 && prior.Update57 == work.Update57)
+                    continue;
                 if (work.TracksToMark.Length != 0 &&
                     await ProductRepository.MarkChangesDetectedAsync(db, tx, work.TracksToMark, "ENC detector", token) != work.TracksToMark.Length)
                     return false;
@@ -226,7 +239,7 @@ public sealed class ScheduledEncWorkflow(ScheduledJobRepository jobs, IS128Catal
                 SummaryYaml = EncChangeSummary.SerializeManual(work.Source, work.AfterUtc, work.ThroughUtc, changes)
             };
             var reservation = new EncQueueReservation(new(work.Published101, work.Update101, work.Edition101),
-                new(work.Published57, work.Update57, work.Edition57), 1);
+                new(work.Published57, work.Update57, work.Edition57), jobs.AttemptBudget);
             if (work.Repair is { } repaired) {
                 await db.ExecuteAsync(new CommandDefinition("""
                     UPDATE dbo.EncPackage SET dataset_yaml = @DatasetYaml, summary_yaml = @SummaryYaml,

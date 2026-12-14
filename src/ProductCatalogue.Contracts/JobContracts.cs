@@ -67,7 +67,25 @@ public enum JobFailureCode
     /// <summary>The producer could not upload its output before completing the receipt.</summary>
     BathymetricArtifactUploadFailed = 9,
     /// <summary>The producer cancelled this execution; retain source observations for recovery.</summary>
-    BathymetricCancelled = 10
+    BathymetricCancelled = 10,
+    /// <summary>Source content must be corrected before production.</summary>
+    InvalidSource = 11,
+    /// <summary>The compiler rejected the reserved input or produced invalid output.</summary>
+    ProductionFailed = 12,
+    /// <summary>The compiler host or process was unavailable.</summary>
+    CompilerUnavailable = 13,
+    /// <summary>The validation service could not provide a verdict.</summary>
+    ValidatorUnavailable = 14,
+    /// <summary>Input or receipt transport failed.</summary>
+    TransferInterrupted = 15,
+    /// <summary>The worker exceeded its execution deadline.</summary>
+    ExecutionTimeout = 16,
+    /// <summary>The authoritative base no longer matches the reservation.</summary>
+    VersionConflict = 17,
+    /// <summary>Distribution may already have occurred. Reconcile before resending.</summary>
+    TransferUncertain = 18,
+    /// <summary>The authoritative writer could not confirm application.</summary>
+    RegistrationUnavailable = 19
 }
 
 /// <summary>Requests one job against a free execution slot.</summary>
@@ -156,6 +174,21 @@ public sealed record ScheduledJobStatus(Guid JobId, Guid OperationId, ScheduledJ
     DateTimeOffset CreatedAtUtc, DateTimeOffset AvailableAtUtc, DateTimeOffset? FinishedAtUtc, int Attempt,
     int MaxAttempts, bool CancellationRequested, JobFailureCode? LastFailure)
 {
+    /// <summary>Whether SQL UTC has passed the running lease deadline.</summary>
+    public bool LeaseExpired { get; init; }
+
+    /// <summary>Pending work with a previous attempt, including backoff.</summary>
+    public bool AwaitingRetry => State == ScheduledJobState.Pending && Attempt > 0;
+
+    /// <summary>Whether pending work has been due for at least five minutes.</summary>
+    public bool LongPending { get; init; }
+
+    /// <summary>Busy, RecentlyObserved or NotRecentlyObserved for pending work of this type.</summary>
+    public string? CapabilityObservation { get; init; }
+
+    /// <summary>Whether a failed operation has used its full attempt budget.</summary>
+    public bool AttemptsExhausted => State == ScheduledJobState.Failed && Attempt >= MaxAttempts;
+
     /// <summary>Exact dataset targeted by member or standalone work.</summary>
     public string? DatasetName { get; init; }
 

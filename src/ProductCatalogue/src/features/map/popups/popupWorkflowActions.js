@@ -11,10 +11,14 @@ export function createPopupWorkflowActions({
   subject = "product",
 } = {}) {
   const pauseOperation = paused ? "resume" : "pause";
-  const primaryOperation = ["accept", "retryRegistration"].includes(primaryAction) ? primaryAction : "send";
+  const primaryOperation = ["accept", "retryRegistration", "retryValidation", "export"].includes(primaryAction) ? primaryAction : "send";
   const primaryLabel =
     primaryOperation === "accept"
       ? "Accept"
+      : primaryOperation === "export"
+        ? "Retry export"
+      : primaryOperation === "retryValidation"
+        ? "Retry validation"
       : primaryOperation === "retryRegistration"
         ? "Retry registration"
         : eligibleMembers?.length
@@ -68,6 +72,10 @@ export function createPopupWorkflowActions({
         ? isPackage
           ? "Acknowledge rejected candidates without retiring accepted peers."
           : `Accept the ${subject} results.`
+        : primaryOperation === "export"
+          ? "Retry the retained source observation."
+        : primaryOperation === "retryValidation"
+          ? "Retry validation of the stored exchange set."
         : primaryOperation === "retryRegistration"
           ? "Retry S-128 registration of the accepted candidates."
           : `Send the ${subject} to IC-ENC.`

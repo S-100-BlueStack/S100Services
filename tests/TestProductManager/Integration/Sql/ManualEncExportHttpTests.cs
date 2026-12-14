@@ -46,10 +46,11 @@ public sealed class ManualEncExportHttpTests
 
     /// <summary>Verifies exact compiler reservations, automatic SevenCs work, stale lease rejection, and downloadable output.</summary>
     [DpcSqlTheory]
-    [InlineData(true, false)]
-    [InlineData(false, false)]
-    [InlineData(true, true)]
-    public async Task ManualExportStoresResultsAndValidationOnTheReservedRevision(bool passed, bool simulatePublication) {
+    [InlineData(true, false, false)]
+    [InlineData(false, false, false)]
+    [InlineData(true, true, false)]
+    [InlineData(true, true, true)]
+    public async Task ManualExportStoresResultsAndValidationOnTheReservedRevision(bool passed, bool simulatePublication, bool expireTransfer) {
         await using var db = await DpcSqlDatabase.CreateAsync();
         await using var api = await StartApiAsync(db, simulatePublication: simulatePublication);
         using var http = OpenClient(api);
@@ -104,8 +105,12 @@ public sealed class ManualEncExportHttpTests
 
         var s57ExchangeSet = ExchangeSet(s57);
         Assert.Equal(ScheduledJobState.Succeeded, await SubmitAsync(http, s57, null, ("ExchangeSet", Mapped + ".zip", s57ExchangeSet)));
-        Assert.Equal(ProductState.ReadyForDistribution, (await db.Workflows.GetTrackAsync(Mapped, ProductSpecification.S57))!.State);
-        Assert.DoesNotContain((await http.GetFromJsonAsync<ScheduledJobStatus[]>("jobs"))!, job => job.JobType == ScheduledJobType.ValidateDataset);
+        Assert.Equal(ProductState.Validating, (await db.Workflows.GetTrackAsync(Mapped, ProductSpecification.S57))!.State);
+        var s57Validation = await ClaimAsync(http, ScheduledJobType.ValidateDataset);
+        Assert.Equal(s57.EncMember.RevisionId, s57Validation.EncMember!.RevisionId);
+        Assert.Equal(s57ExchangeSet, await ReadInputAsync(http, s57Validation));
+        Assert.Equal(ScheduledJobState.Succeeded, await SubmitAsync(http, s57Validation, true,
+            ("ValidationDiagnostic", "s57.vld", [1])));
 
         var exchangeSet = ExchangeSet(s101);
         using (var wrongSignature = await SubmitResultAsync(http, s101, null, ("ExchangeSet", Source + ".zip", exchangeSet),
@@ -140,11 +145,41 @@ public sealed class ManualEncExportHttpTests
             Assert.Equal(HttpStatusCode.Conflict, blocked.StatusCode);
         }
 
+        var retryValidation = $"packages/{Source}/validation/retry";
+        if (!simulatePublication && passed) {
+            var original = validation;
+            for (var attempt = 1; attempt <= 3; attempt++) {
+                Assert.Equal(original.JobId, validation.JobId);
+                Assert.Equal(original.EncMember!.ExchangeSetId, validation.EncMember!.ExchangeSetId);
+                var failure = new FailJobRequest(validation.Lease, JobFailureCode.ValidatorUnavailable);
+                using var failed = await http.PutAsJsonAsync($"jobs/{validation.JobId}/fail", failure);
+                Assert.Equal(attempt == 3 ? ScheduledJobState.Failed : ScheduledJobState.Pending, (await ReadAsync<JobReceipt>(failed)).State);
+                if (attempt == 3) break;
+                await db.ExecuteAsync("UPDATE dbo.Job SET available_at_utc=SYSUTCDATETIME() WHERE job_id=@JobId;", new { validation.JobId });
+                validation = await ClaimAsync(http, ScheduledJobType.ValidateDataset);
+            }
+            using var restricted = OpenClient(api);
+            restricted.DefaultRequestHeaders.Add("X-Test-Access-Only", "true");
+            using var denied = await restricted.PostAsync(retryValidation, null);
+            Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
+            using var retry = await http.PostAsync(retryValidation, null);
+            var recovered = await ReadAcceptedJobAsync(retry);
+            using var duplicate = await http.PostAsync(retryValidation, null);
+            Assert.Equal(HttpStatusCode.Conflict, duplicate.StatusCode);
+            validation = await ClaimAsync(http, ScheduledJobType.ValidateDataset);
+            Assert.Equal(recovered, validation.JobId);
+            Assert.NotEqual(original.JobId, recovered);
+            Assert.Equal(original.EncMember!.RevisionId, validation.EncMember!.RevisionId);
+            Assert.Equal(original.EncMember.ExchangeSetId, validation.EncMember.ExchangeSetId);
+            Assert.Equal(exchangeSet, await ReadInputAsync(http, validation));
+        }
         var diagnostic = Encoding.UTF8.GetBytes(passed ? "Validation finished." : "One critical finding.");
         Assert.Equal(ScheduledJobState.Succeeded, await SubmitAsync(http, validation, passed, ("ValidationDiagnostic", "cell.vld", diagnostic)));
         Assert.Equal(passed ? ProductState.ReadyForDistribution : ProductState.Error,
             (await db.Workflows.GetTrackAsync(Source, ProductSpecification.S101))!.State);
         Assert.Equal(ProductState.ReadyForDistribution, (await db.Workflows.GetTrackAsync(Mapped, ProductSpecification.S57))!.State);
+        using var noRetryForVerdict = await http.PostAsync(retryValidation, null);
+        Assert.Equal(HttpStatusCode.Conflict, noRetryForVerdict.StatusCode);
         using var alreadyValidated = await http.PostAsync(Validate, null);
         Assert.Equal(HttpStatusCode.NotFound, alreadyValidated.StatusCode);
 
@@ -208,10 +243,30 @@ public sealed class ManualEncExportHttpTests
                 Assert.Equal(transfer.Specification == "S101" ? exchangeSet : s57ExchangeSet, await input.Content.ReadAsByteArrayAsync());
             }
             var outcome = new CompleteJobRequest(publication.Lease, Transfers: transfers.Select(t => new PublicationOutcome(t.DeliveryId, true)).ToArray());
+            if (expireTransfer) {
+                await db.ExecuteAsync("UPDATE dbo.Job SET lease_expires_at_utc=DATEADD(second,-1,SYSUTCDATETIME()) WHERE job_id=@Id;", new { Id = publishId });
+                Assert.Equal(1, await db.CreateScheduledJobs().RecoverExpiredAsync(default));
+                using var late = await http.PutAsJsonAsync($"jobs/{publishId}/receipt", outcome);
+                Assert.Equal(HttpStatusCode.Conflict, late.StatusCode);
+                using var resend = await http.PostAsync(Publish, null);
+                Assert.Equal(HttpStatusCode.Conflict, resend.StatusCode);
+                Assert.Equal(2, await db.QueryAsync<int>("SELECT COUNT(*) FROM dbo.ProductDelivery WHERE status='Sending';"));
+                Assert.Equal(1, await db.QueryAsync<int>("SELECT COUNT(*) FROM dbo.Job WHERE job_type=10 AND state=3;"));
+                return;
+            }
             using var receipt = await http.PutAsJsonAsync($"jobs/{publishId}/receipt", outcome);
             Assert.Equal(ScheduledJobState.Succeeded, (await ReadAsync<JobReceipt>(receipt)).State);
             Assert.Equal(2, await db.QueryAsync<int>("SELECT COUNT(*) FROM dbo.ProductDelivery WHERE status = 'Accepted';"));
             var application = await ClaimAsync(http, ScheduledJobType.ApplyAcceptedDataset);
+            await db.ExecuteAsync("UPDATE dbo.Job SET lease_expires_at_utc=DATEADD(second,-1,SYSUTCDATETIME()) WHERE job_id=@JobId;", new { application.JobId });
+            Assert.Equal(1, await db.CreateScheduledJobs().RecoverExpiredAsync(default));
+            Assert.Equal(1, await db.QueryAsync<int>("SELECT COUNT(*) FROM dbo.Job j JOIN dbo.JobReceipt r ON j.job_id=r.job_id WHERE j.job_id=@JobId AND j.state=0 AND j.available_at_utc>=DATEADD(second,30,r.received_at_utc);", new { application.JobId }));
+            await db.ExecuteAsync("UPDATE dbo.Job SET available_at_utc=SYSUTCDATETIME() WHERE job_id=@JobId;", new { application.JobId });
+            var priorLease = application.Lease;
+            application = await ClaimAsync(http, ScheduledJobType.ApplyAcceptedDataset);
+            Assert.Equal(priorLease.OperationId, application.Lease.OperationId);
+            Assert.NotEqual(priorLease.LeaseId, application.Lease.LeaseId);
+            Assert.Equal(2, await db.QueryAsync<int>("SELECT COUNT(*) FROM dbo.ProductDelivery WHERE status='Accepted';"));
             using var bytes = await http.PostAsJsonAsync($"jobs/{application.JobId}/input", new JobInputRequest(application.Lease));
             Assert.Equal(HttpStatusCode.OK, bytes.StatusCode);
             using var archive = new ZipArchive(new MemoryStream(await bytes.Content.ReadAsByteArrayAsync()));
@@ -261,7 +316,9 @@ public sealed class ManualEncExportHttpTests
         Assert.Equal(HttpStatusCode.Conflict, stale.StatusCode);
         Assert.Equal(before + 2, observed.VersionReads);
         Assert.Equal(0, observed.FreshReads);
-        Assert.Equal(ScheduledJobState.Superseded, (await http.GetFromJsonAsync<ScheduledJobStatus>($"jobs/{member.JobId}"))!.State);
+        var superseded = (await http.GetFromJsonAsync<ScheduledJobStatus>($"jobs/{member.JobId}"))!;
+        Assert.Equal(ScheduledJobState.Superseded, superseded.State);
+        Assert.Equal(JobFailureCode.VersionConflict, superseded.LastFailure);
     }
 
     /// <summary>An S-57 member name cannot be used as the name of its ENC package.</summary>
@@ -277,7 +334,7 @@ public sealed class ManualEncExportHttpTests
 
     /// <summary>Coalesces active requests, but starts a fresh job after a terminal export failure.</summary>
     [DpcSqlFact]
-    public async Task FailedExportIsNotRetriedAndNewRequestGetsNewJob() {
+    public async Task DeterministicExportFailureRequiresNewRequest() {
         await using var db = await DpcSqlDatabase.CreateAsync();
         await using var api = await StartApiAsync(db);
         using var http = OpenClient(api);
@@ -288,7 +345,7 @@ public sealed class ManualEncExportHttpTests
         Assert.Equal(1, await db.QueryAsync<int>("SELECT COUNT(*) FROM dbo.Job WHERE work_key = @Source AND job_type = 2 AND revision_id IS NULL;", new { Source }));
         var snapshot = await ClaimAsync(http, ScheduledJobType.ExportDataset);
         Assert.Equal(snapshotId, snapshot.JobId);
-        using var failed = await http.PutAsJsonAsync($"jobs/{snapshotId}/fail", new FailJobRequest(snapshot.Lease, JobFailureCode.ExecutionFailed));
+        using var failed = await http.PutAsJsonAsync($"jobs/{snapshotId}/fail", new FailJobRequest(snapshot.Lease, JobFailureCode.InvalidSource));
         Assert.Equal(ScheduledJobState.Failed, (await ReadAsync<JobReceipt>(failed)).State);
         using var noRetry = await http.PutAsJsonAsync("jobs/claim", new ClaimJobRequest(_instance, Guid.NewGuid(), ScheduledJobType.ExportDataset));
         Assert.Equal(HttpStatusCode.NoContent, noRetry.StatusCode);
@@ -301,7 +358,7 @@ public sealed class ManualEncExportHttpTests
         Assert.Equal(ScheduledJobState.Succeeded, await CompleteSnapshotAsync(http, fresh));
         var claims = new[] { await ClaimAsync(http, ScheduledJobType.ExportDataset), await ClaimAsync(http, ScheduledJobType.ExportDataset) };
         foreach (var claim in claims) {
-            using var failure = await http.PutAsJsonAsync($"jobs/{claim.JobId}/fail", new FailJobRequest(claim.Lease, JobFailureCode.ExecutionFailed));
+            using var failure = await http.PutAsJsonAsync($"jobs/{claim.JobId}/fail", new FailJobRequest(claim.Lease, JobFailureCode.ProductionFailed));
             Assert.Equal(ScheduledJobState.Failed, (await ReadAsync<JobReceipt>(failure)).State);
         }
         using var noCompilerRetry = await http.PutAsJsonAsync("jobs/claim", new ClaimJobRequest(_instance, Guid.NewGuid(), ScheduledJobType.ExportDataset));

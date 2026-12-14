@@ -21,7 +21,7 @@ internal sealed class ProductCatalogueClient(HttpClient http, HttpClient? transf
         var started = Stopwatch.GetTimestamp();
         // Publication preparation is a one-time handoff. A lost response stays uncertain.
         var request = new VerifyJobRequest(job.Lease, renew, prepare);
-        var once = prepare && job.JobType == ScheduledJobType.PublishDataset;
+        var once = prepare && job.JobType is ScheduledJobType.PublishDataset or ScheduledJobType.PublishBathymetricSurface;
         var status = await SendAsync<JobLeaseStatus>(HttpMethod.Put, $"jobs/{job.JobId:D}/verify", request, HttpStatusCode.Conflict, token, retry: !once);
         return status is null ? null : status with { LeaseLifetime = status.LeaseLifetime - Stopwatch.GetElapsedTime(started) };
     }

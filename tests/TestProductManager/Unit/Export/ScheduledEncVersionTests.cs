@@ -60,6 +60,16 @@ public sealed class ScheduledEncArtifactIntegrityTests
 
     /// <summary>Only deterministic rejections and exhausted attempts are terminal.</summary>
     [Theory]
+    [InlineData(1, JobFailureCode.CompilerUnavailable, ScheduledJobState.Pending)]
+    [InlineData(1, JobFailureCode.ValidatorUnavailable, ScheduledJobState.Pending)]
+    [InlineData(1, JobFailureCode.TransferInterrupted, ScheduledJobState.Pending)]
+    [InlineData(2, JobFailureCode.RegistrationUnavailable, ScheduledJobState.Pending)]
+    [InlineData(2, JobFailureCode.ExecutionTimeout, ScheduledJobState.Pending)]
+    [InlineData(3, JobFailureCode.LeaseExpired, ScheduledJobState.Failed)]
+    [InlineData(1, JobFailureCode.TransferUncertain, ScheduledJobState.Failed)]
+    [InlineData(1, JobFailureCode.VersionConflict, ScheduledJobState.Failed)]
+    [InlineData(1, JobFailureCode.InvalidSource, ScheduledJobState.Failed)]
+    [InlineData(1, JobFailureCode.ProductionFailed, ScheduledJobState.Failed)]
     [InlineData(1, JobFailureCode.ResultRejected, ScheduledJobState.Failed)]
     [InlineData(1, JobFailureCode.BathymetricInvalidSource, ScheduledJobState.Failed)]
     [InlineData(1, JobFailureCode.BathymetricValidationFailed, ScheduledJobState.Failed)]

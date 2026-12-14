@@ -35,7 +35,7 @@ public sealed class BathymetricWorkflowSqlTests
         var scanPlan = Assert.IsType<BathymetricScanPlan>(await workflow.PlanScanAsync(scanId, scan.Lease, Sid, default));
         Assert.Equal(baseline, scanPlan.AfterUtc);
         Assert.Null(await workflow.AcceptScanAsync(scanId, scan.Lease, Sid, ["unknown"], default));
-        Assert.Equal(1, await db.QueryAsync<int>("SELECT COUNT(*) FROM dbo.JobRunState;"));
+        Assert.Equal(1, await db.QueryAsync<int>("SELECT COUNT(*) FROM dbo.JobRunState WHERE job_name IS NULL OR job_name NOT LIKE 'Capability:%';"));
         var receipt = await workflow.AcceptScanAsync(scanId, scan.Lease, Sid, [Dataset], default);
         Assert.Equal(ScheduledJobState.Succeeded, receipt?.State);
         Assert.Equal(receipt, await workflow.AcceptScanAsync(scanId, scan.Lease, Sid, [Dataset], default));

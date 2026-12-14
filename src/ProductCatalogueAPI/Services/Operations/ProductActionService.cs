@@ -12,7 +12,7 @@ using System.Text;
 namespace ProductCatalogueAPI.Services.Operations;
 
 /// <summary>Evaluates operator actions from current workflow observations and endpoint permissions.</summary>
-public sealed class ProductActionService(IAuthorizationService authorization, IOptionsMonitor<SendToIcEncOptions> distribution, ProductCatalogueAPI.Data.Repositories.IEncPackageRepository packages, AcceptedEncPublicationWorkflow registration)
+public sealed class ProductActionService(IAuthorizationService authorization, IOptionsMonitor<SendToIcEncOptions> distribution, ProductCatalogueAPI.Data.Repositories.IEncPackageRepository packages, AcceptedEncPublicationWorkflow registration, Scheduling.EncCatalogueVersionFence versions, Detection.ScheduledEncWorkflow exports)
 {
     /// <summary>Captures the permissions for one request; publication additionally requires the configured mode and live operator key.</summary>
     public async Task<ActionPermissions> PermissionsAsync(ClaimsPrincipal user, string? operatorKey) {
@@ -27,12 +27,21 @@ public sealed class ProductActionService(IAuthorizationService authorization, IO
         settings.Mode == SendToIcEncMode.Live && !string.IsNullOrEmpty(settings.OperatorKey) && !string.IsNullOrEmpty(key) &&
         CryptographicOperations.FixedTimeEquals(SHA256.HashData(Encoding.UTF8.GetBytes(settings.OperatorKey)), SHA256.HashData(Encoding.UTF8.GetBytes(key)));
 
+    /// <summary>Uses the export admission transaction in rollback-only mode for retained detector work.</summary>
+    internal async Task<bool> CanRecoverSnapshotAsync(ProductExportTrackRecord? primary, ProductExportTrackRecord? mapped, ActionPermissions permissions, CancellationToken token) =>
+        permissions.Manage && versions.IsAvailable && primary is { HasActiveWork: false } && mapped?.HasActiveWork != true &&
+        (primary.State == ProductState.ChangesDetected || mapped?.State == ProductState.ChangesDetected) &&
+        await exports.QueueExportAsync(primary.DatasetName, false, token, inspectOnly: true) is not null;
+
     /// <summary>Returns package commands and separate rejection preconditions for the exact active build.</summary>
     public async Task<(ProductAction[] Actions, PackageControlResponse Control)> PackageAsync(EncPackage package, ProductExportTrackRecord? s101,
         ProductExportTrackRecord? s57, ActionPermissions permissions, CancellationToken token) {
         var actions = PackageActions(package, s101, s57, permissions, distribution.CurrentValue.Mode).ToList();
         if (actions.Contains(ProductAction.RetryRegistration) && !await registration.CanRetryAsync(package.SourceDatasetName, package.Id, token))
             actions.Remove(ProductAction.RetryRegistration);
+        if (permissions.Manage && (s101?.State == ProductState.Error || s57?.State == ProductState.Error) &&
+            await versions.RecoverValidationAsync(package.SourceDatasetName, package.Id, false, token) is not null)
+            actions.Add(ProductAction.RetryValidation);
         var rejected = actions.Contains(ProductAction.Acknowledge) ? await packages.GetCurrentRejectedDeliveryIdsAsync(package.Id, token) : [];
         if (rejected.Length == 0 || rejected.Length != (s101?.State == ProductState.Rejected ? 1 : 0) + (s57?.State == ProductState.Rejected ? 1 : 0)) actions.Remove(ProductAction.Acknowledge);
         string[] outstanding = actions.Contains(ProductAction.Publish)

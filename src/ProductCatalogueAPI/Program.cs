@@ -154,6 +154,8 @@ namespace ProductCatalogueAPI
                     && options.RetryLimitSeconds is >= 5 and <= 3600, "Invalid ScheduledJobs configuration.")
                 .ValidateOnStart();
             builder.Services.AddScoped<ScheduledJobRepository>();
+            builder.Services.AddHostedService<JobLeaseRecovery>();
+            builder.Services.AddHostedService<CatalogueReconciliation>();
             builder.Services.AddScoped<EncCatalogueVersionFence>();
             builder.Services.AddScoped<ProductArtifactQuery>();
 

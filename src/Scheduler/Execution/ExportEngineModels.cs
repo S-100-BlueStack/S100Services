@@ -84,7 +84,7 @@ public static class ExportOutputPath
                 .Take(2).ToArray()
             : Array.Empty<string>();
         if (baseFiles.Length != 1 || new FileInfo(baseFiles[0]).Length == 0)
-            throw new InvalidOperationException($"The S-57 compiler output must contain one non-empty base dataset for '{datasetName}'.");
+            throw new CompilerOutputException($"The S-57 compiler output must contain one non-empty base dataset for '{datasetName}'.");
 
         return Path.GetDirectoryName(baseFiles[0])!;
     }

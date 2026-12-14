@@ -6,6 +6,7 @@ using ProductCatalogueAPI.Data.Repositories;
 using ProductCatalogueAPI.Services.Detection;
 using ProductCatalogueAPI.Services.Operations;
 using ProductCatalogueAPI.Services.Distribution;
+using ProductCatalogueAPI.Services.Scheduling;
 
 namespace ProductCatalogueAPI.Controllers;
 
@@ -51,6 +52,25 @@ public sealed class PackagesController(IEncPackageRepository packages, Candidate
             return Conflict("The selected package build is unavailable or changed.");
         return await discard.DiscardPackageAsync(package.Id, actor, token)
             ? NoContent() : Conflict("The selected package cannot be discarded.");
+    }
+
+    /// <summary>Retries exhausted validation without compiling or publishing the selected package.</summary>
+    /// <param name="packageName">Canonical S-101 source name.</param>
+    /// <param name="token">Cancels the recovery request.</param>
+    /// <param name="versions">Checks current mapped bases and transactional eligibility.</param>
+    /// <param name="request">Optional observed build precondition.</param>
+    /// <returns>HTTP 202 for a queued validation, 400 for invalid input or 409 for stale or protected work.</returns>
+    [HttpPost("validation/retry")]
+    public async Task<IActionResult> RetryValidationAsync(string packageName, CancellationToken token, [FromServices] EncCatalogueVersionFence versions,
+        [FromBody(EmptyBodyBehavior = EmptyBodyBehavior.Allow)] PublishPackageRequest? request = null) {
+        if (!ScheduledEncWorkflow.ValidName(packageName) || request?.PackageId == Guid.Empty) return BadRequest();
+        var package = await packages.GetCurrentForDatasetAsync(packageName, ProductSpecification.S101, token);
+        if (package is null || request?.PackageId is Guid expected && package.Id != expected)
+            return Conflict("The selected package build changed or is unavailable.");
+        var jobId = await versions.RecoverValidationAsync(package.SourceDatasetName, package.Id, true, token);
+        return jobId is Guid id
+            ? AcceptedAtRoute(JobsController.StatusRoute, new { id }, new { jobId = id, packageName = package.SourceDatasetName, packageId = package.Id })
+            : Conflict("No exhausted validation matches the current S-128 bases and unprotected candidate.");
     }
 
     /// <summary>Retries failed S-128 registration for the current accepted package, without redistributing any member.</summary>

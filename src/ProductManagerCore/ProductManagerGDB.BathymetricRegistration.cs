@@ -25,11 +25,11 @@ public partial class ProductManagerGDB
                     throw new ProductMappingIntegrityException("An accepted S-102 dataset must match exactly one existing ElectronicProduct.");
                 if (identity.HasMarker(attachment, cancellationToken)) {
                     if (!identity.Matches(existing.Product))
-                        throw new InvalidOperationException("The S-102 registration marker exists but the authoritative metadata changed.");
+                        throw new CatalogueVersionConflictException("The S-102 registration marker exists but the authoritative metadata changed.");
                     return;
                 }
                 if (existing.Product.editionNumber != identity.BaseEdition || existing.Product.updateNumber != 0)
-                    throw new InvalidOperationException("The S-102 authoritative base version changed without exact application evidence.");
+                    throw new CatalogueVersionConflictException("The S-102 authoritative base version changed without exact application evidence.");
 
                 using (var cursor = surface.Search(new QueryFilter { WhereClause = "upper(ps) = 'S-128' AND code = 'ElectronicProduct'" }, false)) {
                     while (cursor.MoveNext()) {

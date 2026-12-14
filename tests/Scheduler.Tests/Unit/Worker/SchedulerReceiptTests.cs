@@ -16,6 +16,17 @@ namespace ProductCatalogue.Scheduler.Tests;
 /// <summary>Exercises the worker's finalization path with a fake HTTP API and no native GIS work.</summary>
 public sealed class SchedulerReceiptTests
 {
+    /// <summary>Provider outages reuse the same inputs while compiler rejection and uncertain sends stop.</summary>
+    [Fact]
+    public void ClassifiesInfrastructureAndSideEffects() {
+        Assert.Equal(JobFailureCode.CompilerUnavailable, SchedulerWorker.ClassifyFailure(ScheduledJobType.ExportDataset, new S100CompilerPrerequisiteException()));
+        Assert.Equal(JobFailureCode.ProductionFailed, SchedulerWorker.ClassifyFailure(ScheduledJobType.ExportDataset, new CompilerOutputException("test")));
+        Assert.Equal(JobFailureCode.ValidatorUnavailable, SchedulerWorker.ClassifyFailure(ScheduledJobType.ValidateDataset, new InvalidOperationException()));
+        Assert.Equal(JobFailureCode.TransferInterrupted, SchedulerWorker.ClassifyFailure(ScheduledJobType.ValidateDataset, new HttpRequestException()));
+        Assert.Equal(JobFailureCode.TransferUncertain, SchedulerWorker.ClassifyFailure(ScheduledJobType.PublishBathymetricSurface, new TimeoutException()));
+        Assert.Equal(JobFailureCode.RegistrationUnavailable, SchedulerWorker.ClassifyFailure(ScheduledJobType.ApplyAcceptedDataset, new IOException()));
+    }
+
     /// <summary>Verification or executor failures must submit a failure receipt for the exact claimed attempt.</summary>
     [Theory]
     [InlineData(true)]
@@ -48,7 +59,7 @@ public sealed class SchedulerReceiptTests
         try {
             var receipt = await failure.Task.WaitAsync(timeout.Token);
             Assert.Equal(lease, receipt.Lease);
-            Assert.Equal(JobFailureCode.ExecutionFailed, receipt.Code);
+            Assert.Equal(JobFailureCode.TransferUncertain, receipt.Code);
         }
         finally { await worker.StopAsync(timeout.Token); }
     }

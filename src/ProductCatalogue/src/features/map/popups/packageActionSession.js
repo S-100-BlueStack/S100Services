@@ -110,6 +110,8 @@ export function createPackageActionSession({
       canAcknowledge,
       rejectedDeliveryIds: canAcknowledge ? rejectedDeliveryIds : [],
       canSend,
+      canExport: allowed("Export"),
+      canRetryValidation: allowed("RetryValidation"),
       canRetryRegistration: allowed("RetryRegistration"),
       eligibleMembers,
     };
@@ -171,7 +173,7 @@ export function createPackageActionSession({
       liveVerified: Boolean(snapshot),
       identityKey,
       paused: snapshot?.paused ?? false,
-      primaryAction: snapshot?.canAcknowledge === true || simulatedAccept ? "accept" : snapshot?.canRetryRegistration ? "retryRegistration" : "send",
+      primaryAction: snapshot?.canAcknowledge === true || simulatedAccept ? "accept" : snapshot?.canExport ? "export" : snapshot?.canRetryValidation ? "retryValidation" : snapshot?.canRetryRegistration ? "retryRegistration" : "send",
       eligibleMembers: snapshot?.eligibleMembers ?? [],
       restrictionCode,
       actionEligibility: {
@@ -184,6 +186,8 @@ export function createPackageActionSession({
           !simulatedAccept &&
           !hasRetiredPackage,
         accept: !busy && !hasRetiredPackage && snapshot?.canAcknowledge === true,
+        export: !busy && !hasRetiredPackage && snapshot?.canExport === true,
+        retryValidation: !busy && !hasRetiredPackage && snapshot?.canRetryValidation === true,
         retryRegistration: !busy && !hasRetiredPackage && snapshot?.canRetryRegistration === true,
       },
     };
@@ -201,6 +205,15 @@ export function createPackageActionSession({
       const command = {
         send: {
           path: `datasets/${encodeURIComponent(sourceName)}/publications?productSpecification=S-101`,
+          method: "POST",
+          body: { packageId: currentPackageId },
+        },
+        export: {
+          path: `datasets/${encodeURIComponent(sourceName)}/exports?productSpecification=S-101`,
+          method: "POST",
+        },
+        retryValidation: {
+          path: `${packagePath}/validation/retry`,
           method: "POST",
           body: { packageId: currentPackageId },
         },
@@ -255,10 +268,12 @@ export function createPackageActionSession({
           );
         return completed;
       }
-      if (operation === "retryRegistration") {
+      if (["retryRegistration", "retryValidation", "export"].includes(operation)) {
         snapshot = null;
         if (result.status !== 202 || !(result.data?.jobId ?? result.data?.JobId)) return false;
-        notify.info?.("Registration queued", "The accepted candidates will be registered without redistribution.");
+        if (operation === "export") notify.info?.("Export queued", "The retained source observation will be retried.");
+        else if (operation === "retryValidation") notify.info?.("Validation queued", "The stored exchange set will be checked again.");
+        else notify.info?.("Registration queued", "The accepted candidates will be registered without redistribution.");
         globalThis.window?.dispatchEvent?.(new CustomEvent("pc-package-action-refresh"));
         return true;
       }

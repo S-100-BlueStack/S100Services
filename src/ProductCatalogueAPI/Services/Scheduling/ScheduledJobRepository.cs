@@ -17,6 +17,19 @@ public sealed partial class ScheduledJobRepository(DbConnectionFactory connectio
     private const int CompletedReceipt = 1;
     private const int FailedReceipt = 2;
     private const int ExpiredReceipt = 3;
+    /// <summary>Shared bounded budget for snapshot, compiler and validator reservations.</summary>
+    internal int AttemptBudget => options.Value.MaxAttempts;
+
+    private const string Health = """
+        CONVERT(bit, CASE WHEN j.state = 1 AND j.lease_expires_at_utc <= SYSUTCDATETIME() THEN 1 ELSE 0 END) AS LeaseExpired,
+        CONVERT(bit, CASE WHEN j.state = 0 AND j.available_at_utc <= DATEADD(minute,-5,SYSUTCDATETIME()) THEN 1 ELSE 0 END) AS LongPending,
+        CASE WHEN j.state = 0 THEN CASE
+            WHEN EXISTS (SELECT 1 FROM dbo.Job busy WHERE busy.job_type = j.job_type AND busy.finished_at_utc IS NULL
+                AND busy.state = 1 AND busy.lease_expires_at_utc > SYSUTCDATETIME()) THEN 'Busy'
+            WHEN EXISTS (SELECT 1 FROM dbo.JobRunState seen WHERE seen.job_name = CONCAT('Capability:',j.job_type)
+                AND seen.last_successful_run_utc >= DATEADD(minute,-5,SYSUTCDATETIME())) THEN 'RecentlyObserved'
+            ELSE 'NotRecentlyObserved' END END AS CapabilityObservation
+        """;
     private const string Columns = """
         j.job_id AS JobId, j.operation_id AS OperationId, j.job_type AS JobType, j.state AS State,
         j.created_at_utc AS CreatedAtUtc, j.available_at_utc AS AvailableAtUtc, j.finished_at_utc AS FinishedAtUtc,
@@ -70,7 +83,7 @@ public sealed partial class ScheduledJobRepository(DbConnectionFactory connectio
         await using var db = (SqlConnection)connections.Create();
         var rows = await db.QueryAsync<JobRow>(new CommandDefinition($"""
             SELECT TOP (100) * FROM (
-                SELECT {Columns}, {StatusTarget} FROM dbo.Job j
+                SELECT {Columns}, {Health}, {StatusTarget} FROM dbo.Job j
                 {StatusJoins}
                 WHERE (@ActiveOnly = 0 OR j.finished_at_utc IS NULL)
                   AND (@PackageId IS NULL OR j.package_id = @PackageId)
@@ -92,7 +105,7 @@ public sealed partial class ScheduledJobRepository(DbConnectionFactory connectio
     public async Task<ScheduledJobStatus?> GetAsync(Guid jobId, CancellationToken token) {
         await using var db = (SqlConnection)connections.Create();
         var row = await db.QuerySingleOrDefaultAsync<JobRow>(new CommandDefinition($"""
-            SELECT {Columns}, {StatusTarget} FROM dbo.Job j
+            SELECT {Columns}, {Health}, {StatusTarget} FROM dbo.Job j
             {StatusJoins}
             WHERE j.job_id = @JobId;
             """, new { JobId = jobId }, cancellationToken: token));
@@ -121,6 +134,18 @@ public sealed partial class ScheduledJobRepository(DbConnectionFactory connectio
             throw new TimeoutException("The scheduler could not acquire the recurrence transaction lock.");
 
         var parameters = new { JobType = (int)request.Capability, WorkerSid = workerSid, request.InstanceId, request.RequestId };
+        // The capability application lock serializes observations across API instances.
+        // Record at most one poll per minute while work is waiting, even if a hold prevents assignment.
+        await db.ExecuteAsync(new CommandDefinition("""
+            DECLARE @Name nvarchar(256) = CONCAT('Capability:', @JobType), @At datetime2(7) = SYSUTCDATETIME();
+            IF EXISTS (SELECT 1 FROM dbo.Job WHERE job_type = @JobType AND finished_at_utc IS NULL AND state = 0)
+            BEGIN
+                UPDATE dbo.JobRunState SET last_successful_run_utc = @At
+                WHERE job_name = @Name AND last_successful_run_utc < DATEADD(minute,-1,@At);
+                IF NOT EXISTS (SELECT 1 FROM dbo.JobRunState WHERE job_name = @Name)
+                    INSERT dbo.JobRunState(job_name,last_successful_run_utc) VALUES (@Name,@At);
+            END
+            """, parameters, tx, cancellationToken: token));
         var priorClaim = await db.QuerySingleOrDefaultAsync<Guid?>(new CommandDefinition("""
             SELECT lease_id FROM dbo.JobReceipt
             WHERE worker_sid = @WorkerSid AND instance_id = @InstanceId AND request_id = @RequestId;
@@ -153,16 +178,17 @@ public sealed partial class ScheduledJobRepository(DbConnectionFactory connectio
         var now = await UtcNowAsync(db, tx, token);
 
         if (job is not null && job.LeaseExpiresAtUtc <= now) {
-            var nextState = job.CancellationRequested ? ScheduledJobState.Cancelled
-                : job.Attempt >= job.MaxAttempts ? ScheduledJobState.Failed : ScheduledJobState.Pending;
+            var nextState = ExpiryState(job);
             await ResolveAttemptAsync(db, tx, job, now, nextState, ExpiredReceipt, JobFailureCode.LeaseExpired, token);
             await tx.CommitAsync(CancellationToken.None);
             logger.LogWarning("API recovered expired job lease. JobId: {JobId}. JobType: {JobType}. Attempt: {Attempt}. State: {State}.", job.JobId, job.JobType, job.Attempt, nextState);
             return null;
         }
 
-        if (job is null || job.State != ScheduledJobState.Pending || job.AvailableAtUtc > now)
+        if (job is null || job.State != ScheduledJobState.Pending || job.AvailableAtUtc > now) {
+            await tx.CommitAsync(token);
             return null;
+        }
 
         var encPlan = IsEncMember(job) ? await ReadEncRowAsync(db, tx, job.JobId, requireCurrent: true, token) : null;
         if (IsEncMember(job) && encPlan is null) {
@@ -255,8 +281,7 @@ public sealed partial class ScheduledJobRepository(DbConnectionFactory connectio
         await using var tx = (SqlTransaction)await db.BeginTransactionAsync(token);
 
         var job = await LockJobAsync(db, tx, jobId, token);
-        if (job is null || job.OperationId != lease.OperationId || (failure == JobFailureCode.ResultRejected && !IsEncMember(job) && job.JobType != ScheduledJobType.ExportBathymetricSurface) ||
-            ((int)failure >= (int)JobFailureCode.BathymetricInvalidSource && job.JobType != ScheduledJobType.ExportBathymetricSurface))
+        if (job is null || job.OperationId != lease.OperationId || !AcceptsFailure(job.JobType, failure))
             return null;
 
         var attempt = await db.QuerySingleOrDefaultAsync<AttemptRow>(new CommandDefinition("""
@@ -273,7 +298,7 @@ public sealed partial class ScheduledJobRepository(DbConnectionFactory connectio
         if (!job.CanUse(lease, now))
             return null;
 
-        var next = GetFailureState(job.Attempt, job.MaxAttempts, failure);
+        var next = IsPublication(job.JobType) ? ScheduledJobState.Failed : GetFailureState(job.Attempt, job.MaxAttempts, failure);
         await ResolveAttemptAsync(db, tx, job, now, next, FailedReceipt, failure, token);
         await tx.CommitAsync(CancellationToken.None);
         return new JobReceipt(next);
@@ -286,9 +311,13 @@ public sealed partial class ScheduledJobRepository(DbConnectionFactory connectio
     /// <returns>Failed for deterministic rejection or exhausted attempts, otherwise Pending.</returns>
     internal static ScheduledJobState GetFailureState(int attempt, int maxAttempts, JobFailureCode failure) =>
         failure == JobFailureCode.BathymetricCancelled ? ScheduledJobState.Cancelled :
-        attempt >= maxAttempts || failure is JobFailureCode.ExecutionNotImplemented or JobFailureCode.ResultRejected or
-            JobFailureCode.BathymetricInvalidSource or JobFailureCode.BathymetricValidationFailed
-            ? ScheduledJobState.Failed : ScheduledJobState.Pending;
+        attempt < maxAttempts && IsTransient(failure) ? ScheduledJobState.Pending : ScheduledJobState.Failed;
+
+    /// <summary>Only known recoverable outcomes may reuse immutable work. Unknown classifications fail closed.</summary>
+    private static bool IsTransient(JobFailureCode failure) => failure is JobFailureCode.ExecutionFailed or JobFailureCode.LeaseExpired or
+        JobFailureCode.CompilerUnavailable or JobFailureCode.ValidatorUnavailable or JobFailureCode.TransferInterrupted or
+        JobFailureCode.ExecutionTimeout or JobFailureCode.RegistrationUnavailable or JobFailureCode.BathymetricProductionFailed or
+        JobFailureCode.BathymetricValidatorUnavailable or JobFailureCode.BathymetricArtifactUploadFailed;
 
     /// <summary>Stops a job from accepting further claims or results.</summary>
     /// <param name="jobId">Job to cancel.</param>
@@ -373,12 +402,14 @@ public sealed partial class ScheduledJobRepository(DbConnectionFactory connectio
             UPDATE dbo.JobReceipt
             SET receipt_kind = @ReceiptKind, receipt_state = @State, receipt_failure = @Failure,
                 received_at_utc = @Now, result_sha256 = @ResultHash
-            WHERE lease_id = @LeaseId;
+            WHERE lease_id = @LeaseId AND job_id = @JobId AND receipt_kind IS NULL;
+            IF @@ROWCOUNT <> 1 THROW 51001, 'Attempt already resolved.', 1;
             UPDATE dbo.Job
             SET state = @State, available_at_utc = @Available, finished_at_utc = @Finished,
                 lease_id = NULL, lease_expires_at_utc = NULL, last_failure = @Failure
-            WHERE job_id = @JobId;
-            """, new { job.JobId, job.LeaseId, ReceiptKind = receiptKind, State = (int)next, Failure = (int?)failure, Now = now, ResultHash = resultHash,
+            WHERE job_id = @JobId AND operation_id = @OperationId AND state = 1 AND lease_id = @LeaseId;
+            IF @@ROWCOUNT <> 1 THROW 51002, 'Attempt no longer owns this job.', 1;
+            """, new { job.JobId, job.OperationId, job.LeaseId, ReceiptKind = receiptKind, State = (int)next, Failure = (int?)failure, Now = now, ResultHash = resultHash,
                 Available = available, Finished = retry ? (DateTimeOffset?)null : now }, tx, cancellationToken: token));
     }
 
@@ -416,8 +447,13 @@ public sealed partial class ScheduledJobRepository(DbConnectionFactory connectio
         public ClaimedJob Claim(Guid instanceId, DateTimeOffset now) =>
             new(JobId, JobType, new JobLease(instanceId, OperationId, LeaseId!.Value), LeaseExpiresAtUtc!.Value - now, Attempt);
 
+        public bool LeaseExpired { get; init; }
+        public bool LongPending { get; init; }
+        public string? CapabilityObservation { get; init; }
+
         public ScheduledJobStatus Status() =>
             new(JobId, OperationId, JobType, State, CreatedAtUtc, AvailableAtUtc, FinishedAtUtc, Attempt, MaxAttempts, CancellationRequested, LastFailure) {
+                LeaseExpired = LeaseExpired, LongPending = LongPending, CapabilityObservation = CapabilityObservation,
                 DatasetName = DatasetName,
                 ProductSpecification = TargetSpecification is { } specification ? ProductSpecificationNames.Format(specification) : null,
                 PackageName = PackageName,

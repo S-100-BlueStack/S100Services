@@ -54,7 +54,7 @@ public sealed partial class ScheduledJobRepository
             return;
         if (member is not null)
             await SetEncStateAsync(db, tx, member, ProductState.Error, "ENC_SCHEDULED_CATALOGUE_CHANGED", token);
-        await ResolveAttemptAsync(db, tx, job, now, ScheduledJobState.Superseded, FailedReceipt, JobFailureCode.ExecutionFailed, token);
+        await ResolveAttemptAsync(db, tx, job, now, ScheduledJobState.Superseded, FailedReceipt, JobFailureCode.VersionConflict, token);
         await tx.CommitAsync(CancellationToken.None);
     }
 
@@ -131,8 +131,7 @@ public sealed partial class ScheduledJobRepository
         now = await UtcNowAsync(db, tx, token);
         if (!job.CanUse(lease, now))
             return null;
-        // S-57 exports are distribution-ready without SevenCs validation.
-        var needsValidation = compile && member.Specification == "S101";
+        var needsValidation = compile;
         var next = needsValidation ? ProductState.Exported
             : validationPassed == false ? ProductState.Error : ProductState.ReadyForDistribution;
         var stateHistory = await SetEncStateAsync(db, tx, member, next, validationPassed == false ? "SEVENCS_VALIDATION_FAILED" : null, token);
@@ -140,7 +139,7 @@ public sealed partial class ScheduledJobRepository
         if (needsValidation && exchangeSet is Guid artifactId) {
             // Reserve validation only after recording the exact candidate as Exported in this transaction.
             await SetEncStateAsync(db, tx, member, ProductState.Validating, null, token);
-            await CreateValidationAsync(db, tx, member, artifactId, now, 1, token);
+            await CreateValidationAsync(db, tx, member, artifactId, now, AttemptBudget, token);
         }
 
         now = await UtcNowAsync(db, tx, token);
