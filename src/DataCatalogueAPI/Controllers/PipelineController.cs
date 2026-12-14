@@ -143,8 +143,9 @@ namespace DataCatalague.Api.Controllers.V1
                 catch (WorkspaceConflictException exception) { return this.Problem(title: exception.Message, statusCode: StatusCodes.Status409Conflict); }
             }
 
-            /// <summary>Reads a bounded page of Workspace geometries with current, Pipeline-bound Package memberships.</summary>
+            /// <summary>Reads a bounded page of Workspace geometries with current, Pipeline-bound Package memberships. Set includeAoi=false to omit Package AOIs.</summary>
             [HttpGet("{id}/workspaces/overview")]
+            [TypeFilter(typeof(WorkspacePackagesResultTimingFilter))]
             [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
             [ProducesResponseType<PagedResponse<WorkspaceOverviewResponse>>(StatusCodes.Status200OK)]
             [ProducesResponseType<ProblemDetails>(StatusCodes.Status400BadRequest)]
@@ -152,8 +153,8 @@ namespace DataCatalague.Api.Controllers.V1
             public async Task<ActionResult<PagedResponse<WorkspaceOverviewResponse>>> GetWorkspaceOverview(
                 string id, CancellationToken cancellationToken,
                 [FromQuery, Range(1, int.MaxValue)] int page = 1,
-                [FromQuery, Range(1, 20)] int pageSize = DefaultPageSize) {
-                try { return this.Ok(await workspaceService.GetOverviewAsync(id, page, pageSize, cancellationToken)); }
+                [FromQuery, Range(1, 20)] int pageSize = DefaultPageSize, [FromQuery] bool includeAoi = true) {
+                try { return this.Ok(await workspaceService.GetOverviewAsync(id, page, pageSize, cancellationToken, includeAoi)); }
                 catch (KeyNotFoundException exception) { return this.Problem(title: exception.Message, statusCode: StatusCodes.Status404NotFound); }
                 catch (InvalidDataException exception) { return this.Problem(title: exception.Message, statusCode: StatusCodes.Status400BadRequest); }
             }
@@ -174,16 +175,16 @@ namespace DataCatalague.Api.Controllers.V1
                 catch (WorkspaceConflictException exception) { return this.Problem(title: exception.Message, statusCode: StatusCodes.Status409Conflict); }
             }
 
-            /// <summary>Lists bound packages and their simple Esri JSON AOIs intersecting this workspace.</summary>
+            /// <summary>Lists bound packages intersecting this workspace. Set includeAoi=false to omit Package AOIs.</summary>
             [HttpGet("{id}/workspaces/{workspace}/packages")]
             [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
             [TypeFilter(typeof(WorkspacePackagesResultTimingFilter))]
             [ProducesResponseType<PagedResponse<WorkspacePackageResponse>>(StatusCodes.Status200OK)]
             [ProducesResponseType<ProblemDetails>(StatusCodes.Status400BadRequest)]
             [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
-            public async Task<ActionResult<PagedResponse<WorkspacePackageResponse>>> GetWorkspacePackages(string id, string workspace, CancellationToken cancellationToken, [FromQuery, Range(1, int.MaxValue)] int page = 1, [FromQuery, Range(1, PackageRepository.MaximumPageSize)] int pageSize = DefaultPageSize) {
+            public async Task<ActionResult<PagedResponse<WorkspacePackageResponse>>> GetWorkspacePackages(string id, string workspace, CancellationToken cancellationToken, [FromQuery, Range(1, int.MaxValue)] int page = 1, [FromQuery, Range(1, PackageRepository.MaximumPageSize)] int pageSize = DefaultPageSize, [FromQuery] bool includeAoi = true) {
                 try {
-                    var result = await workspaceService.GetPackagesAsync(id, workspace, page, pageSize, cancellationToken);
+                    var result = await workspaceService.GetPackagesAsync(id, workspace, page, pageSize, cancellationToken, includeAoi);
                     return this.Ok(result);
                 }
                 catch (KeyNotFoundException exception) { return this.Problem(title: exception.Message, statusCode: StatusCodes.Status404NotFound); }

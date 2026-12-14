@@ -48,14 +48,17 @@ remains independent.
   the distinct compiler/reviewer account scenario remain unconfirmed.
 - **PAGE-02.** Discovery is complete and the A/B/C direction is approved.
   The user locally accepted and committed BE-01 at
-  `8faeebd054163c97a768d28513b754a15d51ecee`. The FE-01 candidate uses the
+  `8faeebd054163c97a768d28513b754a15d51ecee`. The accepted PAGE-02A frontend uses the
   [exact-ID metadata contract](BACKEND_CONTRACTS.md#page-02a-be-01---exact-id-package-metadata)
   for authoritative multi-ID reads, preserving the bounded list shortcut
   and independent full Workspace membership. In controlled transport
   fixtures, 250 and 2,500 metadata requests became 2 and 13 batches,
   respectively. Native browser, IIS and CoreHost performance remains
-  unmeasured. Local FE acceptance is pending and deployment order is
-  backend first. B evaluates membership geometry omission. C considers
+  unmeasured. The user reported FE acceptance at
+  `a43331d447d8f77cb7e7faa97481074a926b10b2`. Deployment is unverified.
+  The B backend candidate skips response AOI hydration only on explicit
+  opt-out. Review and Windows measurements must precede frontend adoption.
+  C remains parked and would consider
   server-side filtering and complete-group pagination if measurements
   justify it. Preserve all matching map contexts and independent Workspace
   counts. See the [tracker](PROJECT_TRACKER.md) for fixture evidence.

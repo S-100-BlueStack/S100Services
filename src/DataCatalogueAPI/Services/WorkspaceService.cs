@@ -326,7 +326,7 @@ public sealed class WorkspaceService(InMemoryEventStore eventStore, StreamNameMa
     }
 
     /// <summary>Returns a page of bound packages whose current stored AOIs intersect this workspace.</summary>
-    public async Task<PagedResponse<WorkspacePackageResponse>> GetPackagesAsync(string pipelineId, string workspaceId, int page, int pageSize, CancellationToken cancellationToken) {
+    public async Task<PagedResponse<WorkspacePackageResponse>> GetPackagesAsync(string pipelineId, string workspaceId, int page, int pageSize, CancellationToken cancellationToken, bool includeAoi = true) {
         if (page < 1 || pageSize is < 1 or > PackageRepository.MaximumPageSize) { throw new InvalidDataException("Page must be positive and pageSize must be from 1 to 200."); }
         cancellationToken.ThrowIfCancellationRequested();
         var total = Stopwatch.StartNew();
@@ -340,13 +340,15 @@ public sealed class WorkspaceService(InMemoryEventStore eventStore, StreamNameMa
         var spatialQueryMs = 0.0;
         var packageHydrationMs = 0.0;
         var responseBuildMs = 0.0;
+        int? spatialQueryCount = null;
+        int? aoiHydrationAttempts = null;
         var matchCount = 0;
         var returnedCount = 0;
         var outcome = "Failed";
         try {
             var workspace = FindWorkspace(await GetPipelineAsync(pipelineId, cancellationToken), workspaceId);
             eventStateMs = total.Elapsed.TotalMilliseconds;
-            var pageData = await readBatcher.ReadAsync(pipelineId, workspace.GeometryRef, page, pageSize, cancellationToken);
+            var pageData = await readBatcher.ReadAsync(pipelineId, workspace.GeometryRef, page, pageSize, cancellationToken, includeAoi);
             batchSize = pageData.BatchSize;
             batchWaitMs = pageData.BatchWaitMs;
             queueWaitMs = pageData.ArcGisQueueWaitMs;
@@ -355,6 +357,8 @@ public sealed class WorkspaceService(InMemoryEventStore eventStore, StreamNameMa
             packageScopeMs = pageData.PackageScopeMs;
             spatialQueryMs = pageData.SpatialQueryMs;
             packageHydrationMs = pageData.PackageHydrationMs;
+            spatialQueryCount = pageData.SpatialQueryCount;
+            aoiHydrationAttempts = pageData.AoiHydrationAttempts;
             matchCount = pageData.TotalCount;
             var responseTimer = Stopwatch.StartNew();
             IReadOnlyList<WorkspacePackageResponse> items;
@@ -373,14 +377,14 @@ public sealed class WorkspaceService(InMemoryEventStore eventStore, StreamNameMa
         }
         finally {
             logger.LogInformation(
-                "Workspace packages read {Outcome}. PipelineId: {PipelineId}, WorkspaceId: {WorkspaceId}, Page: {Page}, PageSize: {PageSize}, Matches: {MatchCount}, Returned: {ReturnedCount}, BatchSize: {BatchSize}, EventStateMs: {EventStateMs}, BatchWaitMs: {BatchWaitMs}, ArcGisQueueWaitMs: {ArcGisQueueWaitMs}, WorkspaceScopeMs: {WorkspaceScopeMs}, WorkspaceGeometryMs: {WorkspaceGeometryMs}, PackageScopeMs: {PackageScopeMs}, SpatialQueryMs: {SpatialQueryMs}, PackageHydrationMs: {PackageHydrationMs}, ResponseBuildMs: {ResponseBuildMs}, TotalMs: {TotalMs}.",
-                outcome, pipelineId, workspaceId, page, pageSize, matchCount, returnedCount, batchSize, eventStateMs, batchWaitMs, queueWaitMs, workspaceScopeMs, workspaceGeometryMs, packageScopeMs, spatialQueryMs, packageHydrationMs, responseBuildMs, total.Elapsed.TotalMilliseconds);
+                "Workspace packages read {Outcome}. PipelineId: {PipelineId}, WorkspaceId: {WorkspaceId}, Page: {Page}, PageSize: {PageSize}, Matches: {MatchCount}, Returned: {ReturnedCount}, IncludeAoi: {IncludeAoi}, SpatialQueryCount: {SpatialQueryCount}, AoiHydrationAttempts: {AoiHydrationAttempts}, BatchSize: {BatchSize}, EventStateMs: {EventStateMs}, BatchWaitMs: {BatchWaitMs}, ArcGisQueueWaitMs: {ArcGisQueueWaitMs}, WorkspaceScopeMs: {WorkspaceScopeMs}, WorkspaceGeometryMs: {WorkspaceGeometryMs}, PackageScopeMs: {PackageScopeMs}, SpatialQueryMs: {SpatialQueryMs}, PackageHydrationMs: {PackageHydrationMs}, ResponseBuildMs: {ResponseBuildMs}, TotalMs: {TotalMs}.",
+                outcome, pipelineId, workspaceId, page, pageSize, matchCount, returnedCount, includeAoi, spatialQueryCount, aoiHydrationAttempts, batchSize, eventStateMs, batchWaitMs, queueWaitMs, workspaceScopeMs, workspaceGeometryMs, packageScopeMs, spatialQueryMs, packageHydrationMs, responseBuildMs, total.Elapsed.TotalMilliseconds);
         }
     }
 
     /// <summary>Loads a bounded page of Workspace polygons and Pipeline-scoped Package membership in one ArcGIS action.</summary>
     public async Task<PagedResponse<WorkspaceOverviewResponse>> GetOverviewAsync(
-        string pipelineId, int page, int pageSize, CancellationToken cancellationToken) {
+        string pipelineId, int page, int pageSize, CancellationToken cancellationToken, bool includeAoi = true) {
         if (page < 1 || pageSize is < 1 or > 20) {
             throw new InvalidDataException("Page must be positive and pageSize must be from 1 to 20.");
         }
@@ -393,12 +397,11 @@ public sealed class WorkspaceService(InMemoryEventStore eventStore, StreamNameMa
         var selected = offset >= allWorkspaces.Length
             ? Array.Empty<Workspace>()
             : allWorkspaces.Skip((int)offset).Take(pageSize).ToArray();
-        if (selected.Length == 0) {
-            cancellationToken.ThrowIfCancellationRequested();
-            return new PagedResponse<WorkspaceOverviewResponse> {
-                Items = [], Page = page, PageSize = pageSize, TotalCount = allWorkspaces.Length,
-            };
-        }
+        var spatialQueryCount = 0;
+        var aoiHydrationAttempts = 0;
+        var spatialQueryMs = 0.0;
+        var packageHydrationMs = 0.0;
+        var responseBuildMs = 0.0;
 
         var queueWaitMs = 0.0;
         var workspaceScopeMs = 0.0;
@@ -406,7 +409,7 @@ public sealed class WorkspaceService(InMemoryEventStore eventStore, StreamNameMa
         var geometryFailures = 0;
         var packageFailures = 0;
         var queuedAt = Stopwatch.GetTimestamp();
-        var items = await dispatcher.ExecuteAsync<IReadOnlyList<WorkspaceOverviewResponse>>(() => {
+        IReadOnlyList<WorkspaceOverviewResponse> items = selected.Length == 0 ? [] : await dispatcher.ExecuteAsync<IReadOnlyList<WorkspaceOverviewResponse>>(() => {
             queueWaitMs = Stopwatch.GetElapsedTime(queuedAt).TotalMilliseconds;
             cancellationToken.ThrowIfCancellationRequested();
             // Both datasets are opened once for this bounded page, not once per HTTP request.
@@ -430,7 +433,7 @@ public sealed class WorkspaceService(InMemoryEventStore eventStore, StreamNameMa
                 }
                 queryIndices[index] = queries.Count;
                 // Keep the existing membership ordering, current-AOI filter and per-Workspace pagination.
-                queries.Add(new WorkspacePackagePageQuery(pipelineId, polygon, 1, PackageRepository.MaximumPageSize, cancellationToken));
+                queries.Add(new WorkspacePackagePageQuery(pipelineId, polygon, 1, PackageRepository.MaximumPageSize, cancellationToken, includeAoi));
             }
 
             IReadOnlyList<WorkspacePackagePageReadResult> packagePages = [];
@@ -443,6 +446,13 @@ public sealed class WorkspaceService(InMemoryEventStore eventStore, StreamNameMa
                 }
             }
             cancellationToken.ThrowIfCancellationRequested();
+            foreach (var nativePage in packagePages) {
+                spatialQueryCount += nativePage.SpatialQueryCount;
+                aoiHydrationAttempts += nativePage.AoiHydrationAttempts;
+                spatialQueryMs += nativePage.SpatialQueryMs;
+                packageHydrationMs += nativePage.PackageHydrationMs;
+            }
+            var buildStarted = Stopwatch.GetTimestamp();
             var results = new WorkspaceOverviewResponse[selected.Length];
             for (var index = 0; index < selected.Length; index++) {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -495,13 +505,16 @@ public sealed class WorkspaceService(InMemoryEventStore eventStore, StreamNameMa
                     new WorkspaceOverviewSummary(workspace.Id, workspace.DisplayName, workspace.DisplayScale, owner, null), json, pageData);
             }
             cancellationToken.ThrowIfCancellationRequested();
+            responseBuildMs = Stopwatch.GetElapsedTime(buildStarted).TotalMilliseconds;
             return results;
         });
 
         cancellationToken.ThrowIfCancellationRequested();
         logger.LogInformation(
-            "Workspace overview read Succeeded. PipelineId: {PipelineId}, Page: {Page}, PageSize: {PageSize}, Workspaces: {WorkspaceCount}, GeometryFailures: {GeometryFailures}, PackageFailures: {PackageFailures}, EventStateMs: {EventStateMs}, ArcGisQueueWaitMs: {ArcGisQueueWaitMs}, WorkspaceScopeMs: {WorkspaceScopeMs}, PackageScopeMs: {PackageScopeMs}, TotalMs: {TotalMs}.",
-            pipelineId, page, pageSize, items.Count, geometryFailures, packageFailures,
+            "Workspace overview read Succeeded. PipelineId: {PipelineId}, Page: {Page}, PageSize: {PageSize}, Workspaces: {WorkspaceCount}, GeometryFailures: {GeometryFailures}, PackageFailures: {PackageFailures}, IncludeAoi: {IncludeAoi}, Matches: {MatchCount}, Returned: {ReturnedCount}, SpatialQueryCount: {SpatialQueryCount}, AoiHydrationAttempts: {AoiHydrationAttempts}, SpatialQueryMs: {SpatialQueryMs}, PackageHydrationMs: {PackageHydrationMs}, ResponseBuildMs: {ResponseBuildMs}, EventStateMs: {EventStateMs}, ArcGisQueueWaitMs: {ArcGisQueueWaitMs}, WorkspaceScopeMs: {WorkspaceScopeMs}, PackageScopeMs: {PackageScopeMs}, TotalMs: {TotalMs}.",
+            pipelineId, page, pageSize, items.Count, geometryFailures, packageFailures, includeAoi,
+            items.Sum(item => item.Packages?.TotalCount ?? 0), items.Sum(item => item.Packages?.Items.Count ?? 0),
+            spatialQueryCount, aoiHydrationAttempts, spatialQueryMs, packageHydrationMs, responseBuildMs,
             eventStateMs, queueWaitMs, workspaceScopeMs, packageScopeMs, total.Elapsed.TotalMilliseconds);
         return new PagedResponse<WorkspaceOverviewResponse> {
             Items = items, Page = page, PageSize = pageSize, TotalCount = allWorkspaces.Length,
@@ -595,7 +608,12 @@ public sealed class WorkspaceService(InMemoryEventStore eventStore, StreamNameMa
         for (var index = 0; index < result.Length; index++) {
             token.ThrowIfCancellationRequested();
             var row = rows[index];
-            result[index] = new(row.PackageId, row.ShortId, JsonSerializer.Deserialize<JsonElement>(row.AoiJson),
+            // Undefined is reserved for deliberately unhydrated rows and omitted by the property serializer.
+            var aoi = row.AoiJson is null ? default : JsonSerializer.Deserialize<JsonElement>(row.AoiJson);
+            if (row.AoiJson is not null && aoi.ValueKind != JsonValueKind.Object) {
+                throw new JsonException("Expected an Esri JSON object for the Package AOI.");
+            }
+            result[index] = new(row.PackageId, row.ShortId, aoi,
                 JobStatusResponse.FromSnapshot(statuses[index]));
         }
         return result;

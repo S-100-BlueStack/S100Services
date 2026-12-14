@@ -649,6 +649,38 @@ geometry and manual Packages refresh, respectively. See
 [frontend validation](../DataCatalogue/docs/DC_PERF_FE_01_VALIDATION.md)
 for the original checks and local measurement instructions.
 
+### Optional membership AOIs (PAGE-02B-BE-01)
+
+Only these application-relative GET routes accept the optional boolean query
+parameter `includeAoi`. Set it independently on each page.
+
+- `/v1/pipelines/{pipelineId}/workspaces/overview`
+- `/v1/pipelines/{pipelineId}/workspaces/{workspaceId}/packages`
+
+Omission and `true` return the stored Package `aoi` Esri JSON object with its
+spatial reference. The MCP tool keeps its existing inputs and full output.
+Invalid boolean values yield 400. With `false`, the property is absent on
+every member. The indexed intersection, active binding, current reference,
+canonical order, paging, contextual status, Workspace polygon and ownership
+evidence remain unchanged. Membership alone does not validate the subsequent
+response shape lookup. Only full reads perform that extra lookup, shape
+validation, Esri JSON conversion and parsing. A full hydration failure still
+fails the individual read or makes that overview membership page unavailable.
+
+Service logs record `IncludeAoi`, `SpatialQueryCount` (calls to the membership
+query, including attempts that fail before cursor creation) and
+`AoiHydrationAttempts` (actual calls to ReadAoi). Continuation metrics are
+per page. A failed or canceled read without a returned native result has
+unknown counters. Overview sums native attempts and phase durations across
+its first pages, including failed pages returned by the repository. Matches
+and returned rows count only available pages. Check failure fields and
+warnings before comparing successful runs. Empty overview pages bypass STA.
+`PackageHydrationMs` includes paging and row assembly even with zero AOI
+reads. `ResponseBuildMs` covers status and DTO mapping and, for overview,
+Workspace serialization and owner projection. `TotalMs` covers service time.
+The separate MVC result duration includes serialization and response writing.
+Measure end-to-end HTTP independently. No native speedup is established.
+
 ## Package search and pagination
 
 `GET /v1/packages` uses the configured API base path and returns a bounded page

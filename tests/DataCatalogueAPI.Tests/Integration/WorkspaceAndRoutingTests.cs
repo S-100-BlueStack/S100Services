@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text;
 using ArcGIS.Core.Data;
 using DataCatalague.Api.Configuration;
@@ -46,12 +47,115 @@ public sealed class WorkspaceAndRoutingTests(CatalogueFixture runtime) : Catalog
         var paths = openApi.RootElement.GetProperty("paths");
         Assert.True(paths.TryGetProperty("/v1/pipelines", out _));
         Assert.False(paths.TryGetProperty("/api/v1/pipelines", out _));
+        var routes = paths.EnumerateObject().Where(path => path.Value.TryGetProperty("get", out var get)
+            && get.TryGetProperty("parameters", out var parameters)
+            && parameters.EnumerateArray().Any(parameter => parameter.GetProperty("name").GetString() == "includeAoi")).ToArray();
+        Assert.Equal(new[] { "/v1/pipelines/{id}/workspaces/overview", "/v1/pipelines/{id}/workspaces/{workspace}/packages" },
+            routes.Select(route => route.Name).Order(StringComparer.Ordinal));
+        foreach (var route in routes) {
+            var parameter = route.Value.GetProperty("get").GetProperty("parameters").EnumerateArray()
+                .Single(item => item.GetProperty("name").GetString() == "includeAoi");
+            Assert.Equal("query", parameter.GetProperty("in").GetString());
+            Assert.False(parameter.TryGetProperty("required", out var required) && required.GetBoolean());
+            Assert.Equal("boolean", parameter.GetProperty("schema").GetProperty("type").GetString());
+        }
+        var schema = openApi.RootElement.GetProperty("components").GetProperty("schemas").GetProperty("WorkspacePackageResponse");
+        Assert.True(schema.GetProperty("properties").TryGetProperty("aoi", out _));
+        if (schema.TryGetProperty("required", out var fields)) {
+            Assert.DoesNotContain("aoi", fields.EnumerateArray().Select(field => field.GetString()));
+        }
         using var openApiV2 = JsonDocument.Parse(await mounted.Client.GetStringAsync("/api/openapi/v2.json"));
         // Check the document under PathBase without assuming optional sample endpoints are compiled.
         foreach (var path in openApiV2.RootElement.GetProperty("paths").EnumerateObject()) {
             Assert.False(path.Name.StartsWith("/api/", StringComparison.OrdinalIgnoreCase),
                 $"OpenAPI v2 path includes the IIS application prefix: {path.Name}");
         }
+    }
+
+    [Theory]
+    [InlineData("/v1/pipelines/missing/workspaces/overview")]
+    [InlineData("/v1/pipelines/missing/workspaces/00000000-0000-0000-0000-000000000001/packages")]
+    public async Task Membership_option_preserves_validation_and_access(string path) {
+        Assert.Equal(HttpStatusCode.BadRequest, (await this.Client.GetAsync(path + "?includeAoi=invalid")).StatusCode);
+        var lean = path + "?includeAoi=false";
+        Assert.Equal(HttpStatusCode.NotFound, (await this.Client.GetAsync(lean)).StatusCode);
+        this.Client.DefaultRequestHeaders.Remove(TestAuthentication.UserHeader);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await this.Client.GetAsync(lean)).StatusCode);
+        this.User(@"PROD\outsider");
+        this.Client.DefaultRequestHeaders.Add("X-Test-DenyAccess", "true");
+        Assert.Equal(HttpStatusCode.Forbidden, (await this.Client.GetAsync(lean)).StatusCode);
+    }
+
+    private async Task CompareMembership(string path, bool overview) {
+        async Task<JsonNode> Read(string suffix) {
+            using var response = await this.Client.GetAsync(path + suffix);
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            Assert.True(response.Headers.CacheControl?.NoStore);
+            return JsonNode.Parse(await response.Content.ReadAsStringAsync())!;
+        }
+        var expected = await Read("");
+        Assert.True(JsonNode.DeepEquals(expected, await Read("&includeAoi=true")));
+        static void Strip(JsonNode page) {
+            foreach (var member in page["items"]!.AsArray()) {
+                Assert.NotNull(member!["aoi"]!["spatialReference"]);
+                Assert.True(member.AsObject().Remove("aoi"));
+            }
+        }
+        if (overview) {
+            foreach (var item in expected["items"]!.AsArray()) {
+                if (item!["packages"] is { } page) { Strip(page); }
+            }
+        }
+        else { Strip(expected); }
+        Assert.True(JsonNode.DeepEquals(expected, await Read("&includeAoi=false")));
+    }
+
+    private async Task AssertMixedReads(string pipeline, string workspace, string[] ordered) {
+        var reference = $"surface::{workspace}";
+        var coverage = this.App.Services.GetRequiredService<DispatchRepository>();
+        var repository = this.App.Services.GetRequiredService<PackageRepository>();
+        using var batch = new WorkspacePackageReadBatcher(this.Runtime.Dispatcher, coverage, repository);
+        var cancelled = new CancellationToken(true);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => batch.ReadAsync(pipeline, reference, 1, 1, cancelled, false));
+
+        // Warm both async paths before attempting the six-millisecond coalescing window.
+        await batch.ReadGeometryAsync(pipeline, reference, default);
+        await batch.ReadAsync(pipeline, reference, 1, 1, default);
+        for (var attempt = 0; attempt < 3; attempt++) {
+            var full = batch.ReadAsync(pipeline, reference, 1, 1, default);
+            var lean = batch.ReadAsync(pipeline, reference, 2, 1, default, false);
+            var geometry = batch.ReadGeometryAsync(pipeline, reference, default);
+            var failed = batch.ReadAsync(pipeline, $"surface::{Guid.NewGuid():D}", 1, 1, default, false);
+            await Assert.ThrowsAsync<InvalidOperationException>(() => failed);
+            var first = await full;
+            var second = await lean;
+            Assert.Equal((1, 1, 3), (first.SpatialQueryCount, first.AoiHydrationAttempts, first.TotalCount));
+            Assert.Equal((1, 0, 3), (second.SpatialQueryCount, second.AoiHydrationAttempts, second.TotalCount));
+            Assert.Equal(ordered[0], Assert.Single(first.Items).PackageId);
+            Assert.NotNull(first.Items[0].AoiJson);
+            Assert.Equal(ordered[1], Assert.Single(second.Items).PackageId);
+            Assert.Null(second.Items[0].AoiJson);
+            Assert.Contains("rings", (await geometry).EsriJson);
+            if (first.BatchSize == 4) { break; }
+            Assert.True(attempt < 2, "Could not exercise a shared four-reader batch.");
+        }
+        await this.Runtime.Dispatcher.ExecuteAsync(() => {
+            var polygon = coverage.GetWorkspaceGeometry(reference, default);
+            var pages = repository.ReadWorkspacePackagePages([
+                new(pipeline, polygon, 1, 2, default),
+                new(pipeline, polygon, 1, 2, cancelled, false),
+                new(pipeline, polygon, 1, 2, default, false),
+                new(pipeline, polygon, 4, 1, default),
+            ], out _);
+            Assert.IsAssignableFrom<OperationCanceledException>(pages[1].Error);
+            Assert.Equal(new[] { 1, 0, 1, 1 }, pages.Select(page => page.SpatialQueryCount));
+            Assert.Equal(new[] { 2, 0, 0, 0 }, pages.Select(page => page.AoiHydrationAttempts));
+            Assert.Equal(3, pages[3].TotalCount);
+            Assert.Equal(pages[0].Items.Select(row => row with { AoiJson = null }), pages[2].Items);
+            return true;
+        });
+        batch.Dispose();
+        await Assert.ThrowsAsync<ObjectDisposedException>(() => batch.ReadAsync(pipeline, reference, 1, 1, default, false));
     }
 
     // Create a workspace, read its polygon, list it and try duplicate names and invalid geometry.
@@ -110,6 +214,13 @@ public sealed class WorkspaceAndRoutingTests(CatalogueFixture runtime) : Catalog
             $"/v1/pipelines/{second.Id}/workspaces/overview"))!;
         Assert.Single(other.Items);
         Assert.Empty(Assert.Single(other.Items).Packages!.Items);
+        await this.CompareMembership($"/v1/pipelines/{second.Id}/workspaces/overview?page=1", true);
+        await this.CompareMembership(legacyPath + "?page=1", false);
+        var mapPath = $"/v1/packages/geometry?pipelineId={first.Id}&page=1&pageSize=200";
+        var before = await this.Client.GetStringAsync(mapPath);
+        await this.CompareMembership($"/v1/pipelines/{first.Id}/workspaces/overview?page=1", true);
+        Assert.Equal(before, await this.Client.GetStringAsync(mapPath));
+        await this.CompareMembership($"/v1/pipelines/{first.Id}/workspaces/{far.Id}/packages?page=1", false);
     }
 
     [Fact]
@@ -129,6 +240,7 @@ public sealed class WorkspaceAndRoutingTests(CatalogueFixture runtime) : Catalog
         Assert.Equal(2, pageOne.TotalPages);
         Assert.Empty(empty.Items);
         Assert.Equal(3, empty.TotalCount);
+        await this.CompareMembership(path + "?page=3&pageSize=2", true);
         Assert.All(pageOne.Items.Concat(pageTwo.Items), item => {
             Assert.NotNull(item.EsriJSON);
             Assert.NotNull(item.Packages);
@@ -337,6 +449,10 @@ public sealed class WorkspaceAndRoutingTests(CatalogueFixture runtime) : Catalog
             repository.DeleteWorkspaceGeometry($"surface::{workspace.Id}");
             return true;
         });
+        var overview = $"/v1/pipelines/{pipeline.Id}/workspaces/overview?page=1";
+        await this.CompareMembership(overview, true);
+        var unavailable = await this.Client.GetFromJsonAsync<PagedResponse<WorkspaceOverviewResponse>>(overview + "&includeAoi=false");
+        Assert.Null(Assert.Single(unavailable!.Items).Packages);
         var path = $"/v1/pipelines/{pipeline.Id}/workspaces/{workspace.Id}/lock";
         this.User(@"PROD\B100001");
         using var read = await this.Client.GetAsync(path);
@@ -723,6 +839,10 @@ public sealed class WorkspaceAndRoutingTests(CatalogueFixture runtime) : Catalog
         }
         Assert.Equal(3, results[3]!.TotalCount);
         Assert.Empty(results[3]!.Items);
+        for (var page = 1; page <= 4; page++) {
+            await this.CompareMembership(path + $"?page={page}&pageSize=1", false);
+        }
+        await this.AssertMixedReads(pipeline.Id, workspace.Id, ordered);
 
         // A rejected Workspace request must not invalidate a concurrent valid page.
         var missing = this.Client.GetAsync($"/v1/pipelines/{pipeline.Id}/workspaces/{Guid.NewGuid():D}/packages");
@@ -757,7 +877,7 @@ public sealed class WorkspaceAndRoutingTests(CatalogueFixture runtime) : Catalog
             using var cancelled = new CancellationTokenSource();
             using var scope = this.App.Services.CreateScope();
             var service = scope.ServiceProvider.GetRequiredService<WorkspaceService>();
-            var canceledRead = service.GetPackagesAsync(pipeline.Id, workspace.Id, 1, 1, cancelled.Token);
+            var canceledRead = service.GetPackagesAsync(pipeline.Id, workspace.Id, 1, 1, cancelled.Token, includeAoi: false);
             var validRead = service.GetPackagesAsync(pipeline.Id, workspace.Id, 1, 1, CancellationToken.None);
             await Task.Delay(20);
             cancelled.Cancel();

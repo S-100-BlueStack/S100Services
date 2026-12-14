@@ -52,6 +52,11 @@ public sealed class McpReadOnlyTests
             Assert.DoesNotContain("currentUser", schema);
             Assert.DoesNotContain("httpContext", schema);
             Assert.NotNull(tool.ProtocolTool.OutputSchema);
+            if (tool.Name == "list_workspace_packages") {
+                var names = tool.ProtocolTool.InputSchema.GetProperty("properties").EnumerateObject().Select(property => property.Name);
+                Assert.Equal(new[] { "page", "pageSize", "pipelineId", "workspaceId" }, names.Order(StringComparer.Ordinal));
+                Assert.Contains("\"aoi\"", JsonSerializer.Serialize(tool.ProtocolTool.OutputSchema));
+            }
             if (tool.Name == "list_packages") {
                 Assert.False(tool.ProtocolTool.InputSchema.GetProperty("properties").TryGetProperty("q", out _));
                 Assert.DoesNotContain("appliedQuery", JsonSerializer.Serialize(tool.ProtocolTool.OutputSchema), StringComparison.OrdinalIgnoreCase);
@@ -103,6 +108,7 @@ public sealed class McpReadOnlyTests
         using var wire = JsonDocument.Parse(JsonSerializer.Serialize(result.StructuredContent));
         var member = wire.RootElement.GetProperty("items")[0];
         Assert.Equal(context.PackageId, member.GetProperty("packageId").GetString());
+        Assert.True(JsonElement.DeepEquals(aoi, member.GetProperty("aoi")));
         var jobStatus = member.GetProperty("jobStatus");
         var reference = jobStatus.GetProperty("compilationEventId");
         if (hasChange) { Assert.Equal(eventId, reference.GetGuid()); }

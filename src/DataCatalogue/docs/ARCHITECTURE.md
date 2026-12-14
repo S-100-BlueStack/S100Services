@@ -608,6 +608,10 @@ drives both list and map context eligibility. The list groups and pages the
 projected rows at 25 unique Packages and keeps the Status and paging controls
 mounted. The full projection drives Package AOIs and their QC popup contexts.
 Workspace counts still come from the authoritative membership snapshot.
+The PAGE-02B backend candidate carries `includeAoi` on each membership
+query, independently of shared Workspace polygons. Only response AOI
+hydration is optional. The frontend keeps the full default and loads
+map AOIs separately through the Package geometry reader.
 Explicit Details uses the existing selected context and geometry owner.
 The Main Map metadata loader retains the complete assigned-list shortcut
 for economical catalogues and a single Package GET for one authoritative

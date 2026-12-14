@@ -1,5 +1,6 @@
 using DataCatalague.Api.Domain;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace DataCatalague.Api.Models.V1;
 
@@ -12,9 +13,11 @@ public sealed record WorkspaceResponse(string Id, string DisplayName, DisplaySca
 /// <summary>A bound package whose stored AOI intersects the workspace.</summary>
 /// <param name="PackageId">The catalogue package identifier.</param>
 /// <param name="ShortId">The source-facing package identifier.</param>
-/// <param name="Aoi">The current simplified package AOI as an Esri JSON object with its stored spatial reference.</param>
+/// <param name="Aoi">The current simplified package AOI as an Esri JSON object with its stored spatial reference. Omitted only for includeAoi=false.</param>
 /// <param name="JobStatus">Current Compilation status in this assignment round and Workspace.</param>
-public sealed record WorkspacePackageResponse(string PackageId, string? ShortId, JsonElement Aoi, JobStatusResponse JobStatus);
+public sealed record WorkspacePackageResponse(string PackageId, string? ShortId,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] JsonElement Aoi,
+    JobStatusResponse JobStatus);
 
 /// <summary>A workspace and its complete coverage polygon.</summary>
 public sealed record WorkspaceDetailResponse(WorkspaceResponse Workspace, string EsriJSON);
