@@ -223,7 +223,7 @@ integration details.
 | 4b       | JOB-01-FE-01                             | Accepted at `0e7c7c7e`. History reader superseded by FE-01 v5.                                                                    |
 | 5        | DC-PACKAGE-QC-01                         | BE-01 accepted at `3adb2ba9`. FE-01 accepted at `748b019f` per the user.                                                          |
 | 6a       | DC-QC-ACTOR-01                           | Locally accepted and committed at `58cfd560`. Deployment and distinct-account verification remain pending.                        |
-| 6b       | PAGE-02A                                 | BE-01 locally accepted and committed. FE-01 batch integration candidate awaits local acceptance.                                  |
+| 6b       | PAGE-02A                                 | BE-01 and FE-01 accepted locally at `8faeebd0` and `a43331d4` respectively.                                                      |
 | 7        | Archive import and external integrations | Verify deferred contracts for WorkZone, Notices to Mariners and other integrations.                                               |
 
 Parallel backend work covers STORE-01, Source URI and BIND-02. Creator UI/UX
@@ -255,15 +255,22 @@ or browser timing. They exclude profile, History, lock and comment requests.
 - **A.** The user reported local BE-01 acceptance and committed
   `8faeebd054163c97a768d28513b754a15d51ecee` with the test namespace import.
   Exact native build, test, body-limit and timing logs are unavailable.
-  The FE-01 candidate calls `POST /v1/packages/metadata/batch` for
+  The accepted FE-01 calls `POST /v1/packages/metadata/batch` for
   authoritative multi-ID loading, with at most 200 IDs per request and two
   concurrent requests per load. It retains the bounded list shortcut,
   guarded detail checks and single-ID read. A required missing ID fails
   verification and preserves last-good state. Deploy BE-01 before FE-01.
-  Local FE acceptance and native measurements remain pending.
-- **B** evaluates opt-in membership AOI omission and avoided native hydration
-  after A measurement. Existing REST/MCP defaults remain compatible.
-- **C** considers server-side filtering and complete-group pagination if
+  The user reported local FE acceptance and commit
+  `a43331d447d8f77cb7e7faa97481074a926b10b2`. Final logs and deployment
+  are unverified.
+- **B** (2026-12-14) PAGE-02B-BE-01 is a backend candidate pending
+  independent review and Windows x64/CoreHost acceptance. Both membership
+  reads can skip response AOI hydration with `includeAoi=false`. Default
+  REST and MCP reads stay full. The frontend remains unchanged. Paired
+  synthetic transport preserved the 7/9/65 request budgets and both edge
+  cases. Require measured native attempts and a repeatable improvement
+  beyond variation before deciding on frontend adoption.
+- **C** remains parked. It considers server-side filtering and complete-group pagination if
   measurements justify it. Define consistent snapshot semantics, full map
   eligibility and independent Workspace counts before selecting an approach.
 

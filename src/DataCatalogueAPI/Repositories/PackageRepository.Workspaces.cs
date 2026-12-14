@@ -15,7 +15,7 @@ public partial class PackageRepository
         spatialQueryMs = result.SpatialQueryMs;
         packageHydrationMs = result.PackageHydrationMs;
         if (result.Error is { } exception) { System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(exception).Throw(); }
-        return (result.Items.Select(item => (item.PackageId, item.ShortId, item.AoiJson)).ToArray(), result.TotalCount);
+        return (result.Items.Select(item => (item.PackageId, item.ShortId, item.AoiJson ?? throw new InvalidOperationException("Missing requested Package AOI."))).ToArray(), result.TotalCount);
     }
 
     /// <summary>Reads independent Workspace package pages with one connection and spatial feature class.</summary>
@@ -33,6 +33,8 @@ public partial class PackageRepository
 
         for (var index = 0; index < reads.Count; index++) {
             var read = reads[index];
+            var spatialQueryCount = 0;
+            var aoiHydrationAttempts = 0;
             var spatialQueryMs = 0.0;
             var packageHydrationMs = 0.0;
             try {
@@ -40,6 +42,7 @@ public partial class PackageRepository
                 var queryTimer = Stopwatch.StartNew();
                 IReadOnlyList<(PackageState Package, ulong BindingPosition)> matches;
                 try {
+                    spatialQueryCount++;
                     matches = this.FindWorkspacePackages(read.PipelineId, read.Geometry, fc, definition, read.CancellationToken);
                 }
                 finally { spatialQueryMs = queryTimer.Elapsed.TotalMilliseconds; }
@@ -53,20 +56,25 @@ public partial class PackageRepository
                         var pageItems = new List<WorkspacePackageRow>(Math.Min(read.PageSize, matches.Count));
                         foreach (var (package, bindingPosition) in matches.Skip((int)offset).Take(read.PageSize)) {
                             read.CancellationToken.ThrowIfCancellationRequested();
-                            // Only the current AOI references that passed the spatial filter are hydrated.
-                            pageItems.Add(new(package.Id!.Value, package.MetaData?.ShortId,
-                                this.ReadAoi(connector, package, read.CancellationToken), bindingPosition));
+                            // Membership is already proven. Count attempts even when ReadAoi throws.
+                            string? aoiJson = null;
+                            if (read.IncludeAoi) {
+                                aoiHydrationAttempts++;
+                                aoiJson = this.ReadAoi(connector, package, read.CancellationToken);
+                                if (string.IsNullOrWhiteSpace(aoiJson)) { throw new InvalidOperationException("Missing requested Package AOI."); }
+                            }
+                            pageItems.Add(new(package.Id!.Value, package.MetaData?.ShortId, aoiJson, bindingPosition));
                         }
                         items = pageItems;
                     }
                     read.CancellationToken.ThrowIfCancellationRequested();
                 }
                 finally { packageHydrationMs = hydrationTimer.Elapsed.TotalMilliseconds; }
-                results[index] = new(items, matches.Count, spatialQueryMs, packageHydrationMs, null);
+                results[index] = new(items, matches.Count, spatialQueryMs, packageHydrationMs, spatialQueryCount, aoiHydrationAttempts, null);
             }
             catch (Exception exception) {
                 // A missing AOI or a canceled caller must not invalidate another page in the batch.
-                results[index] = new([], 0, spatialQueryMs, packageHydrationMs, exception);
+                results[index] = new([], 0, spatialQueryMs, packageHydrationMs, spatialQueryCount, aoiHydrationAttempts, exception);
             }
         }
         return results;

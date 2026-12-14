@@ -239,6 +239,7 @@ public sealed class JobStatusEndpointTests(CatalogueFixture runtime) : Catalogue
         Assert.Equal("jobMembershipChanged", (await Assert.ThrowsAsync<JobStatusConflictException>(() =>
             pendingQc!.WaitAsync(TimeSpan.FromSeconds(10)))).Reason);
         await this.WaitForCount(membership, 0);
+        Assert.Empty((await this.ReadPage(membership + "?includeAoi=false")).Items);
         await this.ExpectConflict(path, "open", done.Revision, "jobMembershipChanged");
 
         using var back = await this.Client.PutAsJsonAsync(geometry, new { aoi = Geometry, points = OriginalDetailPoints });
@@ -246,6 +247,7 @@ public sealed class JobStatusEndpointTests(CatalogueFixture runtime) : Catalogue
         await this.WaitForCount(membership, 1);
         var rematched = Assert.Single((await this.ReadPage(membership)).Items).JobStatus;
         Assert.Equal(ToReadStatus(approved), rematched);
+        Assert.Equal(rematched, Assert.Single((await this.ReadPage(membership + "?includeAoi=false")).Items).JobStatus);
 
         var decision = $"/v1/packages/{package.Id}/discarded";
         using var blockedDiscard = await this.Client.PutAsJsonAsync(decision, new { operationId = Guid.NewGuid(), discarded = true, reason = "Still assigned" });
@@ -261,6 +263,7 @@ public sealed class JobStatusEndpointTests(CatalogueFixture runtime) : Catalogue
         await this.Bind(package.Id, pipeline.Id);
         await this.WaitForCount(membership, 1);
         var current = Assert.Single((await this.ReadPage(membership)).Items).JobStatus;
+        Assert.Equal(current, Assert.Single((await this.ReadPage(membership + "?includeAoi=false")).Items).JobStatus);
         Assert.Equal("open", current.Status);
         Assert.Equal("notReady", current.Qc.Status);
         Assert.Null(current.CompilationEventId);
@@ -384,6 +387,11 @@ public sealed class JobStatusEndpointTests(CatalogueFixture runtime) : Catalogue
         Assert.Equal(HttpStatusCode.InternalServerError, unprovableQc.StatusCode);
         var overview = (await this.Client.GetFromJsonAsync<PagedResponse<WorkspaceOverviewResponse>>($"/v1/pipelines/{pipeline.Id}/workspaces/overview"))!;
         Assert.Null(overview.Items.Single(item => item.Workspace.Id == workspace.Id).Packages);
+        using var reduced = await this.Client.GetAsync(membership + "?includeAoi=false");
+        Assert.Equal(HttpStatusCode.InternalServerError, reduced.StatusCode);
+        var unavailable = await this.Client.GetFromJsonAsync<PagedResponse<WorkspaceOverviewResponse>>(
+            $"/v1/pipelines/{pipeline.Id}/workspaces/overview?includeAoi=false");
+        Assert.All(unavailable!.Items, item => Assert.Null(item.Packages));
     }
 
     [Fact]
@@ -444,6 +452,11 @@ public sealed class JobStatusEndpointTests(CatalogueFixture runtime) : Catalogue
         Assert.Equal((pageMember.PackageId, pageMember.ShortId), (overviewMember.PackageId, overviewMember.ShortId));
         Assert.Equal((pageMember.PackageId, pageMember.ShortId), (toolMember.PackageId, toolMember.ShortId));
         Assert.Equal(expected, pageMember.JobStatus);
+        Assert.Equal(expected, Assert.Single((await this.ReadPage(members + "?includeAoi=false")).Items).JobStatus);
+        var lean = await this.Client.GetFromJsonAsync<PagedResponse<WorkspaceOverviewResponse>>(
+            $"/v1/pipelines/{pipeline.Id}/workspaces/overview?includeAoi=false");
+        Assert.Equal(expected, Assert.Single(lean!.Items.Single(item => item.Workspace.Id == workspace.Id).Packages!.Items).JobStatus);
+        Assert.True(JsonElement.DeepEquals(pageMember.Aoi, toolMember.Aoi));
         Assert.Equal(expected, overviewMember.JobStatus);
         Assert.Equal(expected, toolMember.JobStatus);
         Assert.Equal(pageMember.Aoi.GetRawText(), overviewMember.Aoi.GetRawText());

@@ -33,6 +33,11 @@ public static class OpenApiConfiguration
 
                 options.AddDocumentTransformer<ApiVersionDocumentTransformer>();
                 options.AddSchemaTransformer((schema, context, _) => {
+                    // The positional record constructor also serves full MCP reads.
+                    // Only the REST projection allows this property to be absent.
+                    if (context.JsonTypeInfo.Type == typeof(WorkspacePackageResponse)) {
+                        schema.Required?.Remove("aoi");
+                    }
                     if (context.JsonTypeInfo.Type == typeof(PackageMetadataBatchRequest) && schema.Properties is { } batch) {
                         batch["packageIds"] = new OpenApiSchema {
                             Type = JsonSchemaType.Array,

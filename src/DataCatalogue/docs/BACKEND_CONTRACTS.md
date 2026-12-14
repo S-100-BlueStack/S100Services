@@ -346,6 +346,22 @@ search. Legacy no-`q` calls retain their contract. Individual Package History
 in Assignment uses the same canonical paths as Main Map History.
 Dated page-local search notes below describe their original deliveries.
 
+## PAGE-02B-BE-01 - Optional Package AOIs in membership reads
+
+The backend candidate accepts `includeAoi` on both GET routes below.
+
+- `/v1/pipelines/{pipelineId}/workspaces/overview`
+- `/v1/pipelines/{pipelineId}/workspaces/{workspaceId}/packages`
+
+Omitted or true returns the full stored Esri JSON `aoi` object. False
+omits that key entirely from nested and direct membership rows. Invalid
+booleans return 400. No flag is echoed. Repeat the option on each page.
+Workspace `esriJSON`, ownership, membership order, page totals, status,
+revision and attribution are unchanged. Unknown evidence stays unknown.
+Only response hydration and its validation are skipped. A successful
+membership read cannot guarantee a subsequent full AOI read. MCP retains
+its full response and existing parameters. The frontend sends no option.
+
 ## PAGE-02A-BE-01 - Exact-ID Package metadata
 
 The accepted backend provides `POST /v1/packages/metadata/batch` at the
@@ -374,7 +390,7 @@ locally accepted and committed at `8faeebd054163c97a768d28513b754a15d51ecee`
 as reported by the user. Exact native body-limit probe and timing logs are
 unavailable.
 
-The FE-01 candidate validates the full partition and normalizes found
+The accepted PAGE-02A frontend validates the full partition and normalizes found
 Packages through the ordinary precision-safe Package reader. Main Map
 deduplicates member IDs, retains its bounded assigned-list shortcut and
 uses a single GET when only one authoritative ID is needed. Other

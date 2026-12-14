@@ -27,7 +27,9 @@ public sealed class WorkspacePackageReadBatcher(
         double WorkspaceGeometryMs,
         double PackageScopeMs,
         double SpatialQueryMs,
-        double PackageHydrationMs);
+        double PackageHydrationMs,
+        int SpatialQueryCount,
+        int AoiHydrationAttempts);
 
     internal sealed record GeometryResult(
         string EsriJson,
@@ -41,13 +43,14 @@ public sealed class WorkspacePackageReadBatcher(
 
     private sealed class PendingRead(
         string geometryReference, CancellationToken cancellationToken,
-        string pipelineId, int page = 0, int pageSize = 0)
+        string pipelineId, int page = 0, int pageSize = 0, bool includeAoi = true)
     {
         internal string GeometryReference { get; } = geometryReference;
         internal CancellationToken CancellationToken { get; } = cancellationToken;
         internal string PipelineId { get; } = pipelineId;
         internal int Page { get; } = page;
         internal int PageSize { get; } = pageSize;
+        internal bool IncludeAoi { get; } = includeAoi;
         internal bool IsGeometryOnly => this.Page == 0;
         internal long EnqueuedAt { get; } = Stopwatch.GetTimestamp();
         internal TaskCompletionSource<BatchOutcome> Completion { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -56,8 +59,8 @@ public sealed class WorkspacePackageReadBatcher(
     internal sealed record BatchOutcome(ReadResult? Page, GeometryResult? Geometry, Exception? Error);
 
     internal async Task<ReadResult> ReadAsync(
-        string pipelineId, string geometryReference, int page, int pageSize, CancellationToken cancellationToken) {
-        var outcome = await this.EnqueueAsync(new PendingRead(geometryReference, cancellationToken, pipelineId, page, pageSize)).ConfigureAwait(false);
+        string pipelineId, string geometryReference, int page, int pageSize, CancellationToken cancellationToken, bool includeAoi = true) {
+        var outcome = await this.EnqueueAsync(new PendingRead(geometryReference, cancellationToken, pipelineId, page, pageSize, includeAoi)).ConfigureAwait(false);
         return outcome.Page!;
     }
 
@@ -164,7 +167,7 @@ public sealed class WorkspacePackageReadBatcher(
             if (read.CancellationToken.IsCancellationRequested || read.IsGeometryOnly
                 || geometryResult.Geometry is null || geometryResult.Error is not null) { continue; }
             queryIndices[index] = queries.Count;
-            queries.Add(new(read.PipelineId, geometryResult.Geometry, read.Page, read.PageSize, read.CancellationToken));
+            queries.Add(new(read.PipelineId, geometryResult.Geometry, read.Page, read.PageSize, read.CancellationToken, read.IncludeAoi));
         }
 
         IReadOnlyList<WorkspacePackagePageReadResult> packageResults = [];
@@ -216,7 +219,8 @@ public sealed class WorkspacePackageReadBatcher(
                         pageResult.Items, pageResult.TotalCount, reads.Count,
                         Stopwatch.GetElapsedTime(read.EnqueuedAt, dispatchedAt).TotalMilliseconds,
                         queueWaitMs, workspaceScopeMs, geometryResult.ReadMs, packageScopeMs,
-                        pageResult.SpatialQueryMs, pageResult.PackageHydrationMs), null, null);
+                        pageResult.SpatialQueryMs, pageResult.PackageHydrationMs,
+                        pageResult.SpatialQueryCount, pageResult.AoiHydrationAttempts), null, null);
             }
         }
         return results;
