@@ -40,7 +40,6 @@ export function createPackagePopupPresentation({
       primaryAction: projection?.primaryAction,
       eligibleMembers: projection?.eligibleMembers,
       actionEligibility: projection?.actionEligibility,
-      datasetActions: projection?.datasetActions,
       subject: "package",
     }),
     explanation: projection ? null : PACKAGE_ACTION_UNAVAILABLE,
@@ -155,7 +154,6 @@ function validateWorkflowPresentation(projection, context, attributes) {
     primaryAction: projection.primaryAction,
     eligibleMembers,
     actionEligibility: projection.actionEligibility,
-    datasetActions: projection.datasetActions,
     scheduledSendAt,
     outcomeText:
       projection.primaryAction === "accept" && typeof projection.outcomeText === "string"

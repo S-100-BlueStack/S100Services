@@ -111,9 +111,9 @@ public sealed class BathymetricSurfaceService(IS128Catalogue productManager, DbC
                 ProductActionService.DatasetActions(Specification, state is { TrackId: not null, State: not null } ? new ProductExportTrackRecord {
                     Id = state.TrackId.Value, DatasetName = name, ProductSpecification = Specification, State = state.State.Value,
                     CandidateEdition = state.Edition, CandidateUpdate = state.CandidateUpdate, CandidatePreviousState = state.PreviousState,
-                    IsManuallyFrozen = state.Held, HasActiveWork = state.HasActiveWork, HasBlockingHoldWork = state.HasActiveWork, LatestRevisionId = state.RevisionId, HasExchangeSet = state.HasExchangeSet,
+                    IsManuallyFrozen = state.Held, HasActiveWork = state.HasActiveWork, LatestRevisionId = state.RevisionId, HasExchangeSet = state.HasExchangeSet,
                     HasProtectedDelivery = state.HasProtectedDelivery, HasProtectedDiscardDelivery = state.HasProtectedDiscardDelivery
-                } : null, false, false, false, permissions, publishedEdition.HasValue)
+                } : null, false, false, permissions, publishedEdition.HasValue)
         };
     }
 

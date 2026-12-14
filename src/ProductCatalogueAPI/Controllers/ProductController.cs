@@ -376,11 +376,10 @@ namespace ProductCatalogueAPI.Controllers
             }
             if (attributes.Package is not { } pair) return;
             var inPackage = package is not null;
-            var paused = package?.IsPaused == true;
             attributes.Package = pair with {
-                S101 = pair.S101 with { AvailableActions = ProductActionService.DatasetActions(ProductSpecification.S101, s101, inPackage, paused,
+                S101 = pair.S101 with { AvailableActions = ProductActionService.DatasetActions(ProductSpecification.S101, s101, inPackage,
                     ProductActionService.PeerBlocked(s57), permissions) },
-                S57 = pair.S57 is { } member ? member with { AvailableActions = ProductActionService.DatasetActions(ProductSpecification.S57, s57, inPackage, paused,
+                S57 = pair.S57 is { } member ? member with { AvailableActions = ProductActionService.DatasetActions(ProductSpecification.S57, s57, inPackage,
                     ProductActionService.PeerBlocked(s101), permissions) } : null
             };
         }
@@ -437,7 +436,7 @@ namespace ProductCatalogueAPI.Controllers
                     Name = canonicalName, UsageBand = electronicProduct.specificUsage, DisplayScale = electronicProduct.optimumDisplayScale,
                     Status = isEnc ? ProductStatus.Error : (ProductStatus)state,
                     ErrorMessage = isEnc ? error ?? "The ENC package mapping is unavailable." : error,
-                    AvailableActions = supported && !isEnc ? ProductActionService.DatasetActions(parsed, track, false, false, false, permissions,
+                    AvailableActions = supported && !isEnc ? ProductActionService.DatasetActions(parsed, track, false, false, permissions,
                         electronicProduct.editionNumber.HasValue) : [],
                     Members = [new(canonicalName, ProductSpecificationNames.Format(specification), electronicProduct.editionNumber, electronicProduct.updateNumber,
                         electronicProduct.issueDate, track?.CandidateEdition, track?.CandidateUpdate, state,
@@ -1290,38 +1289,41 @@ namespace ProductCatalogueAPI.Controllers
                 ? NoContent() : Conflict("There is no eligible standalone candidate.");
         }
 
-        /// <summary>Places a manual hold on the exact dataset track while preserving its candidate.</summary>
+        /// <summary>Places a manual hold on a standalone S-102 dataset while preserving its candidate.</summary>
         /// <param name="name">Name of the dataset that owns the hold.</param>
         /// <param name="locks">Coordinates mutations to the same track.</param>
         /// <param name="token">Cancels the hold request.</param>
-        /// <param name="productSpecification">Optional exact specification of the dataset.</param>
+        /// <param name="productSpecification">Optional specification; only S-102 supports a standalone hold.</param>
         /// <returns>HTTP 204 when held, or HTTP 409 when a hold is blocked.</returns>
         [Authorize("productmanager:manage")]
         [HttpPut("{name}/hold")]
         public Task<IActionResult> Hold(string name, [FromServices] IDatasetLockService locks, CancellationToken token,
-            [FromQuery, SwaggerAllowedValues(ProductSpecificationNames.S57, ProductSpecificationNames.S101, ProductSpecificationNames.S102)] string? productSpecification = null) =>
+            [FromQuery, SwaggerAllowedValues(ProductSpecificationNames.S102)] string? productSpecification = null) =>
             SetHoldAsync(name, true, locks, productSpecification, token);
 
-        /// <summary>Releases the manual hold on the exact dataset track.</summary>
+        /// <summary>Releases the manual hold on a standalone S-102 dataset.</summary>
         /// <param name="name">Name of the dataset that owns the hold.</param>
         /// <param name="locks">Coordinates mutations to the same track.</param>
         /// <param name="token">Cancels the release request.</param>
-        /// <param name="productSpecification">Optional exact specification of the dataset.</param>
+        /// <param name="productSpecification">Optional specification; only S-102 supports a standalone hold.</param>
         /// <returns>HTTP 204 when released, or HTTP 409 when a lease still protects the track.</returns>
         [Authorize("productmanager:manage")]
         [HttpDelete("{name}/hold")]
         public Task<IActionResult> Release(string name, [FromServices] IDatasetLockService locks, CancellationToken token,
-            [FromQuery, SwaggerAllowedValues(ProductSpecificationNames.S57, ProductSpecificationNames.S101, ProductSpecificationNames.S102)] string? productSpecification = null) =>
+            [FromQuery, SwaggerAllowedValues(ProductSpecificationNames.S102)] string? productSpecification = null) =>
             SetHoldAsync(name, false, locks, productSpecification, token);
 
-        /// <summary>Resolves an exact dataset before acquiring its independent track hold.</summary>
+        /// <summary>Resolves a standalone bathymetric dataset before acquiring its track hold.</summary>
         private async Task<IActionResult> SetHoldAsync(string name, bool enabled, IDatasetLockService locks, string? productSpecification, CancellationToken token) {
-            if (!ProductSpecificationNames.TryParse(productSpecification, out var selectedSpecification) || selectedSpecification == ProductSpecification.S122)
-                return BadRequest("productSpecification must be S-57, S-101 or S-102.");
+            if (!ProductSpecificationNames.TryParse(productSpecification, out var selectedSpecification) ||
+                selectedSpecification is not (null or ProductSpecification.S102))
+                return BadRequest("Dataset holds are only supported for S-102. Use the ENC package pause control for ENC products.");
             var catalogue = _electronicProductManager;
             var product = ExportProductResolver.Resolve(catalogue, name, selectedSpecification);
             if (product is null)
                 return NotFound();
+            if (product.ProductSpecification != ProductSpecification.S102)
+                return BadRequest("Dataset holds are only supported for S-102. Use the ENC package pause control for ENC products.");
             await using var gate = await locks.TryAcquireAsync(ProductTrackLockKey.For(product.DatasetName, product.ProductSpecification), token);
             if (gate is null)
                 return Conflict("The selected product is busy.");
@@ -1337,8 +1339,7 @@ namespace ProductCatalogueAPI.Controllers
                 var version = await catalogue.ReadElectronicProductVersionAsync(product.DatasetName, product.ProductSpecification.ToString(), token);
                 if (version?.Edition is not int edition || version.Update is not int update)
                     return Conflict("No current published version is available.");
-                var engine = product.ProductSpecification == ProductSpecification.S102 ? ExportEngineKind.Hdf5 : ExportEngineKind.IsoIec8211;
-                track = await _workflowRepository.GetOrCreateTrackAsync(product.DatasetName, product.ProductSpecification, engine, edition, update, token);
+                track = await _workflowRepository.GetOrCreateTrackAsync(product.DatasetName, product.ProductSpecification, ExportEngineKind.Hdf5, edition, update, token);
             }
             if (track.IsManuallyFrozen)
                 return NoContent();

@@ -27,7 +27,7 @@ public sealed class ProductActionServiceTests
     [InlineData(ProductState.Cancelled, ProductAction.Hold)]
     public void StandaloneMatrix(ProductState state, params ProductAction[] expected) {
         var track = Track(ProductSpecification.S102, "BATHY", state);
-        Assert.Equal(expected, ProductActionService.DatasetActions(ProductSpecification.S102, track, false, false, false, Full));
+        Assert.Equal(expected, ProductActionService.DatasetActions(ProductSpecification.S102, track, false, false, Full));
     }
 
     [Fact]
@@ -52,17 +52,60 @@ public sealed class ProductActionServiceTests
         Assert.Empty(ProductActionService.PackageActions(package, source, mapped, Full));
     }
 
+    [Theory]
+    [InlineData(ProductSpecification.S101)]
+    [InlineData(ProductSpecification.S57)]
+    public void EncDatasetsNeverAdvertiseIndependentHoldOrRelease(ProductSpecification specification) {
+        Assert.Empty(ProductActionService.DatasetActions(specification, null, false, false, Full));
+        foreach (var state in Enum.GetValues<ProductState>()) {
+            var track = Track(specification, "SOURCE", state);
+            foreach (var inPackage in new[] { false, true }) {
+                Assert.False(ProductActionService.CanHold(track));
+                var actions = ProductActionService.DatasetActions(specification, track, inPackage, false, Full);
+                Assert.DoesNotContain(ProductAction.Hold, actions);
+                Assert.DoesNotContain(ProductAction.Release, actions);
+                if (inPackage) Assert.Empty(actions);
+            }
+            track.IsManuallyFrozen = true;
+            Assert.Empty(ProductActionService.DatasetActions(specification, track, false, false, Full));
+        }
+    }
+
     [Fact]
-    public void HeldExecutionCanOnlyBeReleasedAfterItsLeaseExpires() {
-        var track = Track(ProductSpecification.S101, "SOURCE", ProductState.Validating);
+    public void StandaloneBathymetryRetainsHoldAndRelease() {
+        var track = Track(ProductSpecification.S102, "BATHY", ProductState.ReadyForDistribution);
+        Assert.Contains(ProductAction.Hold, ProductActionService.DatasetActions(ProductSpecification.S102, track, false, false, Full));
         track.HasActiveWork = true;
-        Assert.Equal(new[] { ProductAction.Hold }, ProductActionService.DatasetActions(ProductSpecification.S101, track, true, false, false, Full));
+        Assert.False(ProductActionService.CanHold(track));
+        Assert.Empty(ProductActionService.DatasetActions(ProductSpecification.S102, track, false, false, Full));
+        track.HasActiveWork = false;
         track.IsManuallyFrozen = true;
-        track.HasLiveExecutionLease = true;
-        Assert.Empty(ProductActionService.DatasetActions(ProductSpecification.S101, track, true, false, true, Full));
-        track.HasLiveExecutionLease = false;
-        Assert.Equal(new[] { ProductAction.Release }, ProductActionService.DatasetActions(ProductSpecification.S101, track, true, false, true, Full));
-        Assert.Empty(ProductActionService.DatasetActions(ProductSpecification.S101, track, true, false, true, default));
+        Assert.Equal(new[] { ProductAction.Release }, ProductActionService.DatasetActions(ProductSpecification.S102, track, false, false, Full));
+        Assert.Empty(ProductActionService.DatasetActions(ProductSpecification.S102, track, false, false, default));
+    }
+
+    [Fact]
+    public void FailedMemberAndReadyPeerCanOnlyBeHeldTogether() {
+        var package = new EncPackage { Id = Guid.NewGuid(), SourceDatasetName = "SOURCE", S57DatasetName = "MAPPED" };
+        var source = Track(ProductSpecification.S101, "SOURCE", ProductState.Error);
+        var mapped = Track(ProductSpecification.S57, "MAPPED", ProductState.ReadyForDistribution);
+        Assert.Contains(ProductAction.Pause, ProductActionService.PackageActions(package, source, mapped, Full));
+        Assert.Empty(ProductActionService.DatasetActions(ProductSpecification.S101, source, true, false, Full));
+        Assert.Empty(ProductActionService.DatasetActions(ProductSpecification.S57, mapped, true, false, Full));
+        package.IsPaused = true;
+        Assert.Contains(ProductAction.Resume, ProductActionService.PackageActions(package, source, mapped, Full));
+        Assert.DoesNotContain(ProductAction.Publish, ProductActionService.PackageActions(package, source, mapped, Full));
+    }
+
+    [Fact]
+    public void SingleMemberPackageCanBePausedAndResumed() {
+        var package = new EncPackage { Id = Guid.NewGuid(), SourceDatasetName = "SOURCE" };
+        var source = Track(ProductSpecification.S101, "SOURCE", ProductState.ReadyForDistribution);
+        Assert.Contains(ProductAction.Pause, ProductActionService.PackageActions(package, source, null, Full));
+        package.IsPaused = true;
+        var actions = ProductActionService.PackageActions(package, source, null, Full);
+        Assert.Contains(ProductAction.Resume, actions);
+        Assert.DoesNotContain(ProductAction.Publish, actions);
     }
 
     [Theory]
@@ -71,9 +114,9 @@ public sealed class ProductActionServiceTests
     public void TechnicalValidationIsNotAnOperatorAction(ProductSpecification specification) {
         var track = Track(specification, "SOURCE", ProductState.Exported);
         Assert.DoesNotContain("Validate", Enum.GetNames<ProductAction>());
-        Assert.DoesNotContain(ProductAction.Publish, ProductActionService.DatasetActions(specification, track, true, false, false, Full));
-        track.HasActiveWork = track.HasBlockingHoldWork = true;
-        Assert.Empty(ProductActionService.DatasetActions(specification, track, true, false, false, Full));
+        Assert.DoesNotContain(ProductAction.Publish, ProductActionService.DatasetActions(specification, track, true, false, Full));
+        track.HasActiveWork = true;
+        Assert.Empty(ProductActionService.DatasetActions(specification, track, true, false, Full));
     }
 
     [Fact]
@@ -87,8 +130,8 @@ public sealed class ProductActionServiceTests
         options.Mode = SendToIcEncMode.Disabled;
         Assert.False(ProductActionService.PublicationAccess(options, "test-only-key"));
         var track = Track(ProductSpecification.S102, "BATHY", ProductState.ReadyForDistribution);
-        Assert.Empty(ProductActionService.DatasetActions(ProductSpecification.S102, track, false, false, false, default));
-        Assert.Equal(new[] { ProductAction.Publish }, ProductActionService.DatasetActions(ProductSpecification.S102, track, false, false, false, new(false, false, true)));
+        Assert.Empty(ProductActionService.DatasetActions(ProductSpecification.S102, track, false, false, default));
+        Assert.Equal(new[] { ProductAction.Publish }, ProductActionService.DatasetActions(ProductSpecification.S102, track, false, false, new(false, false, true)));
     }
 
     [Fact]

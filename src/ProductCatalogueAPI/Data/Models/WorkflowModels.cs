@@ -64,14 +64,12 @@ public sealed class ProductExportTrackRecord
     /// <summary>Gets or sets the latest user-safe failure message recorded for this track.</summary>
     public string? ErrorMessage { get; set; }
 
-    /// <summary>Gets or sets whether an independent manual hold is active for this track.</summary>
+    /// <summary>Gets or sets whether a persisted manual hold is active for this track.</summary>
     public bool IsManuallyFrozen { get; set; }
 
     /// <summary>Unfinished work for this track or its active package.</summary>
     public bool HasActiveWork { get; set; }
-    /// <summary>Unfinished work other than interruptible ENC compilation or validation.</summary>
-    public bool HasBlockingHoldWork { get; set; }
-    /// <summary>Whether a held ENC execution still has a live lease.</summary>
+    /// <summary>Whether a held execution still has a live lease.</summary>
     public bool HasLiveExecutionLease { get; set; }
     /// <summary>Latest persisted revision, used only for eligibility and internal execution.</summary>
     public Guid? LatestRevisionId { get; set; }

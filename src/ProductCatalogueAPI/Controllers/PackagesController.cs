@@ -51,7 +51,7 @@ public sealed class PackagesController(IEncPackageRepository packages, Candidate
             ? NoContent() : Conflict("The selected package cannot be discarded.");
     }
 
-    /// <summary>Pauses delivery for the selected package build.</summary>
+    /// <summary>Places the entire ENC package build on hold, including all its members.</summary>
     /// <param name="packageName">The S-101 source dataset name identifying the package.</param>
     /// <param name="request">Optional build and control-version preconditions.</param>
     /// <param name="token">Cancels the pause before it commits.</param>
@@ -61,7 +61,7 @@ public sealed class PackagesController(IEncPackageRepository packages, Candidate
         [FromBody(EmptyBodyBehavior = EmptyBodyBehavior.Allow)] PackagePauseRequest? request = null) =>
         SetPauseAsync(packageName, request, paused: true, token);
 
-    /// <summary>Resumes delivery for the selected package build.</summary>
+    /// <summary>Releases the hold on the entire ENC package build.</summary>
     /// <param name="packageName">The S-101 source dataset name identifying the package.</param>
     /// <param name="request">Optional build and control-version preconditions.</param>
     /// <param name="token">Cancels the resume before it commits.</param>
@@ -71,7 +71,7 @@ public sealed class PackagesController(IEncPackageRepository packages, Candidate
         [FromBody(EmptyBodyBehavior = EmptyBodyBehavior.Allow)] PackagePauseRequest? request = null) =>
         SetPauseAsync(packageName, request, paused: false, token);
 
-    /// <summary>Applies an operator pause change to the exact snapshot and control version.</summary>
+    /// <summary>Applies a package-wide hold change to the exact snapshot and control version.</summary>
     /// <param name="packageName">The S-101 source dataset name identifying the package.</param>
     /// <param name="request">Optional preconditions captured by the caller.</param>
     /// <param name="paused">Whether to pause or resume delivery.</param>

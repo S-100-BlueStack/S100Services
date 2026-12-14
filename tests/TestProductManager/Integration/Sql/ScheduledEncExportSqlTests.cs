@@ -122,49 +122,22 @@ public sealed class ScheduledEncExportSqlTests
         Assert.Equal(0, await db.QueryAsync<int>("SELECT COUNT(*) FROM dbo.ProductArtifact;"));
     }
 
-    /// <summary>A hold before claim preserves the same queued export or validation job for release.</summary>
+    /// <summary>Neither queued nor executing ENC work can be independently held by its member track.</summary>
     [DpcSqlTheory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task HeldQueuedWorkKeepsItsExecutableReservation(bool validation) {
+    public async Task EncMemberHoldCannotInterruptQueuedOrRunningWork(bool validation) {
         await using var db = await DpcSqlDatabase.CreateAsync();
         var (queue, track, target, type) = await SeedHoldScenarioAsync(db, validation);
-        Assert.True(await db.Workflows.SetManualFreezeAsync(track.Id, "test", DateTime.UtcNow));
-        if (!validation)
-            Assert.NotNull(await queue.ClaimAsync(Request(type), Sid, default)); // S-57 remains executable.
-        Assert.Null(await queue.ClaimAsync(Request(type), Sid, default));
-        Assert.Equal(ScheduledJobState.Pending, (await queue.GetAsync(target, default))?.State);
-        Assert.True(await db.Workflows.ClearManualFreezeAsync(track.Id, "test", DateTime.UtcNow));
-        Assert.Equal(target, (await queue.ClaimAsync(Request(type), Sid, default))?.JobId);
-    }
-
-    /// <summary>Holding running work fences late writes and the expired attempt leaves the exact revision executable.</summary>
-    [DpcSqlTheory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task HeldRunningWorkRejectsTheOldLeaseAndResumesAfterExpiry(bool validation) {
-        await using var db = await DpcSqlDatabase.CreateAsync();
-        var (queue, track, target, type) = await SeedHoldScenarioAsync(db, validation);
+        Assert.False(await db.Workflows.SetManualFreezeAsync(track.Id, "test", DateTime.UtcNow));
+        Assert.False(await db.Workflows.ClearManualFreezeAsync(track.Id, "test", DateTime.UtcNow));
         var claim = await queue.ClaimAsync(Request(type), Sid, default);
         if (claim?.JobId != target)
             claim = await queue.ClaimAsync(Request(type), Sid, default);
         Assert.NotNull(claim);
         Assert.Equal(target, claim.JobId);
-        if (!validation)
-            await queue.ClaimAsync(Request(type), Sid, default);
-        Assert.True(await db.Workflows.SetManualFreezeAsync(track.Id, "test", DateTime.UtcNow));
-        Assert.Null(await queue.CheckLeaseAsync(target, claim.Lease, Sid, renew: true, default));
-        Assert.Null(await queue.SubmitEncAsync(target, claim.Lease, Sid, true, validation ? true : null, [], new byte[32], default));
-        Assert.False(await db.Workflows.ClearManualFreezeAsync(track.Id, "test", DateTime.UtcNow));
-        await db.ExecuteAsync("UPDATE dbo.Job SET lease_expires_at_utc = DATEADD(second, -1, SYSUTCDATETIME()) WHERE job_id = @Id;", new { Id = target });
-        Assert.Null(await queue.ClaimAsync(Request(type), Sid, default));
-        Assert.True(await db.Workflows.ClearManualFreezeAsync(track.Id, "test", DateTime.UtcNow));
-        Assert.Equal(ScheduledJobState.Pending, (await queue.GetAsync(target, default))?.State);
-        await db.ExecuteAsync("UPDATE dbo.Job SET available_at_utc = DATEADD(second, -1, SYSUTCDATETIME()) WHERE job_id = @Id;", new { Id = target });
-        var retry = Assert.IsType<ClaimedJob>(await queue.ClaimAsync(Request(type), Sid, default));
-        Assert.Equal(target, retry.JobId);
-        Assert.Equal(claim.EncMember!.RevisionId, retry.EncMember!.RevisionId);
-        Assert.NotEqual(claim.Lease.LeaseId, retry.Lease.LeaseId);
+        Assert.False(await db.Workflows.SetManualFreezeAsync(track.Id, "test", DateTime.UtcNow));
+        Assert.NotNull(await queue.CheckLeaseAsync(target, claim.Lease, Sid, renew: true, default));
     }
 
     /// <summary>A changed workflow token supersedes a queued attempt and settles the exact stranded candidate.</summary>

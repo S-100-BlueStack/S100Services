@@ -816,7 +816,10 @@ opens no action bar, workspace, report or compatibility backend session.
 ### Scheduler-backed package actions
 
 The selected S-101 product status includes the exact package identity, authorized controls,
-pause version and rejected delivery IDs. Pause and Resume use the product hold resource.
-Discard and Accept complete through the product discard resource. Send enqueues publication
-for the exact package and polls the shared job. The UI refreshes authoritative status after
-a command and keeps the selected popup session and focus.
+pause version and rejected delivery IDs. The package Pause/Resume control uses
+`PUT/DELETE /packages/{packageName}/pause`. S-101 and S-57 do not have individual
+hold or release controls. Discard and Accept use the package discard resource.
+Send enqueues publication for the exact package and polls the shared job.
+The UI refreshes authoritative status after a command and keeps the selected
+popup session and focus. S-102 uses its independent action session and retains
+`PUT/DELETE /products/{datasetName}/hold?productSpecification=S-102`.

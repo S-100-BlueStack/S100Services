@@ -4,7 +4,6 @@ import { PRODUCT_JOB_OPERATION } from "../../products/domain/productJob.js";
 import { runProductJob } from "../../products/services/productJobService.js";
 import { normalizeElectronicProductResponse } from "../normalizers/productResponse.js";
 
-const PRODUCT_MUTATION_TIMEOUT_MS = 30 * 1000;
 const SELECTED_PRODUCT_REFRESH_TIMEOUT_MS = 15 * 1000;
 
 export async function uploadProduct(datasetName, { onAccepted } = {}) {
@@ -28,16 +27,6 @@ export async function uploadProduct(datasetName, { onAccepted } = {}) {
       return result.success
         ? { ...result, data: { ...result.data, jobType: "PublishDataset" } }
         : result;
-    },
-  });
-}
-
-export async function changeFreezeState(datasetName, state) {
-  return apiRequest(`products/${encodeURIComponent(datasetName)}/hold`, {
-    method: state === true ? "PUT" : "DELETE",
-    timeoutMs: PRODUCT_MUTATION_TIMEOUT_MS,
-    headers: {
-      "Content-Type": "application/json",
     },
   });
 }

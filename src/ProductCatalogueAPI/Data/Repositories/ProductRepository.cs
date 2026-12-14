@@ -559,21 +559,8 @@ public sealed class ProductRepository(DbConnectionFactory connectionFactory) : I
             WHERE EXISTS (
                 SELECT 1
                 FROM dbo.ProductExportTrack t WITH (UPDLOCK, HOLDLOCK) JOIN dbo.Product p ON p.product_id = t.product_id
-                WHERE t.product_export_track_id = @TrackId AND (t.state IN @AllowedStates OR (t.product_specification IN ('S101','S57') AND t.state IN @InterruptibleStates))
-                  AND NOT {{ActiveWorkPredicate(locked: true, jobFilter: "NOT (j.job_type IN (2, 3) AND j.revision_id IS NOT NULL)")}}
-            )
-              AND NOT EXISTS (
-                SELECT 1
-                FROM dbo.ProductExportTrack t
-                JOIN dbo.Product p ON p.product_id = t.product_id
-                JOIN dbo.EncPackage ep WITH (UPDLOCK, HOLDLOCK) ON
-                    (t.product_specification = 'S101' AND ep.source_dataset_name = p.dataset_name) OR
-                    (t.product_specification = 'S57' AND ep.s57_dataset_name = p.dataset_name)
-                JOIN dbo.Product peer ON peer.dataset_name = CASE t.product_specification
-                    WHEN 'S101' THEN ep.s57_dataset_name ELSE ep.source_dataset_name END
-                JOIN dbo.ProductExportTrack peerTrack WITH (UPDLOCK, HOLDLOCK) ON peerTrack.product_id = peer.product_id
-                    AND peerTrack.product_specification = CASE t.product_specification WHEN 'S101' THEN 'S57' ELSE 'S101' END
-                WHERE t.product_export_track_id = @TrackId AND peerTrack.state IN @PeerBlockedStates
+                WHERE t.product_export_track_id = @TrackId AND t.product_specification = 'S102'
+                  AND t.state IN @AllowedStates AND NOT {{ActiveWorkPredicate(locked: true)}}
             )
               AND NOT EXISTS (
                 SELECT 1
@@ -583,7 +570,7 @@ public sealed class ProductRepository(DbConnectionFactory connectionFactory) : I
 
             SELECT CONVERT(bit, CASE WHEN @@ROWCOUNT = 1 THEN 1 ELSE 0 END);
             """, new { TrackId = trackId, Owner = owner, OccurredAtUtc = occurredAtUtc,
-                AllowedStates = ProductActionService.HoldStates, InterruptibleStates = ProductActionService.InterruptibleHoldStates, PeerBlockedStates = new[] { ProductState.ChangesDetected, ProductState.InTransit, ProductState.AcceptedForDistribution } }, cancellationToken: cancellationToken));
+                AllowedStates = ProductActionService.HoldStates }, cancellationToken: cancellationToken));
     }
 
     /// <inheritdoc/>
@@ -592,6 +579,7 @@ public sealed class ProductRepository(DbConnectionFactory connectionFactory) : I
         return await connection.QuerySingleAsync<bool>(new CommandDefinition("""
             DELETE FROM dbo.ProductExportTrackFreezeHold
             WHERE product_export_track_id = @TrackId
+              AND EXISTS (SELECT 1 FROM dbo.ProductExportTrack t WHERE t.product_export_track_id = @TrackId AND t.product_specification = 'S102')
               AND NOT EXISTS (
                 SELECT 1 FROM dbo.Job j
                 JOIN dbo.ProductRevision r ON r.product_revision_id = j.revision_id
@@ -776,7 +764,6 @@ public sealed class ProductRepository(DbConnectionFactory connectionFactory) : I
                h.error_code AS ErrorCode, h.error_message AS ErrorMessage,
                CASE WHEN latest.edition_number = t.candidate_edition AND latest.update_number = t.candidate_update THEN latest.product_revision_id END AS LatestRevisionId,
                CONVERT(bit, CASE WHEN {{ActiveWorkPredicate(locked)}} THEN 1 ELSE 0 END) AS HasActiveWork,
-               CONVERT(bit, CASE WHEN {{ActiveWorkPredicate(locked, "NOT (j.job_type IN (2, 3) AND j.revision_id IS NOT NULL)")}} THEN 1 ELSE 0 END) AS HasBlockingHoldWork,
                CONVERT(bit, CASE WHEN EXISTS (SELECT 1 FROM dbo.Job j JOIN dbo.ProductRevision r ON r.product_revision_id = j.revision_id WHERE r.product_export_track_id = t.product_export_track_id AND j.job_type IN (2,3) AND j.state = 1 AND j.lease_expires_at_utc > TODATETIMEOFFSET(SYSUTCDATETIME(), '+00:00')) THEN 1 ELSE 0 END) AS HasLiveExecutionLease,
                CONVERT(bit, CASE WHEN EXISTS (SELECT 1 FROM dbo.ProductArtifact a WHERE a.product_revision_id = latest.product_revision_id AND a.artifact_kind = 'ExchangeSet') THEN 1 ELSE 0 END) AS HasExchangeSet,
                CONVERT(bit, CASE WHEN EXISTS (SELECT 1 FROM dbo.ProductDelivery d WHERE d.product_revision_id = latest.product_revision_id AND latest.edition_number = t.candidate_edition AND latest.update_number = t.candidate_update AND d.status <> 'NotDelivered') THEN 1 ELSE 0 END) AS HasProtectedDelivery,

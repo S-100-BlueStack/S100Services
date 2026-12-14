@@ -184,6 +184,14 @@ public sealed class ManualEncExportHttpTests
             await db.Workflows.SetStateAsync(sourceTrack.Id, ProductState.ReadyForDistribution, "test", DateTime.UtcNow);
             using var staleBuild = await http.PostAsJsonAsync(Publish, new PublishPackageRequest(Guid.NewGuid()));
             Assert.Equal(HttpStatusCode.Conflict, staleBuild.StatusCode);
+            using var sourceHold = await http.PutAsync($"products/{Source}/hold?productSpecification=S-101", null);
+            Assert.Equal(HttpStatusCode.BadRequest, sourceHold.StatusCode);
+            using var implicitHold = await http.PutAsync($"products/{Source}/hold", null);
+            Assert.Equal(HttpStatusCode.BadRequest, implicitHold.StatusCode);
+            using var mappedHold = await http.PutAsync($"products/{Mapped}/hold?productSpecification=S-57", null);
+            Assert.Equal(HttpStatusCode.BadRequest, mappedHold.StatusCode);
+            using var memberRelease = await http.DeleteAsync($"products/{Source}/hold?productSpecification=S-101");
+            Assert.Equal(HttpStatusCode.BadRequest, memberRelease.StatusCode);
             using var pause = await http.PutAsync($"packages/{Source}/pause", null);
             Assert.Equal(HttpStatusCode.OK, pause.StatusCode);
             using var paused = await http.PostAsync(Publish, null);

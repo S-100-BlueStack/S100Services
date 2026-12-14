@@ -11,7 +11,7 @@ public enum EncPackageStatus
     Idle = 0,
     /// <summary>A candidate failed, IC-ENC rejected a member, or the active pair is inconsistent.</summary>
     Error = 4,
-    /// <summary>Package delivery is paused or one of the products has an operator hold.</summary>
+    /// <summary>The package is paused, or a historical member hold still protects an existing track.</summary>
     Hold = 5,
     /// <summary>Both required candidates are ready for distribution.</summary>
     Ready = 2,

@@ -10,13 +10,13 @@ public enum ProductAction
     Publish,
     /// <summary>Retire an eligible unsent candidate.</summary>
     Discard,
-    /// <summary>Place an independent dataset on hold.</summary>
+    /// <summary>Place a standalone S-102 dataset on hold.</summary>
     Hold,
-    /// <summary>Release an independent dataset hold.</summary>
+    /// <summary>Release a standalone S-102 dataset hold.</summary>
     Release,
-    /// <summary>Pause delivery of an ENC package.</summary>
+    /// <summary>Hold an ENC package, including all its members.</summary>
     Pause,
-    /// <summary>Resume delivery of an ENC package.</summary>
+    /// <summary>Release the package hold for all ENC members.</summary>
     Resume,
     /// <summary>Retire the exact rejected delivery evidence.</summary>
     Acknowledge

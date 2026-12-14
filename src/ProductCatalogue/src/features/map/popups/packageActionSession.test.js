@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createPackageActionSession, isPackageDemoEnabled } from "./packageActionSession.js";
+import { createPopupWorkflowActions } from "./popupWorkflowActions.js";
 
 const packageId = "71ccb411-30f7-4b58-bb85-4af5f6c9872e";
 const deliveryId = "f2fa2ec0-3fe9-4dae-b2d4-bc9c44d518bd";
@@ -273,4 +274,31 @@ test("a conflicting or late rejection write cannot retire another selection", as
   assert.equal(await action, false);
   assert.equal(retired, 0);
   assert.equal(h.notices.length, 0);
+});
+
+
+test("ENC member hold and release are ignored even if a stale server advertises them", async () => {
+  const h = harness({ snapshot: fixture({ packageFields: {
+    S101: { DatasetName: "PRIMARY", AvailableActions: ["Hold"] },
+    S57: { DatasetName: "SECONDARY", AvailableActions: ["Release"] },
+  } }) });
+  await h.session.start();
+  assert.equal(h.session.projection().actionEligibility.pause, true);
+  assert.equal(await h.session.invoke("s101:Hold"), false);
+  assert.equal(await h.session.invoke("s57:Release"), false);
+  assert.equal(h.calls.length, 1);
+  assert.equal(await h.session.invoke("pause"), true);
+  assert.equal(h.calls[1].path, `${packagePath}/pause`);
+  h.session.destroy();
+});
+
+
+test("package action bar renders one package-wide pause or resume and no member controls", () => {
+  for (const paused of [false, true]) {
+    const controls = createPopupWorkflowActions({
+      subject: "package", paused,
+      datasetActions: [{ operation: "s101:Hold", action: "Hold", specification: "S-101" }],
+    });
+    assert.deepEqual(controls.map(({ operation }) => operation), [paused ? "resume" : "pause", "discard", "send"]);
+  }
 });

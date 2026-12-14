@@ -1,7 +1,7 @@
 import { buildReviewUrl } from "../../review/routing/reviewRoute.js";
 import { buildAnalyzeUrl } from "../../analyze/routing/analyzeRoute.js";
 import { launchWorkspaceUrl } from "../../../app/routing/workspaceNavigation.js";
-import { changeFreezeState, uploadProduct } from "../../data/api/productApi.js";
+import { uploadProduct } from "../../data/api/productApi.js";
 import { exportRollback } from "../../data/api/exportApi.js";
 import { getSendToIcEncCapability } from "../../data/stores/capabilityStore.js";
 import {
@@ -80,42 +80,6 @@ export function openProductHistory(datasetName, { productContext, graphic } = {}
     source: "popup",
     productContext,
     graphic,
-  });
-}
-
-export async function triggerFreeze(datasetName, state, anchorElement, { afterResult } = {}) {
-  if (!datasetName) {
-    noticeError("Cannot change freeze state", "The selected feature does not have a datasetName.");
-    return null;
-  }
-  const operationType = state ? PRODUCT_OPERATION_TYPE.FREEZE : PRODUCT_OPERATION_TYPE.UNFREEZE;
-  const operationLabel = state ? "Freezing" : "Unfreezing";
-  const actionLabel = state ? "freezing" : "unfreezing";
-  return runConfirmedProductOperation({
-    datasetName,
-    confirm: {
-      title: `${state ? "Freeze" : "Unfreeze"} ${datasetName}`,
-      message:
-        `Are you sure you want to ${state ? "freeze" : "unfreeze"} ${datasetName}? ` +
-        "Freezing a product will prevent IC-ENC send actions until it is unfrozen.",
-      confirmText: "Confirm",
-      cancelText: "Cancel",
-      anchorElement,
-    },
-    operation: {
-      type: operationType,
-      label: operationLabel,
-    },
-    execute: () => changeFreezeState(datasetName, state),
-    onSuccess: () => {
-      noticeApiSuccess(`Product ${datasetName} ${state ? "frozen" : "unfrozen"} successfully`);
-    },
-    failureNotice: {
-      networkTitle: `Network error while ${actionLabel} ${datasetName}`,
-      failureTitle: `Failed to ${state ? "freeze" : "unfreeze"} ${datasetName}`,
-    },
-    unexpectedErrorTitle: `Unexpected error while ${actionLabel} ${datasetName}`,
-    afterResult,
   });
 }
 

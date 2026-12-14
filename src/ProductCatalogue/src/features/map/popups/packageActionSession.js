@@ -104,12 +104,6 @@ export function createPackageActionSession({
       canAcknowledge,
       rejectedDeliveryIds: canAcknowledge ? rejectedDeliveryIds : [],
       canSend: allowed("Publish"),
-      datasetActions: eligibleMembers.flatMap(({ key, datasetName }) => {
-        const member = read(pkg, key.toUpperCase()) ?? pkg?.[key];
-        const names = read(member, "AvailableActions");
-        return ["Hold", "Release", "Discard"].filter((action) => Array.isArray(names) && names.includes(action))
-          .map((action) => ({ operation: `${key}:${action}`, action, datasetName, specification: key === "s101" ? "S-101" : "S-57" }));
-      }),
       eligibleMembers,
     };
   }
@@ -173,7 +167,6 @@ export function createPackageActionSession({
       primaryAction: snapshot?.canAcknowledge === true || simulatedAccept ? "accept" : "send",
       eligibleMembers: snapshot?.eligibleMembers ?? [],
       restrictionCode,
-      datasetActions: snapshot?.datasetActions ?? [],
       actionEligibility: {
         pause: !busy && !simulatedAccept && snapshot?.canPause === true,
         resume: !busy && !simulatedAccept && snapshot?.canResume === true,
@@ -184,7 +177,6 @@ export function createPackageActionSession({
           !simulatedAccept &&
           !hasRetiredPackage,
         accept: !busy && !hasRetiredPackage && snapshot?.canAcknowledge === true,
-        ...Object.fromEntries((snapshot?.datasetActions ?? []).map(({ operation }) => [operation, !busy && !hasRetiredPackage])),
       },
     };
   }
@@ -198,18 +190,6 @@ export function createPackageActionSession({
     publish();
     const currentPackageId = snapshot.packageId;
     try {
-      const datasetAction = snapshot.datasetActions.find((item) => item.operation === operation);
-      if (datasetAction) {
-        const { action, datasetName, specification } = datasetAction;
-        const datasetPath = encodeURIComponent(datasetName);
-        const query = `?productSpecification=${encodeURIComponent(specification)}`;
-        const command = { path: `products/${datasetPath}/${action === "Discard" ? "discard" : "hold"}${query}`, method: action === "Release" ? "DELETE" : "PUT" };
-        const result = await request(command.path, { method: command.method, signal: abort.signal, timeoutMs: REQUEST_TIMEOUT });
-        snapshot = null;
-        if (!result.success) notify.error?.("Dataset action failed", getApiResultErrorMessage(result, "The action was rejected."));
-        else globalThis.window?.dispatchEvent?.(new CustomEvent("pc-package-action-refresh"));
-        return result.success;
-      }
       const command = {
         send: {
           path: `datasets/${encodeURIComponent(sourceName)}/publications?productSpecification=S-101`,

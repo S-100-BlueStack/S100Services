@@ -16,14 +16,14 @@ public sealed class EncPackageControls(DbConnectionFactory connections)
         await using var tx = (SqlTransaction)await db.BeginTransactionAsync(token);
         var current = await db.QuerySingleOrDefaultAsync<long?>(new CommandDefinition("""
             SELECT control_version FROM dbo.EncPackage WITH (UPDLOCK, HOLDLOCK)
-            WHERE package_id = @PackageId AND source_dataset_name = @Source AND s57_dataset_name IS NOT NULL
+            WHERE package_id = @PackageId AND source_dataset_name = @Source
               AND s57_discarded = 0 AND s101_discarded = 0;
             """, new { PackageId = packageId, Source = source }, tx, cancellationToken: token));
         if (current != version)
             return null;
         var package = await db.QuerySingleAsync<EncPackage>(new CommandDefinition(
             EncPackageRepository.SelectHeaderSql + " WHERE package_id = @PackageId;", new { PackageId = packageId }, tx, cancellationToken: token));
-        var tracks = await ProductRepository.ReadActionTracksAsync(db, tx, [package.SourceDatasetName, package.S57DatasetName!], token);
+        var tracks = await ProductRepository.ReadActionTracksAsync(db, tx, package.S57DatasetName is { } mapped ? [package.SourceDatasetName, mapped] : [package.SourceDatasetName], token);
         var s101 = tracks.SingleOrDefault(t => t.ProductSpecification == ProductSpecification.S101 && t.DatasetName.Equals(package.SourceDatasetName, StringComparison.OrdinalIgnoreCase));
         var s57 = tracks.SingleOrDefault(t => t.ProductSpecification == ProductSpecification.S57 && t.DatasetName.Equals(package.S57DatasetName, StringComparison.OrdinalIgnoreCase));
         if (!ProductActionService.PackageActions(package, s101, s57, new(true, false, false)).Contains(paused ? ProductCatalogue.Contracts.ProductAction.Pause : ProductCatalogue.Contracts.ProductAction.Resume))

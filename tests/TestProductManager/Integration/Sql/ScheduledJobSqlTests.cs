@@ -73,16 +73,17 @@ public sealed class ScheduledJobSqlTests
         Assert.Equal(0, await db.QueryAsync<int>("SELECT COUNT(*) FROM dbo.JobRunState;"));
     }
 
-    /// <summary>A successful scan persists affected held datasets for replay after release.</summary>
+    /// <summary>A previously persisted ENC member hold must still fence detector work until an administrator resolves it.</summary>
     [DpcSqlFact]
-    public async Task HeldSourceReplaysAfterReleaseWithoutNewEdits() {
+    public async Task PreviouslyHeldSourceReplaysAfterAdministrativeCleanup() {
         const string datasetName = "101DK005ESBJG";
         await using var db = await DpcSqlDatabase.CreateAsync();
         var queue = db.CreateScheduledJobs();
         var workflow = new ScheduledEncWorkflow(queue, new EmptyCatalogue(datasetName),
             new ConfigurationBuilder().Build(), TimeProvider.System);
         var track = await db.Workflows.GetOrCreateTrackAsync(datasetName, ProductSpecification.S101, ExportEngineKind.IsoIec8211, 0, 0);
-        Assert.True(await db.Workflows.SetManualFreezeAsync(track.Id, "test", DateTime.UtcNow));
+        Assert.False(await db.Workflows.SetManualFreezeAsync(track.Id, "test", DateTime.UtcNow));
+        await db.ExecuteAsync("INSERT INTO dbo.ProductExportTrackFreezeHold (product_export_track_id, frozen_at_utc, frozen_by) VALUES (@Id, SYSUTCDATETIME(), 'test');", new { track.Id });
 
         var firstId = await queue.EnqueueDetectionAsync(ScheduledJobType.DetectENCChanges, Guid.NewGuid(), default);
         var first = Assert.IsType<ClaimedJob>(await queue.ClaimAsync(Request(), Sid, default));
@@ -92,7 +93,8 @@ public sealed class ScheduledJobSqlTests
         Assert.NotNull(await workflow.AcceptScanAsync(firstId, Sid, new(first.Lease, [source]), default));
         Assert.Equal(ProductState.Idle, (await db.Workflows.GetTrackAsync(datasetName, ProductSpecification.S101))!.State);
         Assert.DoesNotContain(await queue.ListAsync(true, default), job => job.JobType == ScheduledJobType.ExportDataset);
-        Assert.True(await db.Workflows.ClearManualFreezeAsync(track.Id, "test", DateTime.UtcNow));
+        Assert.False(await db.Workflows.ClearManualFreezeAsync(track.Id, "test", DateTime.UtcNow));
+        await db.ExecuteAsync("DELETE FROM dbo.ProductExportTrackFreezeHold WHERE product_export_track_id = @Id;", new { track.Id });
 
         var secondId = await queue.EnqueueDetectionAsync(ScheduledJobType.DetectENCChanges, Guid.NewGuid(), default);
         var second = Assert.IsType<ClaimedJob>(await queue.ClaimAsync(Request(), Sid, default));

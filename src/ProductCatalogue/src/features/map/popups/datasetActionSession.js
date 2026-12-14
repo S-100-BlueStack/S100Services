@@ -10,7 +10,7 @@ export function createDatasetActionSession({ datasetName, specification, onChang
   let actions = [];
   let busy = false;
   let generation = 0;
-  const current = () => !abort.signal.aborted && isCurrent?.() !== false;
+  const current = () => specification === "S-102" && !abort.signal.aborted && isCurrent?.() !== false;
   const publish = () => { if (current()) onChange?.(); };
   const available = (action) => current() && !busy && actions.includes(action);
 

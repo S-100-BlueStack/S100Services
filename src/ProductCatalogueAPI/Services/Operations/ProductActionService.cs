@@ -43,7 +43,7 @@ public sealed class ProductActionService(IAuthorizationService authorization, IO
         if (members.Any(t => t.HasActiveWork)) return [];
         var actions = new List<ProductAction>();
         if (permissions.Manage) {
-            if (s57 is not null && !package.S101Discarded && !package.S57Discarded && members.All(CanPauseMember))
+            if (!package.S101Discarded && !package.S57Discarded && members.All(CanPauseMember))
                 actions.Add(package.IsPaused ? ProductAction.Resume : ProductAction.Pause);
             if (members.All(t => t.State != ProductState.Rejected && CanDiscardPackageMember(t, t.ProductSpecification == ProductSpecification.S101 ? package.S101Discarded : package.S57Discarded)) && (!package.S101Discarded || s57 is not null && !package.S57Discarded))
                 actions.Add(ProductAction.Discard);
@@ -53,18 +53,20 @@ public sealed class ProductActionService(IAuthorizationService authorization, IO
         return actions.ToArray();
     }
 
-    /// <summary>Evaluates commands scoped to a dataset rather than its enclosing package.</summary>
+    /// <summary>Evaluates standalone dataset commands; an active ENC package owns its member controls.</summary>
     public static ProductAction[] DatasetActions(ProductSpecification specification, ProductExportTrackRecord? track, bool inPackage,
-        bool packagePaused, bool peerBlocked, ActionPermissions permissions, bool hasPublishedVersion = true) {
-        if (specification is not (ProductSpecification.S57 or ProductSpecification.S101 or ProductSpecification.S102)) return [];
+        bool peerBlocked, ActionPermissions permissions, bool hasPublishedVersion = true) {
+        if (inPackage || specification is not (ProductSpecification.S57 or ProductSpecification.S101 or ProductSpecification.S102)) return [];
         var actions = new List<ProductAction>();
         if (permissions.Manage) {
-            if (track?.IsManuallyFrozen == true) return track.HasLiveExecutionLease ? [] : [ProductAction.Release];
-            if (!packagePaused && (track is null ? hasPublishedVersion && !peerBlocked : CanHold(track) && (!peerBlocked || track.HasActiveWork && !track.HasBlockingHoldWork))) actions.Add(ProductAction.Hold);
+            if (specification == ProductSpecification.S102) {
+                if (track?.IsManuallyFrozen == true) return track.HasLiveExecutionLease ? [] : [ProductAction.Release];
+                if (track is null ? hasPublishedVersion && !peerBlocked : CanHold(track) && !peerBlocked) actions.Add(ProductAction.Hold);
+            }
             if (track?.HasActiveWork == true || peerBlocked) return actions.ToArray();
-            if (!inPackage && track is not null && CanDiscardMember(track) && track.LatestRevisionId.HasValue) actions.Add(ProductAction.Discard);
+            if (track is not null && CanDiscardMember(track) && track.LatestRevisionId.HasValue) actions.Add(ProductAction.Discard);
         }
-        if (specification == ProductSpecification.S102 && !inPackage && permissions.PublishBathymetry && track is not null && CanPublishMember(track))
+        if (specification == ProductSpecification.S102 && permissions.PublishBathymetry && track is not null && CanPublishMember(track))
             actions.Add(ProductAction.Publish);
         return actions.ToArray();
     }
@@ -77,14 +79,11 @@ public sealed class ProductActionService(IAuthorizationService authorization, IO
         track.State == ProductState.ReadyForDistribution && track.CandidateEdition > 0 && track.CandidateUpdate is >= 0 and <= 999 &&
         (track.ProductSpecification != ProductSpecification.S102 || track.CandidateUpdate == 0) && track.LatestRevisionId.HasValue && track.HasExchangeSet;
 
-    /// <summary>Restricts new holds to stable workflow states; active work is checked independently.</summary>
-    public static bool CanHold(ProductExportTrackRecord track) => !track.HasBlockingHoldWork &&
-        (HoldStates.Contains(track.State) || (track.ProductSpecification is ProductSpecification.S101 or ProductSpecification.S57 && InterruptibleHoldStates.Contains(track.State)));
+    /// <summary>Allows a standalone S-102 hold only in stable workflow states without unfinished work.</summary>
+    public static bool CanHold(ProductExportTrackRecord track) => track.ProductSpecification == ProductSpecification.S102 &&
+        !track.HasActiveWork && HoldStates.Contains(track.State);
 
-    /// <summary>ENC compiler and validator reservations support deliberate interruption by an independent hold.</summary>
-    internal static readonly ProductState[] InterruptibleHoldStates = [ProductState.Exporting, ProductState.Validating];
-
-    /// <summary>States eligible for a new independent hold, used by the SQL mutation as well.</summary>
+    /// <summary>States eligible for a standalone S-102 hold, used by the SQL mutation as well.</summary>
     internal static readonly ProductState[] HoldStates = [ProductState.Idle, ProductState.Exported, ProductState.ReadyForDistribution,
         ProductState.Error, ProductState.Rejected, ProductState.Published, ProductState.Cancelled];
 

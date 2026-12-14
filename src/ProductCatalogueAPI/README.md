@@ -35,8 +35,8 @@ ENC source preparation uses the export job type. One preparation receipt freezes
 | Publish | `POST /datasets/{datasetName}/publications?productSpecification=S-101` or `S-102`. Requires every ENC member or the standalone candidate to be ready. |
 | Distributor decision | `PUT /publication/{datasetName}/decision` with `deliveryId`, `productSpecification`, `edition`, `update`, `decision`, `noticeReference` and optional `reason`. |
 | Uncertain transfer resolution | `PUT /publication/{datasetName}/transfer` with `jobId`, `deliveryId`, `received`, `workerStopped` and `evidenceReference`. The API reads the delivered revision from the delivery record. |
-| Dataset hold or release | `PUT /products/{name}/hold` or `DELETE /products/{name}/hold`. Accepts `productSpecification` for exact track selection. |
-| Pause or resume ENC delivery | `PUT /packages/{packageName}/pause` or `DELETE /packages/{packageName}/pause`. |
+| Standalone S-102 hold or release | `PUT /products/{name}/hold?productSpecification=S-102` or `DELETE /products/{name}/hold?productSpecification=S-102`. Individual ENC holds are rejected. |
+| Hold or release the entire ENC package (Pause/Resume) | `PUT /packages/{packageName}/pause` or `DELETE /packages/{packageName}/pause`. |
 | Discard an ENC package | `PUT /packages/{packageName}/discard`. Include `rejectedDeliveryIds` to acknowledge exact distributor rejections and retire the package. |
 | Discard a standalone candidate | `PUT /products/{name}/discard` with optional `productSpecification`. |
 | Add a supporting file | `POST /datasets/{datasetName}/artifacts/supporting-file?productSpecification={productSpecification}` with the multipart file and its `X-Content-SHA256` digest. |
@@ -45,7 +45,7 @@ A package name stays stable across builds. The API resolves the current package 
 
 A valid ENC detector receipt preserves observations for held, paused and busy sources and resolves eligible S-101/S-57 members against S-128. The receipt changes eligible tracks, queues export and advances the watermark in one System database transaction. Bathymetric detection independently retains pending observations in `JobRunState` and admits its own producer jobs in the receipt. Normal export returns HTTP 409 when no eligible detected work exists. Dry-run tests should use an isolated System database.
 
-`ChangesDetected` is a pending export state. Operators cannot place a new hold, discard a candidate, send, or run a second test export while that state protects the dataset. A manual hold is an independent operator control.
+`ChangesDetected` is a pending export state. Operators cannot place a new hold, discard a candidate, send, or run a second test export while that state protects the dataset. An ENC hold is a package-level Pause/Resume control, never a member candidate action. S-102 retains its independent Hold/Release control. Existing historical ENC member hold records are still respected by the processing safeguards until explicitly resolved by an administrator.
 
 Catalogue, status, history, job inspection, and artifact listing, metadata and download require `productmanager:access`. Export requests, job cancellation, package and dataset controls, and supporting-file mutations require `productmanager:manage`. Scheduler execution uses `productmanager:execute`. Distributor delivery, decisions and transfer reconciliation use `productmanager:distribute` and the configured Live operator key.
 
