@@ -201,6 +201,8 @@ test("Send/Accept reflects backend and demo projection and never invents permiss
   h.projection.actionEligibility.send = true;
   assert.equal(await h.action("send").onClick({}), true);
   assert.deepEqual(h.sessions[0].invokes, ["send"]);
+  assert.deepEqual(h.refreshes, [], "Admission keeps the selected observer alive");
+  h.sessions[0].config.onTerminal();
   assert.deepEqual(
     h.refreshes,
     [memberNames[0]],

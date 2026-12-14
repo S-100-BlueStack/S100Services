@@ -254,16 +254,20 @@ The Analyze map Product popup has Pause/Resume, Discard and Send/Accept controls
 `createPopupWorkflowActions()` and the same `createPackageActionSession()` used on Main Map.
 Analyze owns the session per current, enabled work-unit identity; it does not reuse popup state.
 Only a resolved Package with matching member identities and backend-owned
-`hasActivePackage === true` may read `electronicproducts/packages/{name}/actions`. Each operation
+`hasActivePackage === true` may read `GET /products/{name}/status`. Each operation
 requires the latest server-projected eligibility, including after the Discard confirmation.
 Send requires explicit backend permission for a complete Ready, error-free S-101/S-57 pair;
 InTransit and Error deny a new send. A development demo flag cannot override these rules,
 and the shared session enables Accept only when the current backend snapshot returns
-`CanAcknowledge: true` for an exact eligible Package. An unknown, inactive or non-Package
+`Acknowledge` in AvailableActions with verified rejected delivery IDs. An unknown, inactive or non-Package
 Product cannot dispatch.
 
 The controller destroys sessions when Products are removed, disabled, replaced or the page
-is destroyed. Successful Pause/Resume/Discard/Send requests trigger targeted Analyze refresh;
+is destroyed. In the PC-SCHEDULER-JOBS-01 candidate only an attached, selected Graphic
+observes Scheduler jobs. Opening revalidates the action snapshot. Send admission preserves
+the Product and observer. Verified terminal evidence triggers targeted Product refresh.
+Closing or replacing the selection releases observation. Successful Pause/Resume/Discard/Accept
+requests retain targeted Analyze refresh;
 accepted R01B incremental caching, off-map layer replacement and full manual Refresh remain
 unchanged. Action projection changes update existing popup buttons in place, preserving focus and
 open report sections. The sidebar does not render workflow buttons; Tools is not included in the

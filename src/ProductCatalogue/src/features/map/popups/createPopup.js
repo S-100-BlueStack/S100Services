@@ -1,3 +1,4 @@
+import { showSessionJob } from "./sessionJobs.js";
 import { createValidationViewerAction } from "../../validationViewer/ui/validationViewerAction.js";
 import {
   createPackagePopupPresentation,
@@ -89,9 +90,12 @@ export function createPopup({ readOnly = false, readOnlyActions = null } = {}) {
           errorDetails,
           readOnly: true,
         });
+        let releaseJobs;
         let disposeActionSubscription = null;
         function updateReadOnlyActions() {
           if (disposed || !readOnlyActions) return;
+          if (readOnlyActions.jobMessage)
+            showSessionJob(container, readOnlyActions.jobMessage(graphic));
           const descriptors = readOnlyActions.actionsForGraphic?.(graphic) ?? [];
           // Never grant popup lifetime to an action that survived selection change.
           const providedActions = descriptors.map((descriptor) => ({
@@ -122,13 +126,23 @@ export function createPopup({ readOnly = false, readOnlyActions = null } = {}) {
         if (readOnlyActions?.subscribe) {
           disposeActionSubscription = readOnlyActions.subscribe(updateReadOnlyActions);
         }
-        cleanupWhenDisconnected(container, () => {
-          disposed = true;
-          disposeActionSubscription?.();
-          const bar = getDirectChildByClass(container, "popup-action-bar");
-          if (bar) updatePopupActionBar(bar, { graphic, productContext, providedActions: [] });
-          errorDetails.destroy();
-        });
+        cleanupWhenDisconnected(
+          container,
+          () => {
+            disposed = true;
+            disposeActionSubscription?.();
+            releaseJobs?.();
+            const bar = getDirectChildByClass(container, "popup-action-bar");
+            if (bar) updatePopupActionBar(bar, { graphic, productContext, providedActions: [] });
+            errorDetails.destroy();
+          },
+          () => {
+            releaseJobs = readOnlyActions?.observeGraphic?.(
+              graphic,
+              () => !disposed && container.isConnected
+            );
+          }
+        );
         return container;
       }
       const popupDatasetName =
@@ -155,6 +169,7 @@ export function createPopup({ readOnly = false, readOnlyActions = null } = {}) {
       const packageActions =
         productContext?.workUnit?.kind === "package"
           ? createPackageActionSession({
+              observe: true,
               sourceName: productContext.datasetName,
               identityKey: productContext.identityKey,
               hasActivePackage: () => graphic.attributes?.hasActivePackage === true,
@@ -415,6 +430,7 @@ function renderPopupContent(
     }
   }
 
+  showSessionJob(container, packageActions?.jobMessage());
   updatePackagePopupWorkflow(
     container,
     createPackagePopupPresentation({

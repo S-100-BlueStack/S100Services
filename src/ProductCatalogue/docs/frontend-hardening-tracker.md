@@ -100,6 +100,11 @@ byte-for-byte in this export. See the [validation viewer contract](../src/featur
 
 ## Current open, blocked and deferred work
 
+PC-SCHEDULER-JOBS-01 (2026-12-14) is a frontend candidate pending review and local
+acceptance. Selected Package and standalone Dataset sessions observe API-owned Scheduler
+jobs independently of Product status. STATUS-01 remains accepted. See the
+[Product job owner](../src/features/products/README.md) for the read lifecycle.
+
 **PC-TOOLTIP-REVIEW-01** was developer-tested, accepted and committed at
 `56b883895f1b78254de5db40ef8623df377819d1`. See the [tooltip contract](../src/shared/ui/tooltips/README.md).
 

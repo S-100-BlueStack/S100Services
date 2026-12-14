@@ -1,3 +1,5 @@
+import { createSessionJobs } from "./sessionJobs.js";
+import { validId, unavailable } from "../../products/domain/schedulerJob.js";
 import { apiRequest } from "../../../shared/api/apiClient.js";
 import { getApiResultErrorMessage } from "../../../shared/api/apiResult.js";
 import {
@@ -8,8 +10,6 @@ import {
 } from "../../notices/services/noticeService.js";
 
 const REQUEST_TIMEOUT = 15000;
-const JOB_POLL_MS = 1000;
-const JOB_WAIT_MS = 30000;
 
 // Legacy demo preferences never grant backend send permission.
 export function isPackageDemoEnabled(env = import.meta.env) {
@@ -28,18 +28,8 @@ export function createPackageActionSession({
   onAcknowledgeSucceeded,
   request = apiRequest,
   notify = { error: noticeError, info: noticeInfo, success: noticeSuccess, warning: noticeWarning },
-  wait = (ms, signal) =>
-    new Promise((resolve) => {
-      const handle = setTimeout(resolve, ms);
-      signal?.addEventListener(
-        "abort",
-        () => {
-          clearTimeout(handle);
-          resolve();
-        },
-        { once: true }
-      );
-    }),
+  observe = false,
+  onTerminal,
   demoEnabled = isPackageDemoEnabled(),
 } = {}) {
   let disposed = false;
@@ -61,18 +51,51 @@ export function createPackageActionSession({
     if (current()) onChange?.();
   }
 
+  let selection = 0;
+  let selected = observe;
+  let visible = () => true;
+  const jobs = createSessionJobs({
+    request,
+    current: () =>
+      current() && selected && visible() && !hasRetiredPackage && hasActivePackage() === true,
+    publish,
+    reconcile: () => {
+      if (!busy) void refresh();
+    },
+    onTerminal: (message) => {
+      notify.info?.(message, sourceName);
+      onTerminal?.();
+    },
+  });
+
+  function select(value, isVisible = () => true) {
+    selection++;
+    visible = isVisible;
+    selected = value;
+    if (!selected) jobs.stop();
+    else if (!busy) {
+      // Analyze can hold a loaded Product long before its Graphic is selected.
+      void refresh();
+      return;
+    }
+    publish();
+  }
+
   function validate(payload) {
     const data = payload?.Data ?? payload?.data;
     const pkg = data?.Package ?? data?.package;
     const actions = data?.PackageControl ?? data?.packageControl;
     const availableActions = data?.AvailableActions ?? data?.availableActions;
-    const allowed = (action) => Array.isArray(availableActions) && availableActions.includes(action);
+    const allowed = (action) =>
+      Array.isArray(availableActions) && availableActions.includes(action);
     const read = (object, key) => object?.[key] ?? object?.[key[0].toLowerCase() + key.slice(1)];
     const packageId = read(pkg, "PackageId");
     const canonicalSource = read(pkg, "SourceDatasetName");
     const paused = read(actions, "Paused");
     if (
-      !/^[0-9a-f-]{36}$/i.test(packageId ?? "") ||
+      !validId(packageId) ||
+      read(pkg, "HasActivePackage") === false ||
+      !Array.isArray(availableActions) ||
       read(actions, "PackageId") !== packageId ||
       canonicalSource?.toUpperCase() !== sourceName.toUpperCase() ||
       typeof paused !== "boolean"
@@ -85,17 +108,36 @@ export function createPackageActionSession({
         read(read(pkg, key.toUpperCase()), "DatasetName") ?? read(pkg?.[key], "DatasetName");
       return datasetName && datasetName === resolved?.[key] ? [{ key, datasetName }] : [];
     });
-    if (!eligibleMembers.length || eligibleMembers.length !== [read(pkg, "S101"), read(pkg, "S57")].filter(Boolean).length) return null;
+    if (
+      !eligibleMembers.length ||
+      eligibleMembers.length !== [read(pkg, "S101"), read(pkg, "S57")].filter(Boolean).length
+    )
+      return null;
+    const revisions = {};
+    for (const { key } of eligibleMembers) {
+      const revision = read(read(pkg, key.toUpperCase()), "RevisionId");
+      if (revision != null && !validId(revision)) return null;
+      revisions[key] = revision ?? null;
+    }
     const controlVersion = read(actions, "ControlVersion");
     const validVersion = Number.isSafeInteger(controlVersion) && controlVersion >= 0;
     const rejectedDeliveryIds = read(actions, "RejectedDeliveryIds");
     const canAcknowledge =
-      allowed("Acknowledge") && Array.isArray(rejectedDeliveryIds) &&
+      allowed("Acknowledge") &&
+      Array.isArray(rejectedDeliveryIds) &&
       rejectedDeliveryIds.length > 0 &&
       rejectedDeliveryIds.length <= 2 &&
       rejectedDeliveryIds.every((id) => /^[0-9a-f-]{36}$/i.test(id));
     return {
       packageId,
+      owner: {
+        packageId,
+        packageName: canonicalSource,
+        members: Object.fromEntries(
+          eligibleMembers.map(({ key, datasetName }) => [key, datasetName])
+        ),
+        revisions,
+      },
       paused,
       controlVersion,
       canPause: validVersion && allowed("Pause"),
@@ -116,6 +158,7 @@ export function createPackageActionSession({
     if (hasActivePackage() !== true) {
       snapshot = null;
       simulatedAccept = false;
+      jobs.stop();
       restrictionCode = "PACKAGE_NOT_FOUND";
       publish();
       return false;
@@ -134,6 +177,8 @@ export function createPackageActionSession({
         response.data?.packageAvailable === false ||
         response.data?.PackageAvailable === false ||
         response.status === 404;
+      if (snapshot && selected) jobs.attach(snapshot.owner);
+      if (packageMissing || (response.success && !snapshot)) jobs.stop();
       restrictionCode =
         snapshot?.restrictionCode ??
         (packageMissing ? "PACKAGE_NOT_FOUND" : "PACKAGE_STATE_UNAVAILABLE");
@@ -154,10 +199,11 @@ export function createPackageActionSession({
     if (started) return;
     started = true;
     await refresh();
+    await jobs.ready();
   }
 
   function projection() {
-    if (!current() || hasActivePackage() !== true) return null;
+    if (!current() || !visible() || hasActivePackage() !== true) return null;
     if (!snapshot && !demoEnabled) return null;
     return {
       verified: true,
@@ -174,6 +220,7 @@ export function createPackageActionSession({
         send:
           !busy &&
           snapshot?.canSend === true &&
+          !jobs.blocked() &&
           !simulatedAccept &&
           !hasRetiredPackage,
         accept: !busy && !hasRetiredPackage && snapshot?.canAcknowledge === true,
@@ -189,6 +236,14 @@ export function createPackageActionSession({
     requestId++; // A pending read must not overwrite a completed action.
     publish();
     const currentPackageId = snapshot.packageId;
+    if (operation === "send" && !selected) {
+      selected = true;
+      jobs.attach(snapshot.owner);
+    }
+    const origin = selection;
+    const validAction = () =>
+      current() &&
+      (operation !== "send" || (origin === selection && visible() && hasActivePackage() === true));
     try {
       const command = {
         send: {
@@ -218,8 +273,9 @@ export function createPackageActionSession({
         signal: abort.signal,
         timeoutMs: REQUEST_TIMEOUT,
       });
-      if (!current()) return false;
+      if (!validAction()) return false;
       if (!result.success) {
+        if (operation === "send") jobs.follow(null);
         // An unsuccessful acceptance invalidates backend permission until a fresh snapshot.
         snapshot = null;
         notify.error?.(
@@ -229,18 +285,10 @@ export function createPackageActionSession({
         return false;
       }
       if (operation === "send") {
-        const jobId = result.data?.jobId ?? result.data?.JobId;
-        // A lost completion response must not leave another send enabled from the old snapshot.
         snapshot = null;
-        const completed = Boolean(jobId) && (await waitForSend(jobId, currentPackageId));
-        if (!current()) return completed;
-        globalThis.window?.dispatchEvent?.(new CustomEvent("pc-package-action-refresh"));
-        if (completed)
-          notify.success?.(
-            "Simulation job completed",
-            "Refresh the package to see its current delivery and acceptance status."
-          );
-        return completed;
+        const accepted = jobs.follow(result);
+        if (!accepted) notify.warning?.(unavailable, "Refresh the package before retrying.");
+        return accepted;
       }
       if (operation === "accept") {
         if (result.status !== 204) {
@@ -248,6 +296,7 @@ export function createPackageActionSession({
           return false;
         }
         hasRetiredPackage = true;
+        jobs.stop();
         snapshot = null;
         simulatedAccept = false;
         let detailsRefreshed = true;
@@ -273,6 +322,7 @@ export function createPackageActionSession({
       if (operation === "discard") {
         if (result.status !== 204) return false;
         hasRetiredPackage = true;
+        jobs.stop();
         snapshot = null;
         simulatedAccept = false;
         let detailsRefreshed = true;
@@ -302,7 +352,8 @@ export function createPackageActionSession({
       );
       return true;
     } catch {
-      if (current())
+      if (validAction() && operation === "send") jobs.follow(null);
+      if (validAction())
         notify.error?.("Package action failed", "The package action could not be completed.");
       return false;
     } finally {
@@ -313,50 +364,13 @@ export function createPackageActionSession({
     }
   }
 
-  /** Polls only this package session's send job and stops publishing after teardown. */
-  async function waitForSend(jobId, packageId) {
-    for (let elapsed = 0; elapsed <= JOB_WAIT_MS; elapsed += JOB_POLL_MS) {
-      if (!current()) return false;
-      const response = await request(`jobs/${encodeURIComponent(jobId)}`, {
-        method: "GET",
-        cache: "no-store",
-        signal: abort.signal,
-        timeoutMs: REQUEST_TIMEOUT,
-      });
-      if (!current()) return false;
-      const status = response.data?.state ?? response.data?.State;
-      const type = response.data?.jobType ?? response.data?.JobType;
-      const name = response.data?.packageName ?? response.data?.PackageName;
-      const build = response.data?.packageId ?? response.data?.PackageId;
-      if (
-        !response.success ||
-        type !== "PublishDataset" ||
-        name?.toUpperCase() !== sourceName.toUpperCase() ||
-        build !== packageId ||
-        ["Failed", "Cancelled", "Superseded"].includes(status)
-      ) {
-        notify.warning?.(
-          "Send requires attention",
-          "Refresh the package and check the Worker before retrying."
-        );
-        return false;
-      }
-      if (status === "Succeeded") return true;
-      if (elapsed < JOB_WAIT_MS) await wait(JOB_POLL_MS, abort.signal);
-    }
-    notify.info?.(
-      "Simulation queued",
-      "The Worker is still processing the package. Refresh to see its result."
-    );
-    return false;
-  }
-
   function destroy() {
     disposed = true;
+    jobs.stop();
     requestId++;
     abort.abort();
     snapshot = null;
   }
 
-  return { start, refresh, projection, invoke, destroy };
+  return { start, refresh, projection, invoke, destroy, select, jobMessage: jobs.message };
 }

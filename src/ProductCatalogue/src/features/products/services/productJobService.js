@@ -1,3 +1,4 @@
+import { sameJob } from "../domain/schedulerJob.js";
 import {
   getActiveProductJobs as fetchActiveProductJobs,
   getProductJobStatus,
@@ -153,6 +154,10 @@ async function synchronizeActiveProductJobsCore(datasetName, normalizedDatasetNa
   if (!Array.isArray(result.data)) {
     return { success: false, errorMessage: "Invalid active-job response." };
   }
+  // Scheduler jobs belong to scoped sessions, never the dataset-only compatibility watcher.
+  if (result.data.some((job) => job?.jobType)) {
+    return { success: false, errorMessage: "Active Scheduler work requires scoped verification." };
+  }
   const responses = result.data;
   const currentRecords = getStoredProductJobs();
   const currentByJobId = new Map(currentRecords.map((record) => [record.jobId, record]));
@@ -302,7 +307,10 @@ async function pollProductJob(record) {
 
     const result = await getProductJobStatus(record.jobId);
 
-    if (result?.success) {
+    if (
+      result?.success &&
+      (record.jobType ? sameJob(record, result.data) : !result.data?.jobType)
+    ) {
       pollDelayMs = POLL_INTERVAL_MS;
 
       if (!isTerminalProductJobStatus(result.data?.status)) {
@@ -383,6 +391,7 @@ function syncExternalProductOperations() {
   const grouped = new Map();
 
   for (const record of records) {
+    if (record.jobType) continue;
     const key = normalizeDatasetKey(record.datasetName);
     const group = grouped.get(key) ?? {
       datasetName: record.datasetName,

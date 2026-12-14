@@ -1,3 +1,4 @@
+import { showSessionJob } from "../../map/popups/sessionJobs.js";
 import { createPopup } from "../../map/popups/createPopup.js";
 import { resolveProductContext } from "../../products/domain/productContext.js";
 import { createDatasetActionSession } from "../../map/popups/datasetActionSession.js";
@@ -19,7 +20,7 @@ const DISPLAY_FIELDS = Object.freeze([
 
 /**
  * Creates the source-aware popup used by registry-backed Product layers.
- * It deliberately has no compatibility API refresh or job subscriptions.
+ * Standalone publication uses only its own dataset owner.
  */
 export function createDataSourcePopupTemplate(source) {
   if (source.capabilities?.backendProductRefresh) return createPopup();
@@ -50,7 +51,17 @@ function createDataSourcePopupContent({ source, graphic }) {
   renderAttributeRows(section, attributes, source.popup?.fields);
   if (source.popup?.readOnly) {
     container.className = "popup-container";
-    if (source.id === "s102" && graphic && attributes.datasetName && document.body) {
+    if (
+      source.normalizer?.type === "bathymetric-surface-aoi" &&
+      source.enabledByConfiguration &&
+      source.loader?.type === "http-json" &&
+      graphic?.layer?.appSourceDefinition === source &&
+      !attributes.isMock &&
+      attributes.sourceId === source.id &&
+      attributes.productIdentityKey &&
+      attributes.datasetName &&
+      document.body
+    ) {
       container.className = "popup-container popup-container--with-action-bar";
       mountDatasetActions(container, graphic, attributes.datasetName);
     }
@@ -172,38 +183,91 @@ function closeOwnedDropdownWhenDisconnected(container, actionBar) {
 function mountDatasetActions(container, graphic, datasetName) {
   datasetSessions.get(graphic)?.destroy();
   const source = graphic.layer?.appSourceDefinition;
-  const current = () => graphic.attributes?.datasetName === datasetName && graphic.layer?.appSourceDefinition === source && graphic.visible !== false && graphic.layer?.visible !== false;
+  const layer = graphic.layer;
+  const identity = graphic.attributes.productIdentityKey;
+  const current = () =>
+    container.isConnected &&
+    graphic.layer === layer &&
+    !graphic.attributes?.isMock &&
+    graphic.attributes?.productIdentityKey === identity &&
+    graphic.attributes?.sourceId === source.id &&
+    (!layer.graphics ||
+      Array.from(layer.graphics.toArray?.() ?? layer.graphics).includes(graphic)) &&
+    graphic.attributes?.datasetName === datasetName &&
+    graphic.layer?.appSourceDefinition === source &&
+    graphic.visible !== false &&
+    graphic.layer?.visible !== false;
   let bar;
-  const session = createDatasetActionSession({ datasetName, specification: "S-102", isCurrent: current, onChange: render });
-  datasetSessions.set(graphic, session);
+  const session = createDatasetActionSession({
+    datasetName,
+    specification: "S-102",
+    isCurrent: current,
+    onChange: render,
+  });
+
   function descriptors() {
     return ["Hold", "Release", "Discard", "Publish"].map((action) => ({
-      id: `dataset-${action}`, operation: action, label: action === "Publish" ? "Send" : action,
-      icon: action === "Publish" ? "send" : action === "Discard" ? "x-circle" : action === "Release" ? "play" : "pause",
-      ariaLabel: action, helpText: `${action} this S-102 dataset.`, disabled: !session.available(action),
-      disabledReason: "This action is unavailable right now.", controlKind: "live-package",
-      isCurrent: current, onClick: async ({ anchorElement } = {}) => {
+      id: `dataset-${action}`,
+      operation: action,
+      label: action === "Publish" ? "Send" : action,
+      icon:
+        action === "Publish"
+          ? "send"
+          : action === "Discard"
+            ? "x-circle"
+            : action === "Release"
+              ? "play"
+              : "pause",
+      ariaLabel: action,
+      helpText: `${action} this S-102 dataset.`,
+      disabled: !session.available(action),
+      disabledReason: "This action is unavailable right now.",
+      controlKind: "live-package",
+      isCurrent: current,
+      onClick: async ({ anchorElement } = {}) => {
         if (!session.available(action)) return false;
-        if (action === "Discard" && !await confirmAction({ title: "Discard candidate?", message: "Discard this S-102 candidate? This cannot be undone.", confirmText: "Discard", anchorElement })) return false;
+        if (
+          action === "Discard" &&
+          !(await confirmAction({
+            title: "Discard candidate?",
+            message: "Discard this S-102 candidate? This cannot be undone.",
+            confirmText: "Discard",
+            anchorElement,
+          }))
+        )
+          return false;
         return session.invoke(action);
       },
     }));
   }
   function render() {
+    showSessionJob(container, session.jobMessage());
     if (bar) updatePopupActionBar(bar, { providedActions: descriptors() });
   }
   bar = createPopupActionBar({ providedActions: descriptors() });
   if (bar) container.appendChild(bar);
-  let connected = container.isConnected;
-  const observer = new MutationObserver(() => {
-    if (container.isConnected) { if (!connected) { connected = true; void session.refresh(); } return; }
-    if (connected) {
-      observer.disconnect(); session.destroy();
-      if (datasetSessions.get(graphic) === session) datasetSessions.delete(graphic);
-      clearInterval(timer);
+  let connected = false;
+  const observer = new MutationObserver(check);
+  let timer;
+  function destroy() {
+    observer.disconnect();
+    clearInterval(timer);
+    session.destroy();
+    if (datasetSessions.get(graphic) === handle) datasetSessions.delete(graphic);
+  }
+  function check() {
+    if (connected && !current()) return destroy();
+    if (!connected && current()) {
+      connected = true;
+      void session.refresh();
+      timer = setInterval(() => {
+        if (!current()) destroy();
+        else void session.tick();
+      }, 15000);
     }
-  });
+  }
+  const handle = { destroy, refresh: session.refresh };
+  datasetSessions.set(graphic, handle);
   observer.observe(document.body, { childList: true, subtree: true });
-  const timer = setInterval(() => { if (container.isConnected) void session.refresh(); }, 15000);
-  if (connected) void session.refresh();
+  check();
 }

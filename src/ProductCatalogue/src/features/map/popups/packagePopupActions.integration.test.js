@@ -1,3 +1,4 @@
+import { createDataSourcePopupTemplate } from "../../dataSources/map/createDataSourcePopup.js";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { bindOverlapPicker } from "../interactions/overlapPicker.js";
@@ -38,7 +39,7 @@ function mountConfirmDialog(document) {
   return { popover, card, title, message, cancelButton, confirmButton };
 }
 
-function createHarness({ diagnosticLookup = [] } = {}) {
+function createHarness({ diagnosticLookup = [], readJobs } = {}) {
   class Target {
     listeners = new Map();
     addEventListener(type, listener) {
@@ -234,6 +235,7 @@ function createHarness({ diagnosticLookup = [] } = {}) {
     clearInterval: (id) => intervals.delete(id),
     fetch: async (url, options = {}) => {
       requests.push({ url, method: options.method ?? "GET" });
+      if (readJobs && url.startsWith("/jobs")) return json(readJobs(url));
       if (url === "/lookup/productstates")
         return json([{ Id: 11, Name: "Ready" }, { Id: 15, Name: "Error" }, ...diagnosticLookup]);
       if (url.startsWith("/products/workspace/freshness?")) {
@@ -258,19 +260,37 @@ function createHarness({ diagnosticLookup = [] } = {}) {
               ...actionsSnapshot,
               PackageId: packageId,
               ControlVersion: 0,
-              RejectedDeliveryIds:
-                read("AvailableActions")?.includes("Acknowledge") ? ["71ccb411-30f7-4b58-bb85-4af5f6c9872f"] : [],
+              RejectedDeliveryIds: read("AvailableActions")?.includes("Acknowledge")
+                ? ["71ccb411-30f7-4b58-bb85-4af5f6c9872f"]
+                : [],
             },
           },
         });
       }
-      if (url === "/datasets/PRIMARY/publications?productSpecification=S-101" && options.method === "POST") {
+      if (
+        url === "/datasets/PRIMARY/publications?productSpecification=S-101" &&
+        options.method === "POST"
+      ) {
         sendHandler(options);
-        return json({ jobId: "send-test" });
+        return new Response(
+          JSON.stringify({
+            jobId: "71ccb411-30f7-4b58-bb85-4af5f6c9872a",
+            packageName: "PRIMARY",
+            packageId: actionsSnapshot.PackageId,
+          }),
+          { status: 202, headers: { "content-type": "application/json" } }
+        );
       }
-      if (url === "/jobs/send-test") {
-        return json({ State: "Succeeded", JobType: "PublishDataset", PackageName: "PRIMARY",
-          PackageId: actionsSnapshot?.PackageId ?? actionsSnapshot?.packageId });
+      if (url.startsWith("/jobs?active=true&packageId=")) return json([]);
+      if (url === "/jobs/71ccb411-30f7-4b58-bb85-4af5f6c9872a") {
+        return json({
+          JobId: "71ccb411-30f7-4b58-bb85-4af5f6c9872a",
+          OperationId: "71ccb411-30f7-4b58-bb85-4af5f6c9872a",
+          State: "Succeeded",
+          JobType: "PublishDataset",
+          PackageName: "PRIMARY",
+          PackageId: actionsSnapshot?.PackageId ?? actionsSnapshot?.packageId,
+        });
       }
       if (url === "/packages/PRIMARY/discard" && options.method === "PUT") {
         discardHandler();
@@ -336,6 +356,7 @@ function createHarness({ diagnosticLookup = [] } = {}) {
     graphic,
     requests,
     intervals,
+    notify,
     settle,
     open() {
       popup = createPopup().content({ graphic });
@@ -407,7 +428,8 @@ test("completed Discard updates current popup attributes without closing the pop
     sourceDatasetName: "PRIMARY",
     paused: false,
     eligibleMembers: [],
-   AvailableActions: ["Pause", "Discard"] });
+    AvailableActions: ["Pause", "Discard"],
+  });
   h.onDiscard(() => {
     discarded = true;
   });
@@ -1164,7 +1186,8 @@ test("PascalCase AvailableActions from product status enables the actual popup S
     Status: 2,
     BuiltAtUtc: "2026-11-11T13:22:30.53Z",
     ErrorMessage: null,
-   AvailableActions: ["Pause", "Discard", "Publish"] });
+    AvailableActions: ["Pause", "Discard", "Publish"],
+  });
   try {
     const popup = h.open();
     await h.settle();
@@ -1192,7 +1215,8 @@ test("PascalCase AvailableActions from product status enables the actual popup S
     await h.settle();
     assert.equal(sent, 1);
     assert.equal(button.getAttribute("aria-disabled"), "true");
-    assert.ok(h.requests.some(({ url }) => url === "/jobs/send-test"));
+    assert.equal(popup.querySelector(".popup-job-status").textContent, "Publication job completed");
+    assert.ok(h.requests.some(({ url }) => url === "/jobs/71ccb411-30f7-4b58-bb85-4af5f6c9872a"));
   } finally {
     h.destroy();
   }
@@ -1307,7 +1331,8 @@ test("current popup diagnostics can clear and return without granting Send or ch
     paused: false,
     status: 4,
     eligibleMembers: [],
-   AvailableActions: ["Pause", "Discard"] });
+    AvailableActions: ["Pause", "Discard"],
+  });
   try {
     await loadStatuses();
     const popup = h.open();
@@ -1522,6 +1547,104 @@ test("overlap picker retains Idle marker and distinguishes the producing member"
   } finally {
     cleanup?.();
     unregisterLayer(layer);
+    h.destroy();
+  }
+});
+
+test("SevenCs failure stays visible after successful validation job reconciliation", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const job = {
+    jobId: "71ccb411-30f7-4b58-bb85-4af5f6c9872a",
+    operationId: "110c365f-6320-4465-92a1-7051c9aeb104",
+    packageId: "01aa1316-fd99-4911-9772-f53d74ab9bce",
+    packageName: "PRIMARY",
+    datasetName: "SECONDARY",
+    productSpecification: "S-57",
+    revisionId: "54c1b019-c741-408a-903c-4c0a6404ed97",
+    jobType: "ValidateDataset",
+    state: "Running",
+  };
+  let finished = false;
+  const h = createHarness({
+    readJobs: (url) => {
+      if (url.startsWith("/jobs?")) return finished ? [] : [job];
+      assert.equal(url, "/jobs/" + job.jobId);
+      return { ...job, state: "Succeeded" };
+    },
+  });
+  try {
+    h.actions({
+      PackageId: job.packageId,
+      SourceDatasetName: "PRIMARY",
+      Paused: false,
+      AvailableActions: ["Discard"],
+    });
+    await loadStatuses();
+    h.graphic.attributes.workUnitStatus.members[1].errorMessage = "SevenCs validation failed";
+    const popup = h.open();
+    await h.settle();
+    assert.equal(popup.querySelector(".popup-job-status").textContent, "Validation in progress");
+    const error = popup.querySelector(".popup-product-error");
+    assert.ok(error);
+    error.focus();
+    finished = true;
+    t.mock.timers.tick(15000);
+    await h.settle();
+    assert.equal(popup.querySelector(".popup-job-status").textContent, "Validation job completed");
+    assert.equal(popup.querySelector(".popup-product-error"), error);
+    assert.equal(h.doc.activeElement, error);
+    error.click();
+    assert.ok(h.doc.body.querySelector(".popup-error-details"));
+  } finally {
+    h.destroy();
+  }
+});
+
+test("live S-102 popup reuses one clock, stops on disable and ignores the development fixture", async () => {
+  const h = createHarness({ readJobs: () => [] });
+  const requests = [];
+  globalThis.fetch = async (url) => {
+    requests.push(url);
+    const data = url.startsWith("/jobs")
+      ? []
+      : { Data: { DatasetName: "CELL", AvailableActions: ["Hold"] } };
+    return new Response(JSON.stringify(data), { headers: { "content-type": "application/json" } });
+  };
+  try {
+    for (const isDevelopment of [true, false]) {
+      const source = createDataSourceRegistry({
+        isDevelopment,
+        env: { VITE_ENABLE_S102: "true" },
+      }).byId.get("s102");
+      const layer = { appSourceDefinition: source, visible: true };
+      const graphic = {
+        layer,
+        attributes: {
+          sourceId: source.id,
+          productIdentityKey: JSON.stringify([source.id, "CELL"]),
+          datasetName: "CELL",
+        },
+      };
+      layer.graphics = [graphic];
+      const element = createDataSourcePopupTemplate(source).content({ graphic });
+      h.doc.body.appendChild(element);
+      h.notify();
+      await h.settle();
+      if (isDevelopment) {
+        assert.equal(element.querySelector(".popup-action-bar"), null);
+        assert.equal(requests.filter((url) => url.includes("S-102")).length, 0);
+      } else {
+        const clocks = [...h.intervals.values()].filter(({ ms }) => ms === 15000);
+        assert.equal(clocks.length, 1);
+        assert.equal(requests.filter((url) => url.includes("S-102")).length, 2);
+        layer.visible = false;
+        clocks[0].callback();
+        assert.equal([...h.intervals.values()].filter(({ ms }) => ms === 15000).length, 0);
+      }
+      element.remove();
+      h.notify();
+    }
+  } finally {
     h.destroy();
   }
 });

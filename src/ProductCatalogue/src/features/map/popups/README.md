@@ -221,7 +221,7 @@ confirm
 Product operations remain active until post-action refresh completes. This prevents stale
 intermediate UI states.
 
-## Persistent job tracking
+## Persistent job tracking (legacy compatibility)
 
 Active Product Catalogue jobs are stored under the established versioned local-storage key. On
 application startup, the job service restores and polls persisted jobs, keeps conflicting actions
@@ -331,7 +331,7 @@ Active job records are synchronized between same-origin browser tabs through loc
 
 Operation precondition failures are returned as `PRODUCT_OPERATION_REJECTED` with a backend-owned safe message, for example when a candidate is already ReadyForDistribution. Validation and execution failures retain the safe code/message supplied by the current backend.
 
-## Backend-authoritative active job visibility
+## Backend-authoritative active job visibility (historical Hangfire design)
 
 Active Export and Cancel Export jobs are now discovered from the shared backend through their existing backend operation identifiers with:
 
@@ -460,7 +460,7 @@ Future host: shared worker
 
 Unknown Hangfire states remain pending and are logged; they are not automatically mapped to failures.
 
-## Future external worker boundary
+## Future external worker boundary (historical design)
 
 The current frontend contract does not depend on the Hangfire worker running inside ProductCatalogueAPI. A later migration to the shared Hangfire API/worker application can retain the start, status and active-job HTTP contracts, provided the shared worker can execute the Product Catalogue job assembly and access the required ArcGIS, compiler, connection-file and filesystem dependencies.
 
@@ -733,7 +733,7 @@ where report previews and downloads use aligned square controls inside the ownin
 
 The shared four-slot action presentation was committed at `dbc1466400d18b92d5589d8d7392bd27ae6be86c`. The owner manually reviewed the existing ENC-package UI and reported no apparent popup regression. This is presentation/regression acceptance only: there were no standalone/non-package Products available for an end-to-end mutation test. Keep non-package Pause/Resume, Discard and Send/Accept disabled until the actual source-owned backend eligibility and dispatch contract is verified. Do not route the Product through a different source's package session or the previous Freeze/Export/Cancel Export workflow. See `../../../../docs/demo-readiness-plan.md` for current regression scope.
 
-## November 2026 generated-response package Send
+## November 2026 generated-response package Send (superseded)
 
 The server action snapshot now exposes optional `CanSend`. When true, the existing Send control posts the exact active package ID to `electronicproducts/packages/{source}/send` and polls `electronicproducts/packages/send-jobs/{jobId}`. Both server modes must be Simulation; no development build flag is required. The distribute policy applies server-side. Current package/revision, Pause and candidate guards are repeated by the Worker and SQL reservation.
 
@@ -815,7 +815,7 @@ The registry declares the read-only S-102 popup and its displayed fields. The so
 provides the canonical Product name, external export status label and optional candidate edition.
 The rendered body updates from a committed bulk refresh in the existing popup. The header
 Collection action revalidates the current Graphic and exact source-qualified identity. S-102
-opens no action bar, workspace, report or compatibility backend session.
+uses standalone actions below and opens no ENC compatibility session.
 
 ### Scheduler-backed package actions
 
@@ -827,3 +827,17 @@ Send enqueues publication for the exact package and polls the shared job.
 The UI refreshes authoritative status after a command and keeps the selected
 popup session and focus. S-102 uses its independent action session and retains
 `PUT/DELETE /products/{datasetName}/hold?productSpecification=S-102`.
+
+### PC-SCHEDULER-JOBS-01 candidate
+
+The attached popup presents a secondary status line. The selected owner discovers active
+work independently of Product freshness. A validated HTTP 202 starts exact-ID observation
+and refreshes action eligibility in every mounted consumer of that owner. Newly
+discovered active jobs and changes in their state or cancellation flag also refresh
+authority; unchanged observations do not. Only terminal evidence requests the shared
+`pc-package-action-refresh` for publication. The issuing session never retries a command.
+Unresolved reads and active publication block Send while independently eligible actions
+remain available when the refreshed backend snapshot explicitly allows them. A fresh
+action snapshot is required after terminal evidence or recovery.
+Closing the popup releases its subscription. Reopening discovers active work again.
+Legacy Hangfire discovery and simulated Send examples above do not govern these sessions.
