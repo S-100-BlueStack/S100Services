@@ -126,7 +126,7 @@ function createContent(attributes, countEvidence) {
   const heading = element("h3", "dc-workspace-popup__section-title");
   heading.textContent = "Information";
   const details = element("dl", "dc-workspace-popup__details");
-  appendDetail(details, "Workstream", pipeline);
+  appendDetail(details, "Process", pipeline);
   const count = appendDetail(details, "Open packages", "");
 
   function updateCount({ count: value, mode } = { count: attributes.openJobs }) {

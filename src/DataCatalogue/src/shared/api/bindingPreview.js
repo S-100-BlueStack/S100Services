@@ -29,7 +29,7 @@ export function validateBindingPreviewIds(...ids) {
         /\p{Cc}/u.test(id)
     )
   ) {
-    throw new Error("Invalid Package or Workstream preview identifier.");
+    throw new Error("Invalid Package or Process preview identifier.");
   }
 }
 

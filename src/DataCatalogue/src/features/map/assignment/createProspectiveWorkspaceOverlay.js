@@ -1,4 +1,4 @@
-// Each Workstream owns one complete set of graphics in this transient layer.
+// Each Process owns one complete set of graphics in this transient layer.
 export function createProspectiveWorkspaceOverlay({ layer, labels, prepare, onFailure, detach }) {
   const displayed = new Map();
   let alive = true;

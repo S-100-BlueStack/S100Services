@@ -22,7 +22,7 @@ function requestError(error) {
     400: "The API rejected the Workspace preview request.",
     401: "Access to the Workspace preview was denied.",
     403: "Access to the Workspace preview was denied.",
-    404: "The Package or Workstream is unavailable for preview.",
+    404: "The Package or Process is unavailable for preview.",
     409: "The Package is unavailable for preview. Check its saved assignment status.",
   };
   return {

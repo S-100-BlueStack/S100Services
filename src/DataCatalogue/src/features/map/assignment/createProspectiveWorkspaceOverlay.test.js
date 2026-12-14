@@ -5,7 +5,7 @@ import { createBindingPreviewOwner } from "../../assignments/state/createBinding
 import { previewAoiKey } from "../../../shared/api/bindingPreview.js";
 import { createProspectiveWorkspaceOverlay } from "./createProspectiveWorkspaceOverlay.js";
 
-test("Each Workstream publishes atomically, retaining other graphics even for equal IDs or polygons", async () => {
+test("Each Process publishes atomically, retaining other graphics even for equal IDs or polygons", async () => {
   const graphics = [];
   const layer = {
     addMany(items) {
@@ -35,7 +35,7 @@ test("Each Workstream publishes atomically, retaining other graphics even for eq
   assert.deepEqual(graphics, []);
 });
 
-test("Partial addMany failure rolls back only the affected Workstream", async () => {
+test("Partial addMany failure rolls back only the affected Process", async () => {
   const graphics = new Set();
   const layer = {
     addMany(items) {

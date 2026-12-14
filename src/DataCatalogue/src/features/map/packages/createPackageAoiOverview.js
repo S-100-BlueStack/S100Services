@@ -129,7 +129,7 @@ export function createPackageAoiOverview({
             const name = document.createElement("strong");
             name.textContent = graphic.attributes.shortId;
             const list = document.createElement("ul");
-            list.setAttribute("aria-label", "Quality control by Workstream and Workspace");
+            list.setAttribute("aria-label", "Quality control by Process and Workspace");
             qcPopupContent = { element: list, packageId: graphic.attributes.overviewPackageId };
             updateQcPopup();
             content.append(name, list);

@@ -22,7 +22,8 @@ reflect the state at delivery.
 
 The bounded Workspace overview, paginated Workspace Packages route and read-only
 MCP `list_workspace_packages` expose the same `jobStatus` object on current
-membership rows. `packageId`, `shortId`, `aoi`, ordering and paging are unchanged.
+membership rows. `packageId`, `shortId`, ordering and paging are unchanged.
+REST callers can omit member `aoi` with `includeAoi=false` as described below.
 
 ```json
 {
@@ -348,7 +349,7 @@ Dated page-local search notes below describe their original deliveries.
 
 ## PAGE-02B-BE-01 - Optional Package AOIs in membership reads
 
-The backend candidate accepts `includeAoi` on both GET routes below.
+The accepted backend accepts `includeAoi` on both GET routes below.
 
 - `/v1/pipelines/{pipelineId}/workspaces/overview`
 - `/v1/pipelines/{pipelineId}/workspaces/{workspaceId}/packages`
@@ -360,7 +361,11 @@ Workspace `esriJSON`, ownership, membership order, page totals, status,
 revision and attribution are unchanged. Unknown evidence stays unknown.
 Only response hydration and its validation are skipped. A successful
 membership read cannot guarantee a subsequent full AOI read. MCP retains
-its full response and existing parameters. The frontend sends no option.
+its full response and existing parameters. The frontend sends
+`includeAoi=false` on every page of both routes, including fallback and
+targeted reads. It accepts full responses as well, ignoring membership AOI.
+Deploy the backend first. Verify the query and missing member key in Network
+because older servers may ignore the option. Map geometry loads separately.
 
 ## PAGE-02A-BE-01 - Exact-ID Package metadata
 
@@ -437,7 +442,7 @@ Severity fields. Browser `Number` is insufficient.
 
 Comparisons preserve null, case, whitespace, Unicode representation and exact
 unsigned value. A revert clears the corresponding marker and both edits remain
-in History. Geometry and Workstream bindings are outside the comparison. A
+in History. Geometry and Process bindings are outside the comparison. A
 retained stream that cannot establish current Package identity returns an
 unavailable-response error. The original source fields use the same mapping as current source fields in
 REST and MCP. Reference-based creation derives the filename from
@@ -486,7 +491,7 @@ Omission preserves the current value, including any legacy null.
 
 Both changes append together to one Package stream. A write intervening on
 that stream, including discard/reopen, geometry replacement or an internal
-Severity update, invalidates the revision. Workstream bindings use separate
+Severity update, invalidates the revision. Process bindings use separate
 streams. On a lost response, read authoritative detail and History, retain
 the draft on uncertainty, and avoid automatic retries. Reusing the old
 revision cannot duplicate a committed edit. Matching values alone cannot
@@ -853,7 +858,9 @@ Comment GET items use the actual committed stream event UUID as
 comment `id`, `nextBefore` and POST acknowledgment retain their operation UUID
 behavior. Profile identity still requires the existing Package/event check.
 
-## COMMENT-01 - Workstream binding comments
+<a name="comment-01---workstream-binding-comments"></a>
+
+## COMMENT-01 - Process binding comments
 
 Both methods on `/v1/packages/{id}/binding-comments` use the canonical Package
 ID and existing Windows SSO and `datacatalogue:access` policy. On IIS, prepend
@@ -880,7 +887,7 @@ value marks the end. An existing Package with no retained comments returns empty
 The read uses the binding history streams and performs no Workspace
 intersection. The active-only Dispatcher binding reads keep their existing
 semantics. The frontend reads the selected Package's pages as one cancellable
-operation with its existing 30-second deadline, grouping them by Workstream.
+operation with its existing 30-second deadline, grouping them by Process.
 
 A new append requires an existing active binding. A matching retry on the same
 Package, Pipeline, UUID, normalized text and Windows account returns the
@@ -894,7 +901,7 @@ authorization produce `401`/`403`. There are no edit or delete operations.
 
 The `V1.BindingCommentAdded` event is appended to the existing
 `packageId::pipelineId` binding stream. Package History projects it as
-`bindingCommentAdded` with the Workstream context and `commentText`.
+`bindingCommentAdded` with the Process context and `commentText`.
 History uses its own stored event GUID for paging and profile lookup.
 Old events have no comment text. Comment persistence, history and retry
 identities follow the in-memory event store's retention, including loss on
@@ -986,7 +993,7 @@ there was no directory lookup; TIMELINE-04 adds only a separate read resource.
 Accepted by the user in `d453900ffe342354aaf52a628f0b085fd905d6e7`.
 Deploy the matching API before enabling the live frontend. TIMELINE-03 adds
 write-time actor attribution without changing the public response shape.
-[COMMENT-01](#comment-01---workstream-binding-comments) extends this projection
+[COMMENT-01](#comment-01---process-binding-comments) extends this projection
 with the committed binding comment event and optional `commentText`.
 
 `GET /v1/packages/{id}/history?pageSize=50&before={eventId}` reads one canonical
@@ -1033,7 +1040,7 @@ initialization, or null for events without recorded attribution. See
 DC-PACKAGE-EDITOR-BE-01. History omits source file URLs, raw event payloads,
 Workspace identity, raw geometry and inferred progress in the original
 projection. The v4 Job event adds explicit contextual Workspace evidence.
-Pipeline names are current projection values; they can be absent. Workstream is
+Pipeline names are current projection values; they can be absent. Process is
 the frontend label for Pipeline, not a different wire entity.
 
 The service takes a snapshot of relevant committed streams, including inactive
@@ -1057,14 +1064,14 @@ additively and retained the original public write DTOs and timeline shape.
 
 ---
 
-## Frontend terminology boundary (2026-11-24)
+## Frontend terminology boundary (2026-12-14)
 
-Workstream / Workstreams is a presentation-only name for the existing Pipeline
+Process / Processes is a presentation-only name for the existing Pipeline
 entity in DataCatalogue. This contract document deliberately retains the actual
 Pipeline entity, `/v1/pipelines` routes, `pipelineId`, `hasPipeline`,
 `pipelineBindings` and existing binding request/response fields. Workspace is
 unchanged. No backend contract, permissions, identity, normalization or wire
-schema is migrated by DC-TERMINOLOGY-WORKSTREAM-01. The older mock `Work stream`
+schema is migrated by the label change. The older mock `Work stream`
 prototype is not the live Pipeline contract. Backend diagnostics remain verbatim.
 
 ---
@@ -1261,7 +1268,7 @@ verified persistence contracts; the UI must not send invented writes.
 
 ## DC-UX-01 v3 — Binding comment and Workspace draft UI (2026-11-06)
 
-This historical draft-only behavior was superseded for comments by [COMMENT-01](#comment-01---workstream-binding-comments).
+This historical draft-only behavior was superseded for comments by [COMMENT-01](#comment-01---process-binding-comments).
 
 The frontend now exposes Pipeline comment drafts and always-visible nested
 Workspace selection previews, but the **v1 executable backend remains unchanged**.

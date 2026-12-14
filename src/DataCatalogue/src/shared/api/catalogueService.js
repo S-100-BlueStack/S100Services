@@ -508,7 +508,7 @@ export function createCatalogueService(client) {
         layerIds: [],
       }));
       if (page.page !== 0 || page.items.length !== page.total)
-        throw new Error("Workstream catalogue is incomplete.");
+        throw new Error("Process catalogue is incomplete.");
       return page.items;
     },
     async categories({ signal } = {}) {
@@ -533,7 +533,7 @@ export function createCatalogueService(client) {
         throw new Error("Workspace overview pageSize must be from 1 to 20.");
       return normalizePage(
         await client.request(`/v1/pipelines/${segment(pipelineId)}/workspaces/overview`, {
-          query: paging({ page, pageSize }),
+          query: { ...paging({ page, pageSize }), includeAoi: false },
           cache: "no-store",
           strictJsonTypes: true,
           signal,
@@ -560,7 +560,7 @@ export function createCatalogueService(client) {
       return { workspace, esriJSON: value.esriJSON };
     },
     async workspacePackages(pipelineId, workspaceId, { page, pageSize, signal } = {}) {
-      const query = paging({ page, pageSize });
+      const query = { ...paging({ page, pageSize }), includeAoi: false };
       const result = normalizePage(
         await client.request(`${workspacePath(pipelineId, workspaceId)}/packages`, {
           query,

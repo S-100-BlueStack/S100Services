@@ -283,7 +283,7 @@ export function createPipelineRow(pipeline, session, onPreviewRetry = null) {
     draftNotice.textContent = draft?.awaitingConfirmation
       ? "Unconfirmed draft. Retry Save with the same text or discard the draft."
       : draft && !isActive()
-        ? "Reassign this Workstream to save the draft, or discard it."
+        ? "Reassign this Process to save the draft, or discard it."
         : draft
           ? "Unsaved draft"
           : "";

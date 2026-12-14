@@ -177,6 +177,7 @@ test("routes encode opaque identifiers and bindings validate package and Pipelin
   });
   await service.workspacePackages("pipe/a", "work space");
   assert.equal(requests[0].path, "/v1/pipelines/pipe%2Fa/workspaces/work%20space/packages");
+  assert.equal(requests[0].options.strictJsonTypes, true);
   const bindings = await service.bindings("p");
   assert.equal(bindings[0].workspaces[0].pipelineId, "q");
   await assert.rejects(service.bindings("other"), /inconsistent/);
@@ -282,7 +283,8 @@ test("Workspace overview uses bounded Pipeline pages and preserves nullable comp
     signal: abort.signal,
   });
   assert.equal(calls[0].path, "/v1/pipelines/pipe%2Fa/workspaces/overview");
-  assert.deepEqual(calls[0].options.query, { page: 2, pageSize: 20 });
+  assert.deepEqual(calls[0].options.query, { page: 2, pageSize: 20, includeAoi: false });
+  assert.equal(calls[0].options.strictJsonTypes, true);
   assert.equal(calls[0].options.signal, abort.signal);
   assert.equal(result.page, 1);
   assert.equal(result.total, 21);
@@ -365,7 +367,7 @@ test("collectPages continues after the embedded membership page without rereadin
   );
 });
 
-test("Workstream presentation leaves Pipeline wire contracts intact", async () => {
+test("Process presentation leaves Pipeline wire contracts intact", async () => {
   const pipelineId = "Pipeline ID / 42";
   const packageId = "Package ID / 7";
   const requests = [];
@@ -395,11 +397,11 @@ test("Workstream presentation leaves Pipeline wire contracts intact", async () =
   ]);
 });
 
-test("Incomplete Pipeline catalogue fails with application-owned Workstream wording", async () => {
+test("Incomplete Pipeline catalogue fails with application-owned Process wording", async () => {
   const service = createCatalogueService({
     request: async () => page([{ id: "pipe", displayName: "Pipeline Survey" }], 2),
   });
-  await assert.rejects(service.pipelines(), { message: "Workstream catalogue is incomplete." });
+  await assert.rejects(service.pipelines(), { message: "Process catalogue is incomplete." });
 });
 
 test("Both membership routes require the same exact Compilation evidence", async () => {
@@ -776,4 +778,79 @@ test("single and batch reads reject the same out-of-range raw uint64 token", asy
   const catalogue = createCatalogueService(client);
   await assert.rejects(catalogue.package("A"), /Severity exceeds uint64/);
   await assert.rejects(catalogue.packageMetadataBatch(["A"]), { kind: "contract" });
+});
+
+test("Both lean membership URLs preserve paging, polygons and full response compatibility", async () => {
+  const calls = [];
+  const { signal } = new AbortController();
+  const esriJSON = '{"rings":[]}';
+  let full = true;
+  const service = createCatalogueService(
+    createCatalogueClient({
+      async fetchImpl(url, options) {
+        calls.push(url);
+        assert.equal(options.signal, signal);
+        assert.equal(options.cache, "no-store");
+        signal.throwIfAborted();
+        const member = {
+          packageId: "p",
+          shortId: "NM",
+          jobStatus: OPEN_STATUS,
+          ...(full && { aoi: { rings: [] } }),
+        };
+        const items = [member];
+        const packages = { items, page: 1, pageSize: 200, totalCount: 1 };
+        const overview = { workspace: { id: "w ?" }, esriJSON, packages };
+        return Response.json({
+          items: url.includes("/overview?") ? [overview] : items,
+          page: 2,
+          pageSize: 10,
+          totalCount: 11,
+        });
+      },
+    })
+  );
+  const options = { page: 1, pageSize: 10, signal };
+  const read = () =>
+    Promise.all([
+      service.workspaceOverview({ pipelineId: "p/a", ...options }),
+      service.workspacePackages("p/a", "w ?", options),
+    ]);
+  const legacy = await read();
+  full = false;
+  const lean = await read();
+  assert.deepEqual(lean, legacy);
+  assert.equal(lean[0].items[0].esriJSON, esriJSON);
+  assert.deepEqual(lean[0].items[0].packages.items, lean[1].items);
+  for (const result of lean) {
+    assert.equal(result.page, 1);
+    assert.equal(result.total, 11);
+  }
+  const prefix = "/v1/pipelines/p%2Fa/workspaces/";
+  const query = "?page=2&pageSize=10&includeAoi=false";
+  const urls = [prefix + "overview" + query, prefix + "w%20%3F/packages" + query];
+  assert.deepEqual(calls, [...urls, ...urls]);
+});
+
+test("Membership transport propagates cancellation without retry", async () => {
+  const controller = new AbortController();
+  const { signal } = controller;
+  let calls = 0;
+  const service = createCatalogueService(
+    createCatalogueClient({
+      fetchImpl(_url, options) {
+        calls++;
+        return new Promise((_resolve, reject) => {
+          options.signal.addEventListener("abort", () => reject(options.signal.reason));
+        });
+      },
+    })
+  );
+  const overview = service.workspaceOverview({ pipelineId: "p", signal });
+  const members = service.workspacePackages("p", "w", { signal });
+  controller.abort();
+  for (const request of [overview, members]) {
+    await assert.rejects(request, (error) => error === signal.reason);
+  }
+  assert.equal(calls, 2);
 });

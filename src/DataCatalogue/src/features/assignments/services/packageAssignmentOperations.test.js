@@ -141,7 +141,7 @@ test("Discard never sends an implicit unbind or proceeds after partial explicit 
   assert.equal(session.snapshot().saveConfirmed, false);
 });
 
-test("Selecting a Workstream for Discarded confirms Reopen before bind and preserves partial failure", async (t) => {
+test("Selecting a Process for Discarded confirms Reopen before bind and preserves partial failure", async (t) => {
   const { active, calls, control, session, returns } = setup({ discarded: true });
   await session.select("pkg");
   session.setAssigned("enc", true);

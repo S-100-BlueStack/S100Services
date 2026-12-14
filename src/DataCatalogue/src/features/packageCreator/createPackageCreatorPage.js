@@ -385,7 +385,7 @@ export function createPackageCreatorPage({
       ["Source name", item.publication],
       ["Case / reference number", item.references],
       ["Severity", severityLabel(item.severity)],
-      ["Workstreams", item.pipelineIds.join(", ") || "None"],
+      ["Processes", item.pipelineIds.join(", ") || "None"],
     ];
     const rows = get("resultFields");
     rows.replaceChildren();

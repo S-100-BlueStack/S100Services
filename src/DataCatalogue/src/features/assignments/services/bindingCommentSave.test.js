@@ -61,7 +61,7 @@ function addDraft(session, workStreamId, text) {
   return id;
 }
 
-test("Save binds first and reads back independent Workstream comments", async () => {
+test("Save binds first and reads back independent Process comments", async () => {
   const { session, writes } = fixture();
   await session.select("package");
   session.setAssigned("paper", true);

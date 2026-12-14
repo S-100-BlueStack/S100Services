@@ -185,7 +185,7 @@ export function createLiveAssignmentServices(
         !bound.every((pipelineId) => current.pipelineIds.includes(pipelineId)))
     ) {
       throw new Error(
-        "Package status and Workstream bindings changed during readback. Reload saved changes."
+        "Package status and Process bindings changed during readback. Reload saved changes."
       );
     }
     return current.assignmentStatus ?? null;
@@ -217,7 +217,7 @@ export function createLiveAssignmentServices(
       initial.assignmentStatus === "discarded" &&
       decision?.kind !== "reopen"
     ) {
-      throw new Error("Reopen the Package before assigning a Workstream.");
+      throw new Error("Reopen the Package before assigning a Process.");
     }
 
     const attempted = operations.filter((operation) => operation.awaitingConfirmation);
@@ -244,7 +244,7 @@ export function createLiveAssignmentServices(
           confirmed.add(operationId);
         const reopenedStatus = (await readPackage(id)).assignmentStatus;
         if (!confirmed.has(decision.id) || !["notAssigned", "assigned"].includes(reopenedStatus)) {
-          throw new Error("Reopen could not be confirmed. No Workstream was assigned.");
+          throw new Error("Reopen could not be confirmed. No Process was assigned.");
         }
       }
 
@@ -439,7 +439,7 @@ export function createLiveAssignmentServices(
     if (comments.length && !supportsComments)
       throw new Error("Binding comments cannot be saved by this API.");
     if (comments.length && !Array.isArray(baselineActiveIds))
-      throw new Error("Reload the saved Workstream assignments before adding comments.");
+      throw new Error("Reload the saved Process assignments before adding comments.");
     const validationError = assignmentDraftError(
       { activeIds: intendedIds, comments },
       { validateCommentText: true }
@@ -674,14 +674,14 @@ export function createLiveAssignmentServices(
     workspaces: {
       async list({ pipelineId, signal } = {}) {
         if (typeof pipelineId !== "string" || !pipelineId.trim())
-          throw new Error("Workstream ID is required for Workspace listing.");
+          throw new Error("Process ID is required for Workspace listing.");
         const items = await collectPages(
           ({ page, pageSize, signal: requestSignal }) =>
             catalogue.workspaces({ pipelineId, page, pageSize, signal: requestSignal }),
           { signal }
         );
         if (items.some((item) => item.pipelineId !== pipelineId))
-          throw new Error("Workspace catalogue returned a different Workstream scope.");
+          throw new Error("Workspace catalogue returned a different Process scope.");
         return { items, total: items.length };
       },
     },

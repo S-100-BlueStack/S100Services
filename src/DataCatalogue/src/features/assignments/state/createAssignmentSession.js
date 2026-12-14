@@ -184,7 +184,7 @@ export function createAssignmentSession({ services }) {
               !bound.every((pipelineId) => feature.pipelineIds.includes(pipelineId)))
           ) {
             throw new Error(
-              "Package status or Workstream bindings changed during selection. Reload the Package."
+              "Package status or Process bindings changed during selection. Reload the Package."
             );
           }
           record.assignmentStatus = feature.assignmentStatus ?? null;

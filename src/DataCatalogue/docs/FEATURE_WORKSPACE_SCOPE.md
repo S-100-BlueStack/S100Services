@@ -1,4 +1,4 @@
-# Package, Workstream, Workspace and contextual Job scope
+# Package, Process, Workspace and contextual Job scope
 
 ## Live Package geometry clarification (2026-11-05)
 
@@ -14,7 +14,7 @@ part of the current 2026-11-12 auto-match-only requirement.
 The Geometry Editor PATCH candidate retains the saved AOI when only detail
 groups change. Explicit AOI replacement, calculation and restoration continue
 to derive spatial membership from the current projected AOI and active
-Workstream binding. Later projection catches up to the committed event.
+Process binding. Later projection catches up to the committed event.
 
 ## Manual Creator AOIs
 
@@ -24,22 +24,22 @@ Only explicit opt-in with missing AOI calculates the previous rectangular
 extent envelope. Import, sample initialization and legacy geometry PUT retain
 calculation. An envelope can intersect a Workspace in a gap between details.
 A supplied polygon may be nonrectangular or multipart and may have holes.
-The unchanged backend rule uses the active Workstream binding and intersection
+The unchanged backend rule uses the active Process binding and intersection
 with the current stored AOI. A Workspace wholly in a gap or hole in the stored
 polygon must not match. Verify the native target feature class and indexes
 before local acceptance.
 
-## Current terminology (2026-11-24)
+## Current terminology (2026-12-14)
 
-The live frontend uses **Workstream** / **Workstreams** for the existing backend
-Pipeline concept and **Packages** for the Main Map workflow. A Workstream is
+The live frontend uses **Process** / **Processes** for the existing backend
+Pipeline concept and **Packages** for the Main Map workflow. A Process is
 not a Workspace. Keep `pipelineId`, `hasPipeline`, `pipelineBindings`, API
 routes, binding and contextual Job identities unchanged. Preserve source entity
 names, opaque IDs and backend diagnostic text. The mock Feature/Work stream
 prototype uses historical Workspace-like terminology; its `Work stream` and
-`WorkStream` references do not denote the new live Workstream label.
+`WorkStream` references do not denote the new live Process label.
 
-The current Main Map uses one Work Scope for Workstream and optional Workspace
+The current Main Map uses one Work Scope for Process and optional Workspace
 selection, with `Show empty Workspaces` and the ephemeral Compilation/QC mode.
 See the [tracker](PROJECT_TRACKER.md) and
 [architecture](ARCHITECTURE.md) for current behavior. Older DC-001, DC-STAB-02E and
@@ -49,11 +49,11 @@ former map-only visibility controls and earlier geometry limitations.
 ## Domain and backend ownership
 
 A **Package** is an assignment unit with a generalized AOI reference and detailed
-geographic **Features**. A Package may be bound to several **Workstreams**
-(backend Pipelines). A **Workspace** is a Workstream-scoped geographic work area.
+geographic **Features**. A Package may be bound to several **Processes**
+(backend Pipelines). A **Workspace** is a Process-scoped geographic work area.
 The backend computes Package membership from saved Package/Pipeline bindings
 and generalized AOI intersection. Package Assignment presents saved Workspace
-matches as read-only results. For an unsaved Workstream addition, an authorized
+matches as read-only results. For an unsaved Process addition, an authorized
 read can preview the result of automatic matching against the current stored
 AOI. The server independently recalculates membership on Save.
 
@@ -74,7 +74,7 @@ loss/regain preserve QC evidence within the same round. See the
 [QC contract](BACKEND_CONTRACTS.md#dc-package-qc-01-be-01---contextual-quality-control).
 
 The live Package list and Main Map Package AOI overview apply the same
-Workstream, Workspace and Status choices to contextual Jobs. Compilation
+Process, Workspace and Status choices to contextual Jobs. Compilation
 offers Open (default), Completed and All. QC offers Pending QC (default),
 Approved and All. QC eligibility requires a terminal Compilation outcome.
 Each mode keeps its choice in memory through refresh. The list groups
@@ -95,7 +95,7 @@ the compiler's optional name and photo through the existing authorized
 profile route. Validated profile evidence may be reused across Main Map
 consumers. The recorded account remains visible when enrichment is unavailable.
 Compilation exposes active rejection feedback for the exact context,
-independent of Package–Workstream binding comments. Its recorded event is
+independent of Package–Process binding comments. Its recorded event is
 eligible for the existing optional actor profile read. The reason remains
 available through History after the active rejection clears. Displayed times
 use the browser's local time.
@@ -117,7 +117,7 @@ popup selection intact.
 
 Live Main Map checks the catalogue every two minutes while visible and active,
 including with the Packages panel closed. Work Scope uses every verified
-contextual membership and applies the current Workstream and Workspace choices
+contextual membership and applies the current Process and Workspace choices
 to the new snapshot. The navbar time covers the catalogue read. The scoped
 Workspace lock keeps its separate 30-second poll, and an explicit Refresh
 can request an active lock read.
@@ -135,13 +135,13 @@ paging and profile behavior.
 ## Main Map comment viewer
 
 The speech bubble beneath Severity opens a compact, read-only popup anchored
-to that row. It shows retained saved comments for the row's Package–Workstream
+to that row. It shows retained saved comments for the row's Package–Process
 binding, including its own unbind/rebind history. Workspace contexts of the
-same pair share availability. Other Workstreams and other Packages have
+same pair share availability. Other Processes and other Packages have
 independent availability. Blue signals saved comments and gray confirms
 absence. Loading, unknown and failure have separate cues.
 
-The popup names the Workstream and shows one page at a time with the recorded
+The popup names the Process and shows one page at a time with the recorded
 actor and browser-local time. Optional directory names and photos use the existing
 event-scoped profile route. Comment-only Save refreshes the affected
 binding's availability when the list is visible. Existing binding
@@ -150,12 +150,12 @@ and editable Discarded status remain COMMENT-03.
 
 ## Discard reasons and editable Discarded
 
-The Workstreams Save toolbar starts with read-only Discard reasons and
+The Processes Save toolbar starts with read-only Discard reasons and
 Discard/Reopen. Enter a fresh reason and submit from the Discard popup.
-Use the existing binding Save to remove any Workstreams first. Discard
+Use the existing binding Save to remove any Processes first. Discard
 records the reason with the decision. Reopen is direct from the toolbar,
 or confirmed by the regular binding Save before assigning a newly selected
-Workstream. A Discarded Package remains editable. The Main Map remains
+Process. A Discarded Package remains editable. The Main Map remains
 membership-driven and its comment viewer stays binding-scoped.
 
 ## Package assignment page
@@ -169,7 +169,7 @@ keyboard/Escape behavior and saved binding reconciliation:
 2. **Package details:** render language-specific descriptions as **allowlisted
    sanitized HTML**, including useful tables and safe links. Markup is untrusted;
    it is not inserted raw and is not limited to plain text.
-3. **Bindings:** Workstream checkboxes form a Package/Pipeline draft. Derived
+3. **Bindings:** Process checkboxes form a Package/Pipeline draft. Derived
    Workspaces are read-only and reflect the **saved** bindings. A Package switch
    retains the previous complete selection and disabled bindings while the new
    Package and saved records load; it publishes the replacement atomically.
@@ -203,15 +203,15 @@ a Package switch or leaving Assignment clears it. The clean Save control
 remains disabled. Read-only recovery leaves the normal Save icon.
 
 The speech bubble opens saved binding comments and the current row's draft.
-Type a draft for an active or newly checked Workstream, then use the toolbar
+Type a draft for an active or newly checked Process, then use the toolbar
 Save. **OK**, Escape and clicking outside only close the editor. Use **Show all**
-to read retained comments on an inactive Workstream. There is no edit/delete
-action for saved comments. Reassign the Workstream or discard its local draft
+to read retained comments on an inactive Process. There is no edit/delete
+action for saved comments. Reassign the Process or discard its local draft
 if it is unchecked before Save. A partial Save clears only confirmed comments.
 An uncertain comment retry retains the same operation UUID and text. Comments
-belong to the canonical Package and Workstream pair and appear in Package
+belong to the canonical Package and Process pair and appear in Package
 History with their recorded actor and browser-local time. See the
-[binding comments contract](BACKEND_CONTRACTS.md#comment-01---workstream-binding-comments).
+[binding comments contract](BACKEND_CONTRACTS.md#comment-01---process-binding-comments).
 
 ## Historical Main Map behavior (DC-STAB-02E, 2026-11-04)
 

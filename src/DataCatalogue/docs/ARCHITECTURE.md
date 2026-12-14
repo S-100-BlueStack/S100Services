@@ -7,7 +7,7 @@
   belong to the owning adapters, services and shared API modules.
 - Main Map Work Scope connects Packages and Workspace visibility. The map
   feature owns the existing ArcGIS views, layers, geometry and labels. Package
-  Assignment owns Workstream binding drafts and shows backend-derived saved
+  Assignment owns Process binding drafts and shows backend-derived saved
   Workspace matches on its own map. The live preview owner tracks unsaved
   additions outside binding drafts and publishes to an Assignment-only
   layer. See [live scope](FEATURE_WORKSPACE_SCOPE.md)
@@ -242,7 +242,7 @@ Its dedicated create method emits only a validated unsigned integer as raw JSON.
 
 The app increments a Package list revision for confirmed or uncertain
 creation. Assignment consumes it only on a successful current list page, at
-the existing filter and page. Creation with returned Workstream bindings and
+the existing filter and page. Creation with returned Process bindings and
 unknown outcomes also invalidate the existing membership revision. Main Map
 reuses its accepted return refresh and bounded Overview. A direct Creator
 route defers Workspace startup until Main Map is opened. The first dirty return
@@ -366,7 +366,7 @@ separate Refresh action when the same Package's Details stay mounted.
 
 The Package stream records Discard with its reason in one event and Reopen in
 its own event. History and the read-only reasons popup use actual event IDs
-for optional AD profiles. A Package decision and a Workstream binding comment
+for optional AD profiles. A Package decision and a Process binding comment
 cannot reuse the same operation UUID. Both paths check the other kind under
 the shared mutation gate. Expected-version writes and the retained-binding
 guard protect the Discard decision even during concurrent bind attempts.
@@ -374,7 +374,7 @@ guard protect the Discard decision even during concurrent bind attempts.
 Assignment owns direct Discard/Reopen, binding Save and read-only recovery
 through one session mutation slot. A clean, authoritatively unbound Package
 can be discarded from its reason popup. Explicit Reopen is a direct action.
-Selecting a Workstream for a Discarded Package still makes regular Save
+Selecting a Process for a Discarded Package still makes regular Save
 verify Reopen before binding. Direct decisions confirm exact history evidence
 and current status, update the list, and leave binding membership and
 availability untouched. Uncertain decisions preserve the submitted reason and
@@ -538,12 +538,14 @@ Package Assignment, historical mock workflow and QC preview remain unchanged.
 
 ---
 
-## DC-TERMINOLOGY-WORKSTREAM-01 - Frontend presentation terminology (2026-11-24)
+## Frontend presentation terminology (2026-12-14)
 
-The user-facing Workstream/Workstreams concept maps to the existing backend
+Process supersedes the live label introduced by DC-TERMINOLOGY-WORKSTREAM-01.
+
+The user-facing Process/Processes concept maps to the existing backend
 Pipeline. Workspaces remain Workspaces; the Main Map workflow is Packages and
 its internal work items remain contextual Jobs. UI labels, ARIA names and
-application-owned display/error messages use Workstream. The service/adapter
+application-owned display/error messages use Process. The service/adapter
 layer retains all Pipeline methods, route segments, query/payload fields and
 identifiers, including the `(packageId, pipelineId, workspaceId)` tuple. No new
 normalization, requests, layer ownership, persisted settings or filters are
@@ -594,12 +596,12 @@ The user reported local backend and frontend tests passed at
 
 ### Accepted functional QC frontend
 
-Work Scope owns the mode alongside Workstream, Workspace and Show empty.
+Work Scope owns the mode alongside Process, Workspace and Show empty.
 The existing Jobs snapshot drives list eligibility, counts, AOI union and
 the contextual QC summary in the existing overview layer. Pending QC drives
 coverage colors, the legend, scope counts and the Workspace popup. Count text
 updates on the mounted popup without replacing its ownership controls or
-starting a lock read. Mode switches keep the selected Workstream geometry
+starting a lock read. Mode switches keep the selected Process geometry
 generation and issue no new data requests.
 
 The Jobs list owns independent, in-memory Status selections for Compilation
@@ -608,10 +610,10 @@ drives both list and map context eligibility. The list groups and pages the
 projected rows at 25 unique Packages and keeps the Status and paging controls
 mounted. The full projection drives Package AOIs and their QC popup contexts.
 Workspace counts still come from the authoritative membership snapshot.
-The PAGE-02B backend candidate carries `includeAoi` on each membership
-query, independently of shared Workspace polygons. Only response AOI
-hydration is optional. The frontend keeps the full default and loads
-map AOIs separately through the Package geometry reader.
+The catalogue service sends `includeAoi=false` for every Workspace overview
+and membership page, including targeted reads. Both full and lean rows use
+the same normalizer. Workspace polygons remain in the overview and the
+Package geometry reader still owns map AOIs.
 Explicit Details uses the existing selected context and geometry owner.
 The Main Map metadata loader retains the complete assigned-list shortcut
 for economical catalogues and a single Package GET for one authoritative
@@ -772,11 +774,11 @@ the saved-binding intersection predicate on the ArcGIS STA. See the
 [contract](BACKEND_CONTRACTS.md#dc-assign-match-preview-be-01---prospective-workspace-matches).
 
 The FE-01 candidate uses the Assignment session's saved bindings and desired
-Workstreams to derive unsaved additions. Its preview owner handles request
+Processes to derive unsaved additions. Its preview owner handles request
 identity, cancellation, AOI evidence and explicit retries. The existing
 selected-geometry overlay exposes raw AOI evidence from current authorized
 reads or verified receipts, without another request. Geometry normalization
-belongs to the catalogue adapter. The Assignment map owns per-Workstream
+belongs to the catalogue adapter. The Assignment map owns per-Process
 projection and atomic publication to its transient graphics layer. A local
 label layer uses the same placed polygons and the Workspace names from the
 preview response. Label failures stay within presentation. Saved coverage,
@@ -3105,7 +3107,7 @@ the existing membership route, and overflow continues from page two. The Job
 store cancels superseded reads and publishes the fresh catalogue alongside the
 successful Jobs result. App composition adopts that catalogue without reentering
 the startup callback, preserves valid Work Scope choices, updates counts and
-requests one AOI reload for the current Workstream union. Uncommitted live
+requests one AOI reload for the current Process union. Uncommitted live
 refreshes are canceled on leaving Main Map. The initial catalogue read can
 still finish in the background. On return, a dirty membership revision owns
 the next read. Otherwise the panel reuse policy and the automatic due time

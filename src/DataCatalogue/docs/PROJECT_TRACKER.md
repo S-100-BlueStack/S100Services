@@ -2,7 +2,7 @@
 
 ## Current status and next work
 
-The live scope is [Packages, Workstreams and Workspaces](FEATURE_WORKSPACE_SCOPE.md).
+The live scope is [Packages, Processes and Workspaces](FEATURE_WORKSPACE_SCOPE.md).
 Use the [architecture](ARCHITECTURE.md), [backend contracts](BACKEND_CONTRACTS.md)
 and [backend gap register](DC_API_BACKEND_GAPS.md) for implementation and
 integration details.
@@ -223,7 +223,7 @@ integration details.
 | 4b       | JOB-01-FE-01                             | Accepted at `0e7c7c7e`. History reader superseded by FE-01 v5.                                                                    |
 | 5        | DC-PACKAGE-QC-01                         | BE-01 accepted at `3adb2ba9`. FE-01 accepted at `748b019f` per the user.                                                          |
 | 6a       | DC-QC-ACTOR-01                           | Locally accepted and committed at `58cfd560`. Deployment and distinct-account verification remain pending.                        |
-| 6b       | PAGE-02A                                 | BE-01 and FE-01 accepted locally at `8faeebd0` and `a43331d4` respectively.                                                      |
+| 6b       | PAGE-02A                                 | BE-01 and FE-01 accepted locally at `8faeebd0` and `a43331d4` respectively.                                                       |
 | 7        | Archive import and external integrations | Verify deferred contracts for WorkZone, Notices to Mariners and other integrations.                                               |
 
 Parallel backend work covers STORE-01, Source URI and BIND-02. Creator UI/UX
@@ -263,13 +263,23 @@ or browser timing. They exclude profile, History, lock and comment requests.
   The user reported local FE acceptance and commit
   `a43331d447d8f77cb7e7faa97481074a926b10b2`. Final logs and deployment
   are unverified.
-- **B** (2026-12-14) PAGE-02B-BE-01 is a backend candidate pending
-  independent review and Windows x64/CoreHost acceptance. Both membership
-  reads can skip response AOI hydration with `includeAoi=false`. Default
-  REST and MCP reads stay full. The frontend remains unchanged. Paired
-  synthetic transport preserved the 7/9/65 request budgets and both edge
-  cases. Require measured native attempts and a repeatable improvement
-  beyond variation before deciding on frontend adoption.
+- **B** (2026-12-14) PAGE-02B-BE-01 accepted at
+  `cbfae380ad1ec13672d355476d2b6760132e1be3`. The user reported a successful
+  Windows x64 build and 614/614 passing tests with two MSB3277 WindowsBase
+  warnings. Local HTTP CSV (400 responses, 20 rounds) showed equal normalized
+  results. Overview with six memberships fell from 110711 to 107861 JSON bytes.
+  The two single-member pages fell from 856 and 843 to 372 bytes each.
+  Empty pages and Workspace detail were unchanged. Overview median times
+  (default, true, false) were 72.19, 77.41 and 69.17 ms. Page times varied.
+  This small dataset does not establish general latency gains. Native hydration
+  counters remain unavailable. Payload savings, equality and verified backend
+  code justified activation without further native measurements.
+- PAGE-02B-FE-01 is a candidate pending local acceptance and commit. Both
+  membership routes request `includeAoi=false` on every page. Deploy the
+  accepted backend first and verify responses in Network. Rollout is unverified.
+  Process/Processes supersedes Workstream/Workstreams for live Pipeline labels
+  as of 2026-12-14. Historical entries and the mock Work stream retain their
+  original terminology.
 - **C** remains parked. It considers server-side filtering and complete-group pagination if
   measurements justify it. Define consistent snapshot semantics, full map
   eligibility and independent Workspace counts before selecting an approach.
@@ -559,7 +569,7 @@ commit `18c29ff4aa34dfcc72fbdb7924a20540ee178581`.
   for read-only reconciliation after an uncertain append.
 - The in-memory store still loses events and retry identities on process restart.
   Broader binding concurrency (BIND-02), functional QC and persistent contextual
-  status remain separate. See the [binding comments contract](BACKEND_CONTRACTS.md#comment-01---workstream-binding-comments).
+  status remain separate. See the [binding comments contract](BACKEND_CONTRACTS.md#comment-01---process-binding-comments).
 
 ## DC-PACKAGE-TIMELINE-04 - Active Directory actor profiles (2026-11-25)
 

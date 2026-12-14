@@ -86,7 +86,7 @@ export function toBindingCommentRequest(draft) {
     !draft.workStreamId.trim() ||
     !hasBindingCommentText(draft.text)
   ) {
-    throw new Error("A binding comment requires a Workstream, operation ID and valid text.");
+    throw new Error("A binding comment requires a Process, operation ID and valid text.");
   }
   return { pipelineId: draft.workStreamId, operationId: draft.id, text: draft.text };
 }

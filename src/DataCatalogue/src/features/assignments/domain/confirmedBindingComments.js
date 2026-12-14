@@ -1,6 +1,6 @@
 import { trimBindingComment } from "../../../shared/api/bindingComments.js";
 
-// A readback only confirms the operation applied to this Workstream with this text.
+// A readback only confirms the operation applied to this Process with this text.
 export function confirmedBindingCommentIds(drafts, comments) {
   const savedById = new Map(comments.map((comment) => [comment.id, comment]));
   return drafts

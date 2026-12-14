@@ -1085,7 +1085,7 @@ function createJobDetailsFactSection(job) {
   if (job.source === "live") {
     sectionElement.classList.add("job-details__section--live-facts");
     const presentation = getLiveJobPresentation(job);
-    factGridElement.append(createJobDetailFact("Workstream", presentation.pipeline));
+    factGridElement.append(createJobDetailFact("Process", presentation.pipeline));
     if (job.createdAt) {
       const label = /^\d{4}-\d{2}-\d{2}$/.test(job.createdAt)
         ? formatDate(job.createdAt)
@@ -1560,7 +1560,7 @@ function createPackageGroup({ group, collapsedPackageIds, cardOptions }) {
   ).size;
   meta.textContent =
     pipelineCount > 1
-      ? `${pipelineCount} workstreams`
+      ? `${pipelineCount} processes`
       : workspaceCount > 1
         ? `${workspaceCount} workspaces`
         : `${group.jobs.length} Jobs`;

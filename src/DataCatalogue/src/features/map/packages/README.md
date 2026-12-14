@@ -56,8 +56,8 @@ See the [tracker](../../../../docs/PROJECT_TRACKER.md) for candidate status.
 
 ## Main Map Package AOI overview refresh
 
-The overview loads the current Workstream union with one bounded page traversal
-per Workstream. Equivalent in-flight reads share a generation. Changed scope
+The overview loads the current Process union with one bounded page traversal
+per Process. Equivalent in-flight reads share a generation. Changed scope
 or a new membership revision can supersede an earlier read. A healthy,
 identical snapshot keeps the current graphics and label layers. A same-scope
 failure retains prior geometry and reports the geometry failure independently

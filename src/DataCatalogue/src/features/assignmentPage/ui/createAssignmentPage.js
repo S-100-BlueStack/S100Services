@@ -55,13 +55,14 @@ export function createAssignmentPage({
   const editService = live ? services.editor : null;
   const entityName = live ? "Package" : "Feature";
   // Live workStreams lists backend Pipelines, not the historical mock Workspace concept.
-  const assignmentName = live ? "Workstream" : "Work stream";
+  const assignmentName = live ? "Process" : "Work stream";
+  const assignmentPlural = live ? "Processes" : "Work streams";
   const element = document.createElement("main");
   element.className = "dc-assignment-page";
   element.id = "data-catalogue-feature-assignment";
   element.setAttribute(
     "aria-label",
-    live ? "Package Workstream assignment" : "Feature assignment prototype"
+    live ? "Package Process assignment" : "Feature assignment prototype"
   );
   const packageNameHeading = '<h2 class="dc-information-panel__name" data-package-name></h2>';
   const packageHeader = editService
@@ -98,7 +99,7 @@ export function createAssignmentPage({
         <p data-work-stream-status role="status">Select a Feature to edit assignments.</p>
         <div class="dc-assignment-scroll" data-work-streams></div>
         <div class="dc-assignment-toolbar dc-work-stream-reload">
-          <button type="button" data-work-stream-retry hidden>Retry ${live ? "workstreams" : "Work streams"}</button>
+          <button type="button" data-work-stream-retry hidden>Retry ${live ? "processes" : "Work streams"}</button>
         </div>
       </section>
     </div>
@@ -814,7 +815,7 @@ export function createAssignmentPage({
 
     const scopedIds = workStreamIds(state);
     lastScopeKey = JSON.stringify([state.feature.id, workStreamMode, scopedIds]);
-    get("work-stream-status").textContent = `Loading ${assignmentName}s…`;
+    get("work-stream-status").textContent = `Loading ${assignmentPlural}…`;
     get("work-stream-retry").hidden = true;
     workStreamsRequestPending = true;
     setWorkStreamsBusy(true);
@@ -869,7 +870,7 @@ export function createAssignmentPage({
           : `${result.total} Work streams. Any Work stream may be assigned.`
         : workStreamMode === WORK_STREAM_LIST_MODE.ACTIVE
           ? `No active ${assignmentName} assignments.`
-          : `No ${assignmentName}s are available.`;
+          : `No ${assignmentPlural} are available.`;
       get("work-stream-retry").hidden = true;
       if (live) {
         const current = session.snapshot();
@@ -1115,7 +1116,7 @@ export function createAssignmentPage({
       get("saved-bindings").replaceChildren();
       get("information").replaceChildren();
       get("work-streams").replaceChildren();
-      get("work-stream-status").textContent = `Loading ${assignmentName}s…`;
+      get("work-stream-status").textContent = `Loading ${assignmentPlural}…`;
       get("work-stream-retry").hidden = true;
       if (workStreamsRequestPending) lastScopeKey = "";
       workStreamRequests.invalidate();
@@ -1152,7 +1153,7 @@ export function createAssignmentPage({
       } else {
         // Retain previous rows until the new Pipeline catalogue has loaded; never flash
         // the unselected Package placeholder between two valid selections.
-        get("work-stream-status").textContent = `Loading ${assignmentName}s…`;
+        get("work-stream-status").textContent = `Loading ${assignmentPlural}…`;
       }
     }
 

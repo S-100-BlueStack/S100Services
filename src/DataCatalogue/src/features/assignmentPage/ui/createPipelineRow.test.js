@@ -262,7 +262,7 @@ test("Pipeline comment editor preserves local draft and blocks unsupported live 
   }
 });
 
-test("An inactive Workstream exposes immutable plain-text comments in the existing editor", () => {
+test("An inactive Process exposes immutable plain-text comments in the existing editor", () => {
   const restore = fakeDom();
   const row = createPipelineRow({ id: "p", name: "ENC" }, {});
   try {

@@ -124,9 +124,9 @@ test("Every Pipeline starts enabled and visibility toggles do not reload Jobs", 
     assert.equal(f.callbacks[0].options.autoFocus, false);
 
     const list = f.container.children[1];
-    assert.equal(list.attributes.get("aria-label"), "Visible Workstreams and Workspaces");
+    assert.equal(list.attributes.get("aria-label"), "Visible Processes and Workspaces");
     const encCheckbox = list.children[0].children[0].children[0];
-    assert.equal(encCheckbox.attributes.get("aria-label"), "Show ENC Workstream");
+    assert.equal(encCheckbox.attributes.get("aria-label"), "Show ENC Process");
     assert.equal(encCheckbox.checked, true);
     encCheckbox.checked = false;
     encCheckbox.dispatchEvent(new Event("change"));
@@ -272,7 +272,7 @@ test("Pipeline groups separate headers from Workspace rows without adding short-
     assert.equal(groups.length, 2);
     for (const group of groups) {
       assert.equal(group.attributes.get("role"), "group");
-      assert.match(group.attributes.get("aria-label"), / Workstream$/);
+      assert.match(group.attributes.get("aria-label"), / Process$/);
       assert.equal(group.children[0].className, "dc-pipeline-row dc-pipeline-row--pipeline");
       const workspaceList = group.children[1];
       assert.equal(workspaceList.className, "dc-pipeline-workspaces");
@@ -453,7 +453,7 @@ test("superseded combined overview cannot replace newer Workspace membership", a
   }
 });
 
-test("Workstream load failure preserves the diagnostic and uses a user-facing prefix", async () => {
+test("Process load failure preserves the diagnostic and uses a user-facing prefix", async () => {
   const f = fixture({
     loadCatalogue: async () => {
       throw new Error("Pipeline ID / 42 unavailable");
@@ -464,7 +464,7 @@ test("Workstream load failure preserves the diagnostic and uses a user-facing pr
     assert.equal(result.ok, false);
     assert.equal(
       f.container.children[0].textContent,
-      "Workstreams could not be loaded: Pipeline ID / 42 unavailable"
+      "Processes could not be loaded: Pipeline ID / 42 unavailable"
     );
     assert.equal(result.error.message, "Pipeline ID / 42 unavailable");
     assert.deepEqual(f.loaded, []);
@@ -492,7 +492,7 @@ test("Adopting a catalogue does not start a second Jobs read", async () => {
     assert.deepEqual(groups, [{ id: "paper", name: "Paper Charts", workspaces: [west] }]);
     assert.equal(
       f.container.children[1].children[0].attributes.get("aria-label"),
-      "Paper Charts Workstream"
+      "Paper Charts Process"
     );
     assert.equal(f.loaded.length, 1);
     assert.equal(f.callbacks.length, 1);

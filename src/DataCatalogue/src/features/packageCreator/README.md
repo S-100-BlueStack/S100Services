@@ -6,7 +6,7 @@ Creation requires its exact catalogue ID, an absolute Source URI and valid
 coverage. Draw Simplified AOI or supply valid detailed geometry for
 automatic calculation. Retry the category read if General submission is missing
 or the catalogue is unavailable. The server owns category eligibility,
-identifiers and automatic Workstream binding.
+identifiers and automatic Process binding.
 
 Title, Source name, Source type, Case / reference number and Description
 text are optional. Choosing Danish, English or Other makes Description text
@@ -85,7 +85,7 @@ detailed draft requires a valid edit or Clear before submission. The
 [v1 contract](../../../docs/BACKEND_CONTRACTS.md#dc-creator-editor-02---manual-package-creation)
 describes the request and authoritative stored readback.
 
-The result uses the 201 response for metadata and active Workstream IDs and
+The result uses the 201 response for metadata and active Process IDs and
 reads stored geometry by canonical ID. It shows the submitted Source URI
 alongside the server's source projection. A preview failure leaves the create
 confirmed and **Retry stored geometry** repeats only the geometry read.

@@ -240,7 +240,7 @@ test("native title owns the header; facts preserve names and valid counts", () =
     const content = popup.content(feature);
     assert.ok(!content.children.some(({ tagName }) => tagName === "header"));
     assert.deepEqual(details(content), [
-      ["Workstream", "Survey"],
+      ["Process", "Survey"],
       ["Open packages", "5"],
     ]);
     const { take, owner } = actions(content);
@@ -250,7 +250,7 @@ test("native title owns the header; facts preserve names and valid counts", () =
     assert.equal(owner.children[1].textContent, "Unavailable");
     for (const openJobs of [null, undefined, -1, 2.5, "5", Number.MAX_SAFE_INTEGER + 1]) {
       assert.deepEqual(details(popup.content({ attributes: { ...scope, openJobs } })), [
-        ["Workstream", "Unavailable"],
+        ["Process", "Unavailable"],
       ]);
     }
     assert.deepEqual(details(popup.content({ attributes: { ...scope, openJobs: 0 } })).at(-1), [
@@ -261,7 +261,7 @@ test("native title owns the header; facts preserve names and valid counts", () =
       attributes: { ...scope, workspaceName: workspaceId, pipelineName: pipelineId },
     };
     assert.equal(popup.template.title({ graphic: unnamed }), "Workspace");
-    assert.deepEqual(details(popup.content(unnamed)), [["Workstream", "Unavailable"]]);
+    assert.deepEqual(details(popup.content(unnamed)), [["Process", "Unavailable"]]);
     popup.destroy();
   }));
 
@@ -390,7 +390,7 @@ test("recreated content shares reads and supports Escape, confirmation and profi
       "Claim workspace? Currently owned by <Example Owner> (b23)."
     );
     assert.deepEqual(details(current), [
-      ["Workstream", "Survey"],
+      ["Process", "Survey"],
       ["Open packages", "5"],
     ]);
     firstPrompt.popover.dispatchEvent(new Event("calcitePopoverOpen"));
@@ -495,7 +495,7 @@ test("manual Overview refresh reuses geometry and preserves authoritative owners
     assert.equal(owner.children[1].textContent, "Unlocked");
     assert.equal(take.getAttribute("aria-disabled"), "false");
     assert.deepEqual(details(content), [
-      ["Workstream", "Survey"],
+      ["Process", "Survey"],
       ["Open packages", "5"],
     ]);
     assert.equal(prepared, 1);

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { createCatalogueClient } from "./catalogueClient.js";
 import { createCatalogueService } from "./catalogueService.js";
 import { loadWorkspaceOverview } from "./loadWorkspaceOverview.js";
 import { createLiveJobServiceAdapter } from "../../features/jobs/services/liveJobServiceAdapter.js";
@@ -198,7 +199,7 @@ test("Workspace overview rejects duplicates, changing totals and incomplete page
     };
     await assert.rejects(
       loadWorkspaceOverview(catalogue),
-      /duplicate|changed|complete|different Workstream/
+      /duplicate|changed|complete|different Process/
     );
   }
 });
@@ -248,4 +249,41 @@ test("unavailable overview route fails explicitly without silently reading the l
   };
   await assert.rejects(loadWorkspaceOverview(catalogue), /404/);
   assert.equal(legacyReads, 0);
+});
+
+test("Overview paging and a failed nested page use one lean fallback for that Workspace", async () => {
+  const calls = [];
+  const rows = Array.from({ length: 21 }, (_, index) => ({
+    workspace: { id: String(index) },
+    esriJSON: polygon,
+    packages: index === 20 ? null : response([], 1, 200),
+  }));
+  const catalogue = createCatalogueService(
+    createCatalogueClient({
+      async fetchImpl(url) {
+        calls.push(url);
+        if (url === "/v1/pipelines") return Response.json(response([{ id: "p" }]));
+        if (url.includes("/overview?")) {
+          const second = url.includes("page=2");
+          return Response.json(
+            response(second ? rows.slice(20) : rows.slice(0, 20), second ? 2 : 1, 20, 21)
+          );
+        }
+        return Response.json(response([], 1, 200));
+      },
+    })
+  );
+  const adapter = createLiveJobServiceAdapter({
+    catalogue,
+    readWorkspaceCatalogue: (options) => loadWorkspaceOverview(catalogue, options),
+  });
+  const result = await adapter.loadJobs({ freshWorkspaceCatalogue: true });
+  assert.equal(result.workspaceCatalogue.workspaces.length, 21);
+  assert.deepEqual(result.jobs, []);
+  assert.deepEqual(calls, [
+    "/v1/pipelines",
+    "/v1/pipelines/p/workspaces/overview?page=1&pageSize=20&includeAoi=false",
+    "/v1/pipelines/p/workspaces/overview?page=2&pageSize=20&includeAoi=false",
+    "/v1/pipelines/p/workspaces/20/packages?page=1&pageSize=200&includeAoi=false",
+  ]);
 });

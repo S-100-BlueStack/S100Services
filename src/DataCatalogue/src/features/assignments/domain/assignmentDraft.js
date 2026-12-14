@@ -24,7 +24,7 @@ export function createDraft(record) {
 }
 
 // Rebase explicit checkbox edits onto the latest bindings. A comment on an
-// externally removed Workstream must never restore the binding by itself.
+// externally removed Process must never restore the binding by itself.
 export function rebaseDraftBindings(currentIds, intendedIds, baselineIds) {
   const baseline = new Set(baselineIds);
   const intended = new Set(intendedIds);
@@ -100,7 +100,7 @@ export function applyDraft(record, draft, { author, createdAt, createId }) {
 export function directDecisionBlock(state) {
   if (!state.feature || state.loading || state.selectionError) return "Select a loaded Package.";
   if (state.saving || state.reconciliationRequired) return "Check saved changes first.";
-  if (state.dirty) return "Save or discard the Workstream draft first.";
+  if (state.dirty) return "Save or discard the Process draft first.";
   if (!["assigned", "notAssigned", "discarded"].includes(state.record?.assignmentStatus)) {
     return "Package assignment status is unavailable.";
   }
@@ -108,7 +108,7 @@ export function directDecisionBlock(state) {
     state.record.assignmentStatus === "assigned" ||
     Object.values(state.record.relations ?? {}).some((relation) => relation.active)
   ) {
-    return "Remove all Workstreams and save those changes first.";
+    return "Remove all Processes and save those changes first.";
   }
   return "";
 }

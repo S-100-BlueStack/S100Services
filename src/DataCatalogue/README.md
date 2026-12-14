@@ -4,21 +4,25 @@ DataCatalogue is an ArcGIS/Vite frontend in `S100Services/src/DataCatalogue`.
 
 ## Terminology and source modes
 
-The live frontend calls the backend Pipeline concept **Workstream** (plural
-**Workstreams**). **Workspace** is a separate, unchanged geographic work area.
+The live frontend calls the backend Pipeline concept **Process** (plural
+**Processes**). **Workspace** is a separate, unchanged geographic work area.
 API routes, DTOs, `pipelineId`, `hasPipeline`, `pipelineBindings`, bindings and
 contextual Job identities retain the technical Pipeline terminology. Historical
 `Work stream` in the mock prototype denotes a different concept and is not a
 live Pipeline. Backend-provided names, opaque IDs and diagnostic text are not
 rewritten. See [current scope](docs/FEATURE_WORKSPACE_SCOPE.md).
 
+Deploy the backend supporting `includeAoi=false` before the frontend. Workspace
+overview and membership pages request lean rows. Full rows remain compatible.
+Map AOIs still come from the separate Package geometry API.
+
 Two explicit source modes are available:
 
 - `mock` (default): existing Jobs/AOI and four-panel Feature/Work stream demo, including its
   isolated saved assignments, comments, failure controls and reset.
-- `live`: whole Packages with multiple Workstream bindings; read-only derived Workspaces;
+- `live`: whole Packages with multiple Process bindings; read-only derived Workspaces;
   contextual Jobs displayed in the Packages panel. The backend owns Compilation
-  and QC for each Package, Workstream and Workspace context. Live failures never load demo data.
+  and QC for each Package, Process and Workspace context. Live failures never load demo data.
 
 Severity is exact uint64 priority, with smaller values first, `0` highest and
 `18446744073709551615` displayed as `Not prioritized`. Null is `Unspecified`.
@@ -31,12 +35,12 @@ of map readiness. Demo geometry URLs are reserved for mock mode.
 
 ## Package Assignment
 
-Live Workstream bindings are saved through the existing Pipeline API. The
-Workspace list below each selected Workstream shows read-only matches from the
+Live Process bindings are saved through the existing Pipeline API. The
+Workspace list below each selected Process shows read-only matches from the
 last saved binding response. New bindings get their matches on Save. Use the
-speech-bubble editor to draft a Workstream binding comment and the toolbar
+speech-bubble editor to draft a Process binding comment and the toolbar
 Save to commit it. Read immutable comments in the same editor, including for
-inactive Workstreams in **Show all**. Committed comments also appear in Package
+inactive Processes in **Show all**. Committed comments also appear in Package
 History. The historical mock Feature/Work stream workflow retains its own
 draft and comment behavior. See the
 [live assignment scope](docs/FEATURE_WORKSPACE_SCOPE.md#package-assignment-page).
@@ -44,11 +48,11 @@ draft and comment behavior. See the
 ## Main-map Packages presentation
 
 In the live main-map Packages panel, the Package short ID is the primary item
-identity. Workstream/Workspace context and exact Severity remain visible without
+identity. Process/Workspace context and exact Severity remain visible without
 treating every value as a heading. Status actions (`Done` and `No update`) are
 presented together on each row and in Package Details. Details use compact
 label/value rows with alternating neutral surfaces in light and dark modes.
-Live status actions save against the revision for the selected Package, Workstream
+Live status actions save against the revision for the selected Package, Process
 and Workspace. Press the active outcome again to reopen. The status controls stay
 disabled while the action is pending or the current status is unverified.
 Mock Packages retain their separate presentation and simulated status behavior. The header Refresh action is available only
@@ -221,7 +225,7 @@ paths must not contain secrets or authentication tokens.
 ## Documentation
 
 - [Project tracker](docs/PROJECT_TRACKER.md): current decisions, acceptance and historical work.
-- [Current Package, Workstream and Workspace scope](docs/FEATURE_WORKSPACE_SCOPE.md).
+- [Current Package, Process and Workspace scope](docs/FEATURE_WORKSPACE_SCOPE.md).
 - [Historical demo scope](docs/FEATURE_WORK_STREAM_SCOPE.md).
 - [Architecture](docs/ARCHITECTURE.md).
 - [ChatGPT workflow](docs/CHATGPT_PROJECT_INSTRUCTIONS.md).

@@ -10,10 +10,16 @@ Earlier candidate notes preserve the gaps known at delivery. Later entries
 record the verified geometry and binding reads that superseded the original
 proposals.
 
-> Terminology (2026-11-24): the live frontend calls Pipeline a Workstream.
+> Terminology (2026-12-14): the live frontend calls Pipeline a Process.
 > Pipeline remains the technical backend entity and API terminology throughout
 > this gap register. Workspace remains a distinct entity. No backend gap is
 > resolved by the display terminology change.
+
+## Membership response size (2026-12-14)
+
+The backend supports lean reads. Verify deployment before relying on omitted
+member AOIs. Native hydration counts and timing remain an optional evidence
+gap. The [tracker](PROJECT_TRACKER.md) records the local HTTP comparison.
 
 ## JOB-01 - Backend acceptance, frontend rollout and durability
 
@@ -56,8 +62,8 @@ remains independent.
   respectively. Native browser, IIS and CoreHost performance remains
   unmeasured. The user reported FE acceptance at
   `a43331d447d8f77cb7e7faa97481074a926b10b2`. Deployment is unverified.
-  The B backend candidate skips response AOI hydration only on explicit
-  opt-out. Review and Windows measurements must precede frontend adoption.
+  The accepted B backend skips response AOI hydration on explicit opt-out.
+  The frontend candidate requests lean pages following local HTTP checks.
   C remains parked and would consider
   server-side filtering and complete-group pagination if measurements
   justify it. Preserve all matching map contexts and independent Workspace
@@ -221,7 +227,7 @@ Windows and browser acceptance. Durable retention remains an event-store concern
 
 ## COMMENT-01 - Binding comments
 
-The [authorized read/append and history contract](BACKEND_CONTRACTS.md#comment-01---workstream-binding-comments)
+The [authorized read/append and history contract](BACKEND_CONTRACTS.md#comment-01---process-binding-comments)
 was accepted locally at `18c29ff4aa34dfcc72fbdb7924a20540ee178581` as reported
 by the user. The current store retains comments across unbind/restore for the
 lifetime of its events.
@@ -341,9 +347,8 @@ continues to use its own reads.
 
 **Still open:** no atomic multi-request snapshot/version token, no bulk Package
 _metadata_ in the Workspace overview, and no controlled browser timing or
-response-size comparison for DC-MAIN-MAP-PERF-01. Workspace polygons and
-embedded membership AOIs can increase transferred data. Measure the existing
-contract before proposing a membership-only read or a read-model change.
+response-size comparison for DC-MAIN-MAP-PERF-01 in the browser. The
+PAGE-02B local HTTP comparison covers membership AOI omission only.
 Verify actual SSO/deployment and concurrent backend updates before closing
 PAGE-02.
 

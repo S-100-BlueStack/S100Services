@@ -276,7 +276,7 @@ test("Switching Package clears displayed details and bindings while retaining co
     assert.equal(dom.get("package-name").textContent, "");
     assert.deepEqual(dom.get("saved-bindings").children, []);
     assert.deepEqual(dom.get("information").children, []);
-    assert.match(dom.get("work-stream-status").textContent, /Loading Workstreams/);
+    assert.match(dom.get("work-stream-status").textContent, /Loading Processes/);
     assert.equal(dom.get("work-streams").inert, true);
 
     nextPackage.resolve(packageData("B"));
@@ -285,7 +285,7 @@ test("Switching Package clears displayed details and bindings while retaining co
     nextBindings.resolve(record(false));
     assert.equal(await pending, true);
     assert.deepEqual(mapSelections, [...before, "B"]);
-    assert.match(dom.get("work-stream-status").textContent, /Loading Workstreams/);
+    assert.match(dom.get("work-stream-status").textContent, /Loading Processes/);
     assert.deepEqual(dom.get("work-streams").children, []);
     assert.equal(dom.get("work-streams").inert, true);
 
@@ -678,9 +678,9 @@ test("Live details show ordered fields and only saved Pipeline and Workspace bin
       createMap: () => ({ view: null, selectContext() {}, destroy() {} }),
     });
     const html = page.element.innerHTML;
-    assert.equal(page.element.getAttribute("aria-label"), "Package Workstream assignment");
-    assert.match(html, /aria-label="Workstream assignments"/);
-    assert.match(html, />Retry workstreams<\/button>/);
+    assert.equal(page.element.getAttribute("aria-label"), "Package Process assignment");
+    assert.match(html, /aria-label="Process assignments"/);
+    assert.match(html, />Retry processes<\/button>/);
     const left = html.split('class="dc-assignment-column dc-assignment-column--right"')[0];
     const right = html.split('class="dc-assignment-column dc-assignment-column--right"')[1];
     assert.ok(left.indexOf("dc-feature-panel") < left.indexOf("dc-work-stream-panel"));
@@ -705,7 +705,7 @@ test("Live details show ordered fields and only saved Pipeline and Workspace bin
     assert.equal(binding.children[0].textContent, "ENC Production");
     assert.equal(
       dom.get("work-stream-panel").getAttribute("aria-label"),
-      "Workstream assignments for A"
+      "Process assignments for A"
     );
     assert.equal(binding.children[1].textContent, " · Kattegat");
 
@@ -1314,7 +1314,7 @@ test("Mock Feature assignment retains historical Work stream terminology", async
     assert.match(page.element.innerHTML, /aria-label="Work stream assignments"/);
     assert.match(page.element.innerHTML, />Retry Work streams<\/button>/);
     assert.match(page.element.innerHTML, />Assigned Work stream<\/span>/);
-    assert.doesNotMatch(page.element.innerHTML, /\bWorkstreams?\b/);
+    assert.doesNotMatch(page.element.innerHTML, /\b(?:Workstreams?|Process(?:es)?)\b/);
     assert.equal(
       dom.get("work-stream-panel").getAttribute("aria-label"),
       "Work stream assignments"
@@ -1643,7 +1643,7 @@ test("Assignment History is lazy and canonical across categories, supports pagin
     const historyText = nodeText(events);
     assert.match(historyText, /Metadata updated/);
     assert.match(historyText, /Compilation: Open → No update/);
-    assert.match(historyText, /Workstream: ENC · Workspace: Eastern Denmark/);
+    assert.match(historyText, /Process: ENC · Workspace: Eastern Denmark/);
     assert.doesNotMatch(historyText, /00000000-0000-4000-8000-000000000002/);
     assert.match(historyText, /Before: Unavailable/);
     assert.match(historyText, /Before: Unspecified/);
@@ -3367,5 +3367,31 @@ test("Geometry prepared before the Editor read cannot replace its later verified
     );
   } finally {
     f.destroy();
+  }
+});
+
+test("An empty live catalogue uses the plural Processes", async () => {
+  const dom = fakeDom();
+  let page;
+  try {
+    page = createAssignmentPage({
+      services: {
+        source: "live",
+        categories: async () => [],
+        features: {
+          search: async () => ({ items: [], page: 0, pageSize: 25, total: 0 }),
+          get: async (id) => packageData(id),
+        },
+        assignments: { load: async () => record(false) },
+        workStreams: { list: async () => ({ items: [], total: 0 }) },
+      },
+      createMap: () => ({ view: null, selectContext() {}, destroy() {} }),
+    });
+    assert.equal(await page.selectPackage("A"), true);
+    await flush();
+    assert.equal(dom.get("work-stream-status").textContent, "No Processes are available.");
+  } finally {
+    page?.destroy();
+    dom.restore();
   }
 });

@@ -101,7 +101,7 @@ test("History normalization preserves recorded actor identities and does not inv
   assert.throws(() => normalizePackageHistoryPage(page([event({ actor: " " })]), PKG, 50));
 });
 
-test("Committed binding comments retain plain text, recorded actor and Workstream context", () => {
+test("Committed binding comments retain plain text, recorded actor and Process context", () => {
   const comment = event({
     eventType: "bindingCommentAdded",
     pipelineId: "enc",

@@ -24,7 +24,7 @@ export function createPipelineVisibility({
   list.setAttribute("role", "group");
   list.setAttribute(
     "aria-label",
-    readOnly ? "Workstream and Workspace overview" : "Visible Workstreams and Workspaces"
+    readOnly ? "Process and Workspace overview" : "Visible Processes and Workspaces"
   );
   const message = document.createElement("p");
   message.className = "dc-pipeline-message";
@@ -64,7 +64,7 @@ export function createPipelineVisibility({
         const region = document.createElement("div");
         region.className = "dc-pipeline-group";
         region.setAttribute("role", "group");
-        region.setAttribute("aria-label", `${group.name} Workstream`);
+        region.setAttribute("aria-label", `${group.name} Process`);
         const heading = document.createElement("div");
         heading.className = "dc-pipeline-row dc-pipeline-row--pipeline";
         const name = document.createElement("span");
@@ -94,14 +94,14 @@ export function createPipelineVisibility({
       const region = document.createElement("div");
       region.className = "dc-pipeline-group";
       region.setAttribute("role", "group");
-      region.setAttribute("aria-label", `${group.name} Workstream`);
+      region.setAttribute("aria-label", `${group.name} Process`);
       const label = document.createElement("label");
       label.className = "dc-pipeline-row dc-pipeline-row--pipeline";
       const input = document.createElement("input");
       input.type = "checkbox";
       input.checked = enabledPipelines.has(group.id);
       input.value = group.id;
-      input.setAttribute("aria-label", `Show ${group.name} Workstream`);
+      input.setAttribute("aria-label", `Show ${group.name} Process`);
       const name = document.createElement("span");
       name.textContent = group.name;
       const count = document.createElement("small");
@@ -182,7 +182,7 @@ export function createPipelineVisibility({
     request?.abort();
     request = new AbortController();
     const signal = request.signal;
-    message.textContent = "Loading Workstreams…";
+    message.textContent = "Loading Processes…";
 
     const operation = (async () => {
       try {
@@ -200,7 +200,7 @@ export function createPipelineVisibility({
         return { ok: true };
       } catch (error) {
         if (!alive || current !== generation) return { ok: false, stale: true };
-        message.textContent = `Workstreams could not be loaded: ${error.message}`;
+        message.textContent = `Processes could not be loaded: ${error.message}`;
         return { ok: false, error };
       }
     })();

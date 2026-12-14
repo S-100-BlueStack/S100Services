@@ -285,7 +285,7 @@ test("Committed comments use the existing history event profile lookup", async (
   await Promise.resolve();
   const [entry] = loader.getSnapshot().entries;
   assert.equal(entry.title, "Binding comment added");
-  assert.equal(entry.context, "Workstream: ENC");
+  assert.equal(entry.context, "Process: ENC");
   assert.equal(entry.actor, "B123456");
   assert.equal(entry.commentText, commentText);
   assert.deepEqual(profiles, [["package", "comment", actor]]);
@@ -398,4 +398,23 @@ test("Three compatible edit kinds correlate only across loaded pages", async () 
     Array.from({ length: 10 }, (_, index) => ["canonical", index % 2 ? severity.id : null])
   );
   loader.destroy();
+});
+
+test("Process labels preserve the original event types and Pipeline name", async () => {
+  for (const [eventType, title] of [
+    ["pipelineAssigned", "Process assigned"],
+    ["pipelineUnassigned", "Process unassigned"],
+  ]) {
+    const pipelineName = "Workstream archive";
+    const item = event("binding", undefined, { eventType, pipelineId: "enc", pipelineName });
+    const loader = createPackageHistoryLoader({ read: async () => result([item]) });
+    loader.select("package");
+    await Promise.resolve();
+    await Promise.resolve();
+    const [entry] = loader.getSnapshot().entries;
+    assert.equal(entry.eventType, eventType);
+    assert.equal(entry.title, title);
+    assert.equal(entry.context, "Process: Workstream archive");
+    loader.destroy();
+  }
 });

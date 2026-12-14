@@ -18,7 +18,7 @@ The selected Package retains its map and draft while the list changes. A
 Package absent from the returned page is only known to be absent from that
 page. Selecting another Package uses the existing leave guard and canonical
 read. The default Details panel continues to display sanitized metadata and
-saved Workstream/Workspace information. History is an explicit tab read of
+saved Process/Workspace information. History is an explicit tab read of
 recorded Package events, using the existing continuation and optional profile
 loader. Leaving the tab or workflow, selecting another Package, or disposing
 the page retires its work. A mutation attempt flags open History for refresh
@@ -108,7 +108,7 @@ new sparse geometry events and generic rows for legacy geometry events.
 
 ## Expected Workspace matches
 
-Checking an unsaved Workstream on a retained live Package requests its
+Checking an unsaved Process on a retained live Package requests its
 expected automatic matches after the selected Package AOI is verified.
 The row shows loading, complete names, a verified empty response or a failure
 with Retry. The server recalculates the binding on Save. Saved coverage stays
@@ -120,7 +120,7 @@ polygons and are optional when the map cannot render them. The Assignment map
 does not navigate on preview changes.
 
 The preview owner allows two concurrent reads. Preview work is cancelled when
-its Workstream is unchecked, the selection changes, the workflow leaves, the
+its Process is unchecked, the selection changes, the workflow leaves, the
 stored AOI changes or binding outcomes become uncertain. Current geometry
 reads, accepted Editor receipts and coherent Editor context reads supply
 independent AOI evidence. Opening the Editor can reveal an external AOI change.
@@ -143,5 +143,5 @@ optional precision fields are omitted from the horizontal comparison. Received
 XY coordinates and ring or curve order remain exact. True curves are displayed
 only when the view already uses a compatible reference and the public SDK
 round-trips the curve structure. Projection of native curves would densify them. Unsupported
-geometry fails the affected Workstream without clipping the list or drawing
+geometry fails the affected Process without clipping the list or drawing
 partial results. Mock Assignment has no prospective preview.

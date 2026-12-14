@@ -1,5 +1,8 @@
 # DataCatalogue Calcite Usage Log
 
+> 2026-12-14 — Process/Processes supersedes historical Workstream labels for
+> live Pipelines. The mock Work stream is unchanged.
+
 Use public components, documented tokens and native controls according to the
 owning feature's needs. The [Workspace popup header section](#dc-map-popup-05---native-header-compatibility-exception-2026-11-24)
 documents the existing compatibility exception. Dated entries and the original

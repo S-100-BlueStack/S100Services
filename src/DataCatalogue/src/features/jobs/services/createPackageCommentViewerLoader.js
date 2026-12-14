@@ -117,7 +117,7 @@ export function createPackageCommentViewerLoader({
       const previous = before ? state.entries : [];
       const ids = new Set(previous.map((entry) => entry.id));
       if (result.items.some((item) => item.pipelineId !== pipelineId)) {
-        throw new Error("The API returned comments for a different Workstream.");
+        throw new Error("The API returned comments for a different Process.");
       }
       const added = result.items.map(presentComment);
       let last = previous.at(-1);

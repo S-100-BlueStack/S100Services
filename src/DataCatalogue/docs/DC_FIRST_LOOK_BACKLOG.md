@@ -1,5 +1,8 @@
 # DataCatalogue first-look feedback and outstanding work
 
+> 2026-12-14 — Process/Processes supersedes historical Workstream labels for
+> live Pipelines. The mock Work stream is unchanged.
+
 > **Planning update (2026-12-01):** PAGE-01 incorporates DC-PACKAGE-HISTORY-01.
 > One global search covers retained Packages and reuses individual Package
 > History. This supersedes the earlier proposal for a separate historical

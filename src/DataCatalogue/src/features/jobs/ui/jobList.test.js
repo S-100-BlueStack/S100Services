@@ -354,7 +354,7 @@ test("Different contextual Jobs link to the same canonical Package assignment", 
     assert.equal(findByClass(view.element, "job-list__count")[0].textContent, "1 Package");
     assert.equal(groups[0].open, true);
     assert.equal(findByClass(groups[0], "job-list__package-title")[0].textContent, "NM1000");
-    assert.equal(findByClass(groups[0], "job-list__package-meta")[0].textContent, "2 workstreams");
+    assert.equal(findByClass(groups[0], "job-list__package-meta")[0].textContent, "2 processes");
     assert.deepEqual(
       findByClass(groups[0], "job-card__title").map((node) => node.textContent),
       ["ENC / Eastern Denmark", "Paper Charts / Western Denmark"]
@@ -429,7 +429,7 @@ test("Live Job Details show unique context and editable status without duplicate
     const facts = findByClass(view.element, "job-details__fact-label").map(
       (item) => item.textContent
     );
-    assert.deepEqual(facts, ["Workstream", "Created"]);
+    assert.deepEqual(facts, ["Process", "Created"]);
     assert.equal(findByClass(view.element, "job-details__hint").length, 0);
     assert.deepEqual(
       findByClass(view.element, "job-details__section-title").map((item) => item.textContent),
@@ -569,7 +569,7 @@ test("Optional live metadata cannot create placeholder dates or fabricated Packa
     assert.equal(findByClass(view.element, "job-details__package-title").length, 0);
     assert.deepEqual(
       findByClass(view.element, "job-details__fact-label").map((item) => item.textContent),
-      ["Workstream"]
+      ["Process"]
     );
     view.destroy();
   });
@@ -1302,8 +1302,8 @@ test("Live History reads only the canonical Package after opening Details", asyn
       assert.equal(scroll.attributes.get("role"), "region");
       assert.equal(scroll.attributes.get("aria-label"), "Package history, newest first");
       assert.equal(findByTag(history, "li").length, 4);
-      assert.match(elementText(history), /Workstream assigned/);
-      assert.match(elementText(history), /Workstream: ENC/);
+      assert.match(elementText(history), /Process assigned/);
+      assert.match(elementText(history), /Process: ENC/);
       assert.match(elementText(history), /Actor not recorded/);
       assert.match(elementText(history), /Severity updated/);
       assert.match(elementText(history), /Before: Severity 9007199254740993/);
@@ -1666,7 +1666,7 @@ test("Live status controls guard pending writes and refresh only mounted Package
       );
       assert.match(
         elementText(findByClass(overlay.element, "package-history")[0]),
-        /Workstream: ENC · Workspace: east/
+        /Process: ENC · Workspace: east/
       );
       assert.ok(
         findByClass(overlay.element, "job-status-button").every((button) => !button.disabled)
@@ -1763,7 +1763,7 @@ test("History list renders supplied text and optional context safely", () => {
           title: "Example event",
           actor: "B123456",
           actorIdentity: "PROD\\B123456",
-          context: "Workstream: Example / Workspace: Example",
+          context: "Process: Example / Workspace: Example",
         },
       ],
       { label: "Package history" }
@@ -1803,7 +1803,7 @@ test("History profiles preserve the recorded account and show an accessible avat
             photoSrc: "data:image/jpeg;base64,/9j/AA==",
           },
         },
-        { actor: "B654321", actorIdentity: "PROD\\B654321", title: "Workstream assigned" },
+        { actor: "B654321", actorIdentity: "PROD\\B654321", title: "Process assigned" },
         { actor: "System", actorIdentity: "System", title: "Package created" },
         { actor: "Actor not recorded", actorIdentity: null, title: "Package created" },
       ],

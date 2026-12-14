@@ -1,7 +1,7 @@
 # Live Workspace geometry
 
-The live Main Map uses Packages Work Scope to select Workstreams and
-Workspaces. Workstream labels the backend Pipeline in the UI. Workspace
+The live Main Map uses Packages Work Scope to select Processes and
+Workspaces. Process labels the backend Pipeline in the UI. Workspace
 identity and map layer identifiers keep their existing meaning. Main Map reuses
 the combined Workspace overview. Package Assignment reads Workspace geometry
 for the selected Package's saved binding matches. Both maps use backend Esri
@@ -148,7 +148,7 @@ with a solid orange outline from `workspaceCoverageSymbol.js`, separate from
 the main-map count palette and the Package AOI/detail geometry. Gray dashed
 outlines show **prospective unsaved** Workspace matches in the FE-01 candidate.
 The Assignment map owns a separate transient layer beneath saved coverage.
-A Workspace ID can appear independently in several Workstreams.
+A Workspace ID can appear independently in several Processes.
 The native, initially expanded `Map legend` disclosure uses the same colors
 as the two layer symbols. See the [tracker](../../../../docs/PROJECT_TRACKER.md)
 for acceptance status.
@@ -157,7 +157,7 @@ for acceptance status.
 
 The live Main Map-only Workspace GraphicsLayer has a native ArcGIS PopupTemplate.
 Its title and close button stay owned by the SDK. App-owned content consists of
-one flush action/status row and read-only Workstream and Open packages
+one flush action/status row and read-only Process and Open packages
 facts, with no nested panel or additional header. The count-based header color
 uses the same configured Workspace palette as the map legend. The foreground
 for its native title and Close action is chosen from the background contrast,

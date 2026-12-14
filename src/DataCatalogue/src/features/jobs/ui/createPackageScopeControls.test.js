@@ -89,7 +89,7 @@ function getInput(dropdown, label) {
 
 const contextKey = (pipelineId, workspaceId) => JSON.stringify([pipelineId, workspaceId]);
 
-test("All workstreams is the default and both dropdowns support multi-select", () => {
+test("All processes is the default and both dropdowns support multi-select", () => {
   const changes = [];
   const doc = fakeDocument();
   const controls = createPackageScopeControls({ doc, onChange: (scope) => changes.push(scope) });
@@ -101,9 +101,9 @@ test("All workstreams is the default and both dropdowns support multi-select", (
     showEmptyWorkspaces: false,
     mode: "compilation",
   });
-  assert.equal(getInput(pipelines, "All workstreams").checked, true);
-  assert.equal(pipelines.children[0].children[0].textContent, "Workstreams");
-  assert.equal(pipelines.children[1].attrs.get("aria-label"), "Workstreams selection");
+  assert.equal(getInput(pipelines, "All processes").checked, true);
+  assert.equal(pipelines.children[0].children[0].textContent, "Processes");
+  assert.equal(pipelines.children[1].attrs.get("aria-label"), "Processes selection");
   assert.equal(workspaces.children[0].children[0].textContent, "Workspaces");
   assert.equal(workspaces.children[1].attrs.get("aria-label"), "Workspaces selection");
   getInput(pipelines, "ENC").change(true);
@@ -118,11 +118,11 @@ test("All workstreams is the default and both dropdowns support multi-select", (
     contextKey("paper", "north"),
   ]);
   assert.equal(doc.activeElement?.dataset.scopeKey, "North (Paper Charts)");
-  getInput(pipelines, "All workstreams").change(true);
+  getInput(pipelines, "All processes").change(true);
   assert.deepEqual(controls.getScope().pipelineIds, ["enc", "paper"]);
-  assert.equal(getInput(pipelines, "All workstreams").checked, true);
-  assert.equal(pipelines.children[0].children[0].textContent, "Workstreams");
-  assert.equal(pipelines.children[1].attrs.get("aria-label"), "Workstreams selection");
+  assert.equal(getInput(pipelines, "All processes").checked, true);
+  assert.equal(pipelines.children[0].children[0].textContent, "Processes");
+  assert.equal(pipelines.children[1].attrs.get("aria-label"), "Processes selection");
   assert.equal(workspaces.children[0].children[0].textContent, "Workspaces");
   assert.equal(workspaces.children[1].attrs.get("aria-label"), "Workspaces selection");
   getInput(pipelines, "ENC").change(true);
@@ -244,15 +244,15 @@ test("rebuilding options preserves scroll positions and the external switch", ()
 test("a first empty catalogue does not lock in a missing Pipeline selection", () => {
   const controls = createPackageScopeControls({ doc: fakeDocument() });
   controls.setCatalogue([]);
-  assert.equal(controls.element.children[1].children[0].children[1].textContent, "No Workstreams");
+  assert.equal(controls.element.children[1].children[0].children[1].textContent, "No Processes");
   assert.deepEqual(controls.getScope().pipelineIds, []);
   controls.setCatalogue(groups);
   assert.deepEqual(controls.getScope().pipelineIds, ["enc", "paper"]);
-  assert.equal(getInput(controls.element.children[1], "All workstreams").checked, true);
+  assert.equal(getInput(controls.element.children[1], "All processes").checked, true);
   controls.destroy();
 });
 
-test("All workstreams includes new Pipelines but an explicit choice stays narrow", () => {
+test("All processes includes new Pipelines but an explicit choice stays narrow", () => {
   const controls = createPackageScopeControls({ doc: fakeDocument() });
   controls.setCatalogue(groups);
   const added = { id: "s102", name: "S-102", workspaces: [] };

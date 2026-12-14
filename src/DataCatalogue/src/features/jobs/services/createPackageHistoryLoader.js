@@ -16,8 +16,8 @@ const TITLES = Object.freeze({
   severityUpdated: "Severity recorded",
   detailedGeometryAdded: "Detailed geometry added",
   geometryReplaced: "Package geometry replaced",
-  pipelineAssigned: "Workstream assigned",
-  pipelineUnassigned: "Workstream unassigned",
+  pipelineAssigned: "Process assigned",
+  pipelineUnassigned: "Process unassigned",
   bindingCommentAdded: "Binding comment added",
   packageDiscarded: "Package discarded",
   packageReopened: "Package reopened",
@@ -64,9 +64,9 @@ function presentEvent(event) {
     actorIdentity: event.actor,
     ...(event.commentText ? { commentText: event.commentText } : {}),
     context: contextChange
-      ? `Workstream: ${workstream} · Workspace: ${contextChange.workspaceName ?? contextChange.workspaceId}`
+      ? `Process: ${workstream} · Workspace: ${contextChange.workspaceName ?? contextChange.workspaceId}`
       : event.pipelineId
-        ? `Workstream: ${workstream}`
+        ? `Process: ${workstream}`
         : event.severity !== null
           ? severityLabel(event.severity)
           : null,
