@@ -1,4 +1,7 @@
+import { schedulerRecord, jobMessage } from "./schedulerJob.js";
+
 export const PRODUCT_JOB_STATUS = Object.freeze({
+  PENDING: "Pending",
   QUEUED: "Queued",
   RUNNING: "Running",
   SUCCEEDED: "Succeeded",
@@ -37,6 +40,18 @@ export function createProductJobRecord({
   exportTarget = null,
   label,
 }) {
+  if (response?.jobType !== undefined || response?.JobType !== undefined) {
+    const job = schedulerRecord(response);
+    if (
+      !job ||
+      (operationType && operationType !== job.operationType) ||
+      (datasetName &&
+        normalizeText(datasetName).toUpperCase() !==
+          (job.datasetName ?? job.packageName).toUpperCase())
+    )
+      return null;
+    return job;
+  }
   const jobId = normalizeText(response?.jobId);
   const normalizedDatasetName = normalizeText(response?.datasetName) || normalizeText(datasetName);
   const responseOperationType = normalizeText(response?.operationType);
@@ -110,8 +125,9 @@ export function createProductJobActionResult(statusResponse, { expectedOperation
   const normalizedExpectedOperationType = normalizeText(expectedOperationType);
 
   if (
-    normalizedExpectedOperationType &&
-    !productJobOperationsMatch(actualOperationType, normalizedExpectedOperationType)
+    (statusResponse?.jobType != null && !schedulerRecord(statusResponse)) ||
+    (normalizedExpectedOperationType &&
+      !productJobOperationsMatch(actualOperationType, normalizedExpectedOperationType))
   ) {
     const error = {
       code: "JOB_STATUS_INVALID",
@@ -188,6 +204,7 @@ export function createProductJobLabel(operationType, specification) {
 }
 
 export function createProductJobCompletionTitle(record, statusResponse) {
+  if (record?.jobType) return jobMessage(statusResponse);
   const action = isSendToIcEncOperation(record?.operationType)
     ? "IC-ENC send simulation"
     : isRollbackOperation(record?.operationType)

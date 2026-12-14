@@ -1,56 +1,156 @@
 import { apiRequest } from "../../../shared/api/apiClient.js";
 import { getApiResultErrorMessage } from "../../../shared/api/apiResult.js";
 import { noticeError } from "../../notices/services/noticeService.js";
+import { field, sameName, validId, unavailable } from "../../products/domain/schedulerJob.js";
+import { createSessionJobs } from "./sessionJobs.js";
 
-/** Owns one standalone popup's action snapshot; never derives permission from presentation status. */
-export function createDatasetActionSession({ datasetName, specification, onChange, isCurrent, request = apiRequest, onError = noticeError }) {
+/** Only the current standalone status may grant commands. ExportId can also be a pending export job ID. */
+export function createDatasetActionSession({
+  datasetName,
+  specification,
+  onChange,
+  isCurrent,
+  request = apiRequest,
+  onError = noticeError,
+}) {
   const abort = new AbortController();
   const name = encodeURIComponent(datasetName);
   const query = `?productSpecification=${encodeURIComponent(specification)}`;
   let actions = [];
   let busy = false;
-  let generation = 0;
-  const current = () => specification === "S-102" && !abort.signal.aborted && isCurrent?.() !== false;
-  const publish = () => { if (current()) onChange?.(); };
-  const available = (action) => current() && !busy && actions.includes(action);
+  let reading;
+  let revision = 0;
+  let ticking = false;
+  const current = () =>
+    specification === "S-102" && !abort.signal.aborted && isCurrent?.() !== false;
+  const publish = () => {
+    if (current()) onChange?.();
+  };
+  const jobs = createSessionJobs({
+    request,
+    current,
+    publish,
+    reconcile: () => {
+      revision++;
+      actions = [];
+      if (!busy && !ticking) void refresh();
+    },
+  });
 
-  async function refresh() {
-    if (!current() || busy) return false;
-    const id = ++generation;
+  function available(action) {
+    return (
+      current() && !busy && actions.includes(action) && (action !== "Publish" || !jobs.blocked())
+    );
+  }
+
+  function refresh() {
+    if (!current() || busy) return Promise.resolve(false);
+    if (!reading) {
+      const expected = revision;
+      reading = load(expected).finally(() => {
+        reading = null;
+        if (expected !== revision && current() && !busy) return refresh();
+      });
+    }
+    return reading;
+  }
+
+  async function load(expected) {
     actions = [];
     publish();
     try {
-      const response = await request(`products/${name}/status${query}`, { cache: "no-store", signal: abort.signal });
-      if (!current() || id !== generation) return false;
-      const data = response.data?.Data ?? response.data?.data;
-      const owner = data?.DatasetName ?? data?.datasetName;
-      const names = data?.AvailableActions ?? data?.availableActions;
-      if (response.success && owner?.toUpperCase() === datasetName.toUpperCase() && Array.isArray(names))
-        actions = names.filter((action) => ["Publish", "Discard", "Hold", "Release", "Export", "RetryRegistration"].includes(action));
-      return response.success;
-    } catch { return false; }
-    finally { publish(); }
+      const response = await request(`products/${name}/status${query}`, {
+        method: "GET",
+        cache: "no-store",
+        signal: abort.signal,
+        timeoutMs: 15000,
+      });
+      if (!current() || expected !== revision || !response.success) return false;
+      const data = field(response.data, "data");
+      const names = field(data, "availableActions");
+      const exportId = field(data, "revisionId") ?? field(data, "exportId");
+      if (
+        !sameName(field(data, "datasetName"), datasetName) ||
+        (field(data, "productSpecification") ?? specification) !== specification ||
+        field(data, "packageId") ||
+        (exportId != null && !validId(exportId)) ||
+        !Array.isArray(names)
+      ) {
+        jobs.stop();
+        return false;
+      }
+      jobs.attach({ datasetName, exportId });
+      actions = names.filter((action) =>
+        ["Publish", "Discard", "Hold", "Release"].includes(action)
+      );
+      return true;
+    } catch {
+      return false;
+    } finally {
+      publish();
+    }
+  }
+
+  async function tick() {
+    if (!current() || busy || ticking) return;
+    ticking = true;
+    try {
+      await jobs.tick();
+      if (current()) await refresh();
+    } finally {
+      ticking = false;
+    }
   }
 
   async function invoke(action) {
     if (!available(action)) return false;
     busy = true;
-    generation++;
     actions = [];
     publish();
     try {
-      const command = action === "Export" ? [`datasets/${name}/exports${query}`, "POST"] :
-        action === "RetryRegistration" ? [`datasets/${name}/registration/retry${query}`, "POST"] :
-        action === "Publish" ? [`datasets/${name}/publications${query}`, "POST"] :
-        [`products/${name}/${action === "Discard" ? "discard" : "hold"}${query}`, action === "Release" ? "DELETE" : "PUT"];
-      const result = await request(command[0], { method: command[1], signal: abort.signal });
-      if (!result.success && current()) onError("Dataset action failed", getApiResultErrorMessage(result, "The action was rejected."));
-      if (result.success && current()) globalThis.window?.dispatchEvent?.(new CustomEvent("pc-package-action-refresh"));
+      const command =
+        action === "Publish"
+          ? [`datasets/${name}/publications${query}`, "POST"]
+          : [
+              `products/${name}/${action === "Discard" ? "discard" : "hold"}${query}`,
+              action === "Release" ? "DELETE" : "PUT",
+            ];
+      const result = await request(command[0], {
+        method: command[1],
+        signal: abort.signal,
+        timeoutMs: 15000,
+      });
+      if (!current()) return false;
+      if (!result.success)
+        onError(
+          "Dataset action failed",
+          getApiResultErrorMessage(result, "The action was rejected.")
+        );
+      if (action === "Publish") {
+        const accepted = jobs.follow(result);
+        if (!accepted && result.success)
+          onError(unavailable, "Refresh the dataset before retrying.");
+        return accepted;
+      }
+      if (result.success)
+        globalThis.window?.dispatchEvent?.(new CustomEvent("pc-package-action-refresh"));
       return result.success;
-    } catch { return false; }
-    finally { busy = false; if (current()) await refresh(); }
+    } catch {
+      if (current() && action === "Publish") {
+        jobs.follow(null);
+        onError(unavailable, "Refresh the dataset before retrying.");
+      }
+      return false;
+    } finally {
+      busy = false;
+      if (current()) await refresh();
+    }
   }
 
-  function destroy() { abort.abort(); generation++; actions = []; }
-  return { refresh, available, invoke, destroy };
+  function destroy() {
+    abort.abort();
+    jobs.stop();
+    actions = [];
+  }
+  return { refresh, tick, available, invoke, destroy, jobMessage: jobs.message };
 }

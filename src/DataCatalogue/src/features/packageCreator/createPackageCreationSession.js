@@ -1,4 +1,11 @@
-export function createPackageCreationSession({ service, onCatalogueChange, onState }) {
+import { canImport, WORK_ZONE } from "./archiveDraft.js";
+
+export function createPackageCreationSession({
+  service,
+  archiveService,
+  onCatalogueChange,
+  onState,
+}) {
   let alive = true;
   let request = null;
   let reconciliation = null;
@@ -22,8 +29,41 @@ export function createPackageCreationSession({ service, onCatalogueChange, onSta
 
   return {
     snapshot: () => state,
+    selectArchive(file) {
+      if (!alive || !state.archive || state.file || state.status !== "draft") return;
+      publish({ ...state, file });
+    },
+    async importArchive(categories) {
+      if (!alive || !canImport(state, categories)) return;
+      const { file } = state;
+      let { receipt } = state;
+      const draft = { archive: true, file };
+      if (!receipt) {
+        const uploading = { ...draft, status: "pending", stage: "upload" };
+        publish(uploading);
+        const upload = await archiveService.upload(file, WORK_ZONE.id);
+        if (!alive || state !== uploading) return;
+        if (!upload.receipt) {
+          publish({ ...uploading, ...upload });
+          return;
+        }
+        receipt = upload.receipt;
+      }
+      const creating = { ...draft, receipt, status: "pending", stage: "create" };
+      publish(creating);
+      const result = await archiveService.create(receipt);
+      if (!alive || state !== creating) return;
+      // Only a dispatched Package mutation can affect membership. Recovery reads
+      // must not repeat this notification, even if they later reveal bindings.
+      if (result.status !== "rejected") {
+        onCatalogueChange({
+          membership: result.status !== "confirmed" || result.item.pipelineIds.length > 0,
+        });
+      }
+      publish({ ...creating, ...result });
+    },
     async submit(payload) {
-      if (!alive || !["draft", "rejected"].includes(state.status)) return;
+      if (!alive || state.archive || !["draft", "rejected"].includes(state.status)) return;
       request = payload;
       publish({ status: "pending" });
       let result;
@@ -38,19 +78,45 @@ export function createPackageCreationSession({ service, onCatalogueChange, onSta
       if (!alive || state.status !== "unknown" || !state.knownId || reconciliation) return;
       const current = state;
       reconciliation = new AbortController();
+      const controller = reconciliation;
       publish({ ...current, checking: true });
       try {
+        if (current.archive) {
+          const item = await archiveService.reconcile(current.knownId, current.receipt, {
+            signal: controller.signal,
+          });
+          if (alive && !controller.signal.aborted) {
+            publish({ ...current, status: "confirmed", item, readError: null });
+          }
+          return;
+        }
         const item = await service.reconcile(current.knownId, request, {
-          signal: reconciliation.signal,
+          signal: controller.signal,
         });
         if (alive) accept({ status: "confirmed", item });
       } catch (error) {
-        if (alive) publish({ ...current, message: `Read-only check failed: ${error.message}` });
+        if (!alive || controller.signal.aborted) return;
+        const message = `Read-only check failed: ${error.message}`;
+        publish(current.archive ? { ...current, readError: message } : { ...current, message });
       } finally {
-        reconciliation = null;
+        if (controller === reconciliation) reconciliation = null;
       }
     },
-    reset({ abandon = false } = {}) {
+    suspendArchive() {
+      if (!state.archive) return;
+      // Navigation normally refuses these transitions. Forced teardown must
+      // retire a pending upload before it can dispatch the second POST.
+      if (state.status === "pending") {
+        state = { ...state, status: "unknown", message: "Operation interrupted." };
+        if (state.stage === "create") onCatalogueChange({ membership: true });
+      }
+      if (reconciliation) {
+        reconciliation.abort();
+        reconciliation = null;
+        state = { ...state, checking: false };
+      }
+    },
+    reset({ abandon = false, archive = state.archive } = {}) {
       if (
         !alive ||
         state.status === "pending" ||
@@ -60,7 +126,7 @@ export function createPackageCreationSession({ service, onCatalogueChange, onSta
         return false;
       }
       request = null;
-      publish({ status: "draft" });
+      publish({ status: "draft", archive });
       return true;
     },
     destroy() {

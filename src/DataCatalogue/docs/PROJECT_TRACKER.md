@@ -209,25 +209,36 @@ integration details.
 - Dated candidate and demo entries retain the state at delivery. Read newer
   acceptance records above those entries for current status.
 
-### Current functional priorities (2026-12-10)
+### Current functional priorities (2026-12-14)
 
-| Priority | Task                                     | Current planning status                                                                                                           |
-| -------- | ---------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| 1a       | DC-PACKAGE-EDITOR-DESCRIPTIONS-BE-01     | Accepted and committed at `7ba2e9a4`. Deployment remains unverified.                                                              |
-| 1b       | DC-PACKAGE-EDITOR-DESCRIPTIONS-FE-01     | Accepted and committed at `32d85c61` (user-reported). Geometry UI was outside acceptance. Coordinated rollout remains unverified. |
-| 2a       | DC-PACKAGE-EDITOR-BE-02                  | Accepted and committed at `f309b6f4` (user-reported Windows x64/CoreHost acceptance). Deployment remains unverified.              |
-| 2b       | DC-PACKAGE-EDITOR-FE-02                  | Accepted and committed at `5e290ba6` (user-reported). Deployment remains unverified.                                              |
-| 3a       | DC-ASSIGN-MATCH-PREVIEW-BE-01            | Accepted at `7fb5a3e2` (user-reported Windows x64/CoreHost acceptance). Deployment unverified.                                    |
-| 3b       | DC-ASSIGN-MATCH-PREVIEW-FE-01            | Accepted at `425170a1` (user-reported). Compatible deployment remains unverified.                                                 |
-| 4a       | JOB-01-BE-01                             | Accepted at `9505e014` (user-reported Windows x64/CoreHost acceptance). Deployment unverified.                                    |
-| 4b       | JOB-01-FE-01                             | Accepted at `0e7c7c7e`. History reader superseded by FE-01 v5.                                                                    |
-| 5        | DC-PACKAGE-QC-01                         | BE-01 accepted at `3adb2ba9`. FE-01 accepted at `748b019f` per the user.                                                          |
-| 6a       | DC-QC-ACTOR-01                           | Locally accepted and committed at `58cfd560`. Deployment and distinct-account verification remain pending.                        |
-| 6b       | PAGE-02A                                 | BE-01 and FE-01 accepted locally at `8faeebd0` and `a43331d4` respectively.                                                       |
-| 7        | Archive import and external integrations | Verify deferred contracts for WorkZone, Notices to Mariners and other integrations.                                               |
+| Priority | Task                                 | Current planning status                                                                                                           |
+| -------- | ------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------- |
+| 1a       | DC-PACKAGE-EDITOR-DESCRIPTIONS-BE-01 | Accepted and committed at `7ba2e9a4`. Deployment remains unverified.                                                              |
+| 1b       | DC-PACKAGE-EDITOR-DESCRIPTIONS-FE-01 | Accepted and committed at `32d85c61` (user-reported). Geometry UI was outside acceptance. Coordinated rollout remains unverified. |
+| 2a       | DC-PACKAGE-EDITOR-BE-02              | Accepted and committed at `f309b6f4` (user-reported Windows x64/CoreHost acceptance). Deployment remains unverified.              |
+| 2b       | DC-PACKAGE-EDITOR-FE-02              | Accepted and committed at `5e290ba6` (user-reported). Deployment remains unverified.                                              |
+| 3a       | DC-ASSIGN-MATCH-PREVIEW-BE-01        | Accepted at `7fb5a3e2` (user-reported Windows x64/CoreHost acceptance). Deployment unverified.                                    |
+| 3b       | DC-ASSIGN-MATCH-PREVIEW-FE-01        | Accepted at `425170a1` (user-reported). Compatible deployment remains unverified.                                                 |
+| 4a       | JOB-01-BE-01                         | Accepted at `9505e014` (user-reported Windows x64/CoreHost acceptance). Deployment unverified.                                    |
+| 4b       | JOB-01-FE-01                         | Accepted at `0e7c7c7e`. History reader superseded by FE-01 v5.                                                                    |
+| 5        | DC-PACKAGE-QC-01                     | BE-01 accepted at `3adb2ba9`. FE-01 accepted at `748b019f` per the user.                                                          |
+| 6a       | DC-QC-ACTOR-01                       | Locally accepted and committed at `58cfd560`. Deployment and distinct-account verification remain pending.                        |
+| 6b       | PAGE-02A                             | BE-01 and FE-01 accepted locally at `8faeebd0` and `a43331d4` respectively.                                                       |
+| 6c       | PAGE-02B                             | BE-01 and FE-01 accepted locally at `cbfae380` and `4b6873d1`. Deployment unverified. PAGE-02C parked.                            |
+| 7        | DC-ARCHIVE-IMPORT-FE-01              | WorkZone ZIP import candidate pending local acceptance. Other archive categories and direct integrations remain deferred.         |
 
 Parallel backend work covers STORE-01, Source URI and BIND-02. Creator UI/UX
 review remains deferred.
+
+### DC-ARCHIVE-IMPORT-FE-01 (2026-12-14)
+
+Pending local acceptance and commit against the PAGE-02B merge export.
+The live [Creator](../src/features/packageCreator/README.md) defaults to
+manual creation. WorkZone import uses one repository upload and one Package
+creation, then reads stored geometry. Incomplete receipts require explicit
+read-only checks or abandonment with a duplicate warning. Test with fictional
+archives only. See [operating gaps](DC_API_BACKEND_GAPS.md) before rollout.
+PAGE-02A/B remain locally closed. No PAGE-02C work is included.
 
 ### PAGE-02 discovery and approved direction (2026-12-10)
 
@@ -274,7 +285,9 @@ or browser timing. They exclude profile, History, lock and comment requests.
   This small dataset does not establish general latency gains. Native hydration
   counters remain unavailable. Payload savings, equality and verified backend
   code justified activation without further native measurements.
-- PAGE-02B-FE-01 is a candidate pending local acceptance and commit. Both
+- PAGE-02B-FE-01 was locally accepted and committed per the user (short ID
+  `4b6873d1`). The verified merge export at
+  `4b199ab248cecb6141907acff6a56f1d4fd29b3e` confirms both
   membership routes request `includeAoi=false` on every page. Deploy the
   accepted backend first and verify responses in Network. Rollout is unverified.
   Process/Processes supersedes Workstream/Workstreams for live Pipeline labels

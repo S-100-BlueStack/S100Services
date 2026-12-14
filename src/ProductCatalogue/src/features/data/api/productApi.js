@@ -19,11 +19,14 @@ export async function uploadProduct(datasetName, { onAccepted } = {}) {
       if (!packageName || !packageId) {
         return { success: false, errorMessage: "No active ENC package is available to send." };
       }
-      const result = await apiRequest(`datasets/${encodeURIComponent(packageName)}/publications?productSpecification=S-101`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ packageId }),
-      });
+      const result = await apiRequest(
+        `datasets/${encodeURIComponent(packageName)}/publications?productSpecification=S-101`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ packageId }),
+        }
+      );
       return result.success
         ? { ...result, data: { ...result.data, jobType: "PublishDataset" } }
         : result;
@@ -41,11 +44,16 @@ export async function readProductWorkflowTarget(datasetName) {
   const detail = result.data?.Data ?? result.data?.data ?? result.data;
   const members = detail?.Members ?? detail?.members;
   const member = Array.isArray(members)
-    ? members.find((item) => (item.DatasetName ?? item.datasetName)?.toUpperCase() === datasetName.toUpperCase())
+    ? members.find(
+        (item) =>
+          (item.DatasetName ?? item.datasetName)?.toUpperCase() === datasetName.toUpperCase()
+      )
     : null;
   const specification = member?.ProductSpecification ?? member?.productSpecification;
   const enc = specification === "S-101" || specification === "S-57";
-  const source = enc && members.find((item) => (item.ProductSpecification ?? item.productSpecification) === "S-101");
+  const source =
+    enc &&
+    members.find((item) => (item.ProductSpecification ?? item.productSpecification) === "S-101");
   const sourceName = source ? (source.DatasetName ?? source.datasetName) : null;
   const packageName = sourceName === (detail?.Name ?? detail?.name) ? sourceName : null;
   if (!enc && specification !== "S-102") {

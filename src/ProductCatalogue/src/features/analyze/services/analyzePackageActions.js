@@ -78,6 +78,9 @@ export function createAnalyzePackageActions({
         },
         // Refresh after invoke() returns so the successful server result can
         // publish its notice before Analyze replaces the accepted Product.
+        onTerminal: () => {
+          if (isEntryCurrent(entry)) void refreshEntry(entry);
+        },
         onDiscardSucceeded: () => true,
         onAcknowledgeSucceeded: () => true,
       });
@@ -119,6 +122,27 @@ export function createAnalyzePackageActions({
       action.onClick = ({ anchorElement } = {}) => invoke(entry, action.operation, anchorElement);
     }
     return actions;
+  }
+
+  function graphicEntry(graphic) {
+    const product = resolveGraphicProduct(graphic);
+    const entry = sessions.get(product?.workUnit?.identityKey);
+    return entry && entry.product === product && isEntryCurrent(entry) ? entry : null;
+  }
+
+  function observeGraphic(graphic, connected) {
+    const entry = graphicEntry(graphic);
+    if (!entry) return;
+    const token = {};
+    entry.selection = token;
+    entry.session.select?.(true, () => connected() && graphicEntry(graphic) === entry);
+    return () => {
+      if (entry.selection === token) entry.session.select?.(false);
+    };
+  }
+
+  function jobMessage(graphic) {
+    return graphicEntry(graphic)?.session.jobMessage?.();
   }
 
   function actionsForGraphic(graphic) {
@@ -183,13 +207,20 @@ export function createAnalyzePackageActions({
       return false;
     const succeeded = await entry.session.invoke(operation);
     if (!succeeded || !isEntryCurrent(entry)) return succeeded;
-    if (["pause", "resume", "discard", "send", "accept", "retryRegistration", "retryValidation", "export"].includes(operation)) {
+    if (operation !== "send") await refreshEntry(entry);
+    return true;
+  }
+
+  async function refreshEntry(entry) {
+    try {
       const refreshed = await refreshProduct?.(entry.product.datasetName);
-      if (refreshed === false && !destroyed) {
+      if (refreshed === false && isEntryCurrent(entry)) {
         warn("Analyze refresh pending", "Refresh Analyze to see the latest package state.");
       }
+    } catch {
+      if (isEntryCurrent(entry))
+        warn("Analyze refresh pending", "Refresh Analyze to see the latest package state.");
     }
-    return true;
   }
 
   function destroy() {
@@ -199,7 +230,15 @@ export function createAnalyzePackageActions({
     listeners.clear();
   }
 
-  return { reconcile, actionsFor, actionsForGraphic, subscribe, destroy };
+  return {
+    reconcile,
+    actionsFor,
+    actionsForGraphic,
+    observeGraphic,
+    jobMessage,
+    subscribe,
+    destroy,
+  };
 }
 
 export function resolvePackageIdentity(product) {

@@ -1,4 +1,4 @@
-import { PRODUCT_JOB_OPERATION } from "../../products/domain/productJob.js";
+import { schedulerRecord } from "../../products/domain/schedulerJob.js";
 import { apiRequest } from "../../../shared/api/apiClient.js";
 
 const JOB_REQUEST_TIMEOUT_MS = 0;
@@ -22,7 +22,12 @@ export async function getProductJobStatus(jobId) {
   const result = await apiRequest(buildProductJobStatusPath(jobId), {
     timeoutMs: JOB_STATUS_TIMEOUT_MS,
   });
-  return result.success ? { ...result, data: normalizeScheduledJob(result.data) } : result;
+  if (!result.success) return result;
+  const data = normalizeScheduledJob(result.data);
+  if (!data || (data.jobType && data.jobId !== jobId)) {
+    return { success: false, errorMessage: "Job status unavailable" };
+  }
+  return { ...result, data };
 }
 
 export async function getActiveProductJobs(datasetName) {
@@ -33,18 +38,14 @@ export async function getActiveProductJobs(datasetName) {
     });
   }
 
-  const result = await apiRequest(buildActiveProductJobsPath(datasetName), { timeoutMs: JOB_STATUS_TIMEOUT_MS });
-  return result.success && Array.isArray(result.data)
-    ? {
-        ...result,
-        data: result.data
-          .map(normalizeScheduledJob)
-          .filter((job) => !job?.jobType || job.operationType)
-          .map((job) => !job?.datasetName && job?.packageName?.toUpperCase() === datasetName.toUpperCase()
-            ? { ...job, datasetName: job.packageName }
-            : job),
-      }
-    : result;
+  const result = await apiRequest(buildActiveProductJobsPath(datasetName), {
+    timeoutMs: JOB_STATUS_TIMEOUT_MS,
+  });
+  if (!result.success || !Array.isArray(result.data)) return result;
+  const data = result.data.map(normalizeScheduledJob);
+  return data.every(Boolean)
+    ? { ...result, data }
+    : { success: false, errorMessage: "Job status unavailable" };
 }
 
 export function buildProductJobStatusPath(jobId) {
@@ -58,25 +59,6 @@ export function buildActiveProductJobsPath(datasetName) {
 
 // Normalize the shared queue right at the HTTP boundary so local activity tracking has one model.
 export function normalizeScheduledJob(job) {
-  if (!job || !(job.JobType ?? job.jobType)) return job;
-  const jobType = job.JobType ?? job.jobType;
-  const status = job.State ?? job.state;
-  const operationType = {
-    ExportDataset: PRODUCT_JOB_OPERATION.EXPORT,
-    ExportBathymetricSurface: PRODUCT_JOB_OPERATION.EXPORT,
-    PublishDataset: PRODUCT_JOB_OPERATION.SEND_TO_ICENC,
-    PublishBathymetricSurface: PRODUCT_JOB_OPERATION.SEND_TO_ICENC,
-  }[jobType];
-  return {
-    jobId: job.JobId ?? job.jobId,
-    datasetName: job.DatasetName ?? job.datasetName,
-    packageName: job.PackageName ?? job.packageName,
-    packageId: job.PackageId ?? job.packageId,
-    revisionId: job.RevisionId ?? job.revisionId,
-    jobType,
-    operationType,
-    status: status === "Pending" ? "Queued" : status,
-    createdAt: job.CreatedAtUtc ?? job.createdAtUtc,
-    code: job.LastFailure ?? job.lastFailure,
-  };
+  if (!job || (job.JobType === undefined && job.jobType === undefined)) return job;
+  return schedulerRecord(job);
 }

@@ -16,7 +16,9 @@ export function exportProduct(datasetName) {
       if (specification !== "S-102") {
         return { success: false, errorMessage: "No mapped ENC package is available to export." };
       }
-      return startProductJob(`datasets/${encodeURIComponent(canonicalName)}/exports?productSpecification=${encodeURIComponent(specification)}`);
+      return startProductJob(
+        `datasets/${encodeURIComponent(canonicalName)}/exports?productSpecification=${encodeURIComponent(specification)}`
+      );
     },
   });
 }

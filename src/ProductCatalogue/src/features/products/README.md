@@ -98,7 +98,26 @@ an explicit source-owned backend contract. Preserve this distinction when adding
 future sources or demonstrating workflow actions. Historical F6 discovery and
 candidate reports remain recoverable through Git history.
 
-## Jobs and mutations
+## Scheduler job observation (PC-SCHEDULER-JOBS-01 candidate)
+
+`domain/schedulerJob.js` normalizes ExportDataset, ValidateDataset, PublishDataset,
+ApplyAcceptedDataset, ExportBathymetricSurface and PublishBathymetricSurface. Stored records
+retain the exact public job identity. A Package-only job keeps its dataset null. An
+ENC source snapshot can also have a null PackageId; it does not belong to an existing
+Package observer solely because its canonical name matches. The legacy
+simulation contract still applies to untyped Send records. Browser storage grants no actions.
+
+`services/schedulerObservation.js` shares reads only among mounted owners using the same
+transport and exact target. One read chain runs at a time. Discovery stops on final release.
+Known IDs absent from discovery require individual verification. At most eight IDs are retained
+per owner. Overflow or invalid evidence yields unavailable status. The 15-second cadence matches
+the standalone popup clock. Read failures slow retries to 30 then 60 seconds. A read times out
+after 15 seconds. Job lifetime is independent of these limits. Admission and changes
+in observed active job IDs, states or cancellation flags revalidate each mounted
+session's action snapshot. Repeated identical observations do not trigger extra
+action reads. No global Scheduler scan runs.
+
+## Legacy jobs and mutations (historical compatibility)
 
 ```text
 POST /export/{datasetName}/newedition

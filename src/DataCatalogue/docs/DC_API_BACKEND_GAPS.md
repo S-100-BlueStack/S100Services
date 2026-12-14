@@ -15,6 +15,18 @@ proposals.
 > this gap register. Workspace remains a distinct entity. No backend gap is
 > resolved by the display terminology change.
 
+## WorkZone ZIP operating limits (2026-12-14)
+
+The existing DataCatalogue import endpoints support local testing with
+fictional records. Before processing confidential documents, review group
+access, attachment ownership and WorkZone permissions with the backend owner.
+The upload buffers bytes before import validation. Check multipart overhead
+and actual proxy, IIS, Kestrel and form limits. Review orphan detection,
+cleanup, retention and durable event storage. Separate attachment, geometry
+and event writes can survive interruption. No idempotency key or unique
+case lookup can resolve a missing receipt. Keep STORE-01, Source URI,
+BIND-02 and direct external integrations separate.
+
 ## Membership response size (2026-12-14)
 
 The backend supports lean reads. Verify deployment before relying on omitted
@@ -63,7 +75,10 @@ remains independent.
   unmeasured. The user reported FE acceptance at
   `a43331d447d8f77cb7e7faa97481074a926b10b2`. Deployment is unverified.
   The accepted B backend skips response AOI hydration on explicit opt-out.
-  The frontend candidate requests lean pages following local HTTP checks.
+  The user locally accepted and committed PAGE-02B-FE-01 (`4b6873d1`).
+  Both membership paths request `includeAoi=false` in the verified merge
+  export at `4b199ab248cecb6141907acff6a56f1d4fd29b3e`. Deployment remains
+  unverified.
   C remains parked and would consider
   server-side filtering and complete-group pagination if measurements
   justify it. Preserve all matching map contexts and independent Workspace

@@ -19,6 +19,33 @@ When scope wording conflicts, the committed BE-101 addendum takes precedence ove
 
 The contracts below are implementation targets. Exact controller, service, repository, DTO, and route placement must be aligned with the current backend structure before code is changed.
 
+## Scheduler Product jobs (PC-SCHEDULER-JOBS-01 candidate, 2026-12-14)
+
+This section supersedes earlier Hangfire, legacy active-job, CanSend and simulation-only
+descriptions for current Product jobs. Historical implementation and deployment notes below
+describe their recorded baselines. Authority here is the API at `4b199ab2`.
+
+- Read `AvailableActions` from `GET /products/{name}/status`, specifying
+  `productSpecification=S-102` for standalone work. The server rechecks admission.
+- `POST /datasets/{name}/publications?productSpecification=S-101` sends the observed
+  `packageId`. HTTP 202 returns jobId, packageId and packageName. The S-102 variant
+  sends no body and returns jobId, datasetName and productSpecification.
+- Discover via `GET /jobs?active=true` with packageId and packageName, or datasetName
+  and productSpecification for S-102. The newest 100 rows are an incomplete view.
+  `GET /jobs/{jobId}` verifies accepted jobs and jobs missing from discovery.
+  The access policy applies to both reads. HTTP 404 leaves the outcome unknown.
+- JobId and OperationId are GUIDs. State is Pending, Running, Succeeded, Failed,
+  Cancelled or Superseded. A retry can return to Pending. Preserve UTC timestamps,
+  attempts, cancellation request and last failure separately from workflow status.
+  ENC snapshot export, publication and catalogue update can lack a member target.
+  Snapshot admission can also lack a PackageId until a Package exists; do not infer
+  Package ownership from its job ID or name. Publication and catalogue application
+  require an exact PackageId. Member export and validation identify a dataset,
+  specification and revision.
+  S-102 ExportId can represent the active export job before revision binding.
+- Succeeded confirms technical receipt only. Workflow status, SevenCs results, delivery
+  mode, IC-ENC decisions and catalogue changes require their own authoritative data.
+
 ## Confirmed constraints
 
 The following decisions are fixed unless the project owners explicitly reopen them:

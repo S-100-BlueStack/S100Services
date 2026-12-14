@@ -1,3 +1,4 @@
+import { WORK_ZONE, archiveAvailable, archiveMessage, canImport } from "./archiveDraft.js";
 import { severityLabel } from "../../shared/domain/severity.js";
 import { renderPackageDescriptions } from "../assignmentPage/ui/renderPackageDescriptions.js";
 import { createBasemapSelector } from "../map/basemaps/createBasemapSelector.js";
@@ -16,6 +17,7 @@ function geometryCount(count, name) {
 
 export function createPackageCreatorPage({
   service,
+  archiveService,
   readCategories,
   createMap,
   basemapSettings,
@@ -28,6 +30,25 @@ export function createPackageCreatorPage({
   element.innerHTML = `
     <div class="dc-creator-details">
       <h1>Package Creator</h1>
+      <div class="dc-creator-layer-switch" role="group" aria-label="Creation method">
+        <button type="button" data-creator="manualMode" aria-pressed="true">Manual creation</button>
+        <button type="button" data-creator="archiveMode" aria-pressed="false">Import archive</button>
+      </div>
+      <fieldset class="dc-creator-group" data-creator="archiveFields" hidden>
+        <legend>${WORK_ZONE.label}</legend>
+        <p class="dc-creator-help" id="dc-archive-help">${WORK_ZONE.guidance}</p>
+        <p data-creator="archiveCategory" role="status"></p>
+        <button type="button" data-creator="retryArchiveCategory" hidden>Retry category read</button>
+        <label>ZIP archive
+          <input type="file" data-creator="archiveFile" accept="${WORK_ZONE.extension}"
+            aria-describedby="dc-archive-help dc-archive-selection dc-creation-status" />
+        </label>
+        <p id="dc-archive-selection" data-creator="selection" role="status"></p>
+        <div class="dc-creator-actions">
+          <button type="button" data-creator="import">Import Package</button>
+          <button type="button" data-creator="clearArchive">Clear selection</button>
+        </div>
+      </fieldset>
       <form data-creator="form" novalidate>
         <fieldset data-creator="fields" aria-label="Package draft">
           <p class="dc-creator-help">Fields marked * are required.</p>
@@ -96,7 +117,7 @@ export function createPackageCreatorPage({
             <p id="dc-creator-language-error" data-creator="languageError" class="dc-creator-error"></p>
           </fieldset>
         </fieldset>
-        <fieldset class="dc-creator-group">
+        <fieldset class="dc-creator-group" data-creator="geometryPanel">
           <legend data-creator="geometryLegend">Geometry</legend>
           <div data-creator="editLayers">
             <div class="dc-creator-layer-switch" data-creator="layerSwitch" role="group" aria-label="Geometry editing layer" aria-describedby="dc-creator-geometry-status dc-creator-geometry-error">
@@ -118,7 +139,7 @@ export function createPackageCreatorPage({
           <button type="button" data-creator="reset">Reset draft</button>
         </div>
       </form>
-      <p data-creator="status" role="status" tabindex="-1"></p>
+      <p id="dc-creation-status" data-creator="status" role="status" tabindex="-1"></p>
       <div class="dc-creator-actions">
         <button type="button" data-creator="reconcile" hidden>Check Package by ID</button>
         <button type="button" data-creator="abandon" hidden>Abandon reconciliation</button>
@@ -176,6 +197,8 @@ export function createPackageCreatorPage({
   let active = false;
   let categories = null;
   let categoryRead = null;
+  let categoryError = "";
+  let mapError = "";
   const emptySketch = {
     mode: "aoi",
     drawing: false,
@@ -194,6 +217,7 @@ export function createPackageCreatorPage({
 
   const session = createPackageCreationSession({
     service,
+    archiveService,
     onCatalogueChange,
     onState: renderSubmission,
   });
@@ -231,6 +255,8 @@ export function createPackageCreatorPage({
   }
 
   function draftChanged() {
+    const state = session.snapshot();
+    if (state.archive) return Boolean(state.file) && state.status !== "confirmed";
     return hasFields || sketch.hasDraft || sketch.drawing || coordinates.hasInput();
   }
 
@@ -258,11 +284,41 @@ export function createPackageCreatorPage({
   }
 
   function syncControls() {
-    const { status: phase, checking } = session.snapshot();
-    const editable = phase === "draft" || phase === "rejected";
+    const state = session.snapshot();
+    const { status: phase, checking, archive = false, file, receipt } = state;
+    const unlocked = phase === "draft" || phase === "rejected";
+    const editable = !archive && unlocked;
+    const locked = !active || phase === "unknown" || phase === "pending";
+    get("manualMode").disabled = get("archiveMode").disabled = locked;
+    get("manualMode").setAttribute("aria-pressed", String(!archive));
+    get("archiveMode").setAttribute("aria-pressed", String(archive));
+    get("archiveFields").hidden = !archive || phase === "confirmed";
+    get("geometryPanel").hidden = archive && phase !== "confirmed";
+    const available = archiveAvailable(categories);
+    const categoryMessage = categoryRead
+      ? "Loading categories…"
+      : available
+        ? ""
+        : categoryError || "WorkZone is missing from the category catalogue.";
+    if (get("archiveCategory").textContent !== categoryMessage) {
+      get("archiveCategory").textContent = categoryMessage;
+    }
+    get("retryArchiveCategory").hidden = available || Boolean(categoryRead);
+    get("retryArchiveCategory").disabled = locked;
+    get("archiveFile").disabled = locked || !archive || !available || Boolean(file);
+    get("clearArchive").disabled = locked || !file || !unlocked;
+    get("import").disabled = !active || Boolean(categoryRead) || !canImport(state, categories);
+    get("import").textContent =
+      receipt && phase === "rejected" && !state.unavailable
+        ? "Retry creation only"
+        : "Import Package";
+    const selection = file ? `${file.name} · ${file.size.toLocaleString()} bytes` : "";
+    if (get("selection").textContent !== selection) get("selection").textContent = selection;
+    get("mapTools").hidden = archive && phase !== "confirmed";
+    get("sketch").hidden = get("clear").hidden = archive;
     const detailed = sketch.mode === "detailed";
     coordinates.sync({
-      visible: detailed && phase !== "confirmed",
+      visible: !archive && detailed && phase !== "confirmed",
       enabled: active && ready && editable && sketch.canEnterCoordinates === true,
       valid: active && ready && editable && detailed,
       locked: sketch.coordinateEntryOpen,
@@ -315,17 +371,19 @@ export function createPackageCreatorPage({
       !editable || coordinateOpen || sketch.drawing || !(sketch.activeCount || sketch.activeError);
     const calculateMissing = !sketch.aoi;
     const calculatedPreview =
-      !confirmed && calculateMissing && !sketch.detailError ? sketch.detailedGeometry?.aoi : null;
+      !archive && !confirmed && calculateMissing && !sketch.detailError
+        ? sketch.detailedGeometry?.aoi
+        : null;
     map?.setCalculatedPreview(calculatedPreview ?? null);
     get("fit").disabled =
       sketch.drawing ||
-      !ready ||
+      (!ready && !archive) ||
       !(confirmed
         ? previewReady
         : sketch.visibleCount || calculatedPreview || coordinates.hasPreview());
     const visibility = get("inactiveVisible");
-    visibility.disabled = !ready || coordinateOpen;
-    visibility.hidden = confirmed;
+    visibility.disabled = archive || !ready || coordinateOpen;
+    visibility.hidden = confirmed || archive;
     visibility.setAttribute("aria-pressed", String(sketch.showInactive));
     visibility.title = sketch.showInactive ? "Hide inactive geometry" : "Show inactive geometry";
     get("inactiveIcon").setAttribute("icon", sketch.showInactive ? "view-visible" : "view-hide");
@@ -344,7 +402,7 @@ export function createPackageCreatorPage({
   }
 
   async function loadCategories() {
-    if (categoryRead) return;
+    if (!active || categoryRead) return;
     const controller = new AbortController();
     categoryRead = controller;
     get("categoryStatus").textContent = "Loading categories…";
@@ -355,13 +413,15 @@ export function createPackageCreatorPage({
         signal: AbortSignal.any([controller.signal, AbortSignal.timeout(20_000)]),
       });
       if (controller.signal.aborted) return;
+      categoryError = "";
       categories = loaded;
       get("categoryStatus").textContent = generalSubmissionCategory(categories)
         ? ""
         : "General submission is missing from the category catalogue.";
     } catch (error) {
       if (!controller.signal.aborted) {
-        get("categoryStatus").textContent = `Categories unavailable: ${error.message}`;
+        categoryError = `Categories unavailable: ${error.message}`;
+        get("categoryStatus").textContent = categoryError;
       }
     } finally {
       if (!controller.signal.aborted) {
@@ -378,6 +438,7 @@ export function createPackageCreatorPage({
       ["Short ID", item.shortId],
       ["Package ID", item.id],
       ["Category", category],
+      ["Archive", item.fileName],
       ["Submitted Source URI", submittedUri],
       ["Source readback", item.sourceReadback],
       ["Title", item.title],
@@ -405,15 +466,19 @@ export function createPackageCreatorPage({
     const { status: phase, item, knownId, message, checking } = state;
     const confirmed = phase === "confirmed";
     const unknown = phase === "unknown";
-    get("fields").hidden = confirmed;
-    get("draftActions").hidden = confirmed;
-    get("editLayers").hidden = confirmed;
-    get("geometryLegend").textContent = confirmed ? "Stored geometry" : "Geometry";
+    const hideDraft = confirmed || Boolean(state.archive);
+    get("fields").hidden = hideDraft;
+    get("draftActions").hidden = hideDraft;
+    get("editLayers").hidden = hideDraft;
+    get("geometryLegend").textContent = confirmed || state.archive ? "Stored geometry" : "Geometry";
     if (confirmed) map?.setEditing(false);
     get("result").hidden = !confirmed;
     get("reconcile").hidden = !unknown || !knownId;
     get("abandon").hidden = !unknown;
-    if (phase === "pending") status.textContent = "Creating Package…";
+    get("abandon").textContent =
+      state.stage === "upload" ? "Abandon upload" : "Abandon reconciliation";
+    if (state.archive && !confirmed) status.textContent = archiveMessage(state);
+    else if (phase === "pending") status.textContent = "Creating Package…";
     else if (phase === "rejected") status.textContent = `Package creation rejected. ${message}`;
     else if (unknown) {
       status.textContent = [
@@ -429,10 +494,10 @@ export function createPackageCreatorPage({
       renderResult(item, state.submittedUri);
       map?.clear({ all: true });
       hasFields = false;
-      void map?.showPackage(item.id);
+      showStoredGeometry();
     } else status.textContent = "";
     syncControls();
-    if (phase === "rejected") {
+    if (!state.archive && phase === "rejected") {
       let first;
       for (const [name, messages] of Object.entries(state.fieldErrors ?? {})) {
         const target = name === "language" && language.disabled ? "descriptionLanguage" : name;
@@ -440,23 +505,39 @@ export function createPackageCreatorPage({
         first ??= control;
       }
       if (active) (first ?? status).focus();
-    } else if (active && (confirmed || unknown)) status.focus();
+    } else if (active && (confirmed || unknown || phase === "rejected")) status.focus();
+  }
+
+  function showStoredGeometry(reload = false) {
+    const { item } = session.snapshot();
+    if (!active || !item) return;
+    if (!map) {
+      get("mapStatus").textContent = mapError || "Map unavailable.";
+      get("retryPreview").hidden = false;
+      return;
+    }
+    get("retryPreview").hidden = true;
+    void map.showPackage(item.id, { reload });
   }
 
   function makeMap() {
+    mapError = "";
     get("mapStatus").textContent = "Loading map…";
     try {
       map = createMap({
         container: get("map"),
         sketchHost: get("sketch"),
         onReady(value, message) {
+          if (lifetime.signal.aborted) return;
           ready = value;
-          if (!value || session.snapshot().status !== "confirmed") {
+          mapError = value ? "" : message || "Map unavailable.";
+          if (session.snapshot().status !== "confirmed" && !session.snapshot().archive) {
             get("mapStatus").textContent = message ?? "";
           }
           syncControls();
         },
         onSketchState(state) {
+          if (lifetime.signal.aborted) return;
           if (
             state.aoi !== sketch.aoi ||
             state.detailedGeometry !== sketch.detailedGeometry ||
@@ -465,7 +546,7 @@ export function createPackageCreatorPage({
             clearValidation("geometry");
           }
           sketch = state;
-          if (session.snapshot().status !== "confirmed") {
+          if (!session.snapshot().archive && session.snapshot().status !== "confirmed") {
             const label = sketch.mode === "detailed" ? "Detailed geometry" : "Simplified AOI";
             get("mapStatus").textContent =
               state.message ?? (state.drawing ? `${label} edit in progress.` : "");
@@ -473,6 +554,7 @@ export function createPackageCreatorPage({
           syncControls();
         },
         onPreviewState(state) {
+          if (lifetime.signal.aborted || (!active && session.snapshot().archive)) return;
           previewReady = state.hasAoi && state.status === "ready";
           get("retryPreview").hidden =
             state.status === "loading" || previewReady || !session.snapshot().item;
@@ -487,24 +569,70 @@ export function createPackageCreatorPage({
       });
       basemap?.setView(map.view);
     } catch (error) {
-      get("mapStatus").textContent = `Map unavailable: ${error.message}`;
+      mapError = `Map unavailable: ${error.message}`;
+      get("mapStatus").textContent = mapError;
     }
   }
 
-  function reset({ abandon = false, focus = true } = {}) {
-    if (!session.reset({ abandon })) return;
+  function reset({ abandon = false, focus = true, archive = session.snapshot().archive } = {}) {
+    if (!session.reset({ abandon, archive })) return;
+    get("archiveFile").value = "";
+    get("retryPreview").hidden = true;
+    previewReady = false;
+    get("resultFields").replaceChildren();
+    get("description").replaceChildren();
     coordinates.close({ focus: false });
     form.reset();
     syncRequiredFields();
     hasFields = false;
     clearValidation();
     sketch = emptySketch;
-    get("mapStatus").textContent = "";
+    get("mapStatus").textContent = mapError;
     map?.clear({ all: true });
     void map?.showPackage(null);
     syncControls();
-    if (focus) sourceUri.focus();
+    if (focus) {
+      if (!archive) sourceUri.focus();
+      else if (!get("archiveFile").disabled) get("archiveFile").focus();
+      else get("archiveMode").focus();
+    }
   }
+
+  function discardMessage() {
+    if (session.snapshot().unavailable)
+      return "Discard this unavailable receipt and clear the selection?";
+    if (session.snapshot().receipt) {
+      return "Discard the upload receipt? This does not delete the stored attachment.";
+    }
+    return "Discard the selected archive?";
+  }
+
+  function switchMode(archive) {
+    const state = session.snapshot();
+    if (!active || Boolean(state.archive) === archive) return;
+    if (["pending", "unknown"].includes(state.status)) return;
+    const warning = state.archive
+      ? discardMessage()
+      : "Discard the manual draft, geometry and coordinate input?";
+    if (!draftChanged() || confirm(warning)) reset({ archive });
+  }
+
+  listen(get("manualMode"), "click", () => switchMode(false));
+  listen(get("archiveMode"), "click", () => switchMode(true));
+  listen(get("retryArchiveCategory"), "click", () => void loadCategories());
+  listen(get("archiveFile"), "change", (event) => {
+    const file = event.target.files?.[0];
+    if (active && file && !event.target.disabled) {
+      session.selectArchive(file);
+      (get("import").disabled ? get("clearArchive") : get("import")).focus();
+    }
+  });
+  listen(get("clearArchive"), "click", () => {
+    if (!get("clearArchive").disabled && confirm(discardMessage())) reset();
+  });
+  listen(get("import"), "click", () => {
+    if (!get("import").disabled) void session.importArchive(categories);
+  });
 
   listen(form, "input", (event) => {
     const name = event.target.name;
@@ -567,22 +695,29 @@ export function createPackageCreatorPage({
   });
   listen(get("fit"), "click", () => void map.focus());
   listen(get("retryPreview"), "click", () => {
-    void map.showPackage(session.snapshot().item.id, { reload: true });
+    if (get("retryPreview").hidden || !session.snapshot().item) return;
+    if (!map) makeMap();
+    showStoredGeometry(true);
   });
   listen(get("reset"), "click", () => {
     if (
+      !session.snapshot().archive &&
       draftChanged() &&
       confirm("Discard this Package draft, including both geometry layers and coordinate input?")
     ) {
       reset();
     }
   });
-  listen(get("another"), "click", () => reset());
+  listen(get("another"), "click", () => {
+    if (session.snapshot().status === "confirmed") reset();
+  });
   listen(get("reconcile"), "click", () => void session.reconcile());
   listen(get("abandon"), "click", () => {
     if (
       confirm(
-        "The Package may have been created. Abandon this reconciliation and discard the submitted draft?"
+        session.snapshot().stage === "upload"
+          ? "An attachment may already exist. Abandon this upload and risk a duplicate attachment?"
+          : "The Package may have been created. Abandon reconciliation and risk a duplicate Package?"
       )
     ) {
       reset({ abandon: true });
@@ -597,13 +732,19 @@ export function createPackageCreatorPage({
       active = true;
       if (!map) makeMap();
       syncControls();
-      if (!generalSubmissionCategory(categories)) void loadCategories();
+      if (session.snapshot().archive) renderSubmission(session.snapshot());
+      if (!categories || (!session.snapshot().archive && !generalSubmissionCategory(categories))) {
+        void loadCategories();
+      }
     },
     deactivate() {
       active = false;
       categoryRead?.abort();
       categoryRead = null;
-      if (draftChanged()) reset({ focus: false });
+      session.suspendArchive();
+      if (session.snapshot().archive) {
+        if (session.snapshot().status !== "unknown") reset({ archive: false, focus: false });
+      } else if (draftChanged()) reset({ focus: false });
       else coordinates.close({ focus: false });
       syncControls();
     },
@@ -613,7 +754,14 @@ export function createPackageCreatorPage({
         status.focus();
         return false;
       }
-      return !draftChanged() || confirm("Discard this Package draft and leave Package Creator?");
+      return (
+        !draftChanged() ||
+        confirm(
+          session.snapshot().archive
+            ? discardMessage()
+            : "Discard this Package draft and leave Package Creator?"
+        )
+      );
     },
     destroy() {
       active = false;
