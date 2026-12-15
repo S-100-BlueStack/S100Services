@@ -10,10 +10,10 @@ namespace ProductCatalogueAPI.Services.Operations;
 /// <summary>Retires unsent candidates without changing authoritative datasets or delivery evidence.</summary>
 public sealed class CandidateDiscard(DbConnectionFactory connections, IProductWorkflowRepository workflows, IEncPackageRepository packages, TimeProvider clock)
 {
-    internal async Task<bool> DiscardPackageAsync(Guid package, string actor, CancellationToken token) =>
-        (await packages.TryDiscardPackageAsync(package, actor, clock.GetUtcNow().UtcDateTime, token)).Status == EncPackageDiscardStatus.Discarded;
+    internal async Task<bool> DiscardPackageAsync(Guid package, string actor, CancellationToken token, string snapshot) =>
+        (await packages.TryDiscardPackageAsync(package, actor, clock.GetUtcNow().UtcDateTime, token, snapshot)).Status == EncPackageDiscardStatus.Discarded;
 
-    internal async Task<bool> DiscardMemberAsync(string name, ProductSpecification specification, string actor, CancellationToken token) {
+    internal async Task<bool> DiscardMemberAsync(string name, ProductSpecification specification, string actor, CancellationToken token, string snapshot, string? peerName) {
         var track = await workflows.GetTrackAsync(name, specification, token);
         if (track is null || await workflows.GetLatestRevisionIdAsync(track.Id, token) is not Guid revisionId)
             return false;
@@ -34,8 +34,12 @@ public sealed class CandidateDiscard(DbConnectionFactory connections, IProductWo
             """, new { TrackId = trackId, RevisionId = revisionId }, tx, cancellationToken: token));
         if (exactStandalone != 1)
             return false;
-        var current = (await ProductRepository.ReadActionTracksAsync(db, tx, [name], token)).SingleOrDefault(t => t.Id == trackId);
-        if (current is null || current.LatestRevisionId != revisionId || !ProductActionService.CanDiscardMember(current))
+        var tracks = await ProductRepository.ReadActionTracksAsync(db, tx, peerName is null ? [name] : [name, peerName], token);
+        var peerSpec = specification == ProductSpecification.S101 ? ProductSpecification.S57 : ProductSpecification.S101;
+        var peer = tracks.SingleOrDefault(t => t.ProductSpecification == peerSpec && string.Equals(t.DatasetName, peerName, StringComparison.OrdinalIgnoreCase));
+        if (ProductActionService.PeerBlocked(peer)) return false;
+        var current = tracks.SingleOrDefault(t => t.Id == trackId);
+        if (snapshot != ActionSnapshot.Dataset(revisionId) || current is null || current.LatestRevisionId != revisionId || !ProductActionService.CanDiscardMember(current))
             return false;
         try {
             await ProductRepository.DiscardCandidateAsync(db, tx, trackId, actor, clock.GetUtcNow().UtcDateTime, token);

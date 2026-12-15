@@ -22,7 +22,7 @@ internal enum CatalogueRequest
 public sealed partial class ScheduledJobRepository
 {
     /// <summary>Admits delivery under the same package and track locks as operator controls, before a worker can claim it.</summary>
-    internal async Task<Guid?> QueuePublicationAsync(ScheduledPublication.PublicationWork work, CancellationToken token) {
+    internal async Task<Guid?> QueuePublicationAsync(ScheduledPublication.PublicationWork work, CancellationToken token, string? snapshot = null) {
         await using var db = (SqlConnection)connections.Create();
         await db.OpenAsync(token);
         await using var tx = (SqlTransaction)await db.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, token);
@@ -38,12 +38,13 @@ public sealed partial class ScheduledJobRepository
         else if (work.Specification != ProductSpecification.S102 || work.Members.Length != 1) return null;
 
         var tracks = await ProductRepository.ReadActionTracksAsync(db, tx, package is null ? work.Members.Select(m => m.DatasetName).ToArray() : PackageNames(package), token);
+        if (snapshot is not null && (package is null || snapshot != ActionSnapshot.Package(package, tracks))) return null;
         if (package is not null && !MatchesPublicationMembers(package, tracks, work)) return null;
         foreach (var member in work.Members) {
             var track = tracks.SingleOrDefault(t => t.ProductSpecification == member.Specification && t.DatasetName.Equals(member.DatasetName, StringComparison.OrdinalIgnoreCase));
             if (track is null || !ProductActionService.CanPublishMember(track) || track.LatestRevisionId != member.RevisionId ||
                 track.CandidateEdition != member.Edition || track.CandidateUpdate != member.Update ||
-                package is null && (track.ProductSpecification != ProductSpecification.S102 || track.PublishedEdition != work.PublishedEdition)) return null;
+                package is null && (track.ProductSpecification != ProductSpecification.S102 || track.PublishedEdition != work.PublishedEdition || track.PublishedUpdate != 0)) return null;
         }
         var type = package is null ? ScheduledJobType.PublishBathymetricSurface : ScheduledJobType.PublishDataset;
         var key = package?.Id.ToString("D") ?? work.Members[0].RevisionId.ToString("D");
@@ -145,7 +146,7 @@ public sealed partial class ScheduledJobRepository
     }
 
     /// <summary>Checks or queues accepted ENC candidates under the package and member locks.</summary>
-    internal async Task<Guid?> CatalogueEncAsync(string name, Guid packageId, bool enqueue, CancellationToken token) {
+    internal async Task<Guid?> CatalogueEncAsync(string name, Guid packageId, bool enqueue, CancellationToken token, string? snapshot = null) {
         await using var db = (SqlConnection)connections.Create();
         await db.OpenAsync(token);
         await using var tx = (SqlTransaction)await db.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, token);
@@ -154,6 +155,7 @@ public sealed partial class ScheduledJobRepository
             new { PackageId = packageId, Name = name }, tx, cancellationToken: token));
         if (package is null || !ProductActionService.PackageAllowsPublication(package)) return null;
         var tracks = await ProductRepository.ReadActionTracksAsync(db, tx, PackageNames(package), token);
+        if (snapshot is not null && snapshot != ActionSnapshot.Package(package, tracks)) return null;
         var s101 = tracks.SingleOrDefault(t => t.ProductSpecification == ProductSpecification.S101 && t.DatasetName.Equals(package.SourceDatasetName, StringComparison.OrdinalIgnoreCase));
         var s57 = tracks.SingleOrDefault(t => t.ProductSpecification == ProductSpecification.S57 && t.DatasetName.Equals(package.S57DatasetName, StringComparison.OrdinalIgnoreCase));
         var eligible = ProductActionService.PackageActions(package, s101, s57, new(true, false, false)).Contains(ProductAction.CatalogueDataset);

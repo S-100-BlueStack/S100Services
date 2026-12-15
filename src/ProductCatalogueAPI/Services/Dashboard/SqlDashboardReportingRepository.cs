@@ -31,7 +31,11 @@ public sealed class SqlDashboardReportingRepository(DbConnectionFactory connecti
             SELECT t.product_export_track_id AS TrackId,
                    p.dataset_name AS DatasetName, t.product_specification AS ProductSpecification,
                    t.state AS State,
-                   CONVERT(bit, CASE WHEN hold.product_export_track_id IS NULL THEN 0 ELSE 1 END) AS IsManuallyFrozen
+                   CONVERT(bit, CASE WHEN hold.product_export_track_id IS NOT NULL OR EXISTS (
+                       SELECT 1 FROM dbo.EncPackage ep WHERE ep.is_paused = 1 AND
+                           ((t.product_specification = 'S101' AND ep.source_dataset_name = p.dataset_name)
+                            OR (t.product_specification = 'S57' AND ep.s57_dataset_name = p.dataset_name))
+                   ) THEN 1 ELSE 0 END) AS IsManuallyFrozen
             FROM dbo.ProductExportTrack t
             INNER JOIN dbo.Product p ON p.product_id = t.product_id
             LEFT JOIN dbo.ProductExportTrackFreezeHold hold

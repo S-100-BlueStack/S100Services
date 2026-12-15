@@ -17,8 +17,9 @@ public sealed partial class ScheduledJobRepository
     /// <param name="mapped">Mapped S-57 base when present.</param>
     /// <param name="enqueue">False for the AvailableActions probe.</param>
     /// <param name="token">Cancels admission before commit.</param>
+    /// <param name="snapshot">X-Action-Snapshot from the observed candidate. Rejection acknowledgement uses exact delivery IDs instead.</param>
     /// <returns>The failed or newly queued job ID, or null when ineligible.</returns>
-    internal async Task<Guid?> RecoverValidationAsync(Guid packageId, ElectronicProductVersion primary, ElectronicProductVersion? mapped, bool enqueue, CancellationToken token) {
+    internal async Task<Guid?> RecoverValidationAsync(Guid packageId, ElectronicProductVersion primary, ElectronicProductVersion? mapped, bool enqueue, CancellationToken token, string? snapshot = null) {
         await using var db = (SqlConnection)connections.Create();
         await db.OpenAsync(token);
         await using var tx = (SqlTransaction)await db.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, token);
@@ -28,6 +29,7 @@ public sealed partial class ScheduledJobRepository
         if (package is null || !ProductActionService.PackageAllowsPublication(package) ||
             !string.Equals(package.S57DatasetName, mapped?.DatasetName, StringComparison.OrdinalIgnoreCase)) return null;
         var tracks = await ProductRepository.ReadActionTracksAsync(db, tx, PackageNames(package), token);
+        if (snapshot is not null && snapshot != ActionSnapshot.Package(package, tracks)) return null;
         var members = new List<ProductExportTrackRecord>();
         foreach (var version in new[] { primary, mapped }.OfType<ElectronicProductVersion>()) {
             var spec = members.Count == 0 ? ProductSpecification.S101 : ProductSpecification.S57;

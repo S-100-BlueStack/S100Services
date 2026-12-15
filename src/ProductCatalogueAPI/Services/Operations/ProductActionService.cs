@@ -32,16 +32,20 @@ public sealed class ProductActionService(IAuthorizationService authorization, IO
     /// <summary>Returns package commands and separate rejection preconditions for the exact active build.</summary>
     public async Task<(ProductAction[] Actions, PackageControlResponse Control)> PackageAsync(EncPackage package, ProductExportTrackRecord? s101,
         ProductExportTrackRecord? s57, ActionPermissions permissions, CancellationToken token) {
-        var actions = PackageActions(package, s101, s57, permissions, distribution.CurrentValue.Mode).ToList();
-        if (actions.Contains(ProductAction.CatalogueDataset) && !await registration.CanCatalogueAsync(package.SourceDatasetName, package.Id, token))
+        var mode = distribution.CurrentValue.Mode;
+        var snapshot = ActionSnapshot.Package(package.Id, s101?.LatestRevisionId, s57?.LatestRevisionId);
+        var actions = PackageActions(package, s101, s57, permissions, mode).ToList();
+        if (actions.Contains(ProductAction.Publish) && !await versions.CanPublishAsync(package, s101, s57, token))
+            actions.Remove(ProductAction.Publish);
+        if (actions.Contains(ProductAction.CatalogueDataset) && !await registration.CanCatalogueAsync(package.SourceDatasetName, package.Id, token, snapshot))
             actions.Remove(ProductAction.CatalogueDataset);
         if (permissions.Manage && s101?.State == ProductState.Error &&
-            await versions.RecoverValidationAsync(package.SourceDatasetName, package.Id, false, token) is not null)
+            await versions.RecoverValidationAsync(package.SourceDatasetName, package.Id, false, token, snapshot) is not null)
             actions.Add(ProductAction.Validate);
         var rejected = actions.Contains(ProductAction.Acknowledge) ? await packages.GetCurrentRejectedDeliveryIdsAsync(package.Id, token) : [];
         if (rejected.Length == 0 || rejected.Length != (s101?.State == ProductState.Rejected ? 1 : 0) + (s57?.State == ProductState.Rejected ? 1 : 0)) actions.Remove(ProductAction.Acknowledge);
         string[] outstanding = actions.Contains(ProductAction.Publish)
-            ? PublicationMembers(package, s101, s57, distribution.CurrentValue.Mode).Select(t => t.DatasetName).ToArray() : [];
+            ? PublicationMembers(package, s101, s57, mode).Select(t => t.DatasetName).ToArray() : [];
         return (actions.ToArray(), new(package.Id, package.IsPaused, package.ControlVersion, rejected) { PublicationDatasetNames = outstanding });
     }
 
@@ -61,7 +65,7 @@ public sealed class ProductActionService(IAuthorizationService authorization, IO
             if (PackageAllowsPublication(package) && members.All(t => t.State == ProductState.AcceptedForDistribution &&
                 CanRetainDelivery(t, t.ConfirmedDeliveryMode ?? mode))) actions.Add(ProductAction.CatalogueDataset);
         }
-        if (permissions.PublishEnc && PublicationMembers(package, s101, s57, mode).Length != 0) actions.Add(ProductAction.Publish);
+        if (permissions.PublishEnc && mode is (SendToIcEncMode.Live or SendToIcEncMode.Simulation) && PublicationMembers(package, s101, s57, mode).Length != 0) actions.Add(ProductAction.Publish);
         return actions.ToArray();
     }
 
@@ -72,7 +76,7 @@ public sealed class ProductActionService(IAuthorizationService authorization, IO
         var actions = new List<ProductAction>();
         if (permissions.Manage) {
             if (specification == ProductSpecification.S102) {
-                if (track?.IsManuallyFrozen == true) return track.HasLiveExecutionLease ? [] : [ProductAction.Release];
+                if (track?.IsManuallyFrozen == true) return track.HasActiveWork || track.HasLiveExecutionLease ? [] : [ProductAction.Release];
                 if (track is null ? hasPublishedVersion && !peerBlocked : CanHold(track) && !peerBlocked) actions.Add(ProductAction.Hold);
             }
             if (track?.HasActiveWork == true || peerBlocked) return actions.ToArray();

@@ -11,6 +11,18 @@ public class DashboardReportingProjectorTests
     private static readonly DateTime ToUtc = new(2026, 11, 14, 23, 0, 0, DateTimeKind.Utc);
 
     [Fact]
+    public void HeldMembersAreCountedOncePerTrackAndAcceptanceIsSeparateFromTransit() {
+        var response = Response();
+        var primary = new DashboardTrackRecord { TrackId = Guid.NewGuid(), State = ProductState.Frozen, IsManuallyFrozen = true };
+        var peer = new DashboardTrackRecord { TrackId = Guid.NewGuid(), State = ProductState.ReadyForDistribution, IsManuallyFrozen = true };
+        DashboardReportingProjector.Apply(response, new DashboardReportingSnapshot([], [primary, primary, peer,
+            Track("ACCEPTED", "S102", ProductState.AcceptedForDistribution), Track("BUILT", "S101", ProductState.Exported)], []),
+            Options(), [], _ => "/unused");
+        var health = response.OperationalHealth!;
+        Assert.Equal((4, 2, 1, 0, 1), (health.Tracks, health.Paused, health.AwaitingCatalogue, health.AwaitingIcEnc, health.Processing));
+    }
+
+    [Fact]
     public void CountsImmutableDecisionsWithoutTreatingTransfersAsAcceptance()
     {
         var liveAccepted = Delivery("Accepted", "S101", FromUtc.AddHours(-2), FromUtc.AddHours(2));

@@ -35,7 +35,8 @@ public sealed class BathymetricSurfaceService(IS128Catalogue productManager, DbC
             Attributes = new Attributes {
                 DatasetName = aoi.Key,
                 ProductSpecification = "S-102",
-                BathymetricSurface = Project(aoi.Key, ResolveDataset(aoi.Key)?.HasPublishedVersion == true, states.GetValueOrDefault(aoi.Key))
+                BathymetricSurface = Project(aoi.Key, IsCurrentBase(ResolveDataset(aoi.Key), states.GetValueOrDefault(aoi.Key)), states.GetValueOrDefault(aoi.Key)),
+                Status = LifecycleStatus(states.GetValueOrDefault(aoi.Key))
             }
         }).ToArray();
     }
@@ -46,18 +47,15 @@ public sealed class BathymetricSurfaceService(IS128Catalogue productManager, DbC
             return null;
         var states = await ReadStatesAsync(product.DatasetName, token);
         var state = states.GetValueOrDefault(product.DatasetName);
-        var currentBase = product.HasPublishedVersion && (state?.TrackId is null || state.PublishedEdition == product.PublishedEdition && state.PublishedUpdate == 0);
-        var response = Project(product.DatasetName, product.HasPublishedVersion, state, permissions with { PublishBathymetry = permissions.PublishBathymetry && currentBase });
-        if (!currentBase && response.Status == ExternalProductExportStatus.ReadyForDistribution)
-            response = response with { Status = ExternalProductExportStatus.ValidationNeedsReview };
+        var currentBase = IsCurrentBase(product, state);
+        var response = Project(product.DatasetName, currentBase, state, permissions with { PublishBathymetry = permissions.PublishBathymetry && currentBase });
         if (permissions.Manage && state is { HasActiveWork: false, ActiveJobId: null, Held: false }) {
-            if (product.HasPublishedVersion && product.PublishedEdition < int.MaxValue &&
-                (state.TrackId is null || state.PublishedEdition == product.PublishedEdition && state.PublishedUpdate == 0) &&
+            if (currentBase && product.PublishedEdition < int.MaxValue &&
                 (state.State is null or ProductState.Idle or ProductState.Error or ProductState.ChangesDetected) &&
                 (state.HasPendingObservation || product.PublishedEdition == 0 && state.HasBaseline))
                 response = response with { AvailableActions = [.. response.AvailableActions, ProductAction.Export] };
             if (state.State == ProductState.AcceptedForDistribution && registration is not null &&
-                await registration.CatalogueAsync(product.DatasetName, enqueue: false, token) is not null)
+                await registration.CatalogueAsync(product.DatasetName, enqueue: false, token, response.ActionSnapshot ?? "") is not null)
                 response = response with { AvailableActions = [.. response.AvailableActions, ProductAction.CatalogueDataset] };
         }
         return response;
@@ -82,6 +80,9 @@ public sealed class BathymetricSurfaceService(IS128Catalogue productManager, DbC
                 CONVERT(bit, CASE WHEN EXISTS (SELECT 1 FROM dbo.JobRunState p0 WHERE p0.job_name = @PendingPrefix + n.dataset_name) THEN 1 ELSE 0 END) AS HasPendingObservation,
                 CONVERT(bit, CASE WHEN EXISTS (SELECT 1 FROM dbo.JobRunState p0 WHERE p0.job_name = @Checkpoint) THEN 1 ELSE 0 END) AS HasBaseline,
                 CONVERT(bit, CASE WHEN {{ProductRepository.VerifiedBathymetricValidationPredicate("r.product_revision_id")}} THEN 1 ELSE 0 END) AS HasVerifiedBathymetricValidation,
+                CONVERT(bit, CASE WHEN EXISTS (SELECT 1 FROM dbo.Job leaseJob JOIN dbo.ProductRevision lr ON lr.product_revision_id = leaseJob.revision_id
+                    WHERE lr.product_export_track_id = t.product_export_track_id AND leaseJob.job_type IN (2,3) AND leaseJob.state = 1
+                      AND leaseJob.lease_expires_at_utc > TODATETIMEOFFSET(SYSUTCDATETIME(), '+00:00')) THEN 1 ELSE 0 END) AS HasLiveExecutionLease,
                 t.state AS State, t.product_export_track_id AS TrackId, t.candidate_update AS CandidateUpdate, t.candidate_previous_state AS PreviousState,
                 CONVERT(bit, CASE WHEN {{ProductRepository.ActiveWorkPredicate()}} THEN 1 ELSE 0 END) AS HasActiveWork,
                 CONVERT(bit, CASE WHEN EXISTS (SELECT 1 FROM dbo.ProductDelivery d1 WHERE d1.product_revision_id = r.product_revision_id AND d1.status <> 'NotDelivered') THEN 1 ELSE 0 END) AS HasProtectedDelivery,
@@ -106,7 +107,7 @@ public sealed class BathymetricSurfaceService(IS128Catalogue productManager, DbC
                 WHERE a0.product_revision_id = r.product_revision_id AND a0.artifact_kind = 'ValidationReport'
                 ORDER BY a0.created_at_utc DESC, a0.product_artifact_id DESC) a
             OUTER APPLY (SELECT TOP 1 * FROM dbo.ProductDelivery d0
-                WHERE d0.product_revision_id = r.product_revision_id AND d0.status <> 'NotDelivered'
+                WHERE d0.product_revision_id = r.product_revision_id
                 ORDER BY d0.reserved_at_utc DESC, d0.delivery_id DESC) d
             LEFT JOIN dbo.Job deliveryJob ON deliveryJob.job_id = d.job_id
             OUTER APPLY (SELECT TOP 1 state FROM dbo.Job e WHERE e.job_type = @Export AND e.work_key = n.dataset_name
@@ -117,6 +118,17 @@ public sealed class BathymetricSurfaceService(IS128Catalogue productManager, DbC
         return rows.ToDictionary(row => row.DatasetName, StringComparer.OrdinalIgnoreCase);
     }
 
+    private bool IsCurrentBase((string DatasetName, int PublishedEdition, bool HasPublishedVersion)? product, SurfaceState? state) =>
+        productManager.IsAvailable && product is { HasPublishedVersion: true } current &&
+        (state?.TrackId is null || state.PublishedEdition == current.PublishedEdition && state.PublishedUpdate == 0);
+
+    private static ProductStatus LifecycleStatus(SurfaceState? state) => state switch {
+        { ActiveJobId: not null, State: null or ProductState.Idle or ProductState.ChangesDetected } => ProductStatus.Exporting,
+        { State: ProductState.ChangesDetected, ProducerFailed: true } => ProductStatus.Error,
+        { HasPendingObservation: true, State: null or ProductState.Idle } => ProductStatus.ChangesDetected,
+        _ => (ProductStatus)(state?.State ?? ProductState.Idle)
+    };
+
     /// <summary>Maps producer, validation and delivery state onto the independent map layer.</summary>
     private ExternalProductExportResponse Project(string name, bool hasPublishedVersion, SurfaceState? state, ActionPermissions permissions = default) {
         var status = state switch {
@@ -126,11 +138,13 @@ public sealed class BathymetricSurfaceService(IS128Catalogue productManager, DbC
             { State: ProductState.AcceptedForDistribution } => ExternalProductExportStatus.AcceptedForDistribution,
             { State: ProductState.InTransit } => ExternalProductExportStatus.Submitted,
             { Held: true } or { State: ProductState.Frozen } => ExternalProductExportStatus.Hold,
-            { JobState: ScheduledJobState.Running } => ExternalProductExportStatus.Exporting,
+            { State: ProductState.Validating } => ExternalProductExportStatus.Validating,
+            { State: ProductState.Exported } => ExternalProductExportStatus.Exported,
+            { State: ProductState.Exporting } or { JobState: ScheduledJobState.Running } => ExternalProductExportStatus.Exporting,
             { State: ProductState.ChangesDetected, ActiveJobId: not null } => ExternalProductExportStatus.Exporting,
             { State: ProductState.ChangesDetected, ProducerFailed: true } => ExternalProductExportStatus.Error,
             { State: ProductState.ChangesDetected } => ExternalProductExportStatus.ChangesDetected,
-            { State: ProductState.ReadyForDistribution, HasVerifiedBathymetricValidation: false } => ExternalProductExportStatus.ValidationNeedsReview,
+            { State: ProductState.ReadyForDistribution } ready when !hasPublishedVersion || !ready.HasVerifiedBathymetricValidation => ExternalProductExportStatus.ValidationNeedsReview,
             { State: ProductState.ReadyForDistribution } => ExternalProductExportStatus.ReadyForDistribution,
             { State: ProductState.Error or ProductState.Rejected } => ExternalProductExportStatus.Error,
             { ActiveJobId: not null } => ExternalProductExportStatus.Exporting,
@@ -140,12 +154,13 @@ public sealed class BathymetricSurfaceService(IS128Catalogue productManager, DbC
         return new(name, state?.RevisionId ?? state?.ActiveJobId, state?.Edition, status,
             state?.UpdatedAtUtc is DateTime updated ? DateTime.SpecifyKind(updated, DateTimeKind.Utc) : null,
             state?.ValidationArtifactId, state?.DeliveryId, state?.DeliveryMode) {
+            Lifecycle = LifecycleStatus(state).ToString(), ActionSnapshot = ActionSnapshot.Dataset(state?.RevisionId),
             HasPendingObservation = state?.HasPendingObservation == true, Held = state?.Held == true, DeliveryStatus = state?.DeliveryStatus,
             AvailableActions = state?.HasActiveWork == true || state?.ActiveJobId is not null ? [] :
                 ProductActionService.DatasetActions(Specification, state is { TrackId: not null, State: not null } ? new ProductExportTrackRecord {
                     Id = state.TrackId.Value, DatasetName = name, ProductSpecification = Specification, State = state.State.Value,
                     CandidateEdition = state.Edition, CandidateUpdate = state.CandidateUpdate, CandidatePreviousState = state.PreviousState,
-                    IsManuallyFrozen = state.Held, HasActiveWork = state.HasActiveWork, LatestRevisionId = state.RevisionId, HasExchangeSet = state.HasExchangeSet, HasVerifiedBathymetricValidation = state.HasVerifiedBathymetricValidation,
+                    HasLiveExecutionLease = state.HasLiveExecutionLease, IsManuallyFrozen = state.Held, HasActiveWork = state.HasActiveWork, LatestRevisionId = state.RevisionId, HasExchangeSet = state.HasExchangeSet, HasVerifiedBathymetricValidation = state.HasVerifiedBathymetricValidation,
                     HasProtectedDelivery = state.HasProtectedDelivery, HasProtectedDiscardDelivery = state.HasProtectedDiscardDelivery
                 } : null, false, false, permissions, hasPublishedVersion)
         };
@@ -170,6 +185,7 @@ public sealed class BathymetricSurfaceService(IS128Catalogue productManager, DbC
         public Guid? TrackId { get; set; }
         public int? CandidateUpdate { get; set; }
         public ProductState? PreviousState { get; set; }
+        public bool HasLiveExecutionLease { get; set; }
         public bool HasActiveWork { get; set; }
         public bool HasProtectedDelivery { get; set; }
         public bool HasProtectedDiscardDelivery { get; set; }
@@ -190,8 +206,10 @@ public sealed class BathymetricSurfaceService(IS128Catalogue productManager, DbC
             return null;
 
         var datasetName = catalogueName.Trim();
-        return IsDatasetName(datasetName) ? (datasetName, product.editionNumber ?? 0, product.editionNumber is >= 0 && product.updateNumber == 0) : null;
+        return IsDatasetName(datasetName) ? (datasetName, product.editionNumber ?? 0, HasPublishedVersion(product.editionNumber, product.updateNumber)) : null;
     }
+
+    internal static bool HasPublishedVersion(int? edition, int? update) => edition is >= 0 && update == 0;
 
     /// <summary>Checks that a dataset name can be used in an API route and FTP directory.</summary>
     /// <param name="name">Name to check.</param>

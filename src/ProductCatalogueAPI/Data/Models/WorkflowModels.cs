@@ -83,6 +83,8 @@ public sealed class ProductExportTrackRecord
     public bool HasDeliveredEvidence { get; set; }
     /// <summary>Exact current revision has a recorded acceptance.</summary>
     public bool HasAcceptedEvidence { get; set; }
+    /// <summary>Latest catalogue attempt for the current accepted revision only.</summary>
+    public ProductCatalogue.Contracts.ScheduledJobState? CatalogueJobState { get; set; }
     /// <summary>Mode of the confirmed current handoff or acceptance, if any.</summary>
     public ProductCatalogue.Contracts.SendToIcEncMode? ConfirmedDeliveryMode { get; set; }
     /// <summary>Delivery evidence blocks discard unless it is the current terminal rejection.</summary>

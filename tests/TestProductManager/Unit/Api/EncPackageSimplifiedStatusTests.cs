@@ -9,7 +9,7 @@ public sealed class EncPackageSimplifiedStatusTests
     /// <summary>The aggregate contract includes detected changes and preserves the existing status IDs.</summary>
     [Fact]
     public void PackageContractHasStableStates() {
-        Assert.Equal(new[] { "ChangesDetected", "Error", "Hold", "Idle", "InTransit", "Ready" }, Enum.GetNames<EncPackageStatus>().OrderBy(name => name).ToArray());
+        Assert.Equal(new[] { "AcceptedForDistribution", "ChangesDetected", "Error", "Exported", "Exporting", "Hold", "Idle", "InTransit", "Ready", "Validating" }, Enum.GetNames<EncPackageStatus>().OrderBy(name => name).ToArray());
         Assert.Equal(0, (int)EncPackageStatus.Idle);
         Assert.Equal(2, (int)EncPackageStatus.Ready);
         Assert.Equal(3, (int)EncPackageStatus.InTransit);
@@ -18,19 +18,18 @@ public sealed class EncPackageSimplifiedStatusTests
         Assert.Equal(8, (int)EncPackageStatus.ChangesDetected);
     }
 
-    /// <summary>Progress stays on the member while the package uses a simplified state.</summary>
     [Theory]
     [InlineData(ProductState.ChangesDetected, EncPackageStatus.ChangesDetected)]
-    [InlineData(ProductState.Exporting, EncPackageStatus.Idle)]
-    [InlineData(ProductState.Validating, EncPackageStatus.Idle)]
-    [InlineData(ProductState.AcceptedForDistribution, EncPackageStatus.InTransit)]
+    [InlineData(ProductState.Exporting, EncPackageStatus.Exporting)]
+    [InlineData(ProductState.Exported, EncPackageStatus.Exported)]
+    [InlineData(ProductState.Validating, EncPackageStatus.Validating)]
+    [InlineData(ProductState.AcceptedForDistribution, EncPackageStatus.AcceptedForDistribution)]
     [InlineData(ProductState.Published, EncPackageStatus.Idle)]
     [InlineData(ProductState.Cancelled, EncPackageStatus.Idle)]
-    public void DetailedStatesUseTheSimplifiedPresentation(ProductState state, EncPackageStatus expected) {
+    public void ProgressIsVisibleWithAndWithoutSnapshot(ProductState state, EncPackageStatus expected) {
         var candidate = new ProductExportTrackRecord { State = state };
-        var ready = new ProductExportTrackRecord { State = ProductState.ReadyForDistribution };
-        Assert.Equal(expected, EncPackageStatusResolver.Resolve(new(), candidate, ready));
-        Assert.Equal(expected, EncPackageStatusResolver.Resolve(new(), ready, candidate));
+        Assert.Equal(expected, EncPackageStatusResolver.Resolve(null, null, candidate));
+        Assert.Equal(expected, EncPackageStatusResolver.Resolve(new(), null, candidate));
         Assert.Equal(expected, EncPackageStatusResolver.Resolve(new(), candidate, candidate));
         Assert.Equal(state, candidate.State);
     }

@@ -95,7 +95,7 @@ public sealed partial class ScheduledJobRepository(DbConnectionFactory connectio
               AND (@RevisionId IS NULL OR TargetRevisionId = @RevisionId)
             ORDER BY CreatedAtUtc DESC, JobId DESC;
             """, new { ActiveOnly = activeOnly, PackageId = packageId, DatasetName = datasetName, Specification = specification?.ToString(), PackageName = packageName, RevisionId = revisionId, IncludePackageJobs = includePackageJobs }, cancellationToken: token));
-        return rows.Select(row => row.Status()).ToArray();
+        return await WithDeliveriesAsync(db, rows.Select(row => row.Status()).ToArray(), token);
     }
 
     /// <summary>Reads queue status without exposing the current lease or worker identity.</summary>
@@ -109,7 +109,27 @@ public sealed partial class ScheduledJobRepository(DbConnectionFactory connectio
             {StatusJoins}
             WHERE j.job_id = @JobId;
             """, new { JobId = jobId }, cancellationToken: token));
-        return row?.Status();
+        if (row is null) return null;
+        return (await WithDeliveriesAsync(db, [row.Status()], token))[0];
+    }
+
+    private static async Task<ScheduledJobStatus[]> WithDeliveriesAsync(SqlConnection db, ScheduledJobStatus[] jobs, CancellationToken token) {
+        var ids = jobs.Where(job => IsPublication(job.JobType)).Select(job => job.JobId).ToArray();
+        if (ids.Length == 0) return jobs;
+        // A later rejection or reconciliation belongs to the original job even after the active snapshot is retired.
+        var evidence = await db.QueryAsync<JobDelivery>(new CommandDefinition("""
+            SELECT d.job_id AS JobId, d.delivery_id AS DeliveryId, d.product_revision_id AS RevisionId,
+                   p.dataset_name AS DatasetName, t.product_specification AS ProductSpecification, d.status AS Status,
+                   CASE JSON_VALUE(j.payload, '$.Mode') WHEN '1' THEN 'Simulation' WHEN '2' THEN 'Live' ELSE 'Unknown' END AS Mode
+            FROM dbo.ProductDelivery d
+            JOIN dbo.Job j ON j.job_id = d.job_id
+            JOIN dbo.ProductExportTrack t ON t.product_export_track_id = d.product_export_track_id
+            JOIN dbo.Product p ON p.product_id = t.product_id
+            WHERE d.job_id IN @Ids
+            ORDER BY d.job_id, p.dataset_name, d.delivery_id;
+            """, new { Ids = ids }, cancellationToken: token));
+        var byJob = evidence.ToLookup(item => item.JobId);
+        return jobs.Select(job => job with { Deliveries = byJob[job.JobId].ToArray() }).ToArray();
     }
 
     /// <summary>Coalesces a due scan and leases at most one execution to the requesting identity.</summary>

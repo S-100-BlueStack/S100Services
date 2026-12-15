@@ -73,8 +73,8 @@ public sealed partial class EncPackageRepository(DbConnectionFactory connectionF
     }
 
     /// <summary>One serializable transaction owns both track transitions, history and snapshot deletion.</summary>
-    public Task<EncPackageDiscardResult> TryDiscardPackageAsync(Guid expectedPackageId, string actor, DateTime nowUtc, CancellationToken cancellationToken = default) =>
-        TryDiscardPackageCoreAsync(expectedPackageId, actor, nowUtc, false, cancellationToken);
+    public Task<EncPackageDiscardResult> TryDiscardPackageAsync(Guid expectedPackageId, string actor, DateTime nowUtc, CancellationToken cancellationToken = default, string? snapshot = null) =>
+        TryDiscardPackageCoreAsync(expectedPackageId, actor, nowUtc, false, cancellationToken, snapshot: snapshot);
 
     /// <inheritdoc/>
     public Task<EncPackageDiscardResult> TryDiscardForRefreshAsync(Guid expectedPackageId, DateTime nowUtc, CancellationToken cancellationToken = default) =>
@@ -85,11 +85,11 @@ public sealed partial class EncPackageRepository(DbConnectionFactory connectionF
         (await TryDiscardPackageCoreAsync(expectedPackageId, "system", DateTime.UtcNow, true, cancellationToken, inspectOnly: true)).Status == EncPackageDiscardStatus.Discarded;
 
     /// <summary>Checks both members and delivery evidence before changing either track; refresh persists replay in the same commit.</summary>
-    private async Task<EncPackageDiscardResult> TryDiscardPackageCoreAsync(Guid expectedPackageId, string actor, DateTime nowUtc, bool preserveScanBound, CancellationToken cancellationToken, bool inspectOnly = false) {
+    private async Task<EncPackageDiscardResult> TryDiscardPackageCoreAsync(Guid expectedPackageId, string actor, DateTime nowUtc, bool preserveScanBound, CancellationToken cancellationToken, bool inspectOnly = false, string? snapshot = null) {
         using var connection = _connectionFactory.Create();
         connection.Open();
         using var transaction = connection.BeginTransaction(IsolationLevel.Serializable);
-        var result = await DiscardScheduledAsync(connection, transaction, expectedPackageId, actor, nowUtc, preserveScanBound, cancellationToken, inspectOnly);
+        var result = await DiscardScheduledAsync(connection, transaction, expectedPackageId, actor, nowUtc, preserveScanBound, cancellationToken, inspectOnly, snapshot);
         if (result.Status == EncPackageDiscardStatus.Discarded)
             transaction.Commit();
         return result;
@@ -97,7 +97,7 @@ public sealed partial class EncPackageRepository(DbConnectionFactory connectionF
 
     /// <summary>Applies an exact discard without committing the caller's lease transaction.</summary>
     internal static async Task<EncPackageDiscardResult> DiscardScheduledAsync(IDbConnection connection, IDbTransaction transaction,
-        Guid expectedPackageId, string actor, DateTime nowUtc, bool preserveScanBound, CancellationToken cancellationToken, bool inspectOnly = false) {
+        Guid expectedPackageId, string actor, DateTime nowUtc, bool preserveScanBound, CancellationToken cancellationToken, bool inspectOnly = false, string? snapshot = null) {
         if (expectedPackageId == Guid.Empty || nowUtc.Kind != DateTimeKind.Utc || string.IsNullOrWhiteSpace(actor))
             throw new ArgumentException("Discard requires an exact package, UTC time and an actor.");
 
@@ -119,6 +119,8 @@ public sealed partial class EncPackageRepository(DbConnectionFactory connectionF
         // Scheduler replacement may own an export job itself; publication is never replaceable once admitted.
         var actionTracks = await ProductRepository.ReadActionTracksAsync(connection, transaction,
             package.S57DatasetName is null ? [package.SourceDatasetName] : [package.SourceDatasetName, package.S57DatasetName], cancellationToken);
+        if (!preserveScanBound && snapshot != ActionSnapshot.Package(package, actionTracks))
+            return new(EncPackageDiscardStatus.Conflict, []);
         if (!preserveScanBound && !ProductActionService.PackageActions(package,
             actionTracks.SingleOrDefault(t => t.ProductSpecification == ProductSpecification.S101 && t.DatasetName.Equals(package.SourceDatasetName, StringComparison.OrdinalIgnoreCase)),
             actionTracks.SingleOrDefault(t => t.ProductSpecification == ProductSpecification.S57 && t.DatasetName.Equals(package.S57DatasetName, StringComparison.OrdinalIgnoreCase)),

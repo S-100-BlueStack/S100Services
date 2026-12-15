@@ -13,12 +13,12 @@ namespace ProductCatalogueAPI.Services.Distribution;
 public sealed class AcceptedEncPublicationWorkflow(ScheduledJobRepository jobs, IS128Catalogue catalogue, TimeProvider clock)
 {
     /// <summary>Checks whether the exact accepted package can be catalogued.</summary>
-    internal async Task<bool> CanCatalogueAsync(string name, Guid packageId, CancellationToken token) => catalogue.IsAvailable &&
-        await jobs.CatalogueEncAsync(name, packageId, enqueue: false, token) is not null;
+    internal async Task<bool> CanCatalogueAsync(string name, Guid packageId, CancellationToken token, string? snapshot = null) => catalogue.IsAvailable &&
+        await jobs.CatalogueEncAsync(name, packageId, enqueue: false, token, snapshot) is not null;
 
     /// <summary>Queues or returns the current catalogue job without changing accepted candidates or contacting the distributor.</summary>
-    internal Task<Guid?> CatalogueAsync(string name, Guid packageId, CancellationToken token) => catalogue.IsAvailable
-        ? jobs.CatalogueEncAsync(name, packageId, enqueue: true, token)
+    internal Task<Guid?> CatalogueAsync(string name, Guid packageId, CancellationToken token, string? snapshot = null) => catalogue.IsAvailable
+        ? jobs.CatalogueEncAsync(name, packageId, enqueue: true, token, snapshot)
         : Task.FromResult<Guid?>(null);
 
     /// <summary>Packages the leased publication metadata and binary inputs without JSON-encoding artifacts.</summary>

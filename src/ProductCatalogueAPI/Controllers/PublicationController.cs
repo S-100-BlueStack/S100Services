@@ -31,13 +31,14 @@ public sealed class PublicationController(ScheduledPublication publication, IS12
     /// <param name="productSpecification">S-101 for the complete ENC package; S-102 for bathymetry.</param>
     /// <param name="token">Cancels candidate reads before queue admission.</param>
     /// <param name="request">Optional observed ENC package build; omit for S-102.</param>
+    /// <param name="snapshot">X-Action-Snapshot from the observed candidate. Rejection acknowledgement uses exact delivery IDs instead.</param>
     /// <returns>HTTP 202 with the publication job, or HTTP 409 for a changed or ineligible candidate.</returns>
     [HttpPost("~/datasets/{datasetName}/publications")]
     public Task<IActionResult> PublishAsync(string datasetName, [FromQuery, Required, SwaggerAllowedValues(ProductSpecificationNames.S101, ProductSpecificationNames.S102)] string productSpecification, CancellationToken token,
-        [FromBody(EmptyBodyBehavior = EmptyBodyBehavior.Allow)] PublishPackageRequest? request = null) =>
+        [FromBody(EmptyBodyBehavior = EmptyBodyBehavior.Allow)] PublishPackageRequest? request = null, [FromHeader(Name = ActionSnapshot.Header)] string? snapshot = null) =>
         ProductSpecificationNames.TryParse(productSpecification, out var specification) ? specification switch {
-            ProductSpecification.S101 => PublishPackageAsync(datasetName, token, request),
-            ProductSpecification.S102 when request is null => PublishDatasetAsync(productSpecification, datasetName, token),
+            ProductSpecification.S101 => PublishPackageAsync(datasetName, token, request, snapshot ?? ""),
+            ProductSpecification.S102 when request is null => PublishDatasetAsync(productSpecification, datasetName, token, snapshot ?? ""),
             ProductSpecification.S102 => Task.FromResult<IActionResult>(BadRequest("A standalone S-102 dataset has no package ID.")),
             _ => Task.FromResult<IActionResult>(BadRequest("productSpecification must be S-101 or S-102."))
         } : Task.FromResult<IActionResult>(BadRequest("productSpecification must be S-101 or S-102."));
@@ -48,7 +49,7 @@ public sealed class PublicationController(ScheduledPublication publication, IS12
     /// <param name="token">Cancels candidate reads before queue admission.</param>
     /// <returns>HTTP 202 with the publication job, or HTTP 409 for a changed or ineligible build.</returns>
     private async Task<IActionResult> PublishPackageAsync(string packageName, CancellationToken token,
-        PublishPackageRequest? request) {
+        PublishPackageRequest? request, string snapshot) {
         if (request?.PackageId == Guid.Empty || !ScheduledEncWorkflow.ValidName(packageName))
             return BadRequest("Provide a valid S-101 package name and, if supplied, a valid package ID.");
         var settings = Profile(ProductSpecification.S101);
@@ -65,12 +66,14 @@ public sealed class PublicationController(ScheduledPublication publication, IS12
         var s101 = await products.GetTrackAsync(package.SourceDatasetName, ProductSpecification.S101, token);
         var s57 = package.S57DatasetName is { } mapped ? await products.GetTrackAsync(mapped, ProductSpecification.S57, token) : null;
         var outstanding = ProductActionService.PublicationMembers(package, s101, s57, settings.Mode);
-        if (outstanding.Length == 0)
+        if (snapshot != ActionSnapshot.Package(package.Id, s101?.LatestRevisionId, s57?.LatestRevisionId))
+            return Conflict("Refresh the package and confirm the current candidates.");
+        if (outstanding.Length == 0 || !await publication.CanPublishAsync(package, s101, s57, token))
             return Conflict("The package has no eligible outstanding members or requires reconciliation or repair.");
         var members = outstanding.Select(track => new EncPackageSendMember(track.DatasetName, track.ProductSpecification,
             track.CandidateEdition!.Value, track.CandidateUpdate!.Value, track.LatestRevisionId!.Value)).ToArray();
         // The worker reservation repeats these checks under SQL locks before creating any delivery.
-        var jobId = await publication.QueuePairAsync(package.SourceDatasetName, package.Id, members, token, settings.Mode);
+        var jobId = await publication.QueuePairAsync(package.SourceDatasetName, package.Id, members, token, settings.Mode, snapshot);
         if (jobId is null) return Conflict("The package changed or another operation is pending.");
         return AcceptedAtRoute(JobsController.StatusRoute, new { id = jobId }, new { jobId, packageName = package.SourceDatasetName, packageId = package.Id });
     }
@@ -81,7 +84,7 @@ public sealed class PublicationController(ScheduledPublication publication, IS12
     /// <param name="token">Cancels candidate reads before queue admission.</param>
     /// <returns>HTTP 202 with the publication job, or HTTP 409 for an ineligible candidate.</returns>
     private async Task<IActionResult> PublishDatasetAsync(string productSpecification,
-        string datasetName, CancellationToken token) {
+        string datasetName, CancellationToken token, string snapshot) {
         if (!ProductSpecificationNames.TryParse(productSpecification, out var specification) ||
             specification != ProductSpecification.S102 || !BathymetricSurfaceService.IsDatasetName(datasetName))
             return BadRequest("Provide a valid S-102 dataset identity.");
@@ -94,9 +97,9 @@ public sealed class PublicationController(ScheduledPublication publication, IS12
             return NotFound();
 
         var track = await products.GetTrackAsync(product.DatasetName, ProductSpecification.S102, token);
-        if (track is null || !ProductActionService.CanPublishMember(track) || track.LatestRevisionId is not Guid revisionId ||
+        if (track is null || snapshot != ActionSnapshot.Dataset(track.LatestRevisionId) || !ProductActionService.CanPublishMember(track) || track.LatestRevisionId is not Guid revisionId ||
             await catalogue.ReadElectronicProductVersionAsync(product.DatasetName, "S102", token) is not { } current ||
-            current.Edition != track.PublishedEdition || current.Update != 0)
+            current.Edition != track.PublishedEdition || current.Update != 0 || track.PublishedUpdate != 0)
             return Conflict("The current S-102 candidate is unavailable for distribution.");
 
         // The delivery job reserves the exact candidate and rechecks its ownership, version and state before handoff.

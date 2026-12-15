@@ -46,11 +46,12 @@ public sealed class ManualEncExportHttpTests
 
     /// <summary>Verifies exact compiler reservations, automatic SevenCs work, stale lease rejection, and downloadable output.</summary>
     [DpcSqlTheory]
-    [InlineData(true, false, false)]
-    [InlineData(false, false, false)]
-    [InlineData(true, true, false)]
-    [InlineData(true, true, true)]
-    public async Task ManualExportStoresResultsAndValidationOnTheReservedRevision(bool passed, bool simulatePublication, bool expireTransfer) {
+    [InlineData(true, false, false, false)]
+    [InlineData(false, false, false, false)]
+    [InlineData(true, true, false, false)]
+    [InlineData(true, true, true, false)]
+    [InlineData(true, true, false, true)]
+    public async Task ManualExportStoresResultsAndValidationOnTheReservedRevision(bool passed, bool simulatePublication, bool expireTransfer, bool partial) {
         await using var db = await DpcSqlDatabase.CreateAsync();
         await using var api = await StartApiAsync(db, simulatePublication: simulatePublication);
         using var http = OpenClient(api);
@@ -123,6 +124,8 @@ public sealed class ManualEncExportHttpTests
             ("CatalogueSignature", "CATALOG.SIGN", [1]), ("CompilerIndex", "cell.idx", [2])));
         Assert.Equal(ProductState.Validating, (await db.Workflows.GetTrackAsync(Source, ProductSpecification.S101))!.State);
 
+        var observedSnapshot = ActionSnapshot.Package(s101.EncMember.PackageId, s101.EncMember.RevisionId, s57.EncMember.RevisionId);
+        http.DefaultRequestHeaders.Add(ActionSnapshot.Header, observedSnapshot);
         using var alreadyValidating = await http.PostAsync(Validate, null);
         Assert.Equal(HttpStatusCode.Conflict, alreadyValidating.StatusCode);
         using var unsupported = await http.PostAsync($"datasets/{Mapped}/validations?productSpecification=S-57", null);
@@ -159,6 +162,10 @@ public sealed class ManualEncExportHttpTests
             restricted.DefaultRequestHeaders.Add("X-Test-Access-Only", "true");
             using var denied = await restricted.PostAsync(validationPath, null);
             Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
+            using var stale = OpenClient(api);
+            stale.DefaultRequestHeaders.Add(ActionSnapshot.Header, ActionSnapshot.Package(s101.EncMember.PackageId, Guid.NewGuid(), s57.EncMember.RevisionId));
+            using var staleValidation = await stale.PostAsync(validationPath, null);
+            Assert.Equal(HttpStatusCode.Conflict, staleValidation.StatusCode);
             using var retry = await http.PostAsync(validationPath, null);
             var recovered = await ReadAcceptedJobAsync(retry);
             using var duplicate = await http.PostAsync(validationPath, null);
@@ -217,12 +224,21 @@ public sealed class ManualEncExportHttpTests
             using var protectedDiscard = await http.PutAsync($"products/{Source}/discard?productSpecification=S-101", null);
             Assert.Equal(HttpStatusCode.Conflict, protectedDiscard.StatusCode);
             await db.Workflows.SetStateAsync(sourceTrack.Id, ProductState.ReadyForDistribution, "test", DateTime.UtcNow);
+            var status = await http.GetFromJsonAsync<ProductCatalogueAPI.Contracts.ResponseTypes.ApiResponse<ProductCatalogueAPI.Contracts.ResponseTypes.Attributes>>(
+                $"products/{Source}/status?productSpecification=S-101");
+            Assert.Equal(observedSnapshot, status!.Data!.ActionSnapshot);
+            Assert.Contains(ProductAction.Publish, status.Data.AvailableActions);
+            Assert.Contains(ProductAction.Pause, status.Data.AvailableActions);
+            Assert.Contains(ProductAction.Discard, status.Data.AvailableActions);
             using var staleBuild = await http.PostAsJsonAsync(Publish, new PublishPackageRequest(Guid.NewGuid()));
             Assert.Equal(HttpStatusCode.Conflict, staleBuild.StatusCode);
             using var mappedHold = await http.PutAsync($"products/{Mapped}/hold?productSpecification=S-57", null);
             Assert.Equal(HttpStatusCode.BadRequest, mappedHold.StatusCode);
             using var pause = await http.PutAsync($"products/{Source}/hold?productSpecification=S-101", null);
             Assert.Equal(HttpStatusCode.NoContent, pause.StatusCode);
+            var health = await new ProductCatalogueAPI.Services.Dashboard.SqlDashboardReportingRepository(db.ConnectionFactory)
+                .LoadAsync(DateTime.UtcNow.AddDays(-1), DateTime.UtcNow.AddDays(1), null, default);
+            Assert.Equal(2, health.Tracks.Count(t => t.IsManuallyFrozen));
             using var duplicateHold = await http.PutAsync($"products/{Source}/hold?productSpecification=S-101", null);
             Assert.Equal(HttpStatusCode.Conflict, duplicateHold.StatusCode);
             using var paused = await http.PostAsync(Publish, null);
@@ -231,7 +247,15 @@ public sealed class ManualEncExportHttpTests
             Assert.Equal(HttpStatusCode.NoContent, resume.StatusCode);
             using var duplicateRelease = await http.DeleteAsync($"products/{Source}/hold?productSpecification=S-101");
             Assert.Equal(HttpStatusCode.Conflict, duplicateRelease.StatusCode);
-            using var publish = await http.PostAsync(Publish, null);
+            using var stale = OpenClient(api);
+            stale.DefaultRequestHeaders.Add(ActionSnapshot.Header, ActionSnapshot.Package(s101.EncMember.PackageId, s101.EncMember.RevisionId, Guid.NewGuid()));
+            using var stalePublish = await stale.PostAsync(Publish, null);
+            using var staleDiscard = await stale.PutAsync($"products/{Source}/discard?productSpecification=S-101", null);
+            Assert.Equal(HttpStatusCode.Conflict, stalePublish.StatusCode);
+            Assert.Equal(HttpStatusCode.Conflict, staleDiscard.StatusCode);
+            var concurrent = await Task.WhenAll(http.PostAsync(Publish, null), http.PostAsync(Publish, null));
+            using var publish = Assert.Single(concurrent, response => response.StatusCode == HttpStatusCode.Accepted);
+            using var conflict = Assert.Single(concurrent, response => response.StatusCode == HttpStatusCode.Conflict);
             var publishId = await ReadAcceptedJobAsync(publish);
             var publication = await ClaimAsync(http, ScheduledJobType.PublishDataset);
             Assert.Equal(publishId, publication.JobId);
@@ -245,6 +269,18 @@ public sealed class ManualEncExportHttpTests
                 Assert.Equal(transfer.Specification == "S101" ? exchangeSet : s57ExchangeSet, await input.Content.ReadAsByteArrayAsync());
             }
             var outcome = new CompleteJobRequest(publication.Lease, Transfers: transfers.Select(t => new PublicationOutcome(t.DeliveryId, true)).ToArray());
+            if (partial) {
+                var mixedReceipt = outcome with { Transfers = [new(transfers[0].DeliveryId, true), new(transfers[1].DeliveryId, false)] };
+                using var completed = await http.PutAsJsonAsync($"jobs/{publishId}/receipt", mixedReceipt);
+                Assert.Equal(ScheduledJobState.Succeeded, (await ReadAsync<JobReceipt>(completed)).State);
+                var result = (await http.GetFromJsonAsync<ScheduledJobStatus>($"jobs/{publishId}"))!;
+                Assert.Equal(ScheduledJobState.Succeeded, result.State);
+                Assert.Equal(2, result.Deliveries.Length);
+                Assert.Contains(result.Deliveries, d => d.DeliveryId == transfers[0].DeliveryId && d.Status == "Accepted");
+                Assert.Contains(result.Deliveries, d => d.DeliveryId == transfers[1].DeliveryId && d.Status == "Uncertain");
+                Assert.All(result.Deliveries, d => Assert.Equal("Simulation", d.Mode));
+                return;
+            }
             if (expireTransfer) {
                 await db.ExecuteAsync("UPDATE dbo.Job SET lease_expires_at_utc=DATEADD(second,-1,SYSUTCDATETIME()) WHERE job_id=@Id;", new { Id = publishId });
                 Assert.Equal(1, await db.CreateScheduledJobs().RecoverExpiredAsync(default));
@@ -306,6 +342,8 @@ public sealed class ManualEncExportHttpTests
             Assert.Equal(ScheduledJobState.Failed, (await ReadAsync<JobReceipt>(terminal)).State);
             using var legacyBody = await http.PostAsJsonAsync(cataloguePath, new PublishPackageRequest(s101.EncMember.PackageId));
             Assert.Equal(HttpStatusCode.BadRequest, legacyBody.StatusCode);
+            using var staleCatalogue = await stale.PostAsync(cataloguePath, null);
+            Assert.Equal(HttpStatusCode.Conflict, staleCatalogue.StatusCode);
             using var catalogueDataset = await http.PostAsync(cataloguePath, null);
             var newJobId = await ReadAcceptedJobAsync(catalogueDataset);
             Assert.Equal("/pc/jobs/" + newJobId, catalogueDataset.Headers.Location?.AbsolutePath);
@@ -507,6 +545,30 @@ public sealed class ManualEncExportHttpTests
         Assert.Equal(1, await db.QueryAsync<int>("SELECT COUNT(*) FROM dbo.Job WHERE job_type = 2 AND work_key = @Source;", new { Source }));
     }
 
+    [DpcSqlFact]
+    public async Task SurfaceHoldRequiresFreshMetadataOnlyWhenCreatingTheTrack() {
+        await using var db = await DpcSqlDatabase.CreateAsync();
+        var catalogue = DispatchProxy.Create<IS128Catalogue, Catalogue>();
+        var observed = (Catalogue)(object)catalogue;
+        observed.BathymetricEdition = 0;
+        observed.FreshSurfaceEdition = -1;
+        await using var api = await StartApiAsync(db, catalogue);
+        using var http = OpenClient(api);
+        var route = $"products/{Bathymetric}/hold?productSpecification=S-102";
+        using var stale = await http.PutAsync(route, null);
+        Assert.Equal(HttpStatusCode.Conflict, stale.StatusCode);
+        Assert.Null(await db.Workflows.GetTrackAsync(Bathymetric, ProductSpecification.S102));
+        observed.FreshSurfaceEdition = 0;
+        using var hold = await http.PutAsync(route, null);
+        Assert.Equal(HttpStatusCode.NoContent, hold.StatusCode);
+        observed.FreshSurfaceEdition = -1;
+        using var repeat = await http.PutAsync(route, null);
+        Assert.Equal(HttpStatusCode.NoContent, repeat.StatusCode);
+        using var release = await http.DeleteAsync(route);
+        Assert.Equal(HttpStatusCode.NoContent, release.StatusCode);
+        Assert.False((await db.Workflows.GetTrackAsync(Bathymetric, ProductSpecification.S102))!.IsManuallyFrozen);
+    }
+
     /// <summary>An S-102 job reports a dataset target without creating or selecting an ENC package.</summary>
     [DpcSqlFact]
     public async Task BathymetricExportUsesTheStandaloneDatasetRoute() {
@@ -525,6 +587,8 @@ public sealed class ManualEncExportHttpTests
         using var dryRun = await http.PostAsync(path + "/dry-run?productSpecification=S-102", null);
         var id = await ReadAcceptedJobAsync(dryRun);
         var job = (await http.GetFromJsonAsync<ScheduledJobStatus>($"jobs/{id}"))!;
+        using var blockedHold = await http.PutAsync($"products/{Bathymetric}/hold?productSpecification=S-102", null);
+        Assert.Equal(HttpStatusCode.Conflict, blockedHold.StatusCode);
         Assert.Equal(ScheduledJobType.ExportBathymetricSurface, job.JobType);
         Assert.Equal("S-102", job.ProductSpecification);
         Assert.Equal(Bathymetric, job.DatasetName);
@@ -590,7 +654,19 @@ public sealed class ManualEncExportHttpTests
         var retryPath = $"catalogue/{Bathymetric}?productSpecification=S-102";
         using (var notAccepted = await http.PostAsync(retryPath, null))
             Assert.Equal(HttpStatusCode.Conflict, notAccepted.StatusCode);
-        using var publish = await http.PostAsync($"datasets/{Bathymetric}/publications?productSpecification=S-102", null);
+        var publicationPath = $"datasets/{Bathymetric}/publications?productSpecification=S-102";
+        using (var missingSnapshot = await http.PostAsync(publicationPath, null))
+            Assert.Equal(HttpStatusCode.Conflict, missingSnapshot.StatusCode);
+        using var obsolete = OpenClient(api);
+        obsolete.DefaultRequestHeaders.Add(ActionSnapshot.Header, ActionSnapshot.Dataset(Guid.NewGuid()));
+        using (var replaced = await obsolete.PostAsync(publicationPath, null))
+            Assert.Equal(HttpStatusCode.Conflict, replaced.StatusCode);
+        var surface = await http.GetFromJsonAsync<ProductCatalogueAPI.Contracts.ResponseTypes.ApiResponse<ExternalProductExportResponse>>(
+            $"products/{Bathymetric}/status?productSpecification=S-102");
+        Assert.Contains(ProductAction.Publish, surface!.Data!.AvailableActions);
+        Assert.Equal(ActionSnapshot.Dataset(producer.JobId), surface.Data.ActionSnapshot);
+        http.DefaultRequestHeaders.Add(ActionSnapshot.Header, surface.Data.ActionSnapshot);
+        using var publish = await http.PostAsync(publicationPath, null);
         var publishId = await ReadAcceptedJobAsync(publish);
         var publication = await ClaimAsync(http, ScheduledJobType.PublishBathymetricSurface);
         Assert.Equal(publishId, publication.JobId);
@@ -608,8 +684,11 @@ public sealed class ManualEncExportHttpTests
         Assert.Equal(producer.JobId, appStatus.RevisionId);
         Assert.Null(appStatus.PackageId);
         using (var active = await http.PostAsync(retryPath, null)) Assert.Equal(application.JobId, await ReadAcceptedJobAsync(active));
-        using (var rejected = await http.PutAsJsonAsync($"jobs/{application.JobId}/receipt", new CompleteJobRequest(application.Lease)))
-            Assert.Equal(HttpStatusCode.Conflict, rejected.StatusCode); // No authoritative marker: edition alone is insufficient.
+        var evidence = Assert.Single((await http.GetFromJsonAsync<ScheduledJobStatus>($"jobs/{publishId}"))!.Deliveries);
+        Assert.Equal((producer.JobId, transfer.DeliveryId, "Accepted", "Simulation"),
+            (evidence.RevisionId, evidence.DeliveryId, evidence.Status, evidence.Mode));
+        using (var staleCatalogue = await obsolete.PostAsync(retryPath, null))
+            Assert.Equal(HttpStatusCode.Conflict, staleCatalogue.StatusCode);
         using (var failure = await http.PutAsJsonAsync($"jobs/{application.JobId}/fail", new FailJobRequest(application.Lease, JobFailureCode.ExecutionNotImplemented)))
             Assert.Equal(ScheduledJobState.Failed, (await ReadAsync<JobReceipt>(failure)).State);
         using (var readOnly = OpenClient(api)) {
@@ -695,6 +774,7 @@ public sealed class ManualEncExportHttpTests
         builder.Services.AddSingleton<IDatasetLockService, DatasetLockService>();
         builder.Services.AddSingleton<EncPackageControls>();
         builder.Services.AddSingleton<CandidateDiscard>();
+        builder.Services.AddScoped<ProductActionService>();
         builder.Services.AddSingleton(db.CreateArtifactQuery());
         builder.Services.AddSingleton<EncCatalogueVersionFence>();
         builder.Services.AddSingleton<ScheduledEncWorkflow>();
@@ -808,6 +888,7 @@ public sealed class ManualEncExportHttpTests
         public int VersionReads => Volatile.Read(ref _versionReads);
         /// <summary>Published source edition returned by the fake catalogue.</summary>
         public int SourceEdition { get; set; } = 3;
+        internal int? FreshSurfaceEdition { get; set; }
         internal int BathymetricEdition { get; set; } = 2;
         internal BathymetricRegistrationIdentity? BathymetricMarker { get; set; }
 
@@ -817,6 +898,9 @@ public sealed class ManualEncExportHttpTests
             nameof(IS128Catalogue.ElectronicProduct) or nameof(IS128Catalogue.ResolveExportProduct) when Equals(args![0], Mapped) => new ElectronicProduct {
                 datasetName = Mapped, productSpecification = new S100FC.S128.ComplexAttributes.productSpecification { name = "S-57" }
             },
+            nameof(IS128Catalogue.GetMappedElectronicProducts) when Equals(args![0], Source) => new[] { new ElectronicProduct {
+                datasetName = Mapped, productSpecification = new S100FC.S128.ComplexAttributes.productSpecification { name = "S-57" }
+            } },
             nameof(IS128Catalogue.GetMappedElectronicProducts) when Equals(args![0], Mapped) => new[] { new ElectronicProduct {
                 datasetName = Source, productSpecification = new S100FC.S128.ComplexAttributes.productSpecification { name = "S-101" }
             } },
@@ -828,7 +912,9 @@ public sealed class ManualEncExportHttpTests
                 productSpecification = new S100FC.S128.ComplexAttributes.productSpecification { name = "S-102" }
             },
             nameof(IS128Catalogue.ResolveExportProduct) or nameof(IS128Catalogue.ElectronicProduct) => null,
-            nameof(IS128Catalogue.ReadElectronicProductVersionAsync) or nameof(IS128Catalogue.ReadFreshElectronicProductVersionAsync) when Equals(args![0], Bathymetric) =>
+            nameof(IS128Catalogue.ReadFreshElectronicProductVersionAsync) when Equals(args![0], Bathymetric) =>
+                Task.FromResult<ElectronicProductVersion?>(new(Bathymetric, FreshSurfaceEdition ?? BathymetricEdition, 0)),
+            nameof(IS128Catalogue.ReadElectronicProductVersionAsync) when Equals(args![0], Bathymetric) =>
                 Task.FromResult<ElectronicProductVersion?>(new(Bathymetric, BathymetricEdition, 0)),
             nameof(IS128Catalogue.HasBathymetricRegistrationAsync) => Task.FromResult(BathymetricMarker is not null && Equals(args![0], BathymetricMarker) && BathymetricEdition == BathymetricMarker.Edition),
             nameof(IS128Catalogue.ReadMappedEncVersionsAsync) => ReadVersions(),

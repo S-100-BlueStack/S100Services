@@ -150,7 +150,7 @@ internal sealed class DpcMemoryPackages(InMemoryProductRepository workflows, Dpc
     }
     public Task SetErrorAsync(Guid packageId, string message, CancellationToken cancellationToken = default) { Active.Values.Single(p => p.Id == packageId).ErrorMessage = message; return Task.CompletedTask; }
     public Task DiscardAsync(string datasetName, ProductSpecification specification, CancellationToken cancellationToken = default, bool preserveScanBound = false) => throw new InvalidOperationException("The detector must discard both members atomically.");
-    public Task<EncPackageDiscardResult> TryDiscardPackageAsync(Guid expectedPackageId, string actor, DateTime nowUtc, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+    public Task<EncPackageDiscardResult> TryDiscardPackageAsync(Guid expectedPackageId, string actor, DateTime nowUtc, CancellationToken cancellationToken = default, string? snapshot = null) => throw new NotSupportedException();
     public async Task<bool> CanRefreshAsync(Guid expectedPackageId, CancellationToken cancellationToken = default) {
         var package = await GetByIdAsync(expectedPackageId, cancellationToken);
         if (package is null) return false;

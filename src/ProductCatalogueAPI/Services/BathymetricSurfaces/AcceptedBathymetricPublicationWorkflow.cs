@@ -29,7 +29,7 @@ public sealed class AcceptedBathymetricPublicationWorkflow(DbConnectionFactory c
     }
 
     /// <summary>Checks or queues the exact accepted surface under the same locks as automatic cataloguing.</summary>
-    internal async Task<Guid?> CatalogueAsync(string name, bool enqueue, CancellationToken token) {
+    internal async Task<Guid?> CatalogueAsync(string name, bool enqueue, CancellationToken token, string? snapshot = null) {
         if (!catalogue.IsAvailable) return null;
         await using var db = (SqlConnection)connections.Create();
         await db.OpenAsync(token);
@@ -38,7 +38,7 @@ public sealed class AcceptedBathymetricPublicationWorkflow(DbConnectionFactory c
         var track = tracks.SingleOrDefault(t => t.ProductSpecification == ProductSpecification.S102 && t.DatasetName.Equals(name, StringComparison.OrdinalIgnoreCase));
         if (track is not { State: ProductState.AcceptedForDistribution, IsManuallyFrozen: false }) return null;
         var plan = await ReadCurrentAsync(db, tx, name, token);
-        if (plan is null || !ModePermits(plan.Mode)) return null;
+        if (plan is null || snapshot is not null && snapshot != ActionSnapshot.Dataset(plan.RevisionId) || !ModePermits(plan.Mode)) return null;
         var id = await jobs.AdmitCatalogueAsync(db, tx, plan, plan.RevisionId, null, null,
             enqueue ? CatalogueRequest.Operator : CatalogueRequest.Inspect, !track.HasActiveWork, token);
         if (!enqueue || id is null) return id;

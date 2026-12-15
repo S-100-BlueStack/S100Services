@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using ProductCatalogueAPI.Data.Models;
 using ProductCatalogue.Contracts;
 using ProductCatalogueAPI.Catalogue;
 using S100FC.ProductCatalogue;
@@ -34,13 +35,23 @@ public sealed class EncCatalogueVersionFence(ScheduledJobRepository jobs, IS128C
         }
     }
 
+    /// <summary>Checks both bases even when only one member still needs delivery. The worker repeats the live fence.</summary>
+    internal async Task<bool> CanPublishAsync(EncPackage package, ProductExportTrackRecord? primary, ProductExportTrackRecord? mapped, CancellationToken token) {
+        if (!IsAvailable || primary is null) return false;
+        var (source, peer) = await products.ReadMappedEncVersionsAsync(package.SourceDatasetName, token);
+        static bool Current(ElectronicProductVersion? version, ProductExportTrackRecord track) =>
+            version is not null && string.Equals(version.DatasetName, track.DatasetName, StringComparison.OrdinalIgnoreCase) &&
+            version.Edition == track.PublishedEdition && (version.Update ?? (version.Edition == 0 ? 0 : null)) == track.PublishedUpdate;
+        return Current(source, primary) && (mapped is null ? peer is null : Current(peer, mapped));
+    }
+
     /// <summary>Checks the full mapping before offering or admitting exceptional validation recovery.</summary>
-    internal async Task<Guid?> RecoverValidationAsync(string source, Guid packageId, bool enqueue, CancellationToken token) {
+    internal async Task<Guid?> RecoverValidationAsync(string source, Guid packageId, bool enqueue, CancellationToken token, string? snapshot = null) {
         if (!IsAvailable) return null;
         var (primary, mapped) = enqueue ? await products.ReadFreshMappedEncVersionsAsync(source, token)
             : await products.ReadMappedEncVersionsAsync(source, token);
         if (primary is null || !source.Equals(primary.DatasetName, StringComparison.OrdinalIgnoreCase)) return null;
-        return await jobs.RecoverValidationAsync(packageId, primary, mapped, enqueue, token);
+        return await jobs.RecoverValidationAsync(packageId, primary, mapped, enqueue, token, snapshot);
     }
 
     private static bool Matches(ElectronicProductVersion? observed, EncMemberPlan expected) =>

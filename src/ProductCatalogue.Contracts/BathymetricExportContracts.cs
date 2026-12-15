@@ -29,7 +29,11 @@ public enum ExternalProductExportStatus
     /// <summary>Acceptance is preserved but registration requires recovery or reconciliation.</summary>
     RegistrationFailed = 10,
     /// <summary>The candidate lacks trusted technical validation evidence.</summary>
-    ValidationNeedsReview = 11
+    ValidationNeedsReview = 11,
+    /// <summary>Produced and awaiting validation.</summary>
+    Exported = 12,
+    /// <summary>Technical validation is in progress.</summary>
+    Validating = 13
 }
 
 /// <summary>Reports an external product export without returning binary artifacts.</summary>
@@ -44,8 +48,12 @@ public enum ExternalProductExportStatus
 public sealed record ExternalProductExportResponse(string DatasetName, Guid? ExportId, int? Edition, ExternalProductExportStatus Status,
     DateTime? UpdatedAtUtc, Guid? ValidationArtifactId, Guid? DeliveryId, SendToIcEncMode? DeliveryMode)
 {
+    /// <summary>Underlying track state independent of holds and delivery diagnostics.</summary>
+    public string? Lifecycle { get; init; }
     /// <summary>Operator commands scoped to this standalone dataset.</summary>
     public ProductAction[] AvailableActions { get; init; } = [];
+    /// <summary>Echo in X-Action-Snapshot when publishing, discarding, validating or cataloguing this candidate.</summary>
+    public string? ActionSnapshot { get; init; }
     /// <summary>A durable source observation exists; it may already be included in the active production attempt.</summary>
     public bool HasPendingObservation { get; init; }
     /// <summary>Independent operator hold, even when another lifecycle status is shown.</summary>

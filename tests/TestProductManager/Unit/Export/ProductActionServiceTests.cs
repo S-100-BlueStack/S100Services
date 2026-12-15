@@ -1,4 +1,10 @@
 using System.Text.Json;
+using System.Reflection;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
+using ProductCatalogueAPI.Controllers;
+using ProductCatalogueAPI;
+using ProductCatalogueAPI.Services.BathymetricSurfaces;
 using ProductCatalogue.Contracts;
 using ProductCatalogueAPI.Data.Models;
 using ProductCatalogueAPI.Options;
@@ -9,6 +15,30 @@ namespace TestProductCatalogueAPI.Unit.Export;
 /// <summary>Exercises the shared action matrix independently of the SQL and ArcGIS providers.</summary>
 public sealed class ProductActionServiceTests
 {
+    [Fact]
+    public void EveryAdvertisedCommandHasAnAuthorizedMutation() {
+        var endpoints = new Dictionary<ProductAction, (Type Controller, string Method)> {
+            [ProductAction.Publish] = (typeof(PublicationController), nameof(PublicationController.PublishAsync)),
+            [ProductAction.Validate] = (typeof(ValidationController), nameof(ValidationController.ValidateAsync)),
+            [ProductAction.Export] = (typeof(ExportController), nameof(ExportController.ExportAsync)),
+            [ProductAction.CatalogueDataset] = (typeof(CatalogueController), nameof(CatalogueController.CatalogueAsync)),
+            [ProductAction.Discard] = (typeof(ProductController), nameof(ProductController.Discard)),
+            [ProductAction.Acknowledge] = (typeof(ProductController), nameof(ProductController.Discard)),
+            [ProductAction.Hold] = (typeof(ProductController), nameof(ProductController.Hold)),
+            [ProductAction.Pause] = (typeof(ProductController), nameof(ProductController.Hold)),
+            [ProductAction.Release] = (typeof(ProductController), nameof(ProductController.Release)),
+            [ProductAction.Resume] = (typeof(ProductController), nameof(ProductController.Release))
+        };
+        foreach (var action in Enum.GetValues<ProductAction>()) {
+            var (controller, name) = endpoints[action];
+            var method = controller.GetMethod(name)!;
+            var policies = controller.GetCustomAttributes<AuthorizeAttribute>().Concat(method.GetCustomAttributes<AuthorizeAttribute>());
+            Assert.Contains(policies, p => p.Policy == (action == ProductAction.Publish ? "productmanager:distribute" : "productmanager:manage"));
+            var snapshot = method.GetParameters().Any(p => p.GetCustomAttribute<FromHeaderAttribute>()?.Name == ActionSnapshot.Header);
+            Assert.Equal(action is ProductAction.Publish or ProductAction.Validate or ProductAction.CatalogueDataset or ProductAction.Discard or ProductAction.Acknowledge, snapshot);
+        }
+    }
+
     private static readonly ActionPermissions Full = new(true, true, true);
 
     [Theory]
@@ -122,6 +152,43 @@ public sealed class ProductActionServiceTests
             track.IsManuallyFrozen = true;
             Assert.Empty(ProductActionService.DatasetActions(specification, track, false, false, Full));
         }
+    }
+
+    [Theory]
+    [InlineData(null, 0, false)]
+    [InlineData(0, null, false)]
+    [InlineData(-1, 0, false)]
+    [InlineData(1, 1, false)]
+    [InlineData(0, 0, true)]
+    [InlineData(1, 0, true)]
+    public void OnlyNewHoldsNeedAnAuthoritativeBase(int? edition, int? update, bool eligible) {
+        var available = BathymetricSurfaceService.HasPublishedVersion(edition, update);
+        Assert.Equal(eligible, available);
+        ProductAction[] Actions(ProductExportTrackRecord? track) =>
+            ProductActionService.DatasetActions(ProductSpecification.S102, track, false, false, Full, available);
+        Assert.Equal(eligible, Actions(null).Contains(ProductAction.Hold));
+        var existing = Track(ProductSpecification.S102, "BATHY", ProductState.Idle);
+        Assert.Contains(ProductAction.Hold, Actions(existing));
+        existing.IsManuallyFrozen = true;
+        Assert.Contains(ProductAction.Release, Actions(existing));
+        existing.HasActiveWork = true;
+        Assert.Empty(Actions(existing));
+        existing.HasActiveWork = false;
+        existing.HasLiveExecutionLease = true;
+        Assert.Empty(Actions(existing));
+    }
+
+    [Fact]
+    public void ReplacingEitherMemberInvalidatesTheObservedPackage() {
+        var id = Guid.NewGuid();
+        var primary = Guid.NewGuid();
+        var mapped = Guid.NewGuid();
+        var observed = ActionSnapshot.Package(id, primary, mapped);
+        Assert.NotEqual(observed, ActionSnapshot.Package(id, Guid.NewGuid(), mapped));
+        Assert.NotEqual(observed, ActionSnapshot.Package(id, primary, Guid.NewGuid()));
+        Assert.NotEqual(observed, ActionSnapshot.Package(Guid.NewGuid(), primary, mapped));
+        Assert.NotEqual(observed, ActionSnapshot.Dataset(primary));
+        Assert.NotEqual(ActionSnapshot.Dataset(primary), ActionSnapshot.Dataset(mapped));
     }
 
     [Fact]

@@ -37,6 +37,8 @@ namespace ProductCatalogueAPI.Contracts
             public PackageControlResponse? PackageControl { get; set; }
             /// <summary>Commands on the root package or standalone dataset; nested member commands have independent scope.</summary>
             public ProductAction[] AvailableActions { get; set; } = [];
+            /// <summary>Echo in X-Action-Snapshot when publishing, discarding, validating or cataloguing this candidate.</summary>
+            public string? ActionSnapshot { get; set; }
             /// <summary>Gets the independent workflow of a bathymetric AOI.</summary>
             [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
             public ExternalProductExportResponse? BathymetricSurface { get; set; }
@@ -83,6 +85,8 @@ namespace ProductCatalogueAPI.Contracts
             public required IReadOnlyList<ProductDetailMemberResponse> Members { get; init; }
             /// <summary>Commands scoped to the root resource.</summary>
             public ProductAction[] AvailableActions { get; set; } = [];
+            /// <summary>Echo in X-Action-Snapshot when publishing, discarding, validating or cataloguing this candidate.</summary>
+            public string? ActionSnapshot { get; set; }
             /// <summary>Package mutation preconditions, independent of permissions.</summary>
             public PackageControlResponse? PackageControl { get; set; }
         }
@@ -106,6 +110,12 @@ namespace ProductCatalogueAPI.Contracts
             bool Discarded, string? ErrorMessage, DateTime? UpdatedAtUtc, IReadOnlyList<ProductArtifactLinkResponse> ValidationArtifacts) {
             /// <summary>Commands scoped to this member dataset.</summary>
             public ProductAction[] AvailableActions { get; init; } = [];
+            /// <summary>Echo in X-Action-Snapshot when publishing, discarding, validating or cataloguing this candidate.</summary>
+            public string? ActionSnapshot { get; init; }
+            /// <summary>Latest catalogue attempt on this accepted revision.</summary>
+            public ScheduledJobState? CatalogueJobState { get; init; }
+            /// <summary>Mode of the confirmed handoff.</summary>
+            public SendToIcEncMode? DeliveryMode { get; init; }
         }
 
         public class ProductHistoryResponse
@@ -180,6 +190,9 @@ namespace ProductCatalogueAPI.Contracts
             public int OpenErrors { get; set; }
             public int Processing { get; set; }
             public int AwaitingIcEnc { get; set; }
+            /// <summary>Distinct accepted export tracks awaiting catalogue completion, including recovery.</summary>
+            public int AwaitingCatalogue { get; set; }
+            /// <summary>Distinct export tracks held directly or by their package.</summary>
             public int Paused { get; set; }
         }
 

@@ -47,8 +47,8 @@ public interface IEncPackageRepository
     Task<EncPackage?> GetCurrentForDatasetAsync(string datasetName, ProductSpecification specification, CancellationToken token) => Task.FromResult<EncPackage?>(null);
 
     Task<EncPackage?> GetByIdAsync(Guid packageId, CancellationToken cancellationToken = default);
-    /// <summary>Atomically discards both unsent member candidates for the exact snapshot.</summary>
-    Task<EncPackageDiscardResult> TryDiscardPackageAsync(Guid expectedPackageId, string actor, DateTime nowUtc, CancellationToken cancellationToken = default);
+    /// <summary>Atomically discards both unsent member candidates when the observed revision set still matches.</summary>
+    Task<EncPackageDiscardResult> TryDiscardPackageAsync(Guid expectedPackageId, string actor, DateTime nowUtc, CancellationToken cancellationToken = default, string? snapshot = null);
     /// <summary>Atomically discards both eligible members and retains the cumulative source baseline for automatic replacement.</summary>
     /// <param name="expectedPackageId">The exact snapshot whose members must both remain eligible.</param>
     /// <param name="nowUtc">The UTC instant recorded in immutable discard history.</param>

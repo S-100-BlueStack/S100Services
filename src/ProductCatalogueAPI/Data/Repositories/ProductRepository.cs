@@ -576,10 +576,13 @@ public sealed class ProductRepository(DbConnectionFactory connectionFactory) : I
     /// <inheritdoc/>
     public async Task<bool> ClearManualFreezeAsync(Guid trackId, string? owner, DateTime occurredAtUtc, CancellationToken cancellationToken = default) {
         using var connection = _connectionFactory.Create();
-        return await connection.QuerySingleAsync<bool>(new CommandDefinition("""
+        return await connection.QuerySingleAsync<bool>(new CommandDefinition($$"""
             DELETE FROM dbo.ProductExportTrackFreezeHold
             WHERE product_export_track_id = @TrackId
-              AND EXISTS (SELECT 1 FROM dbo.ProductExportTrack t WHERE t.product_export_track_id = @TrackId AND t.product_specification = 'S102')
+              AND EXISTS (SELECT 1 FROM dbo.ProductExportTrack t WITH (UPDLOCK,HOLDLOCK)
+                  JOIN dbo.Product p ON p.product_id = t.product_id
+                  WHERE t.product_export_track_id = @TrackId AND t.product_specification = 'S102'
+                    AND NOT {{ActiveWorkPredicate(locked: true)}})
               AND NOT EXISTS (
                 SELECT 1 FROM dbo.Job j
                 JOIN dbo.ProductRevision r ON r.product_revision_id = j.revision_id
@@ -786,6 +789,10 @@ public sealed class ProductRepository(DbConnectionFactory connectionFactory) : I
                CONVERT(bit, CASE WHEN confirmed.status = 'Delivered' THEN 1 ELSE 0 END) AS HasDeliveredEvidence,
                CONVERT(bit, CASE WHEN confirmed.status = 'Accepted' THEN 1 ELSE 0 END) AS HasAcceptedEvidence,
                confirmed.mode AS ConfirmedDeliveryMode,
+               CASE WHEN t.state = 12 AND latest.edition_number = t.candidate_edition AND latest.update_number = t.candidate_update THEN
+                   (SELECT TOP (1) cj.state FROM dbo.Job cj WHERE cj.job_type = 6 AND
+                       (cj.revision_id = latest.product_revision_id OR cj.related_revision_id = latest.product_revision_id)
+                    ORDER BY cj.created_at_utc DESC, cj.job_id DESC) END AS CatalogueJobState,
                (SELECT MAX(retired.edition_number) FROM dbo.ProductStateHistory retired
                 WHERE retired.product_export_track_id = t.product_export_track_id
                   AND retired.error_code = 'ENC_PACKAGE_ACKNOWLEDGED') AS AcknowledgedEdition

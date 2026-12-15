@@ -174,6 +174,9 @@ public sealed record ScheduledJobStatus(Guid JobId, Guid OperationId, ScheduledJ
     DateTimeOffset CreatedAtUtc, DateTimeOffset AvailableAtUtc, DateTimeOffset? FinishedAtUtc, int Attempt,
     int MaxAttempts, bool CancellationRequested, JobFailureCode? LastFailure)
 {
+    /// <summary>Actual reservations for this publication job. Receipt success alone gives no transfer guarantee.</summary>
+    public JobDelivery[] Deliveries { get; init; } = [];
+
     /// <summary>Whether SQL UTC has passed the running lease deadline.</summary>
     public bool LeaseExpired { get; init; }
 
@@ -204,6 +207,9 @@ public sealed record ScheduledJobStatus(Guid JobId, Guid OperationId, ScheduledJ
     /// <summary>Exact revision for a job targeting one candidate, when assigned.</summary>
     public Guid? RevisionId { get; init; }
 }
+
+/// <summary>Current evidence for one exact transfer. Delivered awaits a decision. Simulation never implies a live transfer.</summary>
+public sealed record JobDelivery(Guid JobId, Guid DeliveryId, Guid RevisionId, string DatasetName, string ProductSpecification, string Status, string Mode);
 
 /// <summary>Requests a scan tick. Only implemented recurring jobs are admitted.</summary>
 public sealed record EnqueueRecurringJob(Guid RequestId, ScheduledJobType JobType);

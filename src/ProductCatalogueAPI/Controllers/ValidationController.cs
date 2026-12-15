@@ -22,15 +22,16 @@ public sealed class ValidationController(IEncPackageRepository packages, EncCata
     /// <param name="datasetName">Canonical S-101 package name.</param>
     /// <param name="productSpecification">S-101 only; S-57 never enters technical validation.</param>
     /// <param name="token">Cancels admission before commit.</param>
+    /// <param name="snapshot">X-Action-Snapshot from the observed candidate. Rejection acknowledgement uses exact delivery IDs instead.</param>
     /// <returns>HTTP 202 for a queued validation, or HTTP 409 when the current candidate is ineligible.</returns>
     [HttpPost("datasets/{datasetName}/validations")]
-    public async Task<IActionResult> ValidateAsync(string datasetName, [FromQuery, Required, SwaggerAllowedValues(ProductSpecificationNames.S101)] string productSpecification, CancellationToken token) {
+    public async Task<IActionResult> ValidateAsync(string datasetName, [FromQuery, Required, SwaggerAllowedValues(ProductSpecificationNames.S101)] string productSpecification, CancellationToken token, [FromHeader(Name = ActionSnapshot.Header)] string? snapshot = null) {
         if (!ScheduledEncWorkflow.ValidName(datasetName) || !ProductSpecificationNames.TryParse(productSpecification, out var specification) || specification != ProductSpecification.S101)
             return BadRequest("Provide a canonical S-101 package name.");
         var package = await packages.GetCurrentForDatasetAsync(datasetName, ProductSpecification.S101, token);
         if (package is null)
             return Conflict("The selected package build is unavailable.");
-        var jobId = await versions.RecoverValidationAsync(package.SourceDatasetName, package.Id, true, token);
+        var jobId = await versions.RecoverValidationAsync(package.SourceDatasetName, package.Id, true, token, snapshot ?? "");
         return jobId is Guid id
             ? AcceptedAtRoute(JobsController.StatusRoute, new { id }, new { jobId = id, packageName = package.SourceDatasetName })
             : Conflict("No exhausted validation matches the current S-128 bases and unprotected candidate.");

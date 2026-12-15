@@ -17,9 +17,12 @@ namespace ProductCatalogueAPI.Services.Distribution;
 public sealed class ScheduledPublication(ScheduledJobRepository jobs, IOptionsMonitor<SendToIcEncOptions> enc,
     EncCatalogueVersionFence versions, TimeProvider clock, IS128Catalogue catalogue)
 {
+    internal Task<bool> CanPublishAsync(EncPackage package, ProductExportTrackRecord? primary, ProductExportTrackRecord? mapped, CancellationToken token) =>
+        versions.CanPublishAsync(package, primary, mapped, token);
+
     /// <summary>Persists the selected mode and candidate identities before assigning a lease.</summary>
-    internal Task<Guid?> QueuePairAsync(string name, Guid packageId, EncPackageSendMember[] members, CancellationToken token, SendToIcEncMode mode = SendToIcEncMode.Live) =>
-        mode is SendToIcEncMode.Live or SendToIcEncMode.Simulation ? jobs.QueuePublicationAsync(new PublicationWork(name, ProductSpecification.S101, mode, packageId, members), token) : Task.FromResult<Guid?>(null);
+    internal Task<Guid?> QueuePairAsync(string name, Guid packageId, EncPackageSendMember[] members, CancellationToken token, SendToIcEncMode mode = SendToIcEncMode.Live, string? snapshot = null) =>
+        mode is SendToIcEncMode.Live or SendToIcEncMode.Simulation ? jobs.QueuePublicationAsync(new PublicationWork(name, ProductSpecification.S101, mode, packageId, members), token, snapshot) : Task.FromResult<Guid?>(null);
 
     /// <summary>Queues a single independent bathymetric candidate on the common publication slot.</summary>
     internal Task<Guid?> QueueBathymetricAsync(EncPackageSendMember member, int publishedEdition, SendToIcEncMode mode, CancellationToken token) =>
