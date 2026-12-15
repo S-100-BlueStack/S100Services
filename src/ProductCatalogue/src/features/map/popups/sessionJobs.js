@@ -51,17 +51,35 @@ export function createSessionJobs({ request, current, publish, reconcile, onTerm
   };
 }
 
-export function showSessionJob(container, message) {
-  let line = container.querySelector(".popup-job-status");
+export function showSessionJob(section, message) {
+  const children = Array.from(section.children);
+  let row = children.find((child) => child.classList.contains("popup-job-row"));
   if (!message) {
-    line?.remove();
+    row?.remove();
     return;
   }
-  if (!line) {
-    line = document.createElement("small");
-    line.className = "popup-job-status popup-label";
-    line.setAttribute("role", "status");
-    container.appendChild(line);
+  if (!row) {
+    row = document.createElement("div");
+    row.className = "popup-row popup-job-row";
+    const label = document.createElement("span");
+    label.className = "popup-label";
+    label.textContent = "Jobs";
+    const value = document.createElement("span");
+    value.className = "popup-value popup-job-status";
+    value.setAttribute("role", "status");
+    row.append(label, value);
+    // Keep ENC jobs above the member table and standalone jobs beside Status.
+    // Job-only updates reconcile this row without replacing focused metadata.
+    const statusIndex = children.findIndex((child) =>
+      child.classList.contains("popup-dataset-status")
+    );
+    const before =
+      children.find((child) => child.classList.contains("popup-product-table-wrapper")) ??
+      (statusIndex >= 0 ? children[statusIndex + 1] : null) ??
+      null;
+    section.insertBefore(row, before);
   }
-  if (line.textContent !== message) line.textContent = message;
+  const value = row.children[1];
+  const text = message.replaceAll(" · ", "\n");
+  if (value.textContent !== text) value.textContent = text;
 }

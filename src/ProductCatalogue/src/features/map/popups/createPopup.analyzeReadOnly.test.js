@@ -2,6 +2,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { readFile } from "node:fs/promises";
 import { createPopupProductMetadataColumns } from "./popupProductMetadata.js";
+import { normalizeElectronicProductResponse } from "../../data/normalizers/productResponse.js";
+import { createValidationViewerAction } from "../../validationViewer/ui/validationViewerAction.js";
+import { showSessionJob } from "./sessionJobs.js";
 import {
   formatElectronicProductStatus,
   resolveElectronicProductDisplayStatus,
@@ -13,6 +16,8 @@ class TestNode {
     this.children = [];
     this.className = "";
     this.attributes = {};
+    this.dataset = {};
+    this.listeners = new Map();
     this.style = { setProperty() {} };
     this.isConnected = false;
     this.classList = {
@@ -21,8 +26,7 @@ class TestNode {
   }
 
   appendChild(child) {
-    this.children.push(child);
-    return child;
+    return this.insertBefore(child, null);
   }
 
   append(...children) {
@@ -30,17 +34,38 @@ class TestNode {
   }
 
   insertBefore(child, sibling) {
+    child.remove();
     const index = this.children.indexOf(sibling);
     this.children.splice(index < 0 ? this.children.length : index, 0, child);
+    child.parent = this;
     return child;
   }
 
   remove() {
-    this.removed = true;
+    if (this.parent) {
+      this.parent.children = this.parent.children.filter((child) => child !== this);
+      this.parent = null;
+    }
   }
 
   replaceChildren(...children) {
-    this.children = children;
+    for (const child of [...this.children]) child.remove();
+    this.append(...children);
+  }
+
+  addEventListener(name, callback) {
+    this.listeners.set(name, callback);
+  }
+
+  querySelectorAll(selector) {
+    return this.children.flatMap((child) => [
+      ...(child.classList.contains(selector.slice(1)) ? [child] : []),
+      ...child.querySelectorAll(selector),
+    ]);
+  }
+
+  querySelector(selector) {
+    return this.querySelectorAll(selector)[0] ?? null;
   }
 
   setAttribute(name, value) {
@@ -58,6 +83,8 @@ async function loadPopupWithReadOnlyDependencies(graphicContext, actionCapture =
   const namespace = `__analyzeReadOnlyPopupTest${Math.random().toString(36).slice(2)}`;
   globalThis[namespace] = {
     createPopupProductMetadataColumns,
+    createValidationViewerAction,
+    showSessionJob,
     formatElectronicProductStatus,
     resolveElectronicProductDisplayStatus,
     resolveProductContext: () => graphicContext,
@@ -246,4 +273,153 @@ test("Analyze popup uses only page-owned workflow actions and updates without a 
   popup.isConnected = false;
   assert.equal(capture.updated[0][0].isCurrent(), false);
   assert.equal(await capture.updated[0][0].onClick(), false);
+});
+
+function currentPackageFixture() {
+  const names = ["PRIMARY", "SECONDARY"];
+  const ids = [
+    "11111111-1111-4111-8111-111111111111",
+    "22222222-2222-4222-8222-222222222222",
+    "33333333-3333-4333-8333-333333333333",
+    "44444444-4444-4444-8444-444444444444",
+  ];
+  const link = (index, fileName) => ({
+    Id: ids[index],
+    FileName: fileName,
+    Url: `/artifact/${ids[index]}/download`,
+  });
+  const detail = normalizeElectronicProductResponse(
+    {
+      Data: {
+        Name: names[0],
+        Status: 15,
+        Members: names.map((name, index) => ({
+          DatasetName: name,
+          ProductSpecification: index === 0 ? "S-101" : "S-57",
+          CurrentEdition: 1,
+          CurrentUpdate: 0,
+          CandidateEdition: 2,
+          CandidateUpdate: 0,
+          Status: 15,
+          ValidationArtifacts:
+            index === 0
+              ? [
+                  link(0, `${name}.vld`),
+                  link(1, `${name}.zip`),
+                  link(2, `${name}-validation-summary.json`),
+                ]
+              : [link(3, `${name}.vld`)],
+        })),
+      },
+    },
+    names[0]
+  );
+  return {
+    ids,
+    context: {
+      datasetName: names[0],
+      workUnit: {
+        kind: "package",
+        members: [
+          { key: "s101", label: "S-101", exportStandard: "S100" },
+          { key: "s57", label: "S-57", exportStandard: "S57" },
+        ],
+      },
+    },
+    graphic: {
+      attributes: {
+        ...detail,
+        workUnitStatus: {
+          packageStatus: 4,
+          members: [
+            { key: "s101", datasetName: names[0], status: 15 },
+            { key: "s57", datasetName: names[1], status: 15 },
+          ],
+        },
+      },
+    },
+  };
+}
+
+test("current package popup exposes compact VLD, ZIP and summary actions for exact member links", async (t) => {
+  setupDocument(t);
+  const { context, graphic, ids } = currentPackageFixture();
+  const createPopup = await loadPopupWithReadOnlyDependencies(context);
+  const popup = createPopup({ readOnly: true }).content({ graphic });
+  const buttons = popup.querySelectorAll(".pc-validation-viewer-action");
+  assert.deepEqual(
+    buttons.map((button) => button.textContent),
+    ["View report", "View report"]
+  );
+  assert.deepEqual(
+    buttons.map((button) => button.dataset.validationViewerKey),
+    [`/artifact/${ids[0]}/download`, `/artifact/${ids[3]}/download`]
+  );
+  const icons = popup.querySelectorAll(".popup-validation-file__download-icon");
+  assert.deepEqual(
+    icons.map((icon) => icon.download),
+    ["PRIMARY.vld", "SECONDARY.vld"]
+  );
+  assert.deepEqual(
+    icons.map((icon) => icon.children[0].icon),
+    ["download", "download"]
+  );
+  const downloads = popup.querySelectorAll(".popup-validation-file__download");
+  assert.equal(downloads[1].textContent, "Download ZIP");
+  assert.equal(downloads[2].textContent, "Download summary");
+  assert.equal(downloads[2].download, "PRIMARY-validation-summary.json");
+  assert.equal(downloads[2].attributes["aria-label"], "Download PRIMARY-validation-summary.json");
+});
+
+test("Analyze job status is a stable status row above the member table and never a footer", async (t) => {
+  setupDocument(t);
+  const { context, graphic } = currentPackageFixture();
+  const createPopup = await loadPopupWithReadOnlyDependencies(context);
+  let message = "Validation queued · Export in progress";
+  let refresh;
+  const popup = createPopup({
+    readOnly: true,
+    readOnlyActions: {
+      jobMessage: () => message,
+      subscribe(callback) {
+        refresh = callback;
+        return () => {};
+      },
+    },
+  }).content({ graphic });
+  const section = popup.querySelector(".popup-section");
+  const row = section.querySelector(".popup-job-row");
+  const table = section.querySelector(".popup-product-table-wrapper");
+  assert.ok(row);
+  assert.equal(row.parent, section);
+  assert.equal(section.children[section.children.indexOf(table) - 1], row);
+  assert.equal(row.children[0].textContent, "Jobs");
+  assert.equal(row.children[1].textContent, "Validation queued\nExport in progress");
+  assert.equal(row.children[1].attributes.role, "status");
+  message = "Validation job completed";
+  refresh();
+  assert.equal(section.querySelector(".popup-job-row"), row);
+  assert.equal(section.querySelector(".popup-product-table-wrapper"), table);
+  assert.equal(row.children[1].textContent, message);
+  message = "";
+  refresh();
+  assert.equal(section.querySelector(".popup-job-row"), null);
+  assert.equal(section.querySelector(".popup-product-table-wrapper"), table);
+});
+
+test("standalone job status sits beside Status and preserves subsequent metadata", (t) => {
+  setupDocument(t);
+  const section = new TestNode();
+  const status = new TestNode();
+  status.className = "popup-row popup-dataset-status";
+  const scale = new TestNode();
+  section.append(status, scale);
+  showSessionJob(section, "Publication queued");
+  const row = section.querySelector(".popup-job-row");
+  assert.ok(row);
+  assert.deepEqual(section.children, [status, row, scale]);
+  showSessionJob(section, "Publication in progress");
+  assert.deepEqual(section.children, [status, row, scale]);
+  showSessionJob(section, "");
+  assert.deepEqual(section.children, [status, scale]);
 });

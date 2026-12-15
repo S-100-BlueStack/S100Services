@@ -33,7 +33,8 @@ export function validateReviewPackage(resolution) {
       unit?.kind === "package" &&
       unit.identityKey &&
       Array.isArray(members) &&
-      members.length >= 1 && members.length <= 2 &&
+      members.length >= 1 &&
+      members.length <= 2 &&
       contexts?.length === members.length &&
       new Set(members.map((member) => member.key)).size === members.length &&
       new Set(members.map((member) => reviewDatasetKey(member.datasetName))).size === members.length

@@ -12,6 +12,11 @@ export function normalizeProductArtifact(value) {
     mediaType: read("mediaType"),
     createdAtUtc: read("createdAtUtc"),
     url,
+    ...Object.fromEntries(
+      ["datasetName", "revisionId", "kind"]
+        .map((key) => [key, read(key)])
+        .filter(([, field]) => field != null)
+    ),
   };
 }
 

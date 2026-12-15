@@ -38,7 +38,9 @@ export function refreshReadOnlyDataSourcePopup(graphic) {
   if (!fields) return;
   section.replaceChildren();
   renderAttributeRows(section, graphic.attributes, fields);
-  void datasetSessions.get(graphic)?.refresh();
+  const session = datasetSessions.get(graphic);
+  session?.render();
+  void session?.refresh();
 }
 
 function createDataSourcePopupContent({ source, graphic }) {
@@ -63,7 +65,7 @@ function createDataSourcePopupContent({ source, graphic }) {
       document.body
     ) {
       container.className = "popup-container popup-container--with-action-bar";
-      mountDatasetActions(container, graphic, attributes.datasetName);
+      mountDatasetActions(container, section, graphic, attributes.datasetName);
     }
     container.appendChild(section);
     if (graphic && typeof graphic === "object") {
@@ -104,7 +106,11 @@ function renderAttributeRows(section, attributes, fields = DISPLAY_FIELDS) {
       continue;
     }
 
-    section.appendChild(createAttributeRow(field.label, value));
+    const row = createAttributeRow(field.label, value);
+    if (normalizeAttributeName(field.fieldName) === "status") {
+      row.classList.add("popup-dataset-status");
+    }
+    section.appendChild(row);
     renderedRows += 1;
   }
 
@@ -180,7 +186,7 @@ function closeOwnedDropdownWhenDisconnected(container, actionBar) {
 }
 
 /** Uses the same popup controls for independent S-102 mutations without manufacturing an ENC package. */
-function mountDatasetActions(container, graphic, datasetName) {
+function mountDatasetActions(container, section, graphic, datasetName) {
   datasetSessions.get(graphic)?.destroy();
   const source = graphic.layer?.appSourceDefinition;
   const layer = graphic.layer;
@@ -241,7 +247,8 @@ function mountDatasetActions(container, graphic, datasetName) {
     }));
   }
   function render() {
-    showSessionJob(container, session.jobMessage());
+    if (!current()) return;
+    showSessionJob(section, session.jobMessage());
     if (bar) updatePopupActionBar(bar, { providedActions: descriptors() });
   }
   bar = createPopupActionBar({ providedActions: descriptors() });
@@ -266,7 +273,7 @@ function mountDatasetActions(container, graphic, datasetName) {
       }, 15000);
     }
   }
-  const handle = { destroy, refresh: session.refresh };
+  const handle = { destroy, refresh: session.refresh, render };
   datasetSessions.set(graphic, handle);
   observer.observe(document.body, { childList: true, subtree: true });
   check();

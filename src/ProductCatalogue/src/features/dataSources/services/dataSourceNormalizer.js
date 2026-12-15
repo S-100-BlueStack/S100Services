@@ -304,7 +304,9 @@ function normalizeElectronicPackage(attributes, source, datasetName) {
 
   const members = (source.workUnit.members ?? []).flatMap((declaration) => {
     const transport = source.normalizer.packageMembers[declaration.key];
-    const member = transport ? readFirstDefined(pkg, [transport.field], { includeNull: true }) : undefined;
+    const member = transport
+      ? readFirstDefined(pkg, [transport.field], { includeNull: true })
+      : undefined;
     // An explicit null secondary member is a valid S-101-only package, not an incomplete response.
     if (member === null && declaration.key !== source.workUnit.primaryMemberKey) return [];
     const memberDatasetName = normalizeText(readFirstDefined(member, ["datasetName"]));
@@ -318,12 +320,14 @@ function normalizeElectronicPackage(attributes, source, datasetName) {
     ) {
       throw new Error(`${source.label} returned contradictory package member identity.`);
     }
-    return [{
-      key: declaration.key,
-      datasetName: memberDatasetName,
-      status: normalizeElectronicProductStatus(readFirstDefined(member, ["status"])),
-      errorMessage: readPackageStatusMessage(member),
-    }];
+    return [
+      {
+        key: declaration.key,
+        datasetName: memberDatasetName,
+        status: normalizeElectronicProductStatus(readFirstDefined(member, ["status"])),
+        errorMessage: readPackageStatusMessage(member),
+      },
+    ];
   });
 
   // Package.Status is authoritative even when a member track is incomplete.
@@ -368,8 +372,13 @@ export function normalizeTargetedElectronicStatus(payload, source, requestedData
     { aoi: true }
   );
   const names = workUnitMetadata.members ?? {};
-  const requiredMembers = source.workUnit.members.filter(({ key }) => key === source.workUnit.primaryMemberKey ||
-    readFirstDefined(pkg, [source.normalizer.packageMembers[key]?.field ?? key], { includeNull: true }) !== null);
+  const requiredMembers = source.workUnit.members.filter(
+    ({ key }) =>
+      key === source.workUnit.primaryMemberKey ||
+      readFirstDefined(pkg, [source.normalizer.packageMembers[key]?.field ?? key], {
+        includeNull: true,
+      }) !== null
+  );
   if (
     status === undefined ||
     !workUnitStatus ||

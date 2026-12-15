@@ -17,7 +17,10 @@ export function projectReviewComparison(product) {
   const members = isPackage ? product.members : [product];
   if (
     !Array.isArray(members) ||
-    (isPackage && (members.length < 1 || members.length > 2 || product.workUnit.members?.length !== members.length))
+    (isPackage &&
+      (members.length < 1 ||
+        members.length > 2 ||
+        product.workUnit.members?.length !== members.length))
   ) {
     return null;
   }

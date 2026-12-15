@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { normalizeElectronicProductResponse } from "./productResponse.js";
+import { getValidationViewerArtifact } from "../../validationViewer/domain/validationViewerArtifact.js";
 
 test("refactored detail retains both members and selects the requested member's version", () => {
   const part = "12345678-1234-1234-1234-123456789abc";
@@ -151,4 +152,102 @@ test("other product specifications do not become ENC members through detail adap
     assert.equal(result.packageStatusObservation, undefined);
     assert.deepEqual(result.exportMetadata.items, []);
   }
+});
+
+const reportId = "12345678-1234-1234-1234-123456789abc";
+const secondId = "22345678-1234-1234-1234-123456789abc";
+const currentLink = (id, name, extra = {}) => ({
+  Id: id,
+  FileName: `${name}.vld`,
+  MediaType: "text/plain",
+  CreatedAtUtc: "2026-12-14T11:44:54Z",
+  Url: `/artifact/${id}/download`,
+  ...extra,
+});
+const detailWithReports = (sourceLinks, mappedLinks) => ({
+  Data: {
+    Name: "SOURCE",
+    Status: 15,
+    Members: [
+      {
+        DatasetName: "SOURCE",
+        ProductSpecification: "S-101",
+        CandidateEdition: 2,
+        CandidateUpdate: 0,
+        Status: 15,
+        ValidationArtifacts: sourceLinks,
+      },
+      {
+        DatasetName: "MAPPED",
+        ProductSpecification: "S-57",
+        CandidateEdition: 3,
+        CandidateUpdate: 1,
+        Status: 15,
+        ValidationArtifacts: mappedLinks,
+      },
+    ],
+  },
+});
+
+test("current candidate VLD links retain their enclosing member owner for either requested member", () => {
+  const payload = detailWithReports(
+    [currentLink(reportId, "SOURCE")],
+    [currentLink(secondId, "MAPPED")]
+  );
+  for (const requested of ["SOURCE", "MAPPED"]) {
+    const result = normalizeElectronicProductResponse(payload, requested);
+    for (const [standard, owner, other, id] of [
+      ["S100", "SOURCE", "MAPPED", reportId],
+      ["S57", "MAPPED", "SOURCE", secondId],
+    ]) {
+      const [artifact] = result.exportMetadata.byStandard[standard].validationArtifacts;
+      assert.equal(artifact.datasetName, owner);
+      assert.equal(artifact.revisionId, undefined);
+      assert.equal(artifact.kind, undefined);
+      assert.equal(getValidationViewerArtifact(artifact, owner)?.id, id);
+      assert.equal(getValidationViewerArtifact(artifact, other), null);
+    }
+  }
+  assert.equal(payload.Data.Members[0].ValidationArtifacts[0].datasetName, undefined);
+});
+
+test("current candidate links reject conflicting owners and unsafe routes without inventing provenance", () => {
+  const payload = detailWithReports(
+    [
+      currentLink(reportId, "SOURCE", { DatasetName: "MAPPED" }),
+      currentLink(reportId, "SOURCE", { datasetName: "SOURCE", DatasetName: "MAPPED" }),
+      currentLink(reportId, "SOURCE", {
+        Url: `https://foreign.example/artifact/${reportId}/download`,
+      }),
+      currentLink(secondId, "SOURCE", { Kind: "IcEncReport", RevisionId: "revision" }),
+    ],
+    []
+  );
+  const result = normalizeElectronicProductResponse(payload, "SOURCE");
+  const artifacts = result.exportMetadata.byStandard.S100.validationArtifacts;
+  assert.equal(artifacts.length, 1);
+  assert.equal(artifacts[0].kind, "IcEncReport");
+  assert.equal(artifacts[0].revisionId, "revision");
+  assert.equal(getValidationViewerArtifact(artifacts[0], "SOURCE"), null);
+});
+
+test("unowned legacy artifacts stay download-only and discarded candidates expose no links", () => {
+  const legacy = normalizeElectronicProductResponse({
+    Name: "SOURCE",
+    Exports: [
+      {
+        Type: "S101",
+        DatasetName: "SOURCE",
+        ValidationArtifacts: [currentLink(reportId, "SOURCE")],
+      },
+    ],
+  });
+  assert.equal(
+    getValidationViewerArtifact(legacy.exportMetadata.items[0].validationArtifacts[0], "SOURCE"),
+    null
+  );
+  const payload = detailWithReports([currentLink(reportId, "SOURCE")], []);
+  payload.Data.Members[0].Discarded = true;
+  const result = normalizeElectronicProductResponse(payload, "SOURCE");
+  assert.equal(result.exportMetadata.byStandard.S100, undefined);
 });

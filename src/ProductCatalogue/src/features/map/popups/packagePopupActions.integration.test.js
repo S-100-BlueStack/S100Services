@@ -1584,6 +1584,12 @@ test("SevenCs failure stays visible after successful validation job reconciliati
     const popup = h.open();
     await h.settle();
     assert.equal(popup.querySelector(".popup-job-status").textContent, "Validation in progress");
+    const section = popup.querySelector(".popup-section");
+    const jobRow = section.querySelector(".popup-job-row");
+    const memberTable = section.querySelector(".popup-product-table-wrapper");
+    assert.ok(jobRow);
+    assert.equal(jobRow.parentElement, section);
+    assert.equal(section.children[section.children.indexOf(memberTable) - 1], jobRow);
     const error = popup.querySelector(".popup-product-error");
     assert.ok(error);
     error.focus();
@@ -1591,6 +1597,8 @@ test("SevenCs failure stays visible after successful validation job reconciliati
     t.mock.timers.tick(15000);
     await h.settle();
     assert.equal(popup.querySelector(".popup-job-status").textContent, "Validation job completed");
+    assert.equal(section.querySelector(".popup-job-row"), jobRow);
+    assert.equal(section.querySelector(".popup-product-table-wrapper"), memberTable);
     assert.equal(popup.querySelector(".popup-product-error"), error);
     assert.equal(h.doc.activeElement, error);
     error.click();

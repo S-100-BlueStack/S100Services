@@ -807,7 +807,11 @@ R10 v2 uses a compact validation-file row inside each member column: **View repo
 with an icon-only download for a verified VLD, and **Download ZIP** for a single
 ZIP file. Exact filenames and download targets remain available through the
 controls' accessible names and download metadata. Multiple VLDs or ZIPs retain
-visible filenames to distinguish them. Other formats retain filename links.
+visible filenames to distinguish them. A single current member's exact
+`{datasetName}-validation-summary.json` uses **Download summary**; its original
+filename remains the accessible name, title and download filename. Other formats
+retain filename links. Current detail links inherit their enclosing member's
+identity during normalization, so the existing viewer can verify the exact owner.
 
 ## S-102 Main Map popup
 
@@ -830,7 +834,10 @@ popup session and focus. S-102 uses its independent action session and retains
 
 ### PC-SCHEDULER-JOBS-01 candidate
 
-The attached popup presents a secondary status line. The selected owner discovers active
+The attached popup presents a compact **Jobs** row within its status section, above
+the ENC member table or beside standalone Status. Multiple job messages wrap onto
+separate lines. Job-only updates reconcile that row without replacing the metadata
+or focused controls. The selected owner discovers active
 work independently of Product freshness. A validated HTTP 202 starts exact-ID observation
 and refreshes action eligibility in every mounted consumer of that owner. Newly
 discovered active jobs and changes in their state or cancellation flag also refresh

@@ -29,6 +29,17 @@
   border-bottom: none;
 }
 
+.popup-job-row {
+  align-items: start;
+}
+
+.popup-job-row .popup-job-status {
+  font-size: var(--pc-type-label);
+  font-weight: 400;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
 .popup-label {
   font-size: var(--pc-type-label);
   font-weight: 500;

@@ -110,16 +110,31 @@ export function createPackageActionSession({
       return datasetName && datasetName === resolved?.[key] ? [{ key, datasetName }] : [];
     });
     if (
-      !eligibleMembers.length ||
-      eligibleMembers.length !== [read(pkg, "S101"), read(pkg, "S57")].filter(Boolean).length
+      !members.length ||
+      members.length !== [read(pkg, "S101"), read(pkg, "S57")].filter(Boolean).length
     )
       return null;
     const revisions = {};
-    for (const { key } of eligibleMembers) {
+    for (const { key } of members) {
       const revision = read(read(pkg, key.toUpperCase()), "RevisionId");
       if (revision != null && !validId(revision)) return null;
       revisions[key] = revision ?? null;
     }
+    // Publication may target a subset; job ownership must still include every package member.
+    const publicationNames = read(actions, "PublicationDatasetNames");
+    const hasPublicationNames =
+      Object.hasOwn(actions, "PublicationDatasetNames") ||
+      Object.hasOwn(actions, "publicationDatasetNames");
+    const validPublicationNames =
+      Array.isArray(publicationNames) &&
+      new Set(publicationNames).size === publicationNames.length &&
+      publicationNames.every((name) => members.some(({ datasetName }) => datasetName === name));
+    // Older action snapshots omit the list. An explicit but invalid list must not authorize Send.
+    const eligibleMembers = !hasPublicationNames
+      ? members
+      : validPublicationNames
+        ? members.filter(({ datasetName }) => publicationNames.includes(datasetName))
+        : [];
     const controlVersion = read(actions, "ControlVersion");
     const validVersion = Number.isSafeInteger(controlVersion) && controlVersion >= 0;
     const rejectedDeliveryIds = read(actions, "RejectedDeliveryIds");
@@ -128,15 +143,15 @@ export function createPackageActionSession({
       Array.isArray(rejectedDeliveryIds) &&
       rejectedDeliveryIds.length > 0 &&
       rejectedDeliveryIds.length <= 2 &&
-      rejectedDeliveryIds.every((id) => /^[0-9a-f-]{36}$/i.test(id) && !acknowledgedDeliveries.has(id));
+      rejectedDeliveryIds.every(
+        (id) => /^[0-9a-f-]{36}$/i.test(id) && !acknowledgedDeliveries.has(id)
+      );
     return {
       packageId,
       owner: {
         packageId,
         packageName: canonicalSource,
-        members: Object.fromEntries(
-          eligibleMembers.map(({ key, datasetName }) => [key, datasetName])
-        ),
+        members: Object.fromEntries(members.map(({ key, datasetName }) => [key, datasetName])),
         revisions,
       },
       paused,
@@ -146,7 +161,7 @@ export function createPackageActionSession({
       canDiscard: allowed("Discard"),
       canAcknowledge,
       rejectedDeliveryIds: canAcknowledge ? rejectedDeliveryIds : [],
-      canSend,
+      canSend: allowed("Publish") && eligibleMembers.length > 0,
       canExport: allowed("Export"),
       canRetryValidation: allowed("RetryValidation"),
       canRetryRegistration: allowed("RetryRegistration"),
@@ -214,7 +229,16 @@ export function createPackageActionSession({
       liveVerified: Boolean(snapshot),
       identityKey,
       paused: snapshot?.paused ?? false,
-      primaryAction: snapshot?.canAcknowledge === true || simulatedAccept ? "accept" : snapshot?.canExport ? "export" : snapshot?.canRetryValidation ? "retryValidation" : snapshot?.canRetryRegistration ? "retryRegistration" : "send",
+      primaryAction:
+        snapshot?.canAcknowledge === true || simulatedAccept
+          ? "accept"
+          : snapshot?.canExport
+            ? "export"
+            : snapshot?.canRetryValidation
+              ? "retryValidation"
+              : snapshot?.canRetryRegistration
+                ? "retryRegistration"
+                : "send",
       eligibleMembers: snapshot?.eligibleMembers ?? [],
       restrictionCode,
       actionEligibility: {
@@ -314,9 +338,15 @@ export function createPackageActionSession({
       if (["retryRegistration", "retryValidation", "export"].includes(operation)) {
         snapshot = null;
         if (result.status !== 202 || !(result.data?.jobId ?? result.data?.JobId)) return false;
-        if (operation === "export") notify.info?.("Export queued", "The retained source observation will be retried.");
-        else if (operation === "retryValidation") notify.info?.("Validation queued", "The stored exchange set will be checked again.");
-        else notify.info?.("Registration queued", "The accepted candidates will be registered without redistribution.");
+        if (operation === "export")
+          notify.info?.("Export queued", "The retained source observation will be retried.");
+        else if (operation === "retryValidation")
+          notify.info?.("Validation queued", "The stored exchange set will be checked again.");
+        else
+          notify.info?.(
+            "Registration queued",
+            "The accepted candidates will be registered without redistribution."
+          );
         globalThis.window?.dispatchEvent?.(new CustomEvent("pc-package-action-refresh"));
         return true;
       }

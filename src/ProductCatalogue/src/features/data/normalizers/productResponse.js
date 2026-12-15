@@ -35,7 +35,6 @@ export function normalizeElectronicProductResponse(data, requestedDatasetName) {
     ? normalizePackageDetailStatus(packagePayload, packageStatus)
     : product.packageStatusObservation;
   return {
-    ...(product.singleMemberEncPackage === true ? { singleMemberEncPackage: true } : {}),
     ...(packageStatus !== undefined ? { packageStatus } : {}),
     ...(packageStatusObservation ? { packageStatusObservation } : {}),
     datasetName: readFirstDefined(product, ["datasetName", "DatasetName", "name", "Name"]),
@@ -110,12 +109,14 @@ function adaptCurrentProduct(product, requestedDatasetName) {
         status: read(member, "Status"),
         date: read(member, "UpdatedAtUtc"),
         errorMessage: read(member, "ErrorMessage"),
-        validationArtifacts: read(member, "ValidationArtifacts"),
+        validationArtifacts: bindCurrentMemberArtifacts(
+          read(member, "ValidationArtifacts"),
+          datasetName
+        ),
       });
     }
   }
-  normalized.singleMemberEncPackage = Boolean(observations.s101 && members.length === 1);
-  if (observations.s101 && (observations.s57 || normalized.singleMemberEncPackage)) {
+  if (observations.s101 && observations.s57) {
     const status = { 1: 0, 5: 5, 6: 3, 8: 8, 11: 2, 15: 4 }[read(product, "Status")];
     normalized.packageStatusObservation = {
       sourceDatasetName: source,
@@ -125,6 +126,31 @@ function adaptCurrentProduct(product, requestedDatasetName) {
     };
   }
   return normalized;
+}
+
+// ProductDetailMemberResponse owns links for its current candidate revision.
+// Link DTOs omit the owner; carry the enclosing member's verified identity forward
+// without guessing a revision ID or artifact kind from its filename.
+function bindCurrentMemberArtifacts(artifacts, datasetName) {
+  if (!Array.isArray(artifacts) || typeof datasetName !== "string" || !datasetName.trim()) {
+    return [];
+  }
+  const owner = datasetName.trim().toUpperCase();
+  return artifacts.flatMap((artifact) => {
+    if (!artifact || typeof artifact !== "object" || Array.isArray(artifact)) return [];
+    // Future DTOs may carry explicit ownership. Never overwrite conflicting evidence.
+    const claimedOwners = [artifact.DatasetName, artifact.datasetName].filter(
+      (value) => value != null
+    );
+    if (
+      claimedOwners.some(
+        (value) => typeof value !== "string" || value.trim().toUpperCase() !== owner
+      )
+    ) {
+      return [];
+    }
+    return [{ ...artifact, datasetName }];
+  });
 }
 
 function normalizePackageDetailStatus(payload, status) {

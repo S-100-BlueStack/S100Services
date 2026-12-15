@@ -185,17 +185,19 @@ export function createWorkspaceWorkUnitService({
       validateProduct(requested, sourceById.get(requestedMember.sourceId), requestedDatasetName);
 
       const metadata = await detail(requestedProduct.datasetName);
-      const concreteMembers = members.filter((member) => metadata.singleMemberEncPackage !== true || member.key === primary.key).map((member) => {
-        const name = text(metadata.workUnitMetadata?.members?.[member.key]?.datasetName);
-        requireContract(name, `Package member ${member.key} has no dataset identity.`);
-        return Object.freeze({
-          key: member.key,
-          label: member.label,
-          exportStandard: member.exportStandard,
-          sourceId: member.sourceId,
-          datasetName: name,
+      const concreteMembers = members
+        .filter((member) => metadata.singleMemberEncPackage !== true || member.key === primary.key)
+        .map((member) => {
+          const name = text(metadata.workUnitMetadata?.members?.[member.key]?.datasetName);
+          requireContract(name, `Package member ${member.key} has no dataset identity.`);
+          return Object.freeze({
+            key: member.key,
+            label: member.label,
+            exportStandard: member.exportStandard,
+            sourceId: member.sourceId,
+            datasetName: name,
+          });
         });
-      });
       requireContract(
         new Set(concreteMembers.map((member) => identity(member.datasetName))).size ===
           concreteMembers.length,
@@ -221,7 +223,11 @@ export function createWorkspaceWorkUnitService({
       // A secondary entry must agree with the representative's current mapping.
       // Otherwise a remapped member could publish an obsolete package identity.
       const canonicalMetadata = await detail(primaryName);
-      requireContract((canonicalMetadata.singleMemberEncPackage === true) === (metadata.singleMemberEncPackage === true), "Canonical package membership changed.");
+      requireContract(
+        (canonicalMetadata.singleMemberEncPackage === true) ===
+          (metadata.singleMemberEncPackage === true),
+        "Canonical package membership changed."
+      );
       for (const member of concreteMembers) {
         requireContract(
           identity(canonicalMetadata.workUnitMetadata?.members?.[member.key]?.datasetName) ===

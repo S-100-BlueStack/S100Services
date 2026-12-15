@@ -128,7 +128,10 @@ test("presentation fixtures support Resume, exact eligible Send counts and Accep
       outcomeText: "S-101 will be committed; the failed S-57 candidate will not be committed.",
     }),
   });
-  assert.equal(accept.actions[2].helpText, "Acknowledge rejected candidates without retiring accepted peers.");
+  assert.equal(
+    accept.actions[2].helpText,
+    "Acknowledge rejected candidates without retiring accepted peers."
+  );
   assert.equal(accept.actions[2].id, first.actions[2].id);
   assert.equal(accept.actions[2].label, "Accept");
   assert.equal(accept.actions[2].icon, "check");
@@ -461,7 +464,10 @@ test("the existing Accept slot requires verified backend permission and current 
   assert.deepEqual(calls, ["accept"]);
   assert.equal(confirmations[0].title, "Accept IC-ENC results?");
   assert.equal(confirmations[0].confirmText, "Accept");
-  assert.match(confirmations[0].message, /Rejected candidates will be retired; accepted and delivered peers remain protected/);
+  assert.match(
+    confirmations[0].message,
+    /Rejected candidates will be retired; accepted and delivered peers remain protected/
+  );
   state.actionEligibility.accept = false;
   assert.equal(await accept.onClick(), false);
   assert.deepEqual(calls, ["accept"]);

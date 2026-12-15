@@ -94,8 +94,9 @@ export function createPopup({ readOnly = false, readOnlyActions = null } = {}) {
         let disposeActionSubscription = null;
         function updateReadOnlyActions() {
           if (disposed || !readOnlyActions) return;
-          if (readOnlyActions.jobMessage)
-            showSessionJob(container, readOnlyActions.jobMessage(graphic));
+          if (readOnlyActions.jobMessage) {
+            showSessionJob(getOrCreatePopupSection(container), readOnlyActions.jobMessage(graphic));
+          }
           const descriptors = readOnlyActions.actionsForGraphic?.(graphic) ?? [];
           // Never grant popup lifetime to an action that survived selection change.
           const providedActions = descriptors.map((descriptor) => ({
@@ -430,7 +431,6 @@ function renderPopupContent(
     }
   }
 
-  showSessionJob(container, packageActions?.jobMessage());
   updatePackagePopupWorkflow(
     container,
     createPackagePopupPresentation({
@@ -459,17 +459,19 @@ function renderPopupContent(
     packageStatus: attributes?.workUnitStatus?.packageStatus,
     packageError: productContext?.workUnit?.kind === "package" ? attributes?.errorMessage : null,
   });
-  if (shouldRenderProductContent(attributes) && section.metadataSignature === signature) return;
-  const focusedErrorKey = errorDetails.beforeRender();
-  section.replaceChildren();
-  section.metadataSignature = null;
-  if (shouldRenderProductContent(attributes)) {
-    renderProductRows(section, columns, errorDetails, attributes, productContext, activity);
-    section.metadataSignature = signature;
-  } else {
-    renderGenericRows(section, attributes);
+  if (!shouldRenderProductContent(attributes) || section.metadataSignature !== signature) {
+    const focusedErrorKey = errorDetails.beforeRender();
+    section.replaceChildren();
+    section.metadataSignature = null;
+    if (shouldRenderProductContent(attributes)) {
+      renderProductRows(section, columns, errorDetails, attributes, productContext, activity);
+      section.metadataSignature = signature;
+    } else {
+      renderGenericRows(section, attributes);
+    }
+    errorDetails.afterRender(focusedErrorKey, section);
   }
-  errorDetails.afterRender(focusedErrorKey, section);
+  showSessionJob(section, packageActions?.jobMessage());
 }
 
 function getOrCreatePopupSection(container) {
@@ -843,6 +845,11 @@ function createValidationArtifactLinks(artifacts, datasetName) {
   const available = (artifacts ?? []).filter((artifact) => artifact?.url);
   const vldCount = available.filter((artifact) => /\.vld$/i.test(artifact.fileName ?? "")).length;
   const zipCount = available.filter((artifact) => /\.zip$/i.test(artifact.fileName ?? "")).length;
+  const isSummary = (artifact) =>
+    Boolean(datasetName) &&
+    typeof artifact.fileName === "string" &&
+    artifact.fileName.toUpperCase() === `${datasetName}-validation-summary.json`.toUpperCase();
+  const summaryCount = available.filter(isSummary).length;
 
   for (const artifact of available) {
     const fileName = artifact.fileName || "Validation file";
@@ -878,7 +885,11 @@ function createValidationArtifactLinks(artifacts, datasetName) {
       actions.append(viewAction, link);
     } else {
       link.textContent =
-        isZip && zipCount === 1 ? "Download ZIP" : artifact.fileName || "Download validation file";
+        isZip && zipCount === 1
+          ? "Download ZIP"
+          : isSummary(artifact) && summaryCount === 1
+            ? "Download summary"
+            : artifact.fileName || "Download validation file";
       actions.appendChild(link);
     }
     row.appendChild(actions);
