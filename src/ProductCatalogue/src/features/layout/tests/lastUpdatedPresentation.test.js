@@ -43,9 +43,13 @@ test("restores the complete last-successful presentation after temporary refresh
   const snapshot = readLastUpdatedPresentation(element);
 
   applyLastUpdatedPresentation(element, createRefreshingPresentation());
-  assert.equal(element.textContent, "Refreshing...");
+  assert.equal(element.textContent, "");
+  assert.equal(element.getAttribute("data-refreshing"), "true");
+  assert.match(element.getAttribute("aria-label"), /^Refreshing Product data/);
+  assert.deepEqual(readLastUpdatedPresentation(element), createRefreshingPresentation());
 
   applyLastUpdatedPresentation(element, snapshot);
+  assert.equal(element.getAttribute("data-refreshing"), null);
   assert.deepEqual(readLastUpdatedPresentation(element), successful);
 });
 

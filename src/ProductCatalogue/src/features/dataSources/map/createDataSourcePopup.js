@@ -248,7 +248,7 @@ function mountDatasetActions(container, section, graphic, datasetName) {
   }
   function render() {
     if (!current()) return;
-    showSessionJob(section, session.jobMessage());
+    showSessionJob(section, session.jobIssue());
     if (bar) updatePopupActionBar(bar, { providedActions: descriptors() });
   }
   bar = createPopupActionBar({ providedActions: descriptors() });

@@ -61,7 +61,11 @@ function createHarness({ diagnosticLookup = [], readJobs } = {}) {
     dataset = {};
     className = "";
     textContent = "";
-    style = { setProperty() {} };
+    style = {
+      setProperty(name, value) {
+        this[name] = value;
+      },
+    };
     replacements = 0;
     constructor(tag) {
       super();
@@ -1215,7 +1219,7 @@ test("PascalCase AvailableActions from product status enables the actual popup S
     await h.settle();
     assert.equal(sent, 1);
     assert.equal(button.getAttribute("aria-disabled"), "true");
-    assert.equal(popup.querySelector(".popup-job-status").textContent, "Publication job completed");
+    assert.equal(popup.querySelector(".popup-job-row"), null);
     assert.ok(h.requests.some(({ url }) => url === "/jobs/71ccb411-30f7-4b58-bb85-4af5f6c9872a"));
   } finally {
     h.destroy();
@@ -1477,6 +1481,14 @@ test("Main Map shows activity separately from Idle and preserves unchanged metad
     const count = h.requests.length;
     const rows = () => section.children.map((row) => row.children[1]?.textContent);
     assert.deepEqual(rows().slice(0, 2), ["Idle", "In production"]);
+    const [packageRow, activityRow] = section.children;
+    assert.ok(packageRow.classList.contains("popup-status-summary"));
+    assert.ok(activityRow.classList.contains("popup-status-summary"));
+    assert.ok(activityRow.children[1].style["--pc-popup-status-background"]);
+    assert.notEqual(
+      activityRow.children[1].style["--pc-popup-status-background"],
+      packageRow.children[1].style["--pc-popup-status-background"]
+    );
     const table = section.children[2];
     const tools = popup.querySelector(".popup-action-bar__action");
     tools.focus();
@@ -1583,21 +1595,16 @@ test("SevenCs failure stays visible after successful validation job reconciliati
     h.graphic.attributes.workUnitStatus.members[1].errorMessage = "SevenCs validation failed";
     const popup = h.open();
     await h.settle();
-    assert.equal(popup.querySelector(".popup-job-status").textContent, "Validation in progress");
     const section = popup.querySelector(".popup-section");
-    const jobRow = section.querySelector(".popup-job-row");
     const memberTable = section.querySelector(".popup-product-table-wrapper");
-    assert.ok(jobRow);
-    assert.equal(jobRow.parentElement, section);
-    assert.equal(section.children[section.children.indexOf(memberTable) - 1], jobRow);
+    assert.equal(section.querySelector(".popup-job-row"), null);
     const error = popup.querySelector(".popup-product-error");
     assert.ok(error);
     error.focus();
     finished = true;
     t.mock.timers.tick(15000);
     await h.settle();
-    assert.equal(popup.querySelector(".popup-job-status").textContent, "Validation job completed");
-    assert.equal(section.querySelector(".popup-job-row"), jobRow);
+    assert.equal(section.querySelector(".popup-job-row"), null);
     assert.equal(section.querySelector(".popup-product-table-wrapper"), memberTable);
     assert.equal(popup.querySelector(".popup-product-error"), error);
     assert.equal(h.doc.activeElement, error);

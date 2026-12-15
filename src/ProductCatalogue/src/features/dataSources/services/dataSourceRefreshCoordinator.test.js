@@ -219,3 +219,27 @@ test("disabling automatic refresh discards a deferred hidden-tab refresh", () =>
   assert.equal(refreshCount, 0);
   coordinator.destroy();
 });
+
+test("refresh presentation starts once and completes only after both source reads settle", async () => {
+  const events = [];
+  const compatibility = Promise.withResolvers();
+  const sources = Promise.withResolvers();
+  const coordinator = createDataSourceRefreshCoordinator({
+    compatibilityRefreshService: { refresh: () => compatibility.promise },
+    dataSourceController: { refreshActive: () => sources.promise },
+    onRefreshStart: ({ source }) => events.push(["start", source]),
+    onRefreshComplete: ({ success }) => events.push(["complete", success]),
+  });
+  const refresh = coordinator.refresh({ source: "manual" });
+  assert.deepEqual(events, [["start", "manual"]]);
+  assert.equal((await coordinator.refresh({ source: "manual" })).skipped, true);
+  compatibility.resolve({ success: true });
+  await Promise.resolve();
+  assert.deepEqual(events, [["start", "manual"]]);
+  sources.resolve({ failedSourceIds: ["s102"] });
+  assert.equal((await refresh).success, false);
+  assert.deepEqual(events, [
+    ["start", "manual"],
+    ["complete", false],
+  ]);
+});

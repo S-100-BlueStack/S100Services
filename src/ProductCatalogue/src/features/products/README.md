@@ -98,7 +98,7 @@ an explicit source-owned backend contract. Preserve this distinction when adding
 future sources or demonstrating workflow actions. Historical F6 discovery and
 candidate reports remain recoverable through Git history.
 
-## Scheduler job observation (PC-SCHEDULER-JOBS-01 candidate)
+## Scheduler job observation (PC-SCHEDULER-JOBS-01)
 
 `domain/schedulerJob.js` normalizes ExportDataset, ValidateDataset, PublishDataset,
 ApplyAcceptedDataset, ExportBathymetricSurface and PublishBathymetricSurface. Stored records
@@ -115,7 +115,12 @@ the standalone popup clock. Read failures slow retries to 30 then 60 seconds. A 
 after 15 seconds. Job lifetime is independent of these limits. Admission and changes
 in observed active job IDs, states or cancellation flags revalidate each mounted
 session's action snapshot. Repeated identical observations do not trigger extra
-action reads. No global Scheduler scan runs.
+action reads. No global Scheduler scan runs. The observer exposes exceptional feedback
+separately from ordinary job messages. Popup consumers render only the exceptional
+feedback, with recognized public failure-code explanations and exact ENC member
+standard where available. Unknown failure details are not exposed as raw text.
+Observation, terminal notices, and authoritative action reconciliation continue
+independently of its visibility.
 
 ## Legacy jobs and mutations (historical compatibility)
 

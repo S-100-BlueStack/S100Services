@@ -18,7 +18,11 @@ class TestNode {
     this.attributes = {};
     this.dataset = {};
     this.listeners = new Map();
-    this.style = { setProperty() {} };
+    this.style = {
+      setProperty(name, value) {
+        this[name] = value;
+      },
+    };
     this.isConnected = false;
     this.classList = {
       contains: (name) => this.className.split(/\s+/).includes(name),
@@ -97,6 +101,7 @@ async function loadPopupWithReadOnlyDependencies(graphicContext, actionCapture =
     getEncPackageStatusLabel: (status) => `Package ${status}`,
     normalizeEncPackageStatus: (status) => status,
     packageStatusColorConfig: {},
+    statusColorConfig: {},
     applyPopupProductStatusCell() {},
     getStatusName: (status) => `Status ${status}`,
     attributesSupportLayerCapability: () => false,
@@ -371,16 +376,18 @@ test("current package popup exposes compact VLD, ZIP and summary actions for exa
   assert.equal(downloads[2].attributes["aria-label"], "Download PRIMARY-validation-summary.json");
 });
 
-test("Analyze job status is a stable status row above the member table and never a footer", async (t) => {
+test("Analyze shows only job issues without replacing the member table", async (t) => {
   setupDocument(t);
   const { context, graphic } = currentPackageFixture();
   const createPopup = await loadPopupWithReadOnlyDependencies(context);
   let message = "Validation queued · Export in progress";
+  let issue = "";
   let refresh;
   const popup = createPopup({
     readOnly: true,
     readOnlyActions: {
       jobMessage: () => message,
+      jobIssue: () => issue,
       subscribe(callback) {
         refresh = callback;
         return () => {};
@@ -388,37 +395,46 @@ test("Analyze job status is a stable status row above the member table and never
     },
   }).content({ graphic });
   const section = popup.querySelector(".popup-section");
-  const row = section.querySelector(".popup-job-row");
   const table = section.querySelector(".popup-product-table-wrapper");
+  assert.equal(section.querySelector(".popup-job-row"), null);
+  message = "Validation job completed";
+  refresh();
+  assert.equal(section.querySelector(".popup-job-row"), null);
+  issue = "Job status unavailable";
+  refresh();
+  const row = section.querySelector(".popup-job-row");
   assert.ok(row);
   assert.equal(row.parent, section);
   assert.equal(section.children[section.children.indexOf(table) - 1], row);
-  assert.equal(row.children[0].textContent, "Jobs");
-  assert.equal(row.children[1].textContent, "Validation queued\nExport in progress");
+  assert.equal(row.children[0].textContent, "Job issue");
+  assert.equal(row.children[1].textContent, "Job status unavailable");
   assert.equal(row.children[1].attributes.role, "status");
-  message = "Validation job completed";
+  assert.ok(row.classList.contains("popup-status-summary"));
+  assert.ok(row.children[1].style["--pc-popup-status-background"]);
+  issue = "Publication job failed";
   refresh();
   assert.equal(section.querySelector(".popup-job-row"), row);
   assert.equal(section.querySelector(".popup-product-table-wrapper"), table);
-  assert.equal(row.children[1].textContent, message);
-  message = "";
+  assert.equal(row.children[1].textContent, issue);
+  issue = "";
   refresh();
   assert.equal(section.querySelector(".popup-job-row"), null);
   assert.equal(section.querySelector(".popup-product-table-wrapper"), table);
 });
 
-test("standalone job status sits beside Status and preserves subsequent metadata", (t) => {
+test("standalone job issue sits beside Status and preserves subsequent metadata", (t) => {
   setupDocument(t);
   const section = new TestNode();
   const status = new TestNode();
   status.className = "popup-row popup-dataset-status";
   const scale = new TestNode();
   section.append(status, scale);
-  showSessionJob(section, "Publication queued");
+  showSessionJob(section, "Job status unavailable");
   const row = section.querySelector(".popup-job-row");
   assert.ok(row);
   assert.deepEqual(section.children, [status, row, scale]);
-  showSessionJob(section, "Publication in progress");
+  assert.equal(row.children[0].textContent, "Job issue");
+  showSessionJob(section, "Publication job failed");
   assert.deepEqual(section.children, [status, row, scale]);
   showSessionJob(section, "");
   assert.deepEqual(section.children, [status, scale]);

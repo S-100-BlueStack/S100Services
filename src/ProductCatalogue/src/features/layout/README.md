@@ -40,3 +40,13 @@ Check Preferences and Notifications at 320, 390, 620, 820 and 1280 px in both th
 Check that keyboard focus brings clipped route links into view and that Main Map tools keep
 their state and anchor during resize. The navbar uses native Calcite scale M and public
 action color tokens for default, hover, pressed and persistent active states.
+
+## Refresh timestamp
+
+The Main Map timestamp reserves the same clock-width slot before, during and after a refresh.
+Manual refresh uses the shared source refresh coordinator's start and completion events. A CSS
+animation reveals one to four dots without resizing the slot or introducing a JavaScript timer.
+Reduced motion displays four static dots. The existing tooltip and accessible label describe
+refreshing data; a complete success publishes the new time, while a failed or incomplete manual
+refresh restores the previous successful presentation. The compatibility source finishing alone
+must not end the animation while another active source is still refreshing.

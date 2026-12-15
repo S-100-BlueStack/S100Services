@@ -218,9 +218,12 @@ body:is(.pc-dashboard-route, .pc-analyze-route, .pc-review-route)
 }
 
 #last-updated {
-  display: inline-flex;
-  align-items: center;
-  min-inline-size: 3ch;
+  display: inline-grid;
+  place-items: center;
+  flex: 0 0 auto;
+  box-sizing: content-box;
+  inline-size: 5ch;
+  min-inline-size: 5ch;
   padding-inline-end: 3px;
   min-height: 32px;
   color: #ffffff;
@@ -228,4 +231,32 @@ body:is(.pc-dashboard-route, .pc-analyze-route, .pc-review-route)
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   cursor: help;
+}
+
+/* Reserve one clock-sized slot. Only the dots change, never the navbar geometry. */
+#last-updated[data-refreshing="true"]::after {
+  content: "....";
+  animation: pc-refresh-dots 1600ms steps(1, end) infinite;
+}
+
+@keyframes pc-refresh-dots {
+  0% {
+    clip-path: inset(0 75% 0 0);
+  }
+  25% {
+    clip-path: inset(0 50% 0 0);
+  }
+  50% {
+    clip-path: inset(0 25% 0 0);
+  }
+  75%,
+  100% {
+    clip-path: inset(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #last-updated[data-refreshing="true"]::after {
+    animation: none;
+  }
 }

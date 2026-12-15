@@ -180,6 +180,7 @@ test("two selections share a clock, keep Pending past 30s and reconcile one exac
         Succeeded: "Publication job completed",
       }[state]
     );
+    assert.equal(b.jobIssue(), "");
     assert.equal(b.projection().actionEligibility.send, state === "Succeeded");
   }
   assert.equal(reads().length, 7);
@@ -215,9 +216,46 @@ for (const [state, expected] of [
     await advance();
     assert.equal(reads().length, 3);
     assert.equal(session.jobMessage(), "Publication " + expected);
+    assert.equal(session.jobIssue(), "Publication " + (state === "Failed" ? "failed" : expected));
     assert.equal(await session.invoke("send"), false);
   });
 }
+
+for (const [failure, expected] of [
+  ["LeaseExpired", "Publication failed: worker lease expired"],
+  ["ResultRejected", "Publication failed: result rejected by API"],
+  ["unexpected internal diagnostic", "Publication failed"],
+]) {
+  test(`publication issue uses only known failure reasons: ${failure}`, async (t) => {
+    const { model, open, advance } = setup(t);
+    model.rows = [job];
+    const session = open();
+    await session.start();
+    model.rows = [];
+    model.byId = ok({ ...job, state: "Failed", lastFailure: failure });
+    await advance();
+    assert.equal(session.jobIssue(), expected);
+    assert.equal(session.jobMessage(), "Publication job failed");
+  });
+}
+
+test("member-specific issue identifies the affected standard", async (t) => {
+  const { model, open, advance } = setup(t);
+  const exportJob = {
+    ...job,
+    jobType: "ExportDataset",
+    datasetName: "SECOND",
+    productSpecification: "S-57",
+    revisionId,
+  };
+  model.rows = [exportJob];
+  const session = open();
+  await session.start();
+  model.rows = [];
+  model.byId = ok({ ...exportJob, state: "Failed", lastFailure: "ExecutionFailed" });
+  await advance();
+  assert.equal(session.jobIssue(), "S-57 Export failed");
+});
 
 test("a completed validation job leaves the negative member result intact", async (t) => {
   const { open, model, advance } = setup(t);
@@ -237,6 +275,7 @@ test("a completed validation job leaves the negative member result intact", asyn
   model.actions = ["Discard"];
   await advance();
   assert.equal(session.jobMessage(), "Validation job completed");
+  assert.equal(session.jobIssue(), "");
   assert.equal(session.projection().actionEligibility.send, false);
   assert.equal(session.projection().actionEligibility.discard, true);
 });
@@ -268,11 +307,13 @@ test("errors back off to 60s and retain accepted identity across transport and o
     await advance(60000);
     assert.equal(reads().length, before + 1);
     assert.equal(session.jobMessage(), "Job status unavailable");
+    assert.equal(session.jobIssue(), "Job status unavailable");
     assert.equal(await session.invoke("send"), false);
   }
   model.byId = ok({ ...job, state: "Running" });
   await advance(60000);
   assert.equal(session.jobMessage(), "Publication in progress");
+  assert.equal(session.jobIssue(), "");
   assert.ok(
     reads()
       .slice(1)
@@ -332,6 +373,7 @@ test("one S-102 clock, exact revision, bodyless POST and no ENC traffic", async 
   model.byId = ok({ ...publication, state: "Succeeded" });
   await session.tick();
   assert.equal(session.jobMessage(), "Publication job completed");
+  assert.equal(session.jobIssue(), "");
   assert.equal(reads().length, 4);
   assert.ok(calls.every(({ path }) => path.includes("S-102") || path === "jobs/" + jobId));
 });
@@ -365,6 +407,7 @@ test("S-102 pending export accepts its own job as ExportId and rejects a differe
   await session.refresh();
   await flush();
   assert.equal(session.jobMessage(), "Export queued");
+  assert.equal(session.jobIssue(), "");
   model.rows = [{ ...model.rows[0], datasetName: "OTHER" }];
   await advance();
   await session.tick();
@@ -409,6 +452,7 @@ test("S-102 receipt can bind a previously null revision to the exact export job 
   await advance();
   await session.tick();
   assert.equal(session.jobMessage(), "Export job completed");
+  assert.equal(session.jobIssue(), "");
 });
 
 test("late standalone admission after source disposal cannot notify, follow or resend", async (t) => {

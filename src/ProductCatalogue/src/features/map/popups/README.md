@@ -832,12 +832,22 @@ The UI refreshes authoritative status after a command and keeps the selected
 popup session and focus. S-102 uses its independent action session and retains
 `PUT/DELETE /products/{datasetName}/hold?productSpecification=S-102`.
 
-### PC-SCHEDULER-JOBS-01 candidate
+### Scheduler job observation and popup presentation
 
-The attached popup presents a compact **Jobs** row within its status section, above
-the ENC member table or beside standalone Status. Multiple job messages wrap onto
-separate lines. Job-only updates reconcile that row without replacing the metadata
-or focused controls. The selected owner discovers active
+Package and member statuses (or standalone Status) are the primary workflow display.
+Pending, Running and Succeeded jobs do not add a Jobs row in Main Map or Analyze.
+A compact **Job issue** row is shown only for exceptional observation feedback:
+failed, cancelled or superseded jobs, or unavailable job status. It updates in place
+without replacing metadata or focused controls. Successful job execution does not
+establish successful validation or publication. Popup body text uses the application
+font, normal-weight metadata values and medium-weight labels. Package status,
+Activity and Job issue share the same summary-row label weight, inset and
+right-aligned compact status fill. Activity reuses the blue production palette;
+Job issue uses an amber attention cue rather than the authoritative Package error
+color. Terminal issue text identifies the affected operation and, for an ENC
+member job, the standard. Only recognized public failure codes add explanatory
+text; otherwise the operation outcome is shown without inventing a cause.
+The selected owner discovers active
 work independently of Product freshness. A validated HTTP 202 starts exact-ID observation
 and refreshes action eligibility in every mounted consumer of that owner. Newly
 discovered active jobs and changes in their state or cancellation flag also refresh

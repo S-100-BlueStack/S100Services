@@ -432,5 +432,14 @@ export function createPackageActionSession({
     snapshot = null;
   }
 
-  return { start, refresh, projection, invoke, destroy, select, jobMessage: jobs.message };
+  return {
+    start,
+    refresh,
+    projection,
+    invoke,
+    destroy,
+    select,
+    jobMessage: jobs.message,
+    jobIssue: jobs.issue,
+  };
 }

@@ -166,9 +166,10 @@ The popup shows the Product name, external status and a positive candidate editi
 The same eight status labels drive the source's filter facets with no default exclusions. Absent
 or unsupported status is **Unknown**. **Submitted** describes the backend export projection.
 Candidate edition is the export revision's edition. Product Collection is session-only and uses
-the exact source-qualified identity. S-102 has no ENC workspace or report dispatch. In the PC-SCHEDULER-JOBS-01 candidate,
-the configured live popup uses standalone AvailableActions and shares its existing 15-second
-clock with dataset-scoped job reads. The development fixture opens no live session. A change
+the exact source-qualified identity. S-102 has no ENC workspace or report dispatch.
+The configured live popup uses standalone AvailableActions and shares its existing 15-second
+clock with dataset-scoped job reads. Routine job progress and success do not add a separate row;
+exceptional job feedback remains visible. The development fixture opens no live session. A change
 of dataset, source or export owner retires prior tracking. No Package fallback is supported.
 
 The popup header uses shared status tones through the registry's optional `readStatusHeaderColor`

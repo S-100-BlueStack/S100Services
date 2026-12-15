@@ -183,14 +183,8 @@ export function initMap() {
       bindMapVisibility(layers);
       filterPanel.refresh();
     },
-    onRefreshStart: ({ source }) => {
-      if (source !== "manual") return;
-      cancelActiveConfirmPopover({ restoreFocus: false });
-      previousLastUpdatedPresentation = readCurrentLastUpdatedPresentation();
-      setLastUpdatedPresentation(createRefreshingPresentation());
-    },
     onRefreshSuccess: ({ source, graphicsCount, finishedAt }) => {
-      updateLastUpdated(finishedAt);
+      if (source !== "manual") updateLastUpdated(finishedAt);
       if (source === "manual") {
         noticeSuccess(`Data refreshed (${graphicsCount} graphics rendered)`, null, {
           countAsUnread: false,
@@ -199,9 +193,6 @@ export function initMap() {
     },
     onRefreshError: (error, { source } = {}) => {
       if (source === "manual") {
-        if (previousLastUpdatedPresentation) {
-          setLastUpdatedPresentation(previousLastUpdatedPresentation);
-        }
         noticeError("Refresh failed", error.message);
         return;
       }
@@ -216,6 +207,12 @@ export function initMap() {
   const refreshService = createDataSourceRefreshCoordinator({
     compatibilityRefreshService,
     dataSourceController: dataSourceRuntime.controller,
+    onRefreshStart: ({ source }) => {
+      if (source !== "manual") return;
+      cancelActiveConfirmPopover({ restoreFocus: false });
+      previousLastUpdatedPresentation = readCurrentLastUpdatedPresentation();
+      setLastUpdatedPresentation(createRefreshingPresentation());
+    },
     onRefreshComplete: (result) => {
       if (result.success) {
         updateLastUpdated();
@@ -230,6 +227,7 @@ export function initMap() {
           "One or more sources could not be refreshed. Previous data may still be displayed."
         );
       }
+      if (result.source === "manual") previousLastUpdatedPresentation = null;
     },
   });
   const refreshAfterPackageAction = () => {

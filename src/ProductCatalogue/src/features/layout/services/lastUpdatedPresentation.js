@@ -12,7 +12,7 @@ export function createRefreshingPresentation() {
   const helpText =
     "Refreshing Product data. The last successful refresh time will be retained if this refresh fails.";
 
-  return { text: "Refreshing...", title: helpText, ariaLabel: helpText };
+  return { text: "", title: helpText, ariaLabel: helpText, refreshing: true };
 }
 
 export function createEmptyLastUpdatedPresentation() {
@@ -28,6 +28,7 @@ export function readLastUpdatedPresentation(element) {
     text: element.textContent ?? "",
     title: element.getAttribute("title") ?? element.getAttribute("data-app-original-title") ?? "",
     ariaLabel: element.getAttribute("aria-label") ?? "",
+    ...(element.getAttribute("data-refreshing") === "true" ? { refreshing: true } : {}),
   };
 }
 
@@ -35,6 +36,7 @@ export function applyLastUpdatedPresentation(element, presentation) {
   if (!element || !presentation) return;
 
   element.textContent = presentation.text;
+  setOptionalAttribute(element, "data-refreshing", presentation.refreshing ? "true" : null);
   setOptionalAttribute(element, "title", presentation.title);
   setOptionalAttribute(element, "aria-label", presentation.ariaLabel);
 }

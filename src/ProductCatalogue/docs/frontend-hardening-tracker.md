@@ -26,7 +26,7 @@ This compact tracker replaces the accumulated implementation diary. For historic
 | Deployment and branding            | FI-017 environment-configurable logo/favicon is accepted; neutral repository fallback remains.                                                                                     | Local ignored `public/branding/` asset or reachable deployment URL may serve development branding. Never commit organization-specific assets or secrets inadvertently.                                                                    |
 | Demo-only scope                    | Stable existing functionality; **no new SDK, labels, Linked Annotations, Sonda, Vitest, FeatureEffect, React or broad refactoring**.                                               | Explore separately after freezing an accepted demonstration baseline.                                                                                                                                                                     |
 
-**PC-SCHEDULER-STATUS-01 (candidate, pending local acceptance).** The ENC Main Map filter
+**PC-SCHEDULER-STATUS-01 (accepted).** The ENC Main Map filter
 now separates In production from Idle. Popup and overlap activity leave aggregate labels and
 colors intact. See [filter migration](../src/features/map/filters/README.md#supported-dimensions).
 
@@ -100,10 +100,20 @@ byte-for-byte in this export. See the [validation viewer contract](../src/featur
 
 ## Current open, blocked and deferred work
 
-PC-SCHEDULER-JOBS-01 (2026-12-14) is a frontend candidate pending review and local
-acceptance. Selected Package and standalone Dataset sessions observe API-owned Scheduler
-jobs independently of Product status. STATUS-01 remains accepted. See the
-[Product job owner](../src/features/products/README.md) for the read lifecycle.
+PC-SCHEDULER-JOBS-01 was developer-accepted and committed at
+`246f158abe8c3f4192c8e18ad471f01e10f896f9` (2026-12-15). The developer reported a full
+ENC export with S-101 validation on the updated backend. Selected Package and standalone
+Dataset sessions observe API-owned Scheduler jobs independently of Product status.
+STATUS-01 remains accepted. See the [Product job owner](../src/features/products/README.md)
+for the read lifecycle.
+
+PC-SCHEDULER-JOBS-01-UI-FINAL is a presentation follow-up on that baseline, pending local
+browser acceptance. Routine job rows are removed, popup typography and alignment are refined,
+and manual refresh retains a fixed timestamp slot with CSS-only progress dots. The developer
+accepted typography and the refresh indicator on v1. The v2 correction aligns Activity and
+Job issue with the Package status summary layout and adds known public failure-code context.
+The Scheduler observation lifecycle and backend contracts remain unchanged. CAPABILITIES-01, DASHBOARD-01
+and CLEANUP-01 remain deferred.
 
 **PC-TOOLTIP-REVIEW-01** was developer-tested, accepted and committed at
 `56b883895f1b78254de5db40ef8623df377819d1`. See the [tooltip contract](../src/shared/ui/tooltips/README.md).

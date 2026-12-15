@@ -263,8 +263,8 @@ and the shared session enables Accept only when the current backend snapshot ret
 Product cannot dispatch.
 
 The controller destroys sessions when Products are removed, disabled, replaced or the page
-is destroyed. In the PC-SCHEDULER-JOBS-01 candidate only an attached, selected Graphic
-observes Scheduler jobs. Opening revalidates the action snapshot. Send admission preserves
+is destroyed. Only an attached, selected Graphic observes Scheduler jobs.
+The popup displays authoritative Product statuses and exceptional job feedback only. Opening revalidates the action snapshot. Send admission preserves
 the Product and observer. Verified terminal evidence triggers targeted Product refresh.
 Closing or replacing the selection releases observation. Successful Pause/Resume/Discard/Accept
 requests retain targeted Analyze refresh;

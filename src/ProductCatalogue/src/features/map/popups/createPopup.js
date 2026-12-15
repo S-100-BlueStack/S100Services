@@ -13,7 +13,10 @@ import {
   getEncPackageStatusLabel,
   normalizeEncPackageStatus,
 } from "../../dataSources/domain/encPackageStatus.js";
-import { packageStatusColorConfig } from "../../../shared/config/colorsConfig.js";
+import {
+  packageStatusColorConfig,
+  statusColorConfig,
+} from "../../../shared/config/colorsConfig.js";
 import { applyPopupProductStatusCell } from "./popupProductStatusCell.js";
 import {
   formatElectronicProductStatus,
@@ -94,9 +97,7 @@ export function createPopup({ readOnly = false, readOnlyActions = null } = {}) {
         let disposeActionSubscription = null;
         function updateReadOnlyActions() {
           if (disposed || !readOnlyActions) return;
-          if (readOnlyActions.jobMessage) {
-            showSessionJob(getOrCreatePopupSection(container), readOnlyActions.jobMessage(graphic));
-          }
+          showSessionJob(getOrCreatePopupSection(container), readOnlyActions.jobIssue?.(graphic));
           const descriptors = readOnlyActions.actionsForGraphic?.(graphic) ?? [];
           // Never grant popup lifetime to an action that survived selection change.
           const providedActions = descriptors.map((descriptor) => ({
@@ -471,7 +472,7 @@ function renderPopupContent(
     }
     errorDetails.afterRender(focusedErrorKey, section);
   }
-  showSessionJob(section, packageActions?.jobMessage());
+  showSessionJob(section, packageActions?.jobIssue());
 }
 
 function getOrCreatePopupSection(container) {
@@ -498,7 +499,15 @@ function getDirectChildByClass(container, className) {
 function renderProductRows(section, columns, errorDetails, attributes, productContext, activity) {
   if (productContext?.workUnit?.kind === "package") {
     section.appendChild(createPackageStatusRow(attributes, errorDetails));
-    if (activity) section.appendChild(createRow("Activity", activity));
+    if (activity) {
+      const row = createRow("Activity", activity);
+      row.className = "popup-row popup-status-summary popup-activity-row";
+      row.children[1].style.setProperty(
+        "--pc-popup-status-background",
+        statusColorConfig[9].header
+      );
+      section.appendChild(row);
+    }
   }
   const table = createProductMetadataTable(columns, errorDetails, {
     datasetName: productContext?.datasetName,
@@ -516,7 +525,7 @@ function renderProductRows(section, columns, errorDetails, attributes, productCo
 
 function createPackageStatusRow(attributes, errorDetails) {
   const row = document.createElement("div");
-  row.className = "popup-row popup-package-status";
+  row.className = "popup-row popup-status-summary popup-package-status";
   const label = document.createElement("span");
   label.className = "popup-label";
   label.textContent = "Package status";
@@ -526,7 +535,7 @@ function createPackageStatusRow(attributes, errorDetails) {
   const status = normalizeEncPackageStatus(attributes?.workUnitStatus?.packageStatus);
   const text = getEncPackageStatusLabel(status);
   const palette = packageStatusColorConfig[status];
-  if (palette) value.style.setProperty("--pc-package-status-background", palette.badge);
+  if (palette) value.style.setProperty("--pc-popup-status-background", palette.badge);
   const trigger = errorDetails.createTrigger(attributes?.errorMessage, {
     key: "package-status",
     label: "Package",

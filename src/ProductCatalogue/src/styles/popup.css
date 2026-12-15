@@ -7,6 +7,10 @@
   --pc-popup-content-inset: clamp(8px, 3.5vw, 12px);
 
   color: var(--pc-popup-text);
+  font-family: var(--bs-body-font-family, system-ui, sans-serif);
+  font-size: var(--pc-type-body);
+  font-weight: 400;
+  line-height: var(--pc-leading-ui);
 }
 
 .popup-section {
@@ -29,26 +33,15 @@
   border-bottom: none;
 }
 
-.popup-job-row {
-  align-items: start;
-}
-
-.popup-job-row .popup-job-status {
-  font-size: var(--pc-type-label);
-  font-weight: 400;
-  white-space: pre-line;
-  overflow-wrap: anywhere;
-}
-
 .popup-label {
   font-size: var(--pc-type-label);
-  font-weight: 500;
-  color: var(--pc-popup-text-muted);
+  font-weight: 400;
+  color: var(--pc-popup-text);
 }
 
 .popup-value {
   font-size: var(--pc-type-body);
-  font-weight: 500;
+  font-weight: 400;
   color: var(--pc-popup-text);
   word-break: break-word;
 }
@@ -77,6 +70,19 @@
 .popup-section:has(> .popup-product-table-wrapper) {
   gap: 0;
   padding: 0 0 6px;
+}
+
+/* Non-summary metadata rows retain the comparative table alignment. */
+.popup-section:has(> .popup-product-table-wrapper) > .popup-row:not(.popup-status-summary) {
+  grid-template-columns: 26% minmax(0, 1fr);
+  gap: 0;
+}
+
+.popup-section:has(> .popup-product-table-wrapper)
+  > .popup-row:not(.popup-status-summary)
+  > :is(.popup-label, .popup-value) {
+  min-inline-size: 0;
+  padding-inline: var(--pc-popup-content-inset);
 }
 
 .popup-action-bar {
@@ -198,19 +204,28 @@
   cursor: progress;
 }
 
-.popup-package-status {
+/* Package state, activity and exceptional job feedback share one summary layout. */
+.popup-status-summary {
   grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
   gap: 8px;
   padding: 5px var(--pc-popup-content-inset);
   border: 0;
 }
 
-.popup-package-status .popup-label {
-  color: var(--pc-popup-text);
-  font-weight: 600;
+.popup-status-summary + .popup-status-summary {
+  padding-block-start: 0;
 }
 
-.popup-package-status__value {
+.popup-section:not(:has(> .popup-product-table-wrapper)) > .popup-status-summary {
+  padding-inline: 0;
+}
+
+.popup-status-summary > .popup-label {
+  color: var(--pc-popup-text);
+  font-weight: 500;
+}
+
+.popup-status-summary > .popup-value {
   justify-self: end;
   width: fit-content;
   min-width: 0;
@@ -218,9 +233,11 @@
   max-width: 100%;
   padding: 3px 7px;
   font-size: var(--pc-type-label);
-  font-weight: 700;
+  font-weight: 600;
   overflow-wrap: anywhere;
-  background: var(--pc-package-status-background, var(--pc-popup-surface-alt));
+  text-align: end;
+  white-space: pre-line;
+  background: var(--pc-popup-status-background, var(--pc-popup-surface-alt));
 }
 
 .popup-package-status .popup-product-error {
@@ -249,14 +266,14 @@
 .popup-product-table thead th {
   color: var(--pc-popup-text);
   background: color-mix(in srgb, var(--pc-popup-surface-alt) 65%, var(--pc-popup-surface));
-  font-weight: 700;
+  font-weight: 600;
   text-align: left;
 }
 
 .popup-product-table tbody th {
-  color: var(--pc-popup-text-muted);
+  color: var(--pc-popup-text);
   font-size: var(--pc-type-label);
-  font-weight: 600;
+  font-weight: 500;
   text-align: left;
 }
 
@@ -273,7 +290,7 @@
 .popup-product-table td.popup-product-table__status {
   color: var(--pc-popup-text);
   background: var(--pc-product-status-background);
-  font-weight: 600;
+  font-weight: 500;
 }
 
 /* Equal status fills still need a clear boundary between adjacent members. */

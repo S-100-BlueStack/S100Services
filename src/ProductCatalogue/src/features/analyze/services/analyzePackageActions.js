@@ -141,8 +141,8 @@ export function createAnalyzePackageActions({
     };
   }
 
-  function jobMessage(graphic) {
-    return graphicEntry(graphic)?.session.jobMessage?.();
+  function jobIssue(graphic) {
+    return graphicEntry(graphic)?.session.jobIssue?.();
   }
 
   function actionsForGraphic(graphic) {
@@ -235,7 +235,7 @@ export function createAnalyzePackageActions({
     actionsFor,
     actionsForGraphic,
     observeGraphic,
-    jobMessage,
+    jobIssue,
     subscribe,
     destroy,
   };

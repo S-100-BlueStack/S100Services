@@ -6,6 +6,7 @@ export function createDataSourceRefreshCoordinator({
   refreshIntervalMs = DEFAULT_REFRESH_INTERVAL_MS,
   timer = globalThis.window,
   documentRef = globalThis.document,
+  onRefreshStart,
   onRefreshComplete,
 } = {}) {
   let isRefreshing = false;
@@ -27,6 +28,7 @@ export function createDataSourceRefreshCoordinator({
 
     isRefreshing = true;
     try {
+      onRefreshStart?.({ source });
       const [compatibilityOutcome, dataSourceOutcome] = await Promise.allSettled([
         compatibilityRefreshService.refresh({ source }),
         dataSourceController.refreshActive({

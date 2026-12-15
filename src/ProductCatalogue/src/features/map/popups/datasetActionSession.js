@@ -153,5 +153,13 @@ export function createDatasetActionSession({
     jobs.stop();
     actions = [];
   }
-  return { refresh, tick, available, invoke, destroy, jobMessage: jobs.message };
+  return {
+    refresh,
+    tick,
+    available,
+    invoke,
+    destroy,
+    jobMessage: jobs.message,
+    jobIssue: jobs.issue,
+  };
 }

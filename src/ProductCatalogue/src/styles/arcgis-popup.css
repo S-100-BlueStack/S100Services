@@ -75,8 +75,9 @@
 
 .esri-popup:has(.popup-container) :is(.esri-popup__header-title, .esri-features__heading) {
   min-inline-size: 0;
+  font-family: var(--bs-body-font-family, system-ui, sans-serif);
   font-size: var(--pc-type-heading);
-  font-weight: 700;
+  font-weight: 600;
   line-height: var(--pc-leading-ui);
   overflow-wrap: anywhere;
 }

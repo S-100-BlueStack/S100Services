@@ -1,4 +1,5 @@
 import {
+  jobIssueMessage,
   jobMessage,
   matchesOwner,
   sameJob,
@@ -40,7 +41,8 @@ function createChannel(request, owner, remove) {
   let version = 0;
   let accepted = null;
   let lastTerminal = "";
-  let state = { message: "", blocked: true };
+  let lastIssue = "";
+  let state = { message: "", issue: "", blocked: true };
 
   function release(listener) {
     if (!listeners.delete(listener) || listeners.size) return;
@@ -60,6 +62,7 @@ function createChannel(request, owner, remove) {
       !reconcile &&
       !next.terminal &&
       next.message === state.message &&
+      next.issue === state.issue &&
       next.blocked === state.blocked
     )
       return;
@@ -156,13 +159,23 @@ function createChannel(request, owner, remove) {
     }
     const jobs = [...known.values()];
     const finished = [...new Set(terminal.map(jobMessage))].join(" · ");
-    if (finished) lastTerminal = finished;
+    if (finished) {
+      lastTerminal = finished;
+      lastIssue = [
+        ...new Set(terminal.filter(({ status }) => status !== "Succeeded").map(jobIssueMessage)),
+      ].join(" · ");
+    } else if (active.size) {
+      // Show only current exceptional feedback, not history. Member and Package
+      // statuses remain authoritative for the underlying operation.
+      lastIssue = "";
+    }
     const messages = [...new Set([...terminal, ...jobs].map(jobMessage))];
     const wasUnavailable = failures > 0;
     failures = invalid ? failures + 1 : 0;
     publish(
       {
         message: invalid ? unavailable : messages.join(" · ") || lastTerminal,
+        issue: invalid ? unavailable : lastIssue,
         blocked: invalid || jobs.some((job) => job.jobType === publication),
         terminal: finished,
       },
@@ -181,7 +194,7 @@ function createChannel(request, owner, remove) {
       .catch(() => {
         if (epoch !== version || !live()) return;
         failures++;
-        publish({ message: unavailable, blocked: true }, failures === 1);
+        publish({ message: unavailable, issue: unavailable, blocked: true }, failures === 1);
       })
       .finally(() => {
         pending = null;
@@ -211,10 +224,14 @@ function createChannel(request, owner, remove) {
         version++;
         failures = 0;
         lastTerminal = id ? "" : unavailable;
+        lastIssue = lastTerminal;
         if (id) accepted = id;
         // The admission changes server eligibility for every mounted consumer,
         // not just the session that sent the command. Each re-reads its own authority.
-        publish({ message: id ? "Publication queued" : unavailable, blocked: true }, true);
+        publish(
+          { message: id ? "Publication queued" : unavailable, issue: lastIssue, blocked: true },
+          true
+        );
         return run();
       },
       destroy: () => release(listener),

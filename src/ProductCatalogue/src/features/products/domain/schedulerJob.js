@@ -44,6 +44,23 @@ export function jobMessage(job) {
   return type && suffix ? `${type[1]} ${suffix}` : unavailable;
 }
 
+const failureDetails = new Map([
+  ["ExecutionNotImplemented", "not supported by worker"],
+  ["LeaseExpired", "worker lease expired"],
+  ["ResultRejected", "result rejected by API"],
+]);
+
+// Only known public failure codes may add detail. Never expose raw diagnostics or infer a cause.
+export function jobIssueMessage(job) {
+  const operation = types.get(job.jobType)?.[1];
+  const status = job.status === "Failed" ? "failed" : states.get(job.status);
+  const member = job.packageId && job.productSpecification ? `${job.productSpecification} ` : "";
+  const reason = job.status === "Failed" ? failureDetails.get(job.lastFailure) : null;
+  return operation && status
+    ? `${member}${operation} ${status}${reason ? `: ${reason}` : ""}`
+    : unavailable;
+}
+
 function validTarget(job) {
   const { jobType, datasetName, productSpecification, revisionId, packageId, packageName } = job;
   const named = (value) => typeof value === "string" && value.trim() === value && value !== "";
