@@ -39,7 +39,7 @@ internal sealed class SchedulerWorker(ProductCatalogueClient client, IServicePro
             if (settings.EncSourceEnabled && settings.EncExecutionEnabled)
                 slots.Add(PollAsync(ScheduledJobType.ExportDataset, slotsLifetime.Token));
             if (settings.CataloguePublicationEnabled)
-                slots.Add(PollAsync(ScheduledJobType.ApplyAcceptedDataset, slotsLifetime.Token));
+                slots.Add(PollAsync(ScheduledJobType.CatalogueDataset, slotsLifetime.Token));
             if (settings.PublicationEnabled) {
                 var profiles = services.GetRequiredService<IOptionsMonitor<SendToIcEncOptions>>();
                 if (profiles.CurrentValue.Mode != SendToIcEncMode.Disabled)
@@ -209,7 +209,7 @@ internal sealed class SchedulerWorker(ProductCatalogueClient client, IServicePro
         (_, InvalidDataException or ArgumentException or S100FC.ProductCatalogue.ProductDataIntegrityException) => JobFailureCode.InvalidSource,
         (ScheduledJobType.ExportDataset, IOException or Execution.S100CompilerPrerequisiteException or System.ComponentModel.Win32Exception) => JobFailureCode.CompilerUnavailable,
         (ScheduledJobType.ValidateDataset, _) => JobFailureCode.ValidatorUnavailable,
-        (ScheduledJobType.ApplyAcceptedDataset, _) => JobFailureCode.RegistrationUnavailable,
+        (ScheduledJobType.CatalogueDataset, _) => JobFailureCode.RegistrationUnavailable,
         _ => JobFailureCode.ExecutionFailed
     };
 
@@ -265,7 +265,7 @@ internal sealed class SchedulerWorker(ProductCatalogueClient client, IServicePro
     }
 
     private async Task<JobExecutionResult?> ExecuteAsync(ClaimedJob job, JobLeaseStatus plan, CancellationToken token) => job.JobType switch {
-        ScheduledJobType.ApplyAcceptedDataset => await services.GetRequiredService<ApplyAcceptedDatasetJob>().RunAsync(job, token),
+        ScheduledJobType.CatalogueDataset => await services.GetRequiredService<CatalogueDatasetJob>().RunAsync(job, token),
         ScheduledJobType.DetectENCChanges => await services.GetRequiredService<DetectENCChangesJob>().RunAsync(job, plan, token),
         ScheduledJobType.DetectBathymetricSurfaceChanges when plan.BathymetricScan is { } scan =>
             new JobExecutionResult(Request: new(job.Lease, BathymetricChanges: await services.GetRequiredService<DetectBathymetricSurfaceChangesJob>().RunAsync(scan, token))),

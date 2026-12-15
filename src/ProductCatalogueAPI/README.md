@@ -2,6 +2,15 @@
 
 ProductCatalogue owns the System database and reads S-128. The Scheduler prepares source snapshots, compiles, validates, transfers exchange sets and writes accepted metadata to S-128.
 
+## Catalogue an accepted dataset
+
+Acceptance queues `CatalogueDataset` (job type 6) in the same SQL transaction. The Scheduler writes S-128 and the API verifies the result before finalizing SQL.
+Managers can also use `POST /catalogue/{datasetName}?productSpecification=S-101` for the whole ENC package, including its mapped S-57 member. This requires access permission as well. Supply the observed `packageId` in the JSON body to guard against a replacement package. Use `S-102` with no body for a standalone surface.
+
+The API returns 202 and the new or existing job location. A replay after successful finalization returns 204 when SQL still shows the same accepted revisions as current and published. This acknowledges the verified completion and does not check for subsequent external S-128 edits. Conflicting work or stale candidates return 409. Only an explicit operator request can restart exhausted work. Clients should offer the action only when `availableActions` includes `CatalogueDataset`.
+
+Deploy the API, Scheduler and GUI together. The former registration retry routes and job name are retired.
+
 ## Shared development log
 
 With the `Development` host environment, the API writes its bootstrap and runtime Serilog events to `%LOCALAPPDATA%\ProductCatalogue\Logs\Developer-YYYYMMDD.log`, alongside the Scheduler when both use the same Windows account. The shared file identifies the producing application and includes HTTP method, request path, response status and duration for API requests. It rolls daily or at 50 MiB and retains 14 files. Existing API file/central logging is preserved. The additional shared sink and request timing middleware are development-only; no configuration settings are required. The log contains internal diagnostic information and should not be shared publicly.
@@ -12,7 +21,7 @@ Before listening for HTTP requests, the API loads the read-only S-128 surface in
 
 A hosted service refreshes the snapshot once an hour, retrying after 30 seconds if a scan fails. A successful complete scan atomically replaces the previous generation. A failed or cancelled scan leaves the last complete generation untouched. Normal lookups do not queue native calls or wait for an in-progress refresh. The maximum usable observation age is 65 minutes, measured from the start of the scan. After this age, new job claims return HTTP 503 rather than consuming attempts; catalogue-dependent operations fail closed instead of treating unavailable data as missing products. Existing lease renewal and failure reporting remain SQL-only.
 
-The snapshot is bounded-age, not a transactional replica: independent external edits can remain invisible until the next successful refresh. Normal export admission, verification, input and artifact receipt checks use the cached mapping and versions alongside SQL-owned leases and revisions. Publication verifies a newly read S-128 observation before reserving one-time distributor deliveries, and again before each irreversible handoff. Completion of `ApplyAcceptedDataset` also forces a fresh read to confirm the exact versions written by Scheduler before finalizing SQL. Neither operation treats the cache as evidence that the S-128 write or distributor transfer succeeded. The existing AOI response geometry cache can retain its prior geometry list for up to two minutes; the shared snapshot removes its native read cost.
+The snapshot is bounded-age, not a transactional replica: independent external edits can remain invisible until the next successful refresh. Normal export admission, verification, input and artifact receipt checks use the cached mapping and versions alongside SQL-owned leases and revisions. Publication verifies a newly read S-128 observation before reserving one-time distributor deliveries, and again before each irreversible handoff. Completion of `CatalogueDataset` also forces a fresh read to confirm the exact versions written by Scheduler before finalizing SQL. Neither operation treats the cache as evidence that the S-128 write or distributor transfer succeeded. The existing AOI response geometry cache can retain its prior geometry list for up to two minutes; the shared snapshot removes its native read cost.
 
 Startup and refresh logs include product and ENC pair counts and total refresh time. Detailed refresh stages, successful heartbeats and fast empty claim polls are logged at Debug; failures and slow requests remain visible. Job verification logs separately report SQL lease and cached catalogue check time. Export admission logs SQL preparation and total duration. Cache and refresh ownership are local to each API process; no additional SQL tables or services are required.
 

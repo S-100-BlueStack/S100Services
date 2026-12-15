@@ -20,7 +20,7 @@ namespace ProductCatalogueAPI.Services.BathymetricSurfaces;
 public sealed class AcceptedBathymetricPublicationWorkflow(DbConnectionFactory connections, ScheduledJobRepository jobs, IS128Catalogue catalogue,
     IOptionsMonitor<SendToIcEncOptions> options)
 {
-    private const ScheduledJobType ApplyType = ScheduledJobType.ApplyAcceptedDataset;
+    private const ScheduledJobType ApplyType = ScheduledJobType.CatalogueDataset;
 
     /// <summary>Queues the exact verified S-102 application in the transaction recording acceptance.</summary>
     internal static async Task<Guid?> QueueAcceptedAsync(SqlConnection db, SqlTransaction tx, ScheduledJobRepository jobs, string name, Guid revisionId,
@@ -28,27 +28,23 @@ public sealed class AcceptedBathymetricPublicationWorkflow(DbConnectionFactory c
         var plan = await ReadCurrentAsync(db, tx, name, token);
         if (plan is null || plan.RevisionId != revisionId || plan.DeliveryId != deliveryId)
             return null; // Legacy acceptance without verified metadata is preserved, not silently finalized.
-        var previous = await LatestApplicationAsync(db, tx, plan.RevisionId, token);
-        return previous?.JobId ?? await jobs.EnqueueWorkflowAsync(db, tx, ApplyType, WorkKey(plan), plan, token, revisionId: plan.RevisionId);
+        return await jobs.AdmitCatalogueAsync(db, tx, plan, plan.RevisionId, null, null, CatalogueRequest.Acceptance, true, token);
     }
 
-    /// <summary>Checks recovery eligibility using the same transactional rule as the operator mutation.</summary>
-    internal Task<Guid?> RetryAsync(string name, bool enqueue, CancellationToken token) => RecoverAsync(name, enqueue, token);
-
-    private async Task<Guid?> RecoverAsync(string name, bool enqueue, CancellationToken token) {
+    /// <summary>Checks or queues the exact accepted surface under the same locks as automatic cataloguing.</summary>
+    internal async Task<Guid?> CatalogueAsync(string name, bool enqueue, CancellationToken token) {
         if (!catalogue.IsAvailable) return null;
         await using var db = (SqlConnection)connections.Create();
         await db.OpenAsync(token);
         await using var tx = (SqlTransaction)await db.BeginTransactionAsync(IsolationLevel.Serializable, token);
         var tracks = await ProductRepository.ReadActionTracksAsync(db, tx, [name], token);
         var track = tracks.SingleOrDefault(t => t.ProductSpecification == ProductSpecification.S102 && t.DatasetName.Equals(name, StringComparison.OrdinalIgnoreCase));
-        if (track is not { State: ProductState.AcceptedForDistribution, HasActiveWork: false, IsManuallyFrozen: false }) return null;
+        if (track is not { State: ProductState.AcceptedForDistribution, IsManuallyFrozen: false }) return null;
         var plan = await ReadCurrentAsync(db, tx, name, token);
         if (plan is null || !ModePermits(plan.Mode)) return null;
-        var previous = await LatestApplicationAsync(db, tx, plan.RevisionId, token);
-        if (previous is not null && !previous.CanRetry) return null;
-        if (!enqueue) return previous?.JobId ?? plan.RevisionId;
-        var id = await jobs.EnqueueWorkflowAsync(db, tx, ApplyType, WorkKey(plan), plan, token, revisionId: plan.RevisionId);
+        var id = await jobs.AdmitCatalogueAsync(db, tx, plan, plan.RevisionId, null, null,
+            enqueue ? CatalogueRequest.Operator : CatalogueRequest.Inspect, !track.HasActiveWork, token);
+        if (!enqueue || id is null) return id;
         await tx.CommitAsync(CancellationToken.None);
         return id;
     }
@@ -174,18 +170,8 @@ public sealed class AcceptedBathymetricPublicationWorkflow(DbConnectionFactory c
         return Identity(plan).IsValid() ? plan : null;
     }
 
-    private static Task<ApplicationRow?> LatestApplicationAsync(SqlConnection db, SqlTransaction tx, Guid revisionId, CancellationToken token) =>
-        db.QuerySingleOrDefaultAsync<ApplicationRow>(new CommandDefinition("""
-            SELECT TOP 1 job_id AS JobId, CONVERT(bit, CASE WHEN state IN (3,4,5) AND finished_at_utc IS NOT NULL
-                AND (last_failure IS NULL OR last_failure <> @Expired OR DATEADD(second,30,finished_at_utc) <= TODATETIMEOFFSET(SYSUTCDATETIME(), '+00:00'))
-                THEN 1 ELSE 0 END) AS CanRetry FROM dbo.Job WITH (UPDLOCK, HOLDLOCK)
-            WHERE job_type = @Type AND package_id IS NULL AND revision_id = @RevisionId ORDER BY created_at_utc DESC, job_id DESC;
-            """, new { Type = ApplyType, RevisionId = revisionId, Expired = JobFailureCode.LeaseExpired }, tx, cancellationToken: token));
-
     private bool ModePermits(SendToIcEncMode mode) => (mode is SendToIcEncMode.Live or SendToIcEncMode.Simulation) &&
         (mode == SendToIcEncMode.Simulation) == (options.Get(SendToIcEncOptions.BathymetricSectionName).Mode == SendToIcEncMode.Simulation);
-
-    private static string WorkKey(AcceptedBathymetricPublication plan) => "S102/" + plan.RevisionId.ToString("D");
 
     private static BathymetricRegistrationIdentity Identity(AcceptedBathymetricPublication plan) => new(plan.RevisionId, plan.DeliveryId,
         plan.DatasetName, plan.PublishedEdition, plan.Edition, plan.ThroughUtc, (int)plan.Mode, plan.Evidence.Metadata.IssueDate,
@@ -203,11 +189,6 @@ public sealed class AcceptedBathymetricPublicationWorkflow(DbConnectionFactory c
         public string Payload { get; set; } = "";
         public string ExchangeHash { get; set; } = "";
         public string ReportHash { get; set; } = "";
-    }
-    private sealed class ApplicationRow
-    {
-        public Guid JobId { get; set; }
-        public bool CanRetry { get; set; }
     }
     private sealed class ArtifactRow
     {

@@ -11,7 +11,7 @@ records the normalized backend evidence and remaining limitations.
 | ENC-package (`s101`) | `GET electronicproducts/aoi?layer=ENC`                | One Main-map work unit with capability-gated workspace navigation and package workflow actions. |
 | S-57 (`s57`)         | `GET electronicproducts/{datasetName}/aoi`            | Workspace compatibility only.                                                                   |
 | Paper Charts         | None                                                  | Synthetic registry fixture for explicit tests.                                                  |
-| S-102 (`s102`)       | `GET electronicproducts/aoi?layer=BathymetricSurface` | Deployment opt-in. Read-only Main Map, Product search and Product Collection.                   |
+| S-102 (`s102`)       | `GET electronicproducts/aoi?layer=BathymetricSurface` | Deployment opt-in. API-authorized popup actions, Product search and Product Collection.                   |
 
 The [package foundation](../../../docs/enc-package-frontend-foundation.md) retains the technical
 `s101` provider, S-101 dataset key, geometry and DisplayScale. Its declarative `workUnit` describes
@@ -21,6 +21,11 @@ owns live Pause/Resume and Discard when the backend authorizes them. Its `workUn
 navigation capabilities allow package-aware Analyze, Review and floating History;
 source-level capabilities for direct product-based workspace resolution are retained. Other simple sources
 retain their existing contracts. Analyze, Review and Dashboard remain product-based surfaces.
+
+Both popup sessions use `POST catalogue/{datasetName}?productSpecification=...`
+only when the API offers `CatalogueDataset`. The S-101 request uses the canonical source name and
+includes the displayed package ID. The S-102 request has no body. Its popup replaces Send with
+Catalogue dataset when eligible. S-57 is registered with its S-101 package.
 
 The package layer uses the backend aggregate `Package.Status` (the `EncPackageStatus` enum)
 through `workUnitStatus.packageStatus` to determine its AOI color. Its polygon symbol has a thicker

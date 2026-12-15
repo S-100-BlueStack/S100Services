@@ -91,8 +91,8 @@ public sealed class WindowsSsoAuthorizationTests : IDisposable
         }
 
         // A new route/controller must be deliberately included in the security review.
-        Assert.Equal(7, controllers.Length);
-        Assert.Equal(40, routeCount);
+        Assert.Equal(8, controllers.Length);
+        Assert.Equal(42, routeCount);
     }
 
     [Fact]
@@ -141,7 +141,7 @@ public sealed class WindowsSsoAuthorizationTests : IDisposable
 
     private static string ExpectedPolicy(Type controller, MethodInfo action) {
         if (controller == typeof(PublicationController)) return Distribute;
-        if (controller == typeof(ExportController)) return Manage;
+        if (controller == typeof(ExportController) || controller == typeof(CatalogueController)) return Manage;
         if (controller == typeof(JobsController))
             return action.Name switch {
                 nameof(JobsController.ListAsync) or nameof(JobsController.GetAsync) => Access,

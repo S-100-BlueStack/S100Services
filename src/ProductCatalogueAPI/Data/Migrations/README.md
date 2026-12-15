@@ -27,7 +27,7 @@ EncPackage. Use this branch's create script for a fresh development System datab
 
 ## Job recovery
 
-The API checks up to 32 expired leases every 30 seconds using SQL UTC. Publication stays single-attempt. Reconcile any unresolved Sending or Uncertain deliveries against the distributor before resubmission. Accepted work uses RetryRegistration and the original evidence.
+The API checks up to 32 expired leases every 30 seconds using SQL UTC. Publication stays single-attempt. Reconcile any unresolved Sending or Uncertain deliveries against the distributor before resubmission. Accepted work uses CatalogueDataset and the original evidence.
 
 Pending jobs report Busy for a live lease of the same type, RecentlyObserved for a poll recorded in the last five minutes, or NotRecentlyObserved. Polls are recorded while work is pending. These observations cannot establish worker health. LongPending starts five minutes after the job is due.
 

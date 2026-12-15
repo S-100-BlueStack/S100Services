@@ -81,7 +81,7 @@ internal sealed class SchedulerStartup(IServiceProvider services, IConfiguration
                 await RunNativeStepAsync("ENC source reader", source.InitializeAsync, startup.Token);
             }
             if (settings.CataloguePublicationEnabled) {
-                var writer = services.GetRequiredService<ApplyAcceptedDatasetJob>();
+                var writer = services.GetRequiredService<CatalogueDatasetJob>();
                 await RunNativeStepAsync("S-128 publication writer", writer.InitializeAsync, startup.Token);
             }
         }

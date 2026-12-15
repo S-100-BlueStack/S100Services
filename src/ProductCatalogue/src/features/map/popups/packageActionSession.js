@@ -164,7 +164,7 @@ export function createPackageActionSession({
       canSend: allowed("Publish") && eligibleMembers.length > 0,
       canExport: allowed("Export"),
       canRetryValidation: allowed("RetryValidation"),
-      canRetryRegistration: allowed("RetryRegistration"),
+      canCatalogueDataset: allowed("CatalogueDataset"),
       eligibleMembers,
     };
   }
@@ -236,8 +236,8 @@ export function createPackageActionSession({
             ? "export"
             : snapshot?.canRetryValidation
               ? "retryValidation"
-              : snapshot?.canRetryRegistration
-                ? "retryRegistration"
+              : snapshot?.canCatalogueDataset
+                ? "catalogueDataset"
                 : "send",
       eligibleMembers: snapshot?.eligibleMembers ?? [],
       restrictionCode,
@@ -254,7 +254,7 @@ export function createPackageActionSession({
         accept: !busy && !hasRetiredPackage && snapshot?.canAcknowledge === true,
         export: !busy && !hasRetiredPackage && snapshot?.canExport === true,
         retryValidation: !busy && !hasRetiredPackage && snapshot?.canRetryValidation === true,
-        retryRegistration: !busy && !hasRetiredPackage && snapshot?.canRetryRegistration === true,
+        catalogueDataset: !busy && !hasRetiredPackage && snapshot?.canCatalogueDataset === true,
       },
     };
   }
@@ -291,8 +291,8 @@ export function createPackageActionSession({
           method: "POST",
           body: { packageId: currentPackageId },
         },
-        retryRegistration: {
-          path: `${packagePath}/registration/retry`,
+        catalogueDataset: {
+          path: `catalogue/${encodeURIComponent(sourceName)}?productSpecification=S-101`,
           method: "POST",
           body: { packageId: currentPackageId },
         },
@@ -335,8 +335,12 @@ export function createPackageActionSession({
         if (!accepted) notify.warning?.(unavailable, "Refresh the package before retrying.");
         return accepted;
       }
-      if (["retryRegistration", "retryValidation", "export"].includes(operation)) {
+      if (["catalogueDataset", "retryValidation", "export"].includes(operation)) {
         snapshot = null;
+        if (operation === "catalogueDataset" && result.status === 204) {
+          globalThis.window?.dispatchEvent?.(new CustomEvent("pc-package-action-refresh"));
+          return true;
+        }
         if (result.status !== 202 || !(result.data?.jobId ?? result.data?.JobId)) return false;
         if (operation === "export")
           notify.info?.("Export queued", "The retained source observation will be retried.");
@@ -344,8 +348,8 @@ export function createPackageActionSession({
           notify.info?.("Validation queued", "The stored exchange set will be checked again.");
         else
           notify.info?.(
-            "Registration queued",
-            "The accepted candidates will be registered without redistribution."
+            "Catalogue update queued",
+            "The accepted candidates will be catalogued without redistribution."
           );
         globalThis.window?.dispatchEvent?.(new CustomEvent("pc-package-action-refresh"));
         return true;

@@ -101,7 +101,7 @@ candidate reports remain recoverable through Git history.
 ## Scheduler job observation (PC-SCHEDULER-JOBS-01)
 
 `domain/schedulerJob.js` normalizes ExportDataset, ValidateDataset, PublishDataset,
-ApplyAcceptedDataset, ExportBathymetricSurface and PublishBathymetricSurface. Stored records
+CatalogueDataset, ExportBathymetricSurface and PublishBathymetricSurface. Stored records
 retain the exact public job identity. A Package-only job keeps its dataset null. An
 ENC source snapshot can also have a null PackageId; it does not belong to an existing
 Package observer solely because its canonical name matches. The legacy

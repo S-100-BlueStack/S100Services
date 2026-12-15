@@ -115,7 +115,7 @@ internal static class Program
             }
 
             if (settings.CataloguePublicationEnabled)
-                builder.Services.AddSingleton<ApplyAcceptedDatasetJob>();
+                builder.Services.AddSingleton<CatalogueDatasetJob>();
 
             using var host = builder.Build();
             var logger = host.Services.GetRequiredService<ILoggerFactory>().CreateLogger("ProductCatalogue.Scheduler");

@@ -68,7 +68,7 @@ public sealed class SchedulerHttpBoundaryTests
     /// <summary>The catalogue writer sends the exact lease when confirming authoritative application.</summary>
     [Fact]
     public async Task PublicationConfirmsTheExactPackageAndLease() {
-        var job = new ClaimedJob(Guid.NewGuid(), ScheduledJobType.ApplyAcceptedDataset,
+        var job = new ClaimedJob(Guid.NewGuid(), ScheduledJobType.CatalogueDataset,
             new(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid()), TimeSpan.FromMinutes(2), 1);
         using var http = CreateClient(async message => {
             Assert.Equal($"/catalogue/jobs/{job.JobId:D}/receipt", message.RequestUri!.AbsolutePath);

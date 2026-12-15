@@ -2,7 +2,7 @@ const types = new Map([
   ["ExportDataset", ["ExportCandidate", "Export"]],
   ["ValidateDataset", ["ValidateDataset", "Validation"]],
   ["PublishDataset", ["SendToIcEnc", "Publication"]],
-  ["ApplyAcceptedDataset", ["ApplyAcceptedDataset", "Catalogue update"]],
+  ["CatalogueDataset", ["CatalogueDataset", "Catalogue update"]],
   ["ExportBathymetricSurface", ["ExportCandidate", "Export"]],
   ["PublishBathymetricSurface", ["SendToIcEnc", "Publication"]],
 ]);
@@ -65,7 +65,10 @@ function validTarget(job) {
   const { jobType, datasetName, productSpecification, revisionId, packageId, packageName } = job;
   const named = (value) => typeof value === "string" && value.trim() === value && value !== "";
   if (revisionId != null && !validId(revisionId)) return false;
-  if (jobType.endsWith("BathymetricSurface")) {
+  if (
+    jobType.endsWith("BathymetricSurface") ||
+    (jobType === "CatalogueDataset" && packageId == null)
+  ) {
     return (
       named(datasetName) &&
       productSpecification === "S-102" &&
@@ -83,7 +86,7 @@ function validTarget(job) {
     if (productSpecification != null || revisionId != null) return false;
     if (jobType === "ExportDataset") return packageId == null || validId(packageId);
     // Publication and catalogue application require an exact existing Package.
-    return ["PublishDataset", "ApplyAcceptedDataset"].includes(jobType) && validId(packageId);
+    return ["PublishDataset", "CatalogueDataset"].includes(jobType) && validId(packageId);
   }
   if (!validId(packageId)) return false;
   return (

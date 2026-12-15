@@ -284,7 +284,7 @@ public sealed partial class ScheduledJobRepository(DbConnectionFactory connectio
         }
         await tx.CommitAsync(CancellationToken.None);
         return new(new JobLeaseStatus(expires - now), job.JobType, member?.Plan(),
-            job.JobType == ScheduledJobType.ApplyAcceptedDataset && job.PackageId is null && job.RevisionId.HasValue);
+            job.JobType == ScheduledJobType.CatalogueDataset && job.PackageId is null && job.RevisionId.HasValue);
     }
 
     /// <summary>Internal SQL verification context; not part of the HTTP contract.</summary>
@@ -415,7 +415,7 @@ public sealed partial class ScheduledJobRepository(DbConnectionFactory connectio
         var seconds = Math.Min(options.Value.RetryLimitSeconds, 5 * Math.Pow(2, job.Attempt - 1));
         // The native writer can be unwinding after the lease expires. Allow its shutdown grace
         // before another worker verifies the authoritative versions and attachment.
-        if (job.JobType == ScheduledJobType.ApplyAcceptedDataset && failure == JobFailureCode.LeaseExpired)
+        if (job.JobType == ScheduledJobType.CatalogueDataset && failure == JobFailureCode.LeaseExpired)
             seconds = Math.Max(30, seconds);
         var available = retry ? now.AddSeconds(seconds) : job.AvailableAtUtc;
         await db.ExecuteAsync(new CommandDefinition("""

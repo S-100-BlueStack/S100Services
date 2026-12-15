@@ -57,8 +57,8 @@ public sealed class BathymetricSurfaceService(IS128Catalogue productManager, DbC
                 (state.HasPendingObservation || product.PublishedEdition == 0 && state.HasBaseline))
                 response = response with { AvailableActions = [.. response.AvailableActions, ProductAction.Export] };
             if (state.State == ProductState.AcceptedForDistribution && registration is not null &&
-                await registration.RetryAsync(product.DatasetName, enqueue: false, token) is not null)
-                response = response with { AvailableActions = [.. response.AvailableActions, ProductAction.RetryRegistration] };
+                await registration.CatalogueAsync(product.DatasetName, enqueue: false, token) is not null)
+                response = response with { AvailableActions = [.. response.AvailableActions, ProductAction.CatalogueDataset] };
         }
         return response;
     }

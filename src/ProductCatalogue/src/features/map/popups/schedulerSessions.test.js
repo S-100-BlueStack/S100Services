@@ -22,7 +22,8 @@ const flush = () => new Promise((resolve) => setImmediate(resolve));
 
 for (const [jobType, target] of [
   ["PublishDataset", enc],
-  ["ApplyAcceptedDataset", enc],
+  ["CatalogueDataset", enc],
+  ["CatalogueDataset", { ...surface, revisionId }],
   ["ExportDataset", enc],
   ["ExportDataset", { ...enc, datasetName: "CELL", productSpecification: "S-101", revisionId }],
   ["ValidateDataset", { ...enc, datasetName: "SECOND", productSpecification: "S-57", revisionId }],
@@ -298,7 +299,7 @@ test("errors back off to 60s and retain accepted identity across transport and o
       { jobId: operationId },
       { packageId: revisionId },
       { packageName: "OTHER" },
-      { jobType: "ApplyAcceptedDataset" },
+      { jobType: "CatalogueDataset" },
       { state: "Unknown" },
     ].map((change) => ok({ ...job, state: "Succeeded", ...change })),
   ]) {
@@ -509,7 +510,7 @@ test("an admitted but unbound ENC source snapshot is a valid Scheduler job", () 
     false
   );
   assert.equal(normalizeScheduledJob({ ...snapshot, jobType: "PublishDataset" }), null);
-  assert.equal(normalizeScheduledJob({ ...snapshot, jobType: "ApplyAcceptedDataset" }), null);
+  assert.equal(normalizeScheduledJob({ ...snapshot, jobType: "CatalogueDataset" }), null);
 });
 
 test("shared publication admission refreshes authority in the other mounted session", async (t) => {

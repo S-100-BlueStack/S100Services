@@ -20,8 +20,8 @@ public enum ProductAction
     Resume,
     /// <summary>Retire the exact rejected delivery evidence.</summary>
     Acknowledge,
-    /// <summary>Retry registration of the exact accepted package or standalone dataset without another distributor handoff.</summary>
-    RetryRegistration,
+    /// <summary>Catalogue the exact accepted package or standalone dataset without another distributor handoff.</summary>
+    CatalogueDataset,
     /// <summary>Start initial standalone production or retry its retained source observation.</summary>
     Export,
     /// <summary>Retry exhausted ENC validation using the original exchange set.</summary>

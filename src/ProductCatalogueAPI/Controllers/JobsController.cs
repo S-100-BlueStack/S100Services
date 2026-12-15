@@ -115,7 +115,7 @@ public sealed class JobsController(ScheduledJobRepository jobs, EncCatalogueVers
     [Authorize("productmanager:manage")]
     [HttpPut("{id:guid}/cancel")]
     public async Task<IActionResult> CancelAsync(Guid id, CancellationToken token) =>
-        await jobs.GetAsync(id, token) is { JobType: not ScheduledJobType.ApplyAcceptedDataset } &&
+        await jobs.GetAsync(id, token) is { JobType: not ScheduledJobType.CatalogueDataset } &&
         await jobs.CancelAsync(id, token) ? Accepted() : Conflict();
 
     private string WorkerSid => User.FindFirstValue(ClaimTypes.PrimarySid)!;
@@ -163,7 +163,7 @@ public sealed class JobsController(ScheduledJobRepository jobs, EncCatalogueVers
                 if (!await publication.IsTransferCurrentAsync(id, lease, WorkerSid, token, refreshCatalogue: !prepare, type: checkedLease.JobType))
                     return Conflict();
             }
-            if (checkedLease.JobType == ScheduledJobType.ApplyAcceptedDataset) {
+            if (checkedLease.JobType == ScheduledJobType.CatalogueDataset) {
                 stage = "CheckApplicationMode";
                 if (!(checkedLease.IsBathymetricApplication
                     ? acceptedBathymetry is not null && await acceptedBathymetry.IsCurrentAsync(id, lease, WorkerSid, token)
@@ -224,7 +224,7 @@ public sealed class JobsController(ScheduledJobRepository jobs, EncCatalogueVers
                     await stream.CopyToAsync(Response.Body, ct);
                 }, token) ? new EmptyResult() : Conflict();
 
-        if (checkedLease.JobType == ScheduledJobType.ApplyAcceptedDataset) {
+        if (checkedLease.JobType == ScheduledJobType.CatalogueDataset) {
             var apply = checkedLease.IsBathymetricApplication
                 ? acceptedBathymetry is null ? null : await acceptedBathymetry.PrepareAsync(id, request.Lease, WorkerSid, token)
                 : await accepted.PrepareAsync(id, request.Lease, WorkerSid, token);
@@ -309,7 +309,7 @@ public sealed class JobsController(ScheduledJobRepository jobs, EncCatalogueVers
             ScheduledJobType.PublishDataset or ScheduledJobType.PublishBathymetricSurface when request is { BathymetricChanges: null, Changes: null, Snapshot: null, Transfers: { Length: > 0 and <= 2 } transfers }
                 && transfers.All(transfer => transfer is not null && transfer.DeliveryId != Guid.Empty) =>
                 await publication.SubmitAsync(id, WorkerSid, request.Lease, transfers, token, job!.JobType),
-            ScheduledJobType.ApplyAcceptedDataset when request is { BathymetricChanges: null, Changes: null, Snapshot: null, Transfers: null } =>
+            ScheduledJobType.CatalogueDataset when request is { BathymetricChanges: null, Changes: null, Snapshot: null, Transfers: null } =>
                 job.ProductSpecification == ProductSpecificationNames.S102
                     ? acceptedBathymetry is null ? null : await acceptedBathymetry.CompleteAsync(id, request.Lease, WorkerSid, token)
                     : await accepted.CompleteAsync(id, request.Lease, WorkerSid, token),

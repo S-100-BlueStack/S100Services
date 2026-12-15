@@ -81,7 +81,7 @@ export function createDatasetActionSession({
       }
       jobs.attach({ datasetName, exportId });
       actions = names.filter((action) =>
-        ["Publish", "Discard", "Hold", "Release", "Export", "RetryRegistration"].includes(action)
+        ["Publish", "Discard", "Hold", "Release", "Export", "CatalogueDataset"].includes(action)
       );
       return true;
     } catch {
@@ -111,7 +111,7 @@ export function createDatasetActionSession({
       const command = {
         Publish: [`datasets/${name}/publications${query}`, "POST"],
         Export: [`datasets/${name}/exports${query}`, "POST"],
-        RetryRegistration: [`datasets/${name}/registration/retry${query}`, "POST"],
+        CatalogueDataset: [`catalogue/${name}${query}`, "POST"],
         Discard: [`products/${name}/discard${query}`, "PUT"],
         Hold: [`products/${name}/hold${query}`, "PUT"],
         Release: [`products/${name}/hold${query}`, "DELETE"],

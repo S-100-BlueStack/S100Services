@@ -99,7 +99,7 @@ public sealed class ProductActionServiceTests
             member.HasProtectedDelivery = true;
             member.ConfirmedDeliveryMode = SendToIcEncMode.Live;
         }
-        Assert.Equal(new[] { ProductAction.RetryRegistration }, ProductActionService.PackageActions(package, source, mapped, Full));
+        Assert.Equal(new[] { ProductAction.CatalogueDataset }, ProductActionService.PackageActions(package, source, mapped, Full));
         Assert.Empty(ProductActionService.PackageActions(package, source, mapped, new(false, true, true)));
         source.HasActiveWork = true;
         Assert.Empty(ProductActionService.PackageActions(package, source, mapped, Full));

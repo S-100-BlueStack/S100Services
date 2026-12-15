@@ -367,28 +367,47 @@ test("publication count reflects only the outstanding API-selected member", asyn
   h.session.destroy();
 });
 
-test("registration recovery queues the exact single-member package without publication", async () => {
+test("cataloguing queues the exact single-member package without publication", async () => {
   const h = harness({
     memberNames: { s101: "PRIMARY" },
     snapshot: fixture({
       packageFields: { S57: null },
-      availableActions: ["RetryRegistration"],
+      availableActions: ["CatalogueDataset"],
       actions: { PublicationDatasetNames: [] },
     }),
     respond: (path) =>
-      path.endsWith("/registration/retry")
+      path === "catalogue/PRIMARY?productSpecification=S-101"
         ? { success: true, status: 202, data: { jobId: deliveryId } }
         : undefined,
   });
   await h.session.start();
-  assert.equal(h.session.projection().primaryAction, "retryRegistration");
+  assert.equal(h.session.projection().primaryAction, "catalogueDataset");
   assert.equal(h.session.projection().actionEligibility.send, false);
-  assert.equal(await h.session.invoke("retryRegistration"), true);
+  assert.equal(await h.session.invoke("catalogueDataset"), true);
   assert.deepEqual(h.calls[1], {
-    path: `${packagePath}/registration/retry`,
+    path: "catalogue/PRIMARY?productSpecification=S-101",
     method: "POST",
     body: { packageId },
   });
+  h.session.destroy();
+});
+
+test("an already catalogued package succeeds without another job", async () => {
+  const h = harness({
+    memberNames: { s101: "PRIMARY" },
+    snapshot: fixture({
+      packageFields: { S57: null },
+      availableActions: ["CatalogueDataset"],
+      actions: { PublicationDatasetNames: [] },
+    }),
+    respond: (path) =>
+      path === "catalogue/PRIMARY?productSpecification=S-101"
+        ? { success: true, status: 204 }
+        : undefined,
+  });
+  await h.session.start();
+  assert.equal(await h.session.invoke("catalogueDataset"), true);
+  assert.equal(h.calls.filter((call) => call.method === "POST").length, 1);
   h.session.destroy();
 });
 
