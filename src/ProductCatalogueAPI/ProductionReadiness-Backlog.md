@@ -1,34 +1,33 @@
-# ProductCatalogue production readiness
+# Production readiness after Batch 5.5
 
-## Batch 5 • 15 December 2026
+Pending means that the implementation still needs integration evidence. The portable tests exercise policies. They cannot establish production readiness across SQL Server, the Scheduler and the authoritative stores.
 
-These entries use the backend production readiness identifiers. The frontend hardening review uses a separate numbering scheme.
-
-| Finding | Status | Implementation and outstanding work |
+| ID | Status | Evidence still needed or owner action |
 | --- | --- | --- |
-| PC-011 | Implemented – verification pending | The operator sends the observed revision set for candidate changes. Verify replacement, concurrent requests, stale rejection IDs and recovery against an isolated SQL database. |
-| PC-015 | Partially resolved | The backend reports build progress, acceptance, catalogue attempts and package holds. The frontend owner still needs to map the additional status values and check filters and labels. |
-| PC-018 | Partially resolved | Job responses expose exact delivery evidence. The frontend owner still needs to distinguish receipt success from transfer, acceptance and registration in notifications. |
-| PC-022 | Implemented – verification pending | The original S-102 version rule already required edition ≥ 0 and update 0. First hold now checks fresh S-128 metadata. Verify existing holds, active work and stale metadata on Windows. |
+| PC-001 | Pending | Interrupt one ENC transfer and exercise reconciliation, partial repair and publication with the accepted peer protected. |
+| PC-002 | Partial | Deploy the external S-102 producer against the verified lease and candidate contract. Exercise positive and negative receipts. |
+| PC-003 | Pending | Read back issue date, navigation flag, edition and attachment digest from an actual S-102 test registration. |
+| PC-004 | Pending | Lose the HTTP response after each native commit and prove that retry verifies the same candidate identities without another delivery. |
+| PC-005 | Partially resolved | Authorized operators can record a verified live notice. Automatic external acceptance ingestion still requires provider infrastructure. |
+| PC-006 | Pending | Stop all workers. Verify independent lease expiry on two API hosts, cancellation and ownership during failover. |
+| PC-007 | Pending | Verify observations survive repair of just the rejected member, including edits after the retained peer's cutoff. |
+| PC-008 | Pending | Test idle membership moves, blocked remaps and authoritative version changes against concurrent real catalogue refreshes. |
+| PC-009 | Pending | Check bounded backoff and permanent failures against the actual compiler, validator and publication writer. |
+| PC-010 | Open, frontend | Check integrated Windows authentication and access-denied behavior with the updated consumers. |
+| PC-011 | Pending | Exercise simultaneous conditional commands and profile changes over HTTP. The package rules include the observed delivery mode and current identities in the precondition. |
+| PC-012 | Pending | Verify development simulations never contact the distributor or write S-128, including interrupted registrations. |
+| PC-013 | Partial | Confirm independent live and simulated profiles, especially configuration changes during handoff and recovery. |
+| PC-014 | Partial | A trusted S-102 verifier must bind the exchange set and report to the reservation. Missing verification blocks positive admission. |
+| PC-015 | Open, frontend | Use the new package lifecycle, hold and availableActions contract. |
+| PC-016 | Open, bathymetric detection owner | Assess historical object identity and source changes that the footprint comparison can detect. Detection implementation unchanged. |
+| PC-017 | Open | Large file inputs, receipts and registration bundles buffer bytes. Measure peak memory and lock times during concurrent operation. |
+| PC-018 | Open, frontend | Show worker completion, provider receipt, acceptance and registration as separate facts. |
+| PC-019 | Deferred | Scheduler uses authenticated HTTP. Contracts and native source still share the checkout. Plan versioned distribution when repository separation starts. |
+| PC-020 | Partial | Run the Windows x64 build, full test projects, opt-in SQL tests and isolated native and provider workflows. |
+| PC-021 | Pending | Superseded services, execution models, SQL and tests were removed. Verify solution builds and deployment discovery in a clean Windows checkout. |
+| PC-022 | Pending | Test new S-102 holds against a fresh catalogue, including edition zero, nonzero update, unavailable catalogue and release of an existing hold. |
+| PC-023 | Pending | Simulate loss of the one-time transfer preparation response. Verify expiry requires reconciliation before a second handoff. |
+| PC-024 | Build check pending | Removed the detached ValidationEmailReplay executable and obsolete project references. Confirm no deployment job still invokes it. |
+| PC-025 | Regression covered, HTTP check pending | A missing decision could default to acceptance in the new request model. Require an explicit named decision and exact edition and update. Confirm malformed requests fail binding over HTTP. |
 
-PC-005 remains open for external acceptance ingestion. PC-016 stays with the bathymetric detection owner.
-
-## Operator contract
-
-Use the action owner from the status or detail response. Echo its opaque ActionSnapshot in X-Action-Snapshot for Publish, Discard, Validate and CatalogueDataset. The root value covers the ENC package including both revisions. A standalone discard uses the member value. S-102 owns its own value. A missing or replaced snapshot cannot start these operations. On HTTP 409, refresh and ask the operator to review the current candidate before resubmitting. Never refresh the token silently on retry.
-
-CatalogueDataset remains bodyless. An already completed operation can return 204. An exact active catalogue request can return its existing job even though no new action is offered. Acknowledgement uses exact rejected delivery IDs on the discard route. Transfer recovery retains the original job, dataset, specification and delivery IDs. Hold, Release and Export target the current resource. Pause and Resume use package-wide Hold and Release. Existing S-102 holds can be released without initializing a new catalogue base.
-
-Deploy the popup request forwarding with the API. Other clients must forward the same observed value. The older uploadProduct and exportRollback helpers have no active popup call site in this snapshot. Before reusing them, pass the value from the reviewed selection through confirmation.
-
-## Reading workflow evidence
-
-ENC package status adds Exporting (9), Validating (10), Exported (11) and AcceptedForDistribution (12). A partial acceptance remains InTransit until every required member is accepted. Check member states for mixed outcomes. A package pause is also available as Paused. An accepted member exposes CatalogueJobState and DeliveryMode. A missing catalogue attempt is not proof of completion. S-102 adds Exported (12), Validating (13) and Lifecycle alongside its separate Held, DeliveryStatus and DeliveryMode fields.
-
-GET /jobs and GET /jobs/{id} include Deliveries by original job, delivery and revision. An empty list supplies no transfer evidence. Sending means reserved and requires reconciliation if execution ended. NotDelivered confirms a failed handoff. Uncertain needs verification. Delivered awaits a decision. Accepted and Rejected describe decisions. Check every member, including prior jobs for a partial resend. Simulation records synthetic outcomes and cannot establish an S-128 write. Succeeded retains its receipt meaning.
-
-Operational health counts distinct export tracks. A paused pair contributes two held tracks and a paused single-member package contributes one. Direct and package holds on one track count once. Processing includes detected changes, compilation, exported work and validation. AwaitingIcEnc counts InTransit. AwaitingCatalogue counts accepted tracks. These categories can overlap with holds. Distribution counts live delivery records within the reporting period, and report totals count artifacts.
-
-## Verification
-
-Run the API test project on a Windows .NET 10 host with the project's ArcGIS dependencies. Use disposable SQL databases for the HTTP and repository integration suite. Verify status against an S-128 test catalogue and exercise both package sizes, stale snapshots, partial delivery, simulation and catalogue recovery. The JavaScript suite cannot establish backend correctness.
+The persistent PackageId spans many attempts. ENC native evidence therefore keys an application by the S-101 and optional S-57 candidate identities and the source, index and signature digests. Include two consecutive editions of one package in the PC-004 test.

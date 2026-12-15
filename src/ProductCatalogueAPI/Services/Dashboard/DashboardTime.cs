@@ -52,7 +52,7 @@ internal static class DashboardTime
             return false;
         }
 
-        // ProductStateHistory stores UTC instants; Copenhagen conversion is an API-boundary concern.
+        // PackageHistory stores UTC instants; Copenhagen conversion is an API-boundary concern.
         // The API boundary remains Danish time, while the repository boundary uses the persisted instant for correct filtering.
         fromDatabaseTime = fromDanishTime.UtcDateTime;
         toDatabaseTime = toDanishTime.UtcDateTime;

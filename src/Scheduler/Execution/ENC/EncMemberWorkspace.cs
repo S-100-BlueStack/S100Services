@@ -16,7 +16,7 @@ internal static class EncMemberWorkspace
     internal static async Task<(EncMemberPlan Plan, string Root, string Input)> PrepareAsync(ProductCatalogueClient client, ClaimedJob job, string inputFileName, ILogger logger, CancellationToken token) {
         var plan = job.EncMember ?? throw new InvalidDataException("A versioned ENC member is required.");
         if (!IsDatasetName(plan.DatasetName) || !IsDatasetName(plan.SourceDatasetName) || plan.Edition <= plan.PublishedEdition ||
-            plan.Update != 0 || plan.RevisionId == Guid.Empty || plan.PackageId == Guid.Empty ||
+            plan.Update != 0 || plan.SnapshotId == Guid.Empty || plan.CandidateId == Guid.Empty || plan.PackageId == Guid.Empty ||
             plan.Specification is not ("S101" or "S57"))
             throw new InvalidDataException("Unsupported or incomplete ENC execution plan.");
 

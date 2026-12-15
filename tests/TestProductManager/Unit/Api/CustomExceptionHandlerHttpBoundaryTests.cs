@@ -5,7 +5,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
-using ProductCatalogueAPI.Services.Locking;
+using ProductCatalogueAPI.Production;
 using ProductCatalogueAPI;
 using ProductCatalogueAPI.Catalogue;
 
@@ -21,7 +21,7 @@ namespace TestProductCatalogueAPI.Unit.Api
         [Theory]
         [InlineData(nameof(BadHttpRequestException), StatusCodes.Status400BadRequest)]
         [InlineData(nameof(UnauthorizedAccessException), StatusCodes.Status401Unauthorized)]
-        [InlineData(nameof(DatasetLockedException), StatusCodes.Status409Conflict)]
+        [InlineData(nameof(WorkflowConflict), StatusCodes.Status409Conflict)]
         [InlineData("GenericException", StatusCodes.Status500InternalServerError)]
         [InlineData(nameof(CatalogueUnavailableException), StatusCodes.Status503ServiceUnavailable)]
         public async Task ExceptionMiddlewareWritesMatchingHttpAndProblemDetailsStatus(
@@ -40,7 +40,7 @@ namespace TestProductCatalogueAPI.Unit.Api
             var root = document.RootElement;
 
             Assert.Equal(response.StatusCode, root.GetProperty("status").GetInt32());
-            Assert.Equal(exception is CatalogueUnavailableException ? "The S-128 catalogue snapshot is temporarily unavailable." : ExpectedTitle, root.GetProperty("title").GetString());
+            Assert.Equal(exception is CatalogueUnavailableException ? "The S-128 catalogue snapshot is temporarily unavailable." : exception is WorkflowConflict ? "The package, candidate, evidence or lease no longer permits this operation." : ExpectedTitle, root.GetProperty("title").GetString());
             Assert.Equal(RequestPath, root.GetProperty("instance").GetString());
 
             if (root.TryGetProperty("detail", out var detail))
@@ -63,7 +63,7 @@ namespace TestProductCatalogueAPI.Unit.Api
             return exceptionType switch {
                 nameof(BadHttpRequestException) => new BadHttpRequestException(sensitiveMessage),
                 nameof(UnauthorizedAccessException) => new UnauthorizedAccessException(sensitiveMessage),
-                nameof(DatasetLockedException) => new DatasetLockedException($"{SensitiveMarker}_DATASET"),
+                nameof(WorkflowConflict) => new WorkflowConflict(),
                 "GenericException" => new InvalidOperationException(sensitiveMessage),
                 nameof(CatalogueUnavailableException) => new CatalogueUnavailableException(),
                 _ => throw new ArgumentOutOfRangeException(nameof(exceptionType), exceptionType, null),

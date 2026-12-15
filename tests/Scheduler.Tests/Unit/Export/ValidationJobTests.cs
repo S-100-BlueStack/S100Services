@@ -21,7 +21,7 @@ public sealed class ValidationJobTests
                 using var content = zip.CreateEntry(archivePath).Open();
                 content.Write("base cell"u8);
             }
-            var plan = new EncMemberPlan(Guid.NewGuid(), "101DK0041335E", datasetName, specification, Guid.NewGuid(), 1, 0, 2, 0, "version", DateTimeOffset.UtcNow, Guid.NewGuid());
+            var plan = new EncMemberPlan(Guid.NewGuid(), "101DK0041335E", datasetName, specification, Guid.NewGuid(), 1, 0, 2, 0, Guid.NewGuid(), DateTimeOffset.UtcNow, Guid.NewGuid());
             await ValidationJob.RestoreValidationDatasetAsync(plan, root, input, default);
             var target = ExportOutputPath.GetS101DatasetFilesDirectory(root, datasetName, 2, 0);
             Assert.Equal("base cell"u8.ToArray(), await File.ReadAllBytesAsync(Path.Combine(target, datasetName + ".000")));
@@ -45,7 +45,7 @@ public sealed class ValidationJobTests
                     content.Write("base cell"u8);
                 }
             }
-            var plan = new EncMemberPlan(Guid.NewGuid(), "101DK0041335E", "101DK0041335E", "S101", Guid.NewGuid(), 1, 0, 2, 0, "version", DateTimeOffset.UtcNow, Guid.NewGuid());
+            var plan = new EncMemberPlan(Guid.NewGuid(), "101DK0041335E", "101DK0041335E", "S101", Guid.NewGuid(), 1, 0, 2, 0, Guid.NewGuid(), DateTimeOffset.UtcNow, Guid.NewGuid());
             await Assert.ThrowsAsync<InvalidDataException>(() => ValidationJob.RestoreValidationDatasetAsync(plan, root, input, default));
         }
         finally { Directory.Delete(root, recursive: true); }
@@ -53,7 +53,7 @@ public sealed class ValidationJobTests
     /// <summary>Rejects S-57 before restoring or opening an exchange set.</summary>
     [Fact]
     public async Task RejectsS57Validation() {
-        var plan = new EncMemberPlan(Guid.NewGuid(), "101DK0041335E", "DK41335E", "S57", Guid.NewGuid(), 1, 0, 2, 0, "version", DateTimeOffset.UtcNow, Guid.NewGuid());
+        var plan = new EncMemberPlan(Guid.NewGuid(), "101DK0041335E", "DK41335E", "S57", Guid.NewGuid(), 1, 0, 2, 0, Guid.NewGuid(), DateTimeOffset.UtcNow, Guid.NewGuid());
         await Assert.ThrowsAsync<InvalidDataException>(() => ValidationJob.RestoreValidationDatasetAsync(plan, "unused", "unused", default));
     }
 }

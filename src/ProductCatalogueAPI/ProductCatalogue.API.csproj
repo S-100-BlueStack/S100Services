@@ -62,10 +62,7 @@
 		</None>
 	</ItemGroup>
 
-  <ItemGroup>
-    <Using Include="ProductCatalogue.Contracts.ExternalProductExportResponse" Alias="ExternalProductExportResponse" />
-    <Using Include="ProductCatalogue.Contracts.ExternalProductExportStatus" Alias="ExternalProductExportStatus" />
-  </ItemGroup>
+
 
   <ItemGroup>
     <Compile Include="../ProductCatalogue.Shared/Workflow/EncSnapshotMembership.cs" Link="Catalogue/EncSnapshotMembership.cs" />

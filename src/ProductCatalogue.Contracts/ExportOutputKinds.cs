@@ -1,7 +1,7 @@
 namespace ProductCatalogueAPI.Data.Models;
 
 /// <summary>
-/// Identifies the independently versioned product output managed by an export track.
+/// Identifies the independently versioned product output selected for compilation.
 /// </summary>
 public enum ProductSpecification
 {
@@ -19,7 +19,7 @@ public enum ProductSpecification
 }
 
 /// <summary>
-/// Identifies an export encoding engine. Tracks using different engines have independent versions and lifecycles.
+/// Identifies an export encoding engine. The Scheduler selects the concrete compiler.
 /// </summary>
 public enum ExportEngineKind
 {
@@ -34,16 +34,10 @@ public enum ExportEngineKind
 }
 
 /// <summary>
-/// Identifies durable binary or textual content associated with a product revision.
+/// Identifies durable binary or textual content associated with a candidate.
 /// </summary>
 public enum ProductArtifactKind
 {
-    /// <summary>The complete source YAML used to build a candidate.</summary>
-    DatasetYaml,
-
-    /// <summary>The accumulated YAML description of detected source changes.</summary>
-    ChangeSummaryYaml,
-
     /// <summary>A complete exchange set produced by an export engine.</summary>
     ExchangeSet,
 

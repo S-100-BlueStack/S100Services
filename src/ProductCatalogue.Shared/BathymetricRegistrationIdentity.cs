@@ -5,7 +5,7 @@ using S100FC.S128.FeatureTypes;
 namespace S100FC.ProductCatalogue;
 
 /// <summary>Exact registration identity stored atomically with the S-128 ElectronicProduct edit.</summary>
-/// <param name="RevisionId">Accepted candidate revision.</param>
+/// <param name="CandidateId">Accepted candidate.</param>
 /// <param name="DeliveryId">Accepted delivery.</param>
 /// <param name="CanonicalDataset">Exact S-102 ElectronicProduct dataset name.</param>
 /// <param name="BaseEdition">Expected pre-application edition.</param>
@@ -16,14 +16,14 @@ namespace S100FC.ProductCatalogue;
 /// <param name="NotForNavigation">Verified producer navigation-suitability metadata.</param>
 /// <param name="ExchangeSha256">SHA-256 of exact accepted ZIP.</param>
 /// <param name="ReportSha256">SHA-256 of exact verified report.</param>
-public sealed record BathymetricRegistrationIdentity(Guid RevisionId, Guid DeliveryId, string CanonicalDataset, int BaseEdition,
+public sealed record BathymetricRegistrationIdentity(Guid CandidateId, Guid DeliveryId, string CanonicalDataset, int BaseEdition,
     int Edition, DateTimeOffset ThroughUtc, int Mode, DateOnly IssueDate, bool NotForNavigation, string ExchangeSha256, string ReportSha256)
 {
     /// <summary>HDF-5 format code from the supplied S-128 2.0.0 feature catalogue.</summary>
     public const int Hdf5Format = 7;
 
     /// <summary>Validates the required application identity before any authoritative edit.</summary>
-    public bool IsValid() => RevisionId != Guid.Empty && DeliveryId != Guid.Empty &&
+    public bool IsValid() => CandidateId != Guid.Empty && DeliveryId != Guid.Empty &&
         !string.IsNullOrWhiteSpace(CanonicalDataset) && BaseEdition >= 0 && Edition > BaseEdition &&
         ThroughUtc.Offset == TimeSpan.Zero && IssueDate != default && Mode is 1 or 2 &&
         IsHash(ExchangeSha256) && IsHash(ReportSha256);
@@ -44,7 +44,7 @@ public sealed record BathymetricRegistrationIdentity(Guid RevisionId, Guid Deliv
         var found = false;
         // Only a GUID is interpolated. No dataset name or untrusted producer field enters the WhereClause.
         using var cursor = attachment.Search(new QueryFilter {
-            WhereClause = $"ps = 'S-128.NuvionPro' AND code = 'Dataset' AND json LIKE '%{RevisionId:D}%'",
+            WhereClause = $"ps = 'S-128.NuvionPro' AND code = 'Dataset' AND json LIKE '%{CandidateId:D}%'",
             SubFields = "json"
         }, true);
         while (cursor.MoveNext()) {
@@ -54,7 +54,7 @@ public sealed record BathymetricRegistrationIdentity(Guid RevisionId, Guid Deliv
             if (!json.RootElement.TryGetProperty("BathymetricRegistration", out var marker))
                 continue;
             var actual = marker.Deserialize<BathymetricRegistrationIdentity>();
-            if (actual?.RevisionId != RevisionId)
+            if (actual?.CandidateId != CandidateId)
                 continue;
             if (found || actual != this)
                 throw new InvalidDataException("Conflicting S-102 registration evidence exists in S-128.");

@@ -1,3 +1,4 @@
+using ProductCatalogue.Contracts;
 using System.Globalization;
 using ProductCatalogueAPI.Contracts;
 using ProductCatalogueAPI.Data.Models;
@@ -6,7 +7,7 @@ using static ProductCatalogueAPI.Contracts.ResponseTypes;
 namespace ProductCatalogueAPI.Services.Dashboard;
 
 /// <summary>
-/// Builds additive reporting views from authoritative delivery, current-track and artifact metadata.
+/// Builds additive reporting views from authoritative delivery, current product and artifact metadata.
 /// Reporting never mutates the independently owned workflow or infers acceptance from history titles.
 /// </summary>
 public static class DashboardReportingProjector
@@ -19,8 +20,7 @@ public static class DashboardReportingProjector
     };
 
     /// <summary>
-    /// Report filters are Product-scoped. State-history events do not store revision IDs,
-    /// so a report is not attributed to an arbitrary event with the same edition/update.
+    /// Report filters are product-scoped. Edition and update alone cannot establish file ownership.
     /// </summary>
     public static IReadOnlyDictionary<string, DashboardReportAvailability> CreateReportAvailability(
         IEnumerable<DashboardArtifactRecord> artifacts)
@@ -71,16 +71,16 @@ public static class DashboardReportingProjector
                 })]
         };
 
-        var tracks = snapshot.Tracks.DistinctBy(track => track.TrackId).ToArray();
+        var products = snapshot.Products.DistinctBy(track => track.ProductId).ToArray();
         response.OperationalHealth = new DashboardOperationalHealthResponse
         {
             AsOfUtc = response.GeneratedAt.ToUniversalTime(),
-            Tracks = tracks.Length,
-            OpenErrors = tracks.Count(t => t.State is ProductState.Error or ProductState.Rejected),
-            Processing = tracks.Count(t => t.State is ProductState.ChangesDetected or ProductState.Exporting or ProductState.Exported or ProductState.Validating),
-            AwaitingIcEnc = tracks.Count(t => t.State == ProductState.InTransit),
-            AwaitingCatalogue = tracks.Count(t => t.State == ProductState.AcceptedForDistribution),
-            Paused = tracks.Count(t => t.IsManuallyFrozen || t.State == ProductState.Frozen)
+            Products = products.Length,
+            OpenErrors = products.Count(t => t.State is LifecycleStatus.Error or LifecycleStatus.Rejected),
+            Processing = products.Count(t => t.State is LifecycleStatus.ChangesDetected or LifecycleStatus.Exporting or LifecycleStatus.Exported or LifecycleStatus.Validating),
+            AwaitingIcEnc = products.Count(t => t.State == LifecycleStatus.InTransit),
+            AwaitingCatalogue = products.Count(t => t.State is LifecycleStatus.AcceptedForDistribution or LifecycleStatus.Cataloguing),
+            Held = products.Count(t => t.Held)
         };
         response.ReportSummary = new DashboardReportSummaryResponse
         {
@@ -95,7 +95,7 @@ public static class DashboardReportingProjector
             .Select(a => new DashboardReportArtifactResponse
             {
                 Id = a.Id,
-                RevisionId = a.RevisionId,
+                CandidateId = a.CandidateId,
                 DatasetName = a.DatasetName,
                 ProductSpecification = ProductSpecificationNames.Format(a.ProductSpecification),
                 Kind = a.Kind,

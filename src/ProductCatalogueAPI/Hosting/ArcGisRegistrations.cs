@@ -50,7 +50,7 @@ namespace ProductCatalogueAPI.Hosting
                 }, "S-128 surface reader");
 
                 services.AddSingleton<IS128Catalogue>(_ => reader);
-                services.AddHostedService<S128CatalogueRefreshService>(provider => new((S128SurfaceCatalogue)provider.GetRequiredService<IS128Catalogue>()));
+                services.AddHostedService<S128CatalogueRefreshService>(provider => new((S128SurfaceCatalogue)provider.GetRequiredService<IS128Catalogue>(), provider.GetRequiredService<ProductCatalogueAPI.Production.PackageStore>(), provider.GetRequiredService<ILogger<S128CatalogueRefreshService>>()));
                 Log.Information(
                     "Read-only S-128 catalogue cache initialized. ProcessId: {ProcessId}. RefreshSeconds: {RefreshSeconds}. MaximumAgeSeconds: {MaximumAgeSeconds}.",
                     Environment.ProcessId, S128CatalogueRefreshService.RefreshInterval.TotalSeconds, S128SurfaceCatalogue.MaximumSnapshotAge.TotalSeconds

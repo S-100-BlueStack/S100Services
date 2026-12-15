@@ -2,7 +2,6 @@ using System.Data;
 using Dapper;
 using Microsoft.Data.SqlClient;
 using ProductCatalogueAPI.Data.Database;
-using ProductCatalogueAPI.Data.Repositories;
 
 namespace TestProductCatalogueAPI;
 
@@ -10,12 +9,6 @@ namespace TestProductCatalogueAPI;
 public sealed class DpcSqlFactAttribute : FactAttribute
 {
     public DpcSqlFactAttribute() { if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(DpcSqlDatabase.ConnectionVariable))) Skip = DpcSqlDatabase.SkipReason; }
-}
-
-/// <summary>Uses the same explicit SQL opt-in for each transactional outcome case.</summary>
-public sealed class DpcSqlTheoryAttribute : TheoryAttribute
-{
-    public DpcSqlTheoryAttribute() { if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(DpcSqlDatabase.ConnectionVariable))) Skip = DpcSqlDatabase.SkipReason; }
 }
 
 /// <summary>Creates and drops only its own unique database; never migrates or clears the supplied connection's database.</summary>
@@ -26,8 +19,6 @@ internal sealed class DpcSqlDatabase : IAsyncDisposable
     private readonly string _master;
     private readonly string _databaseName = "ProductCatalogue_DpcTests_" + Guid.NewGuid().ToString("N");
     private readonly string _connection;
-    internal readonly ProductRepository Workflows;
-    internal readonly EncPackageRepository Packages;
     private DpcSqlDatabase(string master) {
         var builder = new SqlConnectionStringBuilder(master);
         if (!string.Equals(builder.InitialCatalog, "master", StringComparison.OrdinalIgnoreCase))
@@ -36,20 +27,9 @@ internal sealed class DpcSqlDatabase : IAsyncDisposable
         _master = builder.ConnectionString;
         builder.InitialCatalog = _databaseName;
         _connection = builder.ConnectionString;
-        var factory = new Factory(_connection);
-        Workflows = new(factory);
-        Packages = new(factory);
     }
-    internal ProductCatalogueAPI.Services.Scheduling.ScheduledJobRepository CreateScheduledJobs() =>
-        new(ConnectionFactory, Microsoft.Extensions.Options.Options.Create(new ProductCatalogueAPI.Services.Scheduling.ScheduledJobOptions()),
-            Microsoft.Extensions.Logging.Abstractions.NullLogger<ProductCatalogueAPI.Services.Scheduling.ScheduledJobRepository>.Instance);
-
-    internal ProductCatalogueAPI.Services.Artifacts.ProductArtifactQuery CreateArtifactQuery() => new(new Factory(_connection));
-
-    internal EncPackageRepository CreateEncPackageRepository() => Packages;
 
     internal DbConnectionFactory ConnectionFactory => new Factory(_connection);
-
 
     internal static async Task<DpcSqlDatabase> CreateAsync() {
         var db = new DpcSqlDatabase(Environment.GetEnvironmentVariable(ConnectionVariable)!);

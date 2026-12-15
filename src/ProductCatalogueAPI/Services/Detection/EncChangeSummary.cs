@@ -75,29 +75,8 @@ internal static class EncChangeSummary
         });
     }
 
-    /// <summary>Reads the archive clock recorded with a package, including summaries made before the explicit header existed.</summary>
-    internal static DateTime GetLatestArchiveEditUtc(string summaryYaml) {
-        DateTime? latest = null;
-        foreach (var line in summaryYaml.Split('\n')) {
-            var value = line.StartsWith("latestArchiveEditUtc: ", StringComparison.Ordinal)
-                ? line["latestArchiveEditUtc: ".Length..].Trim()
-                : line.StartsWith("    detectedAtUtc: ", StringComparison.Ordinal)
-                    ? line["    detectedAtUtc: ".Length..].Trim()
-                    : null;
-            if (value is null)
-                continue;
-            if (!DateTime.TryParseExact(value, "O", CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var parsed))
-                throw new InvalidOperationException("An ENC package has an invalid archive timestamp in its change summary; its candidates were preserved.");
-            var utc = parsed.Kind switch {
-                DateTimeKind.Local => parsed.ToUniversalTime(),
-                DateTimeKind.Unspecified => DateTime.SpecifyKind(parsed, DateTimeKind.Utc),
-                _ => parsed
-            };
-            if (!latest.HasValue || utc > latest.Value)
-                latest = utc;
-        }
-        return latest ?? throw new InvalidOperationException("An ENC package has no archive timestamp in its change summary; its candidates were preserved.");
-    }
-
     private static string Quote(string value) => $"\"{value.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("\"", "\\\"", StringComparison.Ordinal)}\"";
 }
+
+/// <summary>One observed attribute in a source summary.</summary>
+internal sealed record ProductChange(string FeatureId, string FeatureCode, string AttributePath, DateTime DetectedAtUtc, bool Deleted);

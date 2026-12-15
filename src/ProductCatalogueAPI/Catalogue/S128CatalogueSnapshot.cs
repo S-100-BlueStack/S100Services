@@ -8,7 +8,6 @@ namespace ProductCatalogueAPI.Catalogue;
 internal sealed class S128CatalogueSnapshot
 {
     private readonly Dictionary<(string Name, string Specification), ElectronicProduct> _products;
-    private readonly Dictionary<string, ElectronicProduct> _preferredProducts;
     private readonly Dictionary<(string Name, string Specification), ElectronicProductVersion> _versions;
     private readonly Dictionary<string, (ElectronicProductVersion? S101, ElectronicProductVersion? S57)> _encPairs;
     private readonly ElectronicProductMappingIndex _mapping;
@@ -23,8 +22,6 @@ internal sealed class S128CatalogueSnapshot
         var ordered = entries.OrderBy(entry => NormalizeSpecification(entry.Product.productSpecification?.name) == "S101" ? 0 : 1).ToArray();
         _products = ordered.GroupBy(entry => Identity(entry.Product.datasetName!, entry.Product.productSpecification?.name))
             .ToDictionary(group => group.Key, group => group.First().Product);
-        _preferredProducts = ordered.GroupBy(entry => NormalizeName(entry.Product.datasetName!))
-            .ToDictionary(group => group.Key, group => group.First().Product);
         _versions = _products.ToDictionary(pair => pair.Key,
             pair => new ElectronicProductVersion(pair.Value.datasetName!.Trim(), pair.Value.editionNumber, pair.Value.updateNumber));
         _encPairs = new(StringComparer.Ordinal);
@@ -38,6 +35,25 @@ internal sealed class S128CatalogueSnapshot
                 _ => (null, null)
             });
         }
+        var members = new List<CatalogueMember>();
+        foreach (var (key, version) in _versions) {
+            if (key.Specification is not ("S101" or "S102")) continue;
+            if (key.Specification == "S101" && EncVersions(version.DatasetName).S101 is null)
+                throw new ProductMappingIntegrityException($"Ambiguous S-57 membership for {version.DatasetName}.");
+            Add(version.DatasetName, version, key.Specification == "S101" ? "S-101" : "S-102");
+            if (EncVersions(version.DatasetName).S57 is { } mapped && key.Specification == "S101")
+                Add(version.DatasetName, mapped, "S-57");
+        }
+        if (_versions.Keys.Count(k => k.Specification == "S57") != members.Count(m => m.Specification == "S-57"))
+            throw new ProductMappingIntegrityException("Every S-57 product requires one authoritative S-101 mapping.");
+        Members = Membership.Validate(members);
+
+        void Add(string name, ElectronicProductVersion version, string specification) {
+            if (version.Edition is not int edition || specification == "S-102" && version.Update != 0 || edition > 0 && version.Update is null)
+                throw new ProductMappingIntegrityException($"Missing published version for {version.DatasetName}.");
+            members.Add(new(name, version.DatasetName, specification, edition, version.Update ?? 0));
+        }
+
         foreach (var geometry in geometries) {
             if (geometry.Aoi is { } aoi) {
                 var specification = NormalizeSpecification(geometry.Specification);
@@ -50,19 +66,14 @@ internal sealed class S128CatalogueSnapshot
         }
     }
 
+    internal IReadOnlyList<CatalogueMember> Members { get; }
+
     /// <summary>Number of distinct dataset/specification identities.</summary>
     internal int ProductCount => _products.Count;
     /// <summary>Number of unambiguously linked S-101/S-57 pairs.</summary>
     internal int EncPairCount => _encPairs.Values.Count(pair => pair.S101 is not null && pair.S57 is not null);
-    /// <summary>Unique dataset names, preferring the original S-101 ordering.</summary>
-    internal IEnumerable<string> Names => _preferredProducts.Values.Select(product => product.datasetName!);
-
-    /// <summary>Returns the cached product; consumers must treat generated catalogue objects as read-only.</summary>
-    internal ElectronicProduct? Product(string name, string? specification) => specification is null
-        ? _preferredProducts.GetValueOrDefault(NormalizeName(name)) : _products.GetValueOrDefault(Identity(name, specification));
-
-    /// <summary>Resolves an exact, unambiguous dataset identity using the S-128 mapping index.</summary>
-    internal ElectronicProduct? ResolveExportProduct(string name) => _mapping.ResolveByDatasetName(name);
+    /// <summary>Reads one exact identity without inferring an association from its name.</summary>
+    internal ElectronicProduct? Product(string name, string specification) => _products.GetValueOrDefault(Identity(name,specification));
 
     /// <summary>Returns related products based only on ProductMapping bindings, not dataset naming conventions.</summary>
     internal IReadOnlyList<ElectronicProduct> Mapped(string name, string specification) => _mapping.GetMapped(name, specification);

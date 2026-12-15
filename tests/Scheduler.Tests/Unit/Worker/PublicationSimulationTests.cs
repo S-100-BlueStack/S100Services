@@ -56,7 +56,7 @@ public sealed class PublicationSimulationTests
         var lease = new JobLease(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
         var job = new ClaimedJob(Guid.NewGuid(), ScheduledJobType.CatalogueDataset, lease, TimeSpan.FromMinutes(2), 1);
         var plan = new AcceptedEncPublication(Guid.NewGuid(), null, 0, 0, "101DKTEST", 2, 0,
-            DateTime.UtcNow, "", [], [], 0, 0, 1, 0) { Mode = mode };
+            DateTime.UtcNow, 0, 0, 1, 0) { S101CandidateId = Guid.NewGuid(), Mode = mode };
         using var buffer = new MemoryStream();
         using (var zip = new ZipArchive(buffer, ZipArchiveMode.Create, leaveOpen: true)) {
             await using (var metadata = zip.CreateEntry("plan.json").Open())

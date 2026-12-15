@@ -406,7 +406,7 @@ public class DashboardQueryProcessorTests
             Timestamp = timestamp
                 ?? DateTimeOffset.Parse("2026-07-27T12:00:00+02:00").AddHours(-hoursAgo),
             DatasetName = datasetName,
-            ProductName = datasetName,
+            PackageName = datasetName,
             Type = type,
             Severity = status == "failed" ? "critical" : "normal",
             Title = title ?? type,

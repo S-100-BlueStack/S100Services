@@ -19,7 +19,7 @@ public static class ValidationOutgoingManifest
     /// <param name="exchangeSet">Stored candidate ZIP.</param>
     /// <param name="specification">S57 or S101.</param>
     /// <param name="datasetName">Canonical outgoing product name.</param>
-    /// <param name="update">Revision update, validated against the actual filename.</param>
+    /// <param name="update">Candidate update, validated against the actual filename.</param>
     /// <returns>Actual dataset members, including the exact outgoing update; ambiguous archives are rejected before sending.</returns>
     public static Entry[] Read(byte[] exchangeSet, string specification, string datasetName, int update) {
         using var memory = new MemoryStream(exchangeSet, false);
