@@ -6,26 +6,22 @@ using ProductCatalogueAPI.Models;
 using ProductCatalogueAPI.Options;
 using ProductCatalogueAPI.Services.Distribution;
 using System.Security.Claims;
-using System.Security.Cryptography;
-using System.Text;
 
 namespace ProductCatalogueAPI.Services.Operations;
 
 /// <summary>Evaluates operator actions from current workflow observations and endpoint permissions.</summary>
 public sealed class ProductActionService(IAuthorizationService authorization, IOptionsMonitor<SendToIcEncOptions> distribution, ProductCatalogueAPI.Data.Repositories.IEncPackageRepository packages, AcceptedEncPublicationWorkflow registration, Scheduling.EncCatalogueVersionFence versions, Detection.ScheduledEncWorkflow exports)
 {
-    /// <summary>Captures the permissions for one request; publication additionally requires the configured mode and live operator key.</summary>
-    public async Task<ActionPermissions> PermissionsAsync(ClaimsPrincipal user, string? operatorKey) {
+    /// <summary>Captures the permissions for one request; publication additionally requires the configured mode.</summary>
+    public async Task<ActionPermissions> PermissionsAsync(ClaimsPrincipal user) {
         var manage = (await authorization.AuthorizeAsync(user, "productmanager:manage")).Succeeded;
         var distribute = (await authorization.AuthorizeAsync(user, "productmanager:distribute")).Succeeded;
-        return new(manage, distribute && PublicationAccess(distribution.CurrentValue, operatorKey),
-            distribute && PublicationAccess(distribution.Get(SendToIcEncOptions.BathymetricSectionName), operatorKey));
+        return new(manage, distribute && PublicationAccess(distribution.CurrentValue),
+            distribute && PublicationAccess(distribution.Get(SendToIcEncOptions.BathymetricSectionName)));
     }
 
-    /// <summary>Checks the extra live publication credential without exposing the configured secret.</summary>
-    public static bool PublicationAccess(SendToIcEncOptions settings, string? key) => settings.Mode == SendToIcEncMode.Simulation ||
-        settings.Mode == SendToIcEncMode.Live && !string.IsNullOrEmpty(settings.OperatorKey) && !string.IsNullOrEmpty(key) &&
-        CryptographicOperations.FixedTimeEquals(SHA256.HashData(Encoding.UTF8.GetBytes(settings.OperatorKey)), SHA256.HashData(Encoding.UTF8.GetBytes(key)));
+    /// <summary>Checks new publication admission after the caller has passed Windows distribution authorization.</summary>
+    public static bool PublicationAccess(SendToIcEncOptions settings) => settings.Mode is SendToIcEncMode.Live or SendToIcEncMode.Simulation;
 
     /// <summary>Uses the export admission transaction in rollback-only mode for retained detector work.</summary>
     internal async Task<bool> CanRecoverSnapshotAsync(ProductExportTrackRecord? primary, ProductExportTrackRecord? mapped, ActionPermissions permissions, CancellationToken token) =>
@@ -41,7 +37,7 @@ public sealed class ProductActionService(IAuthorizationService authorization, IO
             actions.Remove(ProductAction.CatalogueDataset);
         if (permissions.Manage && s101?.State == ProductState.Error &&
             await versions.RecoverValidationAsync(package.SourceDatasetName, package.Id, false, token) is not null)
-            actions.Add(ProductAction.RetryValidation);
+            actions.Add(ProductAction.Validate);
         var rejected = actions.Contains(ProductAction.Acknowledge) ? await packages.GetCurrentRejectedDeliveryIdsAsync(package.Id, token) : [];
         if (rejected.Length == 0 || rejected.Length != (s101?.State == ProductState.Rejected ? 1 : 0) + (s57?.State == ProductState.Rejected ? 1 : 0)) actions.Remove(ProductAction.Acknowledge);
         string[] outstanding = actions.Contains(ProductAction.Publish)

@@ -33,6 +33,6 @@ Pending jobs report Busy for a live lease of the same type, RecentlyObserved for
 
 Every two minutes the API checks cached S-128 differences. The normal cache refresh is hourly. Forward changes require a fresh read and a protected SQL update. Regressions, busy tracks and reserved candidates require investigation. S128_BASE_RECONCILED records both versions without retiring source observations. SQL and S-128 commit independently.
 
-Use the API-projected Export action for an exhausted detector snapshot. RetryValidation permits a manager to POST to `packages/{packageName}/validation/retry` after validator infrastructure failure. The optional packageId guards against a changed build. Each request queues at most one failed member and keeps its exact stored exchange set. Critical findings require product correction.
+Use the API-projected Export action for an exhausted detector snapshot. Validate permits a manager to POST to `datasets/{datasetName}/validations?productSpecification=S-101` after exhausted validator infrastructure failure. The API resolves the current package and fences the stored S-101 exchange set against its exact revision and current S-128 bases. Critical findings require product correction.
 
 Deploy the API and contracts before the Scheduler. No additional schema migration is required after _001.

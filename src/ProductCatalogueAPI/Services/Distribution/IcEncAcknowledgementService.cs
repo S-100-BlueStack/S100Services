@@ -25,7 +25,7 @@ public enum IcEncAcknowledgementSource {
 /// </summary>
 public sealed record IcEncAcknowledgement(string DatasetName, ProductSpecification Specification, int Edition, int Update,
     IcEncDecision Decision, string NoticeReference, IcEncAcknowledgementSource Source, string? SourceEventId = null,
-    string? Reason = null, Guid? DeliveryId = null);
+    string? Reason = null, Guid? DeliveryId = null, string? VerifiedBy = null);
 
 /// <summary>Returns the matched delivery and whether this acknowledgement made the package publishable.</summary>
 public sealed record IcEncAcknowledgementResult(Guid DeliveryId, Guid? PackageId, bool ReadyForFinalization, bool AlreadyRecorded)
@@ -55,7 +55,8 @@ public sealed class IcEncAcknowledgementService(IEncPackageAcknowledgementReposi
             !Enum.IsDefined(acknowledgement.Decision) || !Enum.IsDefined(acknowledgement.Source) ||
             acknowledgement.Source == IcEncAcknowledgementSource.Simulation ||
             string.IsNullOrWhiteSpace(acknowledgement.NoticeReference) || acknowledgement.NoticeReference.Length > 256 ||
-            acknowledgement.Reason?.Length > 1000 ||
+            acknowledgement.NoticeReference.TrimStart().StartsWith("SIMULATION-", StringComparison.OrdinalIgnoreCase) ||
+            acknowledgement.Reason?.Length > 1000 || acknowledgement.VerifiedBy?.Length > 256 ||
             (acknowledgement.Source == IcEncAcknowledgementSource.Email &&
                 (string.IsNullOrWhiteSpace(acknowledgement.SourceEventId) || acknowledgement.SourceEventId.Length > 256)) ||
             (acknowledgement.Source == IcEncAcknowledgementSource.Manual && acknowledgement.SourceEventId is not null) ||

@@ -122,7 +122,7 @@ function harness({
   };
   const get = async (path) => {
     getCalls.push(path);
-    if (path.endsWith("/artifacts/history")) return { Data: [] };
+    if (path.endsWith("/history")) return { Data: [] };
     return { Data: payload(decodeURIComponent(path.split("/").at(-1))) };
   };
   const workspaceWorkUnitService = createWorkspaceWorkUnitService({
@@ -194,7 +194,7 @@ for (const input of [[names[0]], [names[1]], names, [...names].reverse()]) {
     assert.deepEqual(route.datasetNames, [names[0]]);
     assert.deepEqual(h.exactCalls, input[0] === names[0] ? names : [...names].reverse());
     assert.equal(h.detailCalls.filter((name) => name === names[0]).length, 1);
-    assert.equal(h.getCalls.filter((path) => path.endsWith("/artifacts/history")).length, 2);
+    assert.equal(h.getCalls.filter((path) => path.endsWith("/history")).length, 2);
     assert.equal(
       h.getCalls.filter((path) => path === `products/${encodeURIComponent(names[0])}`).length,
       0
@@ -299,13 +299,13 @@ test("post-prime projection rereads member metadata and rejects a remapped snaps
   const resolutions = await resolveAnalyzeWorkUnits(names, h);
   const products = await fetchAnalyzeProducts(names, { ...h, resolutions, reuseDetails: false });
   assert.equal(products[0].workspaceLoadState, "loaded");
-  assert.equal(h.getCalls.filter((path) => !path.endsWith("/artifacts/history")).length, 2);
+  assert.equal(h.getCalls.filter((path) => !path.endsWith("/history")).length, 2);
   const [failed] = await fetchAnalyzeProducts(names, {
     ...h,
     resolutions,
     reuseDetails: false,
     get: async (path) =>
-      path.endsWith("/artifacts/history")
+      path.endsWith("/history")
         ? { Data: [] }
         : {
             Data: {
@@ -328,7 +328,7 @@ test("Analyze retains backend Package.Status from the existing detail read", asy
     [11, 15]
   );
   assert.equal(h.detailCalls.filter((name) => name === names[0]).length, 1);
-  assert.equal(h.getCalls.filter((path) => path.includes("/artifacts/history")).length, 2);
+  assert.equal(h.getCalls.filter((path) => path.includes("/history")).length, 2);
   const [unknown] = await fetchAnalyzeProducts([names[0]], harness({ packageStatus: 999 }));
   assert.equal(unknown.packageStatus, undefined);
 });
@@ -371,7 +371,7 @@ test("Analyze retains member-specific Product-detail versions when top-level ver
     product.members.map((member) => member.update),
     [0, 5]
   );
-  assert.equal(h.getCalls.filter((path) => path.includes("/artifacts/history")).length, 2);
+  assert.equal(h.getCalls.filter((path) => path.includes("/history")).length, 2);
 });
 
 test("Analyze prefers own top-level version, then own nested detail, then own AOI version", async () => {
@@ -448,7 +448,7 @@ test("Analyze package indicator uses validated primary status, including Idle, w
   assert.deepEqual(canonical.detailCalls, [...names].reverse());
   assert.deepEqual(
     canonical.getCalls,
-    names.map((name) => `products/${encodeURIComponent(name)}/artifacts/history`)
+    names.map((name) => `artifact/${encodeURIComponent(name)}/history`)
   );
 
   const refresh = harness({ packageStatus: 2, secondaryPackageStatus: 5 });
@@ -459,7 +459,7 @@ test("Analyze package indicator uses validated primary status, including Idle, w
     refresh.getCalls,
     names.flatMap((name) => {
       const detail = `products/${encodeURIComponent(name)}`;
-      return [detail, `${detail}/artifacts/history`];
+      return [detail, `artifact/${encodeURIComponent(name)}/history`];
     })
   );
   assert.deepEqual(

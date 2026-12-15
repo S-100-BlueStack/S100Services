@@ -6,6 +6,9 @@ using ProductCatalogueAPI.Data.Repositories;
 using ProductCatalogueAPI.Services.BathymetricSurfaces;
 using ProductCatalogueAPI.Services.Export;
 using System.Security.Cryptography;
+using System.Diagnostics;
+using S100FC.S128.FeatureTypes;
+using static ProductCatalogueAPI.Contracts.ResponseTypes;
 using System.ComponentModel.DataAnnotations;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -23,6 +26,81 @@ namespace ProductCatalogueAPI.Controllers;
 public sealed class ArtifactController(ProductArtifactQuery query) : ControllerBase
 {
     internal const string DownloadRoute = "DownloadProductArtifact";
+
+    /// <summary>Gets the validation artifacts for the selected bathymetric product or ENC pair.</summary>
+    /// <param name="name">The name of the dataset.</param>
+    /// <param name="catalogue">Resolves the authoritative dataset and its mapped peers.</param>
+    /// <param name="workflows">Reads immutable validation artifact history.</param>
+    /// <param name="cancellationToken">The request cancellation token.</param>
+    /// <param name="productSpecification">Optional exact specification of the dataset.</param>
+    /// <returns>All validation artifacts, including artifacts from previous candidate revisions.</returns>
+    [ProducesResponseType(typeof(ApiResponse<ProductArtifactHistoryResponse[]>), StatusCodes.Status200OK, "application/json")]
+    [ProducesResponseType(typeof(ApiResponse), StatusCodes.Status404NotFound, "application/json")]
+    [HttpGet("{name}/history", Name = "GetValidationArtifactHistory")]
+    public async Task<IActionResult> GetValidationArtifactHistory(string name, [FromServices] IS128Catalogue catalogue, [FromServices] IProductWorkflowRepository workflows, CancellationToken cancellationToken,
+        [FromQuery, SwaggerAllowedValues(ProductSpecificationNames.S57, ProductSpecificationNames.S101, ProductSpecificationNames.S102, ProductSpecificationNames.S122)] string? productSpecification = null)
+    {
+        if (!ProductSpecificationNames.TryParse(productSpecification, out var selectedSpecification))
+            return BadRequest("Invalid productSpecification.");
+        var sw = Stopwatch.StartNew();
+        var response = new ApiResponse<ProductArtifactHistoryResponse[]>();
+        var electronicProduct = selectedSpecification is ProductSpecification selected
+            ? ExportProductResolver.ReadExact(catalogue, name, selected) : catalogue.ElectronicProduct(name);
+
+        if (electronicProduct is null)
+        {
+            response.Success = false;
+            response.Message = $"No electronic product with name '{name}' was found.";
+            response.DurationMs = sw.ElapsedMilliseconds;
+            return NotFound(response);
+        }
+
+        var tracks = ProductSpecificationNames.TryParse(electronicProduct.productSpecification?.name, out var actual, fromCatalogue: true) &&
+            actual is ProductSpecification.S102 or ProductSpecification.S122
+            ? (await workflows.GetTracksAsync(electronicProduct.datasetName!, cancellationToken))
+                .Where(track => track.ProductSpecification == actual).ToArray()
+            : await GetRelatedEncTracksAsync(catalogue, workflows, electronicProduct, cancellationToken);
+        var artifacts = new List<ProductArtifactHistoryResponse>();
+        foreach (var track in tracks)
+        {
+            var trackArtifacts = await workflows.GetValidationArtifactHistoryAsync(track.Id, cancellationToken);
+            artifacts.AddRange(trackArtifacts.Select(artifact => new ProductArtifactHistoryResponse(
+                artifact.Id,
+                artifact.TrackId,
+                artifact.RevisionId,
+                track.DatasetName,
+                ProductSpecificationNames.Format(track.ProductSpecification),
+                artifact.Kind.ToString(),
+                artifact.FileName,
+                artifact.MediaType,
+                artifact.CreatedAtUtc,
+                Url.RouteUrl(ArtifactController.DownloadRoute, new { id = artifact.Id }) ?? $"/artifact/{artifact.Id:D}/download")));
+        }
+
+        response.Data = [.. artifacts.OrderByDescending(artifact => artifact.CreatedAtUtc)];
+        response.TotalHits = artifacts.Count;
+        response.DurationMs = sw.ElapsedMilliseconds;
+        return Ok(response);
+    }
+
+    /// <summary>Loads historical ENC tracks without filtering out retired revisions.</summary>
+    /// <param name="catalogue">Reads related ENC identities.</param>
+    /// <param name="workflows">Loads the tracks for the related names.</param>
+    /// <param name="electronicProduct">The resolved catalogue product.</param>
+    /// <param name="cancellationToken">Cancels repository reads.</param>
+    /// <returns>Distinct S-57 and S-101 tracks, including inactive candidates.</returns>
+    private static async Task<IReadOnlyList<ProductExportTrackRecord>> GetRelatedEncTracksAsync(IS128Catalogue catalogue, IProductWorkflowRepository workflows, ElectronicProduct electronicProduct, CancellationToken cancellationToken)
+    {
+        var tracks = new List<ProductExportTrackRecord>();
+        foreach (var relatedDatasetName in RelatedProductDatasets.GetRelatedDatasetNames(catalogue, electronicProduct))
+            tracks.AddRange(await workflows.GetTracksAsync(relatedDatasetName, cancellationToken));
+
+        // Report history must retain stored files even after a candidate is cleared.
+        return [.. tracks
+            .DistinctBy(track => track.Id)
+            .Where(track => track.ProductSpecification is ProductSpecification.S57 or ProductSpecification.S101)
+            .OrderBy(track => track.ProductSpecification)];
+    }
 
     /// <summary>Lists artifacts for one exact product or revision.</summary>
     /// <param name="productId">Optional product scope.</param>

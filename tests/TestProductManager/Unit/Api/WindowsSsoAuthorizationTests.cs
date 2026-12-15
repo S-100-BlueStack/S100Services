@@ -56,6 +56,17 @@ public sealed class WindowsSsoAuthorizationTests : IDisposable
         Assert.False((await authorization.AuthorizeAsync(Principal(wrongType, sid), null, policy)).Succeeded);
     }
 
+    /// <summary>Distribution cannot borrow a primary SID from an unauthenticated identity or use ambiguous identities.</summary>
+    [Fact]
+    public async Task DistributionRequiresOneAuthenticatedPrimarySid() {
+        using var services = CreateProvider();
+        var authorization = services.GetRequiredService<IAuthorizationService>();
+        var borrowed = new ClaimsPrincipal(new[] { new ClaimsIdentity([], "Negotiate"), new ClaimsIdentity([new Claim(ClaimTypes.PrimarySid, DistributeSid)]) });
+        Assert.False((await authorization.AuthorizeAsync(borrowed, null, Distribute)).Succeeded);
+        var ambiguous = new ClaimsPrincipal(new[] { new ClaimsIdentity([new Claim(ClaimTypes.PrimarySid, DistributeSid)], "Negotiate"), new ClaimsIdentity([new Claim(ClaimTypes.PrimarySid, ExecuteSid)], "Negotiate") });
+        Assert.False((await authorization.AuthorizeAsync(ambiguous, null, Distribute)).Succeeded);
+    }
+
     [Fact]
     public async Task EveryControllerRouteRejectsAnonymousAndRequiresItsOperationPolicy() {
         using var services = CreateProvider();
@@ -80,7 +91,7 @@ public sealed class WindowsSsoAuthorizationTests : IDisposable
                 var claimType = expected is Distribute or Execute ? ClaimTypes.PrimarySid : ClaimTypes.GroupSid;
                 var sid = expected switch { Access => AccessSid, Manage => ManageSid, Execute => ExecuteSid, _ => DistributeSid };
                 var permitted = Principal(claimType, sid);
-                if (expected == Manage && (controller == typeof(ProductController) || controller == typeof(PackagesController) || controller == typeof(ArtifactController)))
+                if (expected == Manage && (controller == typeof(ProductController) || controller == typeof(ValidationController) || controller == typeof(ArtifactController)))
                     ((ClaimsIdentity)permitted.Identity!).AddClaim(new(ClaimTypes.GroupSid, AccessSid));
                 Assert.True((await authorization.AuthorizeAsync(permitted, null, combined!)).Succeeded);
                 Assert.False((await authorization.AuthorizeAsync(Principal(claimType, sid, authenticated: false), null, combined!)).Succeeded);
@@ -92,7 +103,7 @@ public sealed class WindowsSsoAuthorizationTests : IDisposable
 
         // A new route/controller must be deliberately included in the security review.
         Assert.Equal(8, controllers.Length);
-        Assert.Equal(42, routeCount);
+        Assert.Equal(39, routeCount);
     }
 
     [Fact]
@@ -146,10 +157,11 @@ public sealed class WindowsSsoAuthorizationTests : IDisposable
             return action.Name switch {
                 nameof(JobsController.ListAsync) or nameof(JobsController.GetAsync) => Access,
                 nameof(JobsController.CancelAsync) => Manage,
+                nameof(JobsController.ReconcileTransferAsync) => Distribute,
                 _ => Execute
             };
         if (controller == typeof(ArtifactController)) return action.GetCustomAttributes(inherit: true).OfType<IAuthorizeData>().Any(data => data.Policy == Manage) ? Manage : Access;
-        if (controller == typeof(PackagesController)) return Manage;
+        if (controller == typeof(ValidationController)) return Manage;
         if (controller == typeof(ProductController))
             return action.Name is nameof(ProductController.Hold) or nameof(ProductController.Release) or nameof(ProductController.Discard) ? Manage : Access;
         if (controller == typeof(LookupController)) return Access;

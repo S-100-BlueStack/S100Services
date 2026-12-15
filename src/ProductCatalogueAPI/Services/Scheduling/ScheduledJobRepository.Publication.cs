@@ -105,12 +105,12 @@ public sealed partial class ScheduledJobRepository
     }
 
     /// <summary>Recognizes a replay after finalization retired the candidates and removed the ENC package.
-    /// Only a completed job with the latest accepted revisions and matching published tracks proves completion.</summary>
+    /// Requires the latest accepted revisions and a completed job; live delivery also requires matching published tracks.</summary>
     /// <param name="name">Canonical source or standalone dataset name.</param>
     /// <param name="specification">S-101 or S-102.</param>
     /// <param name="packageId">Optional observed build that must match the completed job.</param>
     /// <param name="token">Cancels the SQL lookup.</param>
-    /// <returns>Whether SQL still represents the previously verified S-128 completion.</returns>
+    /// <returns>Whether SQL still represents the previously completed live or simulated catalogue operation.</returns>
     internal async Task<bool> IsCataloguedAsync(string name, ProductSpecification specification, Guid? packageId, CancellationToken token) {
         await using var db = (SqlConnection)connections.Create();
         return await db.ExecuteScalarAsync<bool>(new CommandDefinition("""
@@ -121,9 +121,12 @@ public sealed partial class ScheduledJobRepository
                     FROM dbo.ProductRevision r WHERE r.product_export_track_id = t.product_export_track_id
                     ORDER BY r.created_at_utc DESC, r.product_revision_id DESC) latest
                 WHERE t.state = @Idle AND t.candidate_edition IS NULL AND t.candidate_update IS NULL
-                  AND t.published_edition = latest.edition_number AND t.published_update = latest.update_number
-                  AND EXISTS (SELECT 1 FROM dbo.ProductDelivery d WHERE d.product_revision_id = latest.product_revision_id
-                              AND d.product_export_track_id = t.product_export_track_id AND d.status = 'Accepted')
+                  AND EXISTS (SELECT 1 FROM dbo.ProductDelivery d JOIN dbo.Job deliveryJob ON deliveryJob.job_id = d.job_id
+                              WHERE d.product_revision_id = latest.product_revision_id
+                              AND d.product_export_track_id = t.product_export_track_id AND d.status = 'Accepted'
+                              AND (TRY_CONVERT(int, JSON_VALUE(deliveryJob.payload, '$.Mode')) = @Simulation
+                                   OR (TRY_CONVERT(int, JSON_VALUE(deliveryJob.payload, '$.Mode')) = @Live
+                                       AND t.published_edition = latest.edition_number AND t.published_update = latest.update_number)))
             )
             SELECT CONVERT(bit, CASE WHEN EXISTS (
                 SELECT 1 FROM dbo.Job j JOIN published src ON src.product_revision_id = j.revision_id
@@ -137,11 +140,12 @@ public sealed partial class ScheduledJobRepository
                             WHERE peer.product_revision_id = j.related_revision_id AND peer.product_specification = 'S57'))))
             ) THEN 1 ELSE 0 END);
             """, new { Name = name, Specification = specification.ToString(), PackageId = packageId, Idle = ProductState.Idle,
-                Type = ScheduledJobType.CatalogueDataset, Succeeded = ScheduledJobState.Succeeded }, cancellationToken: token));
+                Type = ScheduledJobType.CatalogueDataset, Succeeded = ScheduledJobState.Succeeded,
+                Simulation = SendToIcEncMode.Simulation, Live = SendToIcEncMode.Live }, cancellationToken: token));
     }
 
     /// <summary>Checks or queues accepted ENC candidates under the package and member locks.</summary>
-    internal async Task<Guid?> CatalogueEncAsync(string name, Guid packageId, bool simulation, bool enqueue, CancellationToken token) {
+    internal async Task<Guid?> CatalogueEncAsync(string name, Guid packageId, bool enqueue, CancellationToken token) {
         await using var db = (SqlConnection)connections.Create();
         await db.OpenAsync(token);
         await using var tx = (SqlTransaction)await db.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, token);
@@ -154,7 +158,7 @@ public sealed partial class ScheduledJobRepository
         var s57 = tracks.SingleOrDefault(t => t.ProductSpecification == ProductSpecification.S57 && t.DatasetName.Equals(package.S57DatasetName, StringComparison.OrdinalIgnoreCase));
         var eligible = ProductActionService.PackageActions(package, s101, s57, new(true, false, false)).Contains(ProductAction.CatalogueDataset);
         var work = await EncPackageAcknowledgementRepository.ReadAcceptedWorkAsync(db, tx, packageId, token);
-        if (work is null || work.Mode is not (SendToIcEncMode.Live or SendToIcEncMode.Simulation) || (work.Mode == SendToIcEncMode.Simulation) != simulation)
+        if (work is null || work.Mode is not (SendToIcEncMode.Live or SendToIcEncMode.Simulation))
             return null;
         var id = await AdmitCatalogueAsync(db, tx, work, work.S101RevisionId, packageId, work.S57RevisionId,
             enqueue ? CatalogueRequest.Operator : CatalogueRequest.Inspect, eligible, token);

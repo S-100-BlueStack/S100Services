@@ -1,3 +1,4 @@
+using ProductCatalogue.Contracts;
 using SendToIcEncMode = ProductCatalogue.Contracts.SendToIcEncMode;
 using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Authorization;
@@ -24,8 +25,7 @@ namespace ProductCatalogueAPI.Controllers
             var mode = _sendToIcEncOptions.CurrentValue.Mode;
             var available = mode is SendToIcEncMode.Live or SendToIcEncMode.Simulation;
             var reason = mode switch {
-                SendToIcEncMode.Live => null,
-                SendToIcEncMode.Simulation => null,
+                SendToIcEncMode.Live or SendToIcEncMode.Simulation => null,
                 SendToIcEncMode.Disabled => "Publication is disabled.",
                 _ => "The configured publication mode is unsupported."
             };
@@ -44,7 +44,7 @@ namespace ProductCatalogueAPI.Controllers
         public IActionResult GetProductSpecifications() => Ok(new[] {
             new { Name = "S-57", Export = true, ExternalExport = false, Validation = false, Publication = true },
             new { Name = "S-101", Export = true, ExternalExport = false, Validation = true, Publication = true },
-            new { Name = "S-102", Export = true, ExternalExport = true, Validation = true, Publication = _sendToIcEncOptions.Get(ProductCatalogueAPI.Options.SendToIcEncOptions.BathymetricSectionName).Mode != SendToIcEncMode.Disabled },
+            new { Name = "S-102", Export = true, ExternalExport = true, Validation = true, Publication = _sendToIcEncOptions.Get(ProductCatalogueAPI.Options.SendToIcEncOptions.BathymetricSectionName).Mode is SendToIcEncMode.Live or SendToIcEncMode.Simulation },
             new { Name = "S-122", Export = false, ExternalExport = false, Validation = false, Publication = false },
             new { Name = "S-128", Export = false, ExternalExport = false, Validation = false, Publication = false }
         });

@@ -44,8 +44,8 @@ public sealed class ProductArtifactHistoryControllerTests
         await AddArtifactAsync(repository, bathymetry.Id, null, ProductArtifactKind.ValidationDiagnostic, "bathymetry.vld", CreatedAt);
 
         using var cache = new MemoryCache(new MemoryCacheOptions());
-        var controller = CreateController(cache, repository);
-        var history = await ReadHistoryAsync(controller, requestedName);
+        var (controller, artifactController, catalogue) = CreateControllers(cache, repository);
+        var history = await ReadHistoryAsync(artifactController, catalogue, repository, requestedName);
         Assert.Equal(new[] { "discarded.vld", "published.doc", "legacy.xml" }, history.Select(item => item.FileName));
 
         var expected = (await repository.GetValidationArtifactHistoryAsync(published.Id))
@@ -90,16 +90,16 @@ public sealed class ProductArtifactHistoryControllerTests
         await AddArtifactAsync(repository, track.Id, firstRevision, ProductArtifactKind.ValidationDiagnostic, "first.vld", CreatedAt);
         await repository.SetStateAsync(track.Id, ProductState.ReadyForDistribution, null, CreatedAt.AddMinutes(1));
         using var cache = new MemoryCache(new MemoryCacheOptions());
-        var controller = CreateController(cache, repository);
+        var (controller, artifactController, catalogue) = CreateControllers(cache, repository);
 
-        var first = Assert.Single(await ReadHistoryAsync(controller, S101Name));
+        var first = Assert.Single(await ReadHistoryAsync(artifactController, catalogue, repository, S101Name));
         var firstExport = Assert.Single((await ReadDetailAsync(controller, S101Name)).Members, member => member.ProductSpecification == "S-101");
         Assert.Equal(ProductState.ReadyForDistribution, firstExport.Status);
         Assert.Equal(5, firstExport.CandidateEdition);
         Assert.Equal(first.Id, Assert.Single(firstExport.ValidationArtifacts!).Id);
 
         await repository.DiscardCandidateAsync(track.Id, null, CreatedAt.AddMinutes(2));
-        Assert.Equal(first, Assert.Single(await ReadHistoryAsync(controller, S101Name)));
+        Assert.Equal(first, Assert.Single(await ReadHistoryAsync(artifactController, catalogue, repository, S101Name)));
         Assert.All((await ReadDetailAsync(controller, S101Name)).Members, member => {
             Assert.Null(member.CandidateEdition);
             Assert.Empty(member.ValidationArtifacts);
@@ -111,7 +111,7 @@ public sealed class ProductArtifactHistoryControllerTests
         await AddArtifactAsync(repository, track.Id, replacementRevision, ProductArtifactKind.ValidationDiagnostic, "replacement.vld", CreatedAt.AddMinutes(3));
         await repository.SetStateAsync(track.Id, ProductState.ReadyForDistribution, null, CreatedAt.AddMinutes(4));
 
-        var history = await ReadHistoryAsync(controller, S101Name);
+        var history = await ReadHistoryAsync(artifactController, catalogue, repository, S101Name);
         Assert.Equal(2, history.Length);
         Assert.Equal(first, history[1]);
         Assert.Equal(replacementRevision, history[0].RevisionId);
@@ -134,8 +134,8 @@ public sealed class ProductArtifactHistoryControllerTests
         await repository.SetStateAsync(track.Id, state, null, CreatedAt.AddMinutes(1));
 
         using var cache = new MemoryCache(new MemoryCacheOptions());
-        var controller = CreateController(cache, repository);
-        Assert.Single(await ReadHistoryAsync(controller, S101Name));
+        var (controller, artifactController, catalogue) = CreateControllers(cache, repository);
+        Assert.Single(await ReadHistoryAsync(artifactController, catalogue, repository, S101Name));
         var export = Assert.Single((await ReadDetailAsync(controller, S101Name)).Members, member => member.ProductSpecification == "S-101");
         Assert.Equal(state, export.Status);
         Assert.Equal(4, export.CurrentEdition);
@@ -149,9 +149,9 @@ public sealed class ProductArtifactHistoryControllerTests
         var repository = new InMemoryProductRepository();
         await CreateTrackAsync(repository, S101Name, ProductSpecification.S101);
         using var cache = new MemoryCache(new MemoryCacheOptions());
-        var controller = CreateController(cache, repository);
-        Assert.Empty(await ReadHistoryAsync(controller, S101Name));
-        var unknown = Assert.IsType<NotFoundObjectResult>(await controller.GetValidationArtifactHistory("UNKNOWN", CancellationToken.None));
+        var (controller, artifactController, catalogue) = CreateControllers(cache, repository);
+        Assert.Empty(await ReadHistoryAsync(artifactController, catalogue, repository, S101Name));
+        var unknown = Assert.IsType<NotFoundObjectResult>(await artifactController.GetValidationArtifactHistory("UNKNOWN", catalogue, repository, CancellationToken.None));
         Assert.False(Assert.IsType<ApiResponse<ProductArtifactHistoryResponse[]>>(unknown.Value).Success);
     }
 
@@ -164,9 +164,9 @@ public sealed class ProductArtifactHistoryControllerTests
     private static Task AddArtifactAsync(InMemoryProductRepository repository, Guid trackId, Guid? revisionId, ProductArtifactKind kind, string fileName, DateTime createdAt) =>
         repository.AddArtifactAsync(new ProductArtifactWrite(trackId, revisionId, kind, fileName, "application/octet-stream", "test-report"u8.ToArray(), createdAt));
 
-    private static async Task<ProductArtifactHistoryResponse[]> ReadHistoryAsync(ProductController controller, string name)
+    private static async Task<ProductArtifactHistoryResponse[]> ReadHistoryAsync(ArtifactController controller, ProductCatalogueAPI.Catalogue.IS128Catalogue catalogue, InMemoryProductRepository repository, string name)
     {
-        var response = Assert.IsType<ApiResponse<ProductArtifactHistoryResponse[]>>(Assert.IsType<OkObjectResult>(await controller.GetValidationArtifactHistory(name, CancellationToken.None)).Value);
+        var response = Assert.IsType<ApiResponse<ProductArtifactHistoryResponse[]>>(Assert.IsType<OkObjectResult>(await controller.GetValidationArtifactHistory(name, catalogue, repository, CancellationToken.None)).Value);
         Assert.True(response.Success);
         Assert.NotNull(response.Data);
         Assert.Equal(response.Data!.Length, response.TotalHits);
@@ -180,7 +180,7 @@ public sealed class ProductArtifactHistoryControllerTests
         return Assert.IsType<ProductResponse>(response.Data);
     }
 
-    private static ProductController CreateController(IMemoryCache cache, InMemoryProductRepository repository)
+    private static (ProductController Product, ArtifactController Artifact, ProductCatalogueAPI.Catalogue.IS128Catalogue Catalogue) CreateControllers(IMemoryCache cache, InMemoryProductRepository repository)
     {
         var s101 = CreateProduct(S101Name, "S-101");
         var s57 = CreateProduct(S57Name, "S-57");
@@ -190,9 +190,11 @@ public sealed class ProductArtifactHistoryControllerTests
             [(S101Name, "S57")] = [s57],
             [(S57Name, "S101")] = [s101]
         };
-        return new ProductController(NullLogger<ProductController>.Instance, cache,
-            new ProductHistoryControllerTests.FakeElectronicProductManager(new(), products, mappings),
+        var catalogue = new ProductHistoryControllerTests.FakeElectronicProductManager(new(), products, mappings);
+        var product = new ProductController(NullLogger<ProductController>.Instance, cache, catalogue,
             repository, repository) { Url = new FallbackUrlHelper() };
+        var artifact = new ArtifactController(null!) { Url = new FallbackUrlHelper() };
+        return (product, artifact, catalogue);
     }
 
     private static ElectronicProduct CreateProduct(string name, string specification) => new()

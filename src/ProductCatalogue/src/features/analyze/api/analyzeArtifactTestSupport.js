@@ -84,7 +84,7 @@ export function artifactHarness({
   const get = async (path) => {
     calls.push(path);
     const name = decodeURIComponent(path.split("/")[1]);
-    if (!path.endsWith("/artifacts/history")) return { Data: metadata(name) };
+    if (!path.endsWith("/history")) return { Data: metadata(name) };
     if (name === state.failMember) throw new Error("Validation artifacts unavailable");
     const acceptedResponse = state.response;
     const gate = state.gate;

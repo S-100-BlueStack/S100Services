@@ -33,6 +33,30 @@ public sealed partial class EncPackageRepository
     }
 
     /// <inheritdoc/>
+    public async Task<EncPackageFailureAcknowledgementResult> TryAcknowledgeFailureAsync(string sourceName, Guid[] rejectedDeliveryIds,
+        string actor, DateTime nowUtc, CancellationToken cancellationToken = default) {
+        if (string.IsNullOrWhiteSpace(sourceName) || sourceName.Length > 64 ||
+            rejectedDeliveryIds is not { Length: >= 1 and <= 2 } || rejectedDeliveryIds.Contains(Guid.Empty) ||
+            rejectedDeliveryIds.Distinct().Count() != rejectedDeliveryIds.Length)
+            return new(EncPackageFailureAcknowledgementStatus.Conflict);
+        // Compiler jobs retain the original package identity after the active package is retired.
+        // The existing serializable acknowledgement rechecks the exact evidence and source before mutation.
+        Guid[] identities;
+        using (var connection = _connectionFactory.Create()) {
+            identities = (await connection.QueryAsync<Guid>(new CommandDefinition("""
+                SELECT j.package_id FROM dbo.ProductDelivery d
+                JOIN dbo.Job j ON j.revision_id = d.product_revision_id AND j.job_type = 2
+                WHERE d.delivery_id IN @DeliveryIds AND d.status = 'Rejected' AND j.package_id IS NOT NULL
+                GROUP BY j.package_id
+                HAVING COUNT(DISTINCT d.delivery_id) = @ExpectedCount;
+                """, new { DeliveryIds = rejectedDeliveryIds, ExpectedCount = rejectedDeliveryIds.Length }, cancellationToken: cancellationToken))).ToArray();
+        }
+        return identities is [var packageId]
+            ? await TryAcknowledgeFailureAsync(sourceName, packageId, rejectedDeliveryIds, actor, nowUtc, cancellationToken)
+            : new(EncPackageFailureAcknowledgementStatus.Conflict);
+    }
+
+    /// <inheritdoc/>
     public async Task<EncPackageFailureAcknowledgementResult> TryAcknowledgeFailureAsync(string sourceName, Guid packageId, Guid[] rejectedDeliveryIds,
         string actor, DateTime nowUtc, CancellationToken cancellationToken = default) {
         if (string.IsNullOrWhiteSpace(sourceName) || sourceName.Length > 64 || packageId == Guid.Empty ||

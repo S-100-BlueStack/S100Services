@@ -14,7 +14,7 @@ export async function fetchProductArtifacts(datasetName, { productContext, get =
   }
   return normalizeArtifactHistory(
     await get(
-      `products/${encodeURIComponent(datasetName)}/artifacts/history`,
+      `artifact/${encodeURIComponent(datasetName)}/history`,
       `Validation artifact history could not be loaded for ${datasetName}`
     )
   );

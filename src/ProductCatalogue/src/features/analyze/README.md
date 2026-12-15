@@ -217,7 +217,7 @@ session; it never depends on popup state or bypasses source-specific mutation ga
 
 Analyze resolves route `datasetName` values through the shared workspace Product service before
 loading Product content. Electronic Products read `/electronicproducts/{name}` metadata and
-`/electronicproducts/{name}/artifacts/history`, retaining the resolved AOI geometry. Metadata failures
+`/artifact/{name}/history`, retaining the resolved AOI geometry. Metadata failures
 publish a failed Product; independent artifact failures retain metadata and display a warning. Paper Charts and S-102 use
 registry-owned normalized attributes and GeoJSON geometry and never call the compatibility AOI endpoint.
 Mixed workspaces keep successful Products when another Product or provider fails. History, IC-ENC
@@ -332,7 +332,7 @@ Esri transformer and central `resolveCorrectionSymbol()` path; failed/stale repl
 the accepted Graphic/symbol under the existing lifecycle.
 
 F6B v5 scopes package member Internal Validation Reports before content publication. The backend
-`electronicproducts/{datasetName}/artifacts/history` returns validation artifacts from related S-101
+`artifact/{datasetName}/history` returns validation artifacts from related S-101
 and S-57 export tracks, including prior candidate revisions. Requesting through a member alias does
 not establish ownership of every returned record. The shared `normalizeArtifactHistory()` remains
 unchanged and preserves `datasetName`, `productSpecification`, `trackId`, `revisionId` and the secured,

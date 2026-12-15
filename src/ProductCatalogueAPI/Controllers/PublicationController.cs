@@ -24,8 +24,7 @@ namespace ProductCatalogueAPI.Controllers;
 [Authorize("productmanager:distribute")]
 [Route("publication")]
 public sealed class PublicationController(ScheduledPublication publication, IS128Catalogue catalogue, IEncPackageRepository packages,
-    IProductWorkflowRepository products, IcEncAcknowledgementService decisions, IcEncDeliveryRepository deliveries,
-    ScheduledJobRepository jobs, IOptionsMonitor<SendToIcEncOptions> options) : ControllerBase
+    IProductWorkflowRepository products, IcEncAcknowledgementService decisions, IOptionsMonitor<SendToIcEncOptions> options) : ControllerBase
 {
     /// <summary>Queues delivery of the current ready ENC package or standalone S-102 dataset.</summary>
     /// <param name="datasetName">Canonical S-101 package name or exact S-102 dataset name.</param>
@@ -110,17 +109,17 @@ public sealed class PublicationController(ScheduledPublication publication, IS12
     }
 
     /// <summary>Records the distributor's verified decision for an exact delivered revision.</summary>
-    [HttpPut("{datasetName}/decision")]
-    public async Task<IActionResult> DecisionAsync(string datasetName, DeliveryDecisionRequest request, CancellationToken token) {
+    /// <param name="datasetName">Exact delivered dataset name.</param>
+    /// <param name="productSpecification">Exact delivered IHO specification.</param>
+    /// <param name="request">Independently verified external decision and delivery identity.</param>
+    /// <param name="token">Cancels decision persistence.</param>
+    /// <returns>HTTP 200 for a recorded or replayed decision, or HTTP 409 for conflicting evidence.</returns>
+    [HttpPut("~/datasets/{datasetName}/publications/acknowledge")]
+    public async Task<IActionResult> AcknowledgeAsync(string datasetName, [FromQuery, Required, SwaggerAllowedValues(ProductSpecificationNames.S57, ProductSpecificationNames.S101, ProductSpecificationNames.S102)] string productSpecification, DeliveryDecisionRequest request, CancellationToken token) {
         if (!BathymetricSurfaceService.IsDatasetName(datasetName) ||
-            !ProductSpecificationNames.TryParse(request.ProductSpecification, out var specification) ||
+            !ProductSpecificationNames.TryParse(productSpecification, out var specification) ||
             specification is not (ProductSpecification.S57 or ProductSpecification.S101 or ProductSpecification.S102))
             return BadRequest();
-        var settings = Profile(specification.Value);
-        if (AccessFailure(settings) is { } failure)
-            return failure;
-        if (settings.Mode == SendToIcEncMode.Simulation)
-            return Conflict("Simulation decisions are recorded automatically; external decisions require Live mode.");
         if (request.DeliveryId == Guid.Empty ||
             !(string.Equals(request.Decision, "Accepted", StringComparison.OrdinalIgnoreCase) ||
               string.Equals(request.Decision, "Rejected", StringComparison.OrdinalIgnoreCase)))
@@ -129,7 +128,7 @@ public sealed class PublicationController(ScheduledPublication publication, IS12
         var decision = Enum.Parse<IcEncDecision>(request.Decision, ignoreCase: true);
         try {
             var result = await decisions.RecordAsync(new(datasetName, specification.Value, request.Edition, request.Update,
-                decision, request.NoticeReference, IcEncAcknowledgementSource.Manual, Reason: request.Reason, DeliveryId: request.DeliveryId), token);
+                decision, request.NoticeReference, IcEncAcknowledgementSource.Manual, Reason: request.Reason, DeliveryId: request.DeliveryId, VerifiedBy: User.FindFirst(System.Security.Claims.ClaimTypes.PrimarySid)?.Value ?? User.Identity?.Name), token);
             return result is null ? Conflict("The exact delivered candidate cannot accept this decision.") : Ok(result);
         }
         catch (ArgumentException) {
@@ -137,43 +136,13 @@ public sealed class PublicationController(ScheduledPublication publication, IS12
         }
     }
 
-    /// <summary>Resolves an uncertain handoff after provider verification and confirmation that the original worker stopped.</summary>
-    [HttpPut("{datasetName}/transfer")]
-    public async Task<IActionResult> ResolveTransferAsync(string datasetName, TransferResolutionRequest request, CancellationToken token) {
-        if (!ProductSpecificationNames.TryParse(request.ProductSpecification, out var specification) || specification == ProductSpecification.S122)
-            return BadRequest("productSpecification must be S-57, S-101 or S-102.");
-        var bathymetric = specification == ProductSpecification.S102;
-        var settings = Profile(specification ?? ProductSpecification.S101);
-        if (AccessFailure(settings) is { } failure)
-            return failure;
-        if (!BathymetricSurfaceService.IsDatasetName(datasetName) || !request.WorkerStopped || request.Received is null ||
-            request.JobId == Guid.Empty || request.DeliveryId == Guid.Empty ||
-            request.EvidenceReference is not { Length: > 0 and <= 128 } ||
-            request.EvidenceReference.Any(ch => !char.IsAsciiLetterOrDigit(ch) && ch is not ('-' or '_' or '.' or '#' or '/')))
-            return BadRequest("Provide the stopped worker, original job and delivery IDs, and a verified intake outcome.");
-
-        // A simulated handoff has no provider receipt. Only reset an interrupted attempt to ready.
-        if (settings.Mode == SendToIcEncMode.Simulation && request.Received == true)
-            return BadRequest("An interrupted simulation can only be reset as not delivered.");
-        return await jobs.IsTerminalPublicationAsync(request.JobId, token) &&
-            await deliveries.ReconcileOrphanedEncAsync(request.DeliveryId, request.JobId,
-                request.Received.Value, request.EvidenceReference, User.Identity?.Name, token, datasetName, settings.Mode, bathymetric, specification)
-            ? NoContent() : Conflict();
-    }
-
     /// <summary>Resolves API approval rules for the exact product specification.</summary>
     private SendToIcEncOptions Profile(ProductSpecification specification) =>
         specification == ProductSpecification.S102 ? options.Get(SendToIcEncOptions.BathymetricSectionName) : options.CurrentValue;
 
-    private IActionResult? AccessFailure(SendToIcEncOptions settings) {
-        // The options validator restricts Simulation to Development; the Windows distribute policy still applies.
-        if (settings.Mode == SendToIcEncMode.Simulation)
-            return null;
-        if (settings.Mode != SendToIcEncMode.Live)
-            return StatusCode(StatusCodes.Status503ServiceUnavailable);
-        var provided = Request.Headers["X-ICENC-Operator-Key"].ToString();
-        return ProductActionService.PublicationAccess(settings, provided) ? null : Forbid();
-    }
+    /// <summary>Rejects new distribution if the configured transport is disabled or unsupported.</summary>
+    private IActionResult? AccessFailure(SendToIcEncOptions settings) => ProductActionService.PublicationAccess(settings)
+        ? null : StatusCode(StatusCodes.Status503ServiceUnavailable);
 }
 
 /// <summary>Optionally pins a publication request to the exact package build displayed.</summary>
@@ -181,10 +150,11 @@ public sealed class PublicationController(ScheduledPublication publication, IS12
 public sealed record PublishPackageRequest(Guid PackageId);
 
 /// <summary>Identifies a decision and its exact delivery and candidate version.</summary>
-/// <param name="ProductSpecification">The IHO designation: S-57, S-101 or S-102.</param>
-public sealed record DeliveryDecisionRequest(Guid DeliveryId, string ProductSpecification, int Edition, int Update,
+/// <param name="DeliveryId">Exact delivery to which the provider notice applies.</param>
+/// <param name="Edition">Delivered edition number.</param>
+/// <param name="Update">Delivered update number.</param>
+/// <param name="Decision">Accepted or Rejected.</param>
+/// <param name="NoticeReference">Reference to independently verified provider evidence.</param>
+/// <param name="Reason">Optional rejection reason.</param>
+public sealed record DeliveryDecisionRequest(Guid DeliveryId, int Edition, int Update,
     string Decision, string NoticeReference, string? Reason);
-
-/// <summary>Identifies an ambiguous transfer and the independently verified outcome.</summary>
-/// <param name="ProductSpecification">The IHO designation: S-57, S-101 or S-102.</param>
-public sealed record TransferResolutionRequest(Guid JobId, Guid DeliveryId, bool? Received, bool WorkerStopped, string EvidenceReference, string? ProductSpecification = null);

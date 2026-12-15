@@ -49,7 +49,7 @@
 
 1. **Report provenance (superseded by PC-ICENC-02):** The integrated backend now
    exposes `Kind: IcEncReport` through
-   `GET /electronicproducts/{name}/artifacts/history` together with the owning
+   `GET /artifact/{name}/history` together with the owning
    Product, specification, revision and download URL. This closes the original
    distinction-between-internal-and-external-files gap for attachments. Analyze,
    Review and Dashboard may display **report files**, not inferred provider
@@ -93,3 +93,6 @@
 
 No backend project, migration, authentication, application configuration or
 package dependency is modified by this frontend candidate.
+
+
+**Batch 4 contract update:** Current publication admission uses `AvailableActions` and the Windows `productmanager:distribute` policy, without an operator key. The existing publish route and operator rejection controls are unchanged. External decisions use `PUT /datasets/{datasetName}/publications/acknowledge?productSpecification=...`; exceptional transfer recovery uses `PUT /jobs/{jobId}/transfers/{deliveryId}/reconcile?datasetName=...&productSpecification=...`. These privileged evidence operations are not ordinary GUI rejection acknowledgement. Earlier operator-key and mailbox route descriptions above are historical, not current contracts. Automatic provider ingestion and a dedicated evidence/reconciliation UI remain outstanding.

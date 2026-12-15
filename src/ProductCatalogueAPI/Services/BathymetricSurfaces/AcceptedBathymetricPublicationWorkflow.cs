@@ -4,21 +4,18 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using Dapper;
 using Microsoft.Data.SqlClient;
-using Microsoft.Extensions.Options;
 using ProductCatalogue.Contracts;
 using ProductCatalogueAPI.Catalogue;
 using ProductCatalogueAPI.Data.Database;
 using ProductCatalogueAPI.Data.Models;
 using ProductCatalogueAPI.Data.Repositories;
-using ProductCatalogueAPI.Options;
 using ProductCatalogueAPI.Services.Scheduling;
 using S100FC.ProductCatalogue;
 
 namespace ProductCatalogueAPI.Services.BathymetricSurfaces;
 
 /// <summary>Owns standalone accepted-candidate application and exceptional recovery; S-128 writes remain in Scheduler.</summary>
-public sealed class AcceptedBathymetricPublicationWorkflow(DbConnectionFactory connections, ScheduledJobRepository jobs, IS128Catalogue catalogue,
-    IOptionsMonitor<SendToIcEncOptions> options)
+public sealed class AcceptedBathymetricPublicationWorkflow(DbConnectionFactory connections, ScheduledJobRepository jobs, IS128Catalogue catalogue)
 {
     private const ScheduledJobType ApplyType = ScheduledJobType.CatalogueDataset;
 
@@ -93,33 +90,37 @@ public sealed class AcceptedBathymetricPublicationWorkflow(DbConnectionFactory c
         }
     }
 
-    /// <summary>Finalizes SQL only after an independent read confirms the exact authoritative application marker.</summary>
+    /// <summary>Finalizes SQL after confirming the live registration marker or receiving a simulated receipt.</summary>
     internal Task<JobReceipt?> CompleteAsync(Guid id, JobLease lease, string sid, CancellationToken token) =>
         jobs.CompleteWorkflowAsync(id, lease, sid, ApplyType, async (db, tx, payload) => {
             var plan = await ReadLeasedPlanAsync(db, tx, id, payload, token);
-            if (plan is null || !await catalogue.HasBathymetricRegistrationAsync(Identity(plan), token)) return false;
-            // Refresh the API catalogue cache before committing so the next detector cycle sees the new edition.
-            var version = await catalogue.ReadFreshElectronicProductVersionAsync(plan.DatasetName, "S102", token);
-            if (version?.Edition != plan.Edition || version.Update != 0) return false;
+            if (plan is null) return false;
+            var simulation = plan.Mode == SendToIcEncMode.Simulation;
+            if (!simulation) {
+                if (!await catalogue.HasBathymetricRegistrationAsync(Identity(plan), token)) return false;
+                // Refresh the API catalogue cache before committing so the next detector cycle sees the new edition.
+                var version = await catalogue.ReadFreshElectronicProductVersionAsync(plan.DatasetName, "S102", token);
+                if (version?.Edition != plan.Edition || version.Update != 0) return false;
+            }
             var count = await db.ExecuteAsync(new CommandDefinition("""
-                UPDATE t SET state = @Idle, published_edition = @Edition, published_update = 0,
+                UPDATE t SET state = @Idle, published_edition = CASE WHEN @Simulation = 1 THEN t.published_edition ELSE @Edition END, published_update = 0,
                     candidate_edition = NULL, candidate_update = NULL, candidate_previous_state = NULL, updated_at_utc = SYSUTCDATETIME()
                 FROM dbo.ProductExportTrack t JOIN dbo.ProductRevision r ON r.product_export_track_id = t.product_export_track_id
                 JOIN dbo.ProductDelivery d ON d.product_revision_id = r.product_revision_id AND d.product_export_track_id = t.product_export_track_id
                 WHERE r.product_revision_id = @RevisionId AND d.delivery_id = @DeliveryId AND d.status = 'Accepted'
                   AND t.product_specification = 'S102' AND t.state = @Accepted AND t.candidate_edition = @Edition AND t.candidate_update = 0
                   AND t.published_edition = @PublishedEdition AND t.published_update = 0;
-                """, new { plan.RevisionId, plan.DeliveryId, plan.PublishedEdition, plan.Edition, Idle = ProductState.Idle,
+                """, new { plan.RevisionId, plan.DeliveryId, plan.PublishedEdition, plan.Edition, Simulation = simulation, Idle = ProductState.Idle,
                     Accepted = ProductState.AcceptedForDistribution }, tx, cancellationToken: token));
             if (count != 1) return false;
             await db.ExecuteAsync(new CommandDefinition("""
                 DECLARE @Now datetime2(7) = SYSUTCDATETIME();
                 INSERT dbo.ProductStateHistory(product_state_history_id, product_export_track_id, state, edition_number, update_number, owner, occurred_at_utc)
-                SELECT NEWID(), product_export_track_id, @Published, @Edition, 0, 'S-102 registration', @Now FROM dbo.ProductRevision WHERE product_revision_id = @RevisionId;
+                SELECT NEWID(), product_export_track_id, @Published, @Edition, 0, 'S-102 registration', @Now FROM dbo.ProductRevision WHERE product_revision_id = @RevisionId AND @Simulation = 0;
                 INSERT dbo.ProductStateHistory(product_state_history_id, product_export_track_id, state, edition_number, update_number, owner, occurred_at_utc)
-                SELECT NEWID(), product_export_track_id, @Idle, @Edition, 0, 'S-102 registration finalization', DATEADD(microsecond, 1, @Now) FROM dbo.ProductRevision WHERE product_revision_id = @RevisionId;
-                """, new { plan.RevisionId, plan.Edition, Published = ProductState.Published, Idle = ProductState.Idle }, tx, cancellationToken: token));
-            if (!plan.Manual)
+                SELECT NEWID(), product_export_track_id, @Idle, CASE WHEN @Simulation = 1 THEN @PublishedEdition ELSE @Edition END, 0, CASE WHEN @Simulation = 1 THEN 'Simulated catalogue finalization' ELSE 'S-102 registration finalization' END, DATEADD(microsecond, 1, @Now) FROM dbo.ProductRevision WHERE product_revision_id = @RevisionId;
+                """, new { plan.RevisionId, plan.Edition, plan.PublishedEdition, Published = ProductState.Published, Idle = ProductState.Idle, Simulation = simulation }, tx, cancellationToken: token));
+            if (!plan.Manual && !simulation)
                 await db.ExecuteAsync(new CommandDefinition("""
                     DELETE dbo.JobRunState WHERE job_name = @Key AND last_successful_run_utc <= CONVERT(datetime2(7), @Through, 127);
                     """, new { Key = ScheduledBathymetricWorkflow.PendingPrefix + plan.DatasetName, Through = plan.ThroughUtc.UtcDateTime.ToString("O") },
@@ -170,8 +171,7 @@ public sealed class AcceptedBathymetricPublicationWorkflow(DbConnectionFactory c
         return Identity(plan).IsValid() ? plan : null;
     }
 
-    private bool ModePermits(SendToIcEncMode mode) => (mode is SendToIcEncMode.Live or SendToIcEncMode.Simulation) &&
-        (mode == SendToIcEncMode.Simulation) == (options.Get(SendToIcEncOptions.BathymetricSectionName).Mode == SendToIcEncMode.Simulation);
+    private bool ModePermits(SendToIcEncMode mode) => mode is SendToIcEncMode.Live or SendToIcEncMode.Simulation;
 
     private static BathymetricRegistrationIdentity Identity(AcceptedBathymetricPublication plan) => new(plan.RevisionId, plan.DeliveryId,
         plan.DatasetName, plan.PublishedEdition, plan.Edition, plan.ThroughUtc, (int)plan.Mode, plan.Evidence.Metadata.IssueDate,

@@ -242,7 +242,7 @@ test("Analyze resolves S-102 by authoritative datasetName and mixed routes keep 
   const calls = [];
   const get = async (endpoint) => {
     calls.push(endpoint);
-    if (endpoint.endsWith("/artifacts/history")) return { Data: [] };
+    if (endpoint.endsWith("/history")) return { Data: [] };
     return {
       Data: {
         DatasetName: "101DK0041149E",
@@ -271,7 +271,7 @@ test("Analyze resolves S-102 by authoritative datasetName and mixed routes keep 
     },
     get,
   });
-  assert.deepEqual(calls, ["products/101DK0041149E", "products/101DK0041149E/artifacts/history"]);
+  assert.deepEqual(calls, ["products/101DK0041149E", "artifact/101DK0041149E/history"]);
   assert.deepEqual(
     mixed.map((product) => [product.datasetName, product.sourceId]),
     [

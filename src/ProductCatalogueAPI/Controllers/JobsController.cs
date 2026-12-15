@@ -1,5 +1,7 @@
 using ProductCatalogueAPI.OpenApi;
 using ProductCatalogueAPI.Contracts;
+using ProductCatalogueAPI.Data.Models;
+using System.ComponentModel.DataAnnotations;
 using System.Diagnostics;
 using System.Text.Json;
 using Microsoft.AspNetCore.Http.Features;
@@ -24,11 +26,12 @@ namespace ProductCatalogueAPI.Controllers;
 /// <param name="source">ENC source workflow.</param>
 /// <param name="accepted">Accepted revision application workflow.</param>
 /// <param name="logger">Reports committed queue outcomes without logging payloads or credentials.</param>
+/// <param name="deliveries">Repository owning persisted delivery reconciliation.</param>
 /// <param name="acceptedBathymetry">Standalone accepted S-102 application and finalization workflow.</param>
 [ApiController]
 [Route("jobs")]
 public sealed class JobsController(ScheduledJobRepository jobs, EncCatalogueVersionFence catalogue, ScheduledPublication publication,
-    ScheduledEncWorkflow source, AcceptedEncPublicationWorkflow accepted, ILogger<JobsController> logger, AcceptedBathymetricPublicationWorkflow? acceptedBathymetry = null) : ControllerBase
+    ScheduledEncWorkflow source, AcceptedEncPublicationWorkflow accepted, ILogger<JobsController> logger, IcEncDeliveryRepository deliveries, AcceptedBathymetricPublicationWorkflow? acceptedBathymetry = null) : ControllerBase
 {
     /// <summary>Route name used for the Location of an accepted export.</summary>
     private const long MaximumRequestBytes = 512L * 1024 * 1024;
@@ -64,6 +67,32 @@ public sealed class JobsController(ScheduledJobRepository jobs, EncCatalogueVers
     public async Task<ActionResult<ScheduledJobStatus>> GetAsync(Guid id, CancellationToken token) {
         var job = await jobs.GetAsync(id, token);
         return job is null ? NotFound() : Ok(job);
+    }
+
+    /// <summary>Reconciles an exact uncertain transfer after independent provider verification and confirmation that the original worker stopped.</summary>
+    /// <param name="id">Original publication job ID.</param>
+    /// <param name="deliveryId">Exact reserved delivery ID.</param>
+    /// <param name="datasetName">Dataset that owns the delivery.</param>
+    /// <param name="productSpecification">Exact delivered specification.</param>
+    /// <param name="request">Verified outcome and evidence reference.</param>
+    /// <param name="token">Cancels reconciliation.</param>
+    /// <returns>HTTP 204 for a confirmed outcome, or HTTP 409 for conflicting or ineligible evidence.</returns>
+    [Authorize("productmanager:distribute")]
+    [HttpPut("{id:guid}/transfers/{deliveryId:guid}/reconcile")]
+    public async Task<IActionResult> ReconcileTransferAsync(Guid id, Guid deliveryId, [FromQuery, Required] string datasetName,
+        [FromQuery, Required, SwaggerAllowedValues(ProductSpecificationNames.S57, ProductSpecificationNames.S101, ProductSpecificationNames.S102)] string productSpecification,
+        TransferResolutionRequest request, CancellationToken token) {
+        if (!ProductSpecificationNames.TryParse(productSpecification, out var specification) ||
+            specification is not (ProductSpecification.S57 or ProductSpecification.S101 or ProductSpecification.S102) ||
+            !BathymetricSurfaceService.IsDatasetName(datasetName) || !request.WorkerStopped || request.Received is null ||
+            id == Guid.Empty || deliveryId == Guid.Empty || request.EvidenceReference is not { Length: > 0 and <= 128 } ||
+            request.EvidenceReference.StartsWith("SIMULATION-", StringComparison.OrdinalIgnoreCase) && request.Received == true ||
+            request.EvidenceReference.Any(ch => !char.IsAsciiLetterOrDigit(ch) && ch is not ('-' or '_' or '.' or '#' or '/')))
+            return BadRequest("Provide the stopped worker, original job and delivery IDs, and a verified intake outcome.");
+
+        return await jobs.IsTerminalPublicationAsync(id, token) &&
+            await deliveries.ReconcileOrphanedEncAsync(deliveryId, id, request.Received.Value, request.EvidenceReference,
+                User.FindFirst(ClaimTypes.PrimarySid)?.Value ?? User.Identity?.Name, token, datasetName, specification.Value) ? NoContent() : Conflict();
     }
 
     /// <summary>Claims at most one job of the supported type for a free execution slot.</summary>
@@ -436,3 +465,9 @@ public sealed class JobsController(ScheduledJobRepository jobs, EncCatalogueVers
         kind is "ExchangeSet" or "CompilerIndex" or "CatalogueSignature" or "ValidationDiagnostic";
 
 }
+
+/// <summary>Records an independently verified transfer outcome for a stopped worker.</summary>
+/// <param name="Received">Whether provider intake was confirmed.</param>
+/// <param name="WorkerStopped">Whether the original worker is confirmed stopped.</param>
+/// <param name="EvidenceReference">Reference to the verified outcome.</param>
+public sealed record TransferResolutionRequest(bool? Received, bool WorkerStopped, string EvidenceReference);

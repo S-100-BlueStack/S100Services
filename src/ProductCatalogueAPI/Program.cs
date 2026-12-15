@@ -237,10 +237,15 @@ namespace ProductCatalogueAPI
                         continue;
                     options.AddPolicy(policy.Key, p => {
                         p.RequireAuthenticatedUser();
-                        var claimType = policy.Key == "productmanager:distribute"
-                            ? ClaimTypes.PrimarySid
-                            : ClaimTypes.GroupSid;
-                        p.RequireClaim(claimType, policy.Value);
+                        if (policy.Key == "productmanager:distribute") {
+                            p.RequireAssertion(context => {
+                                var identities = context.User.Identities.Where(identity => identity.IsAuthenticated)
+                                    .SelectMany(identity => identity.FindAll(ClaimTypes.PrimarySid)).Take(2).ToArray();
+                                return identities.Length == 1 && context.User.FindFirstValue(ClaimTypes.PrimarySid) == identities[0].Value
+                                    && policy.Value.Contains(identities[0].Value, StringComparer.Ordinal);
+                            });
+                        }
+                        else p.RequireClaim(ClaimTypes.GroupSid, policy.Value);
                     });
                 }
                 options.AddPolicy(executePolicy, p => {

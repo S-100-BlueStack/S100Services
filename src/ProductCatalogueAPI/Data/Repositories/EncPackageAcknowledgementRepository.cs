@@ -39,7 +39,7 @@ public sealed class EncPackageAcknowledgementRepository(DbConnectionFactory conn
         var deliveries = (await connection.QueryAsync<AcknowledgementRow>(new CommandDefinition("""
             SELECT d.delivery_id AS DeliveryId, d.status AS Status, d.product_revision_id AS RevisionId,
                    d.source_event_id AS SourceEventId,
-                   COALESCE(TRY_CONVERT(int, JSON_VALUE(deliveryJob.payload, '$.Mode')), 2) AS Mode,
+                   COALESCE(TRY_CONVERT(int, JSON_VALUE(deliveryJob.payload, '$.Mode')), 0) AS Mode,
                    t.product_export_track_id AS TrackId, t.state AS State,
                    t.candidate_edition AS Edition, t.candidate_update AS [Update],
                    t.published_edition AS BaseEdition, t.published_update AS BaseUpdate,
@@ -121,7 +121,7 @@ public sealed class EncPackageAcknowledgementRepository(DbConnectionFactory conn
                     (product_state_history_id, product_export_track_id, state, edition_number, update_number, owner, occurred_at_utc, error_code, error_message)
                 VALUES (@HistoryId, @TrackId, @State, @Edition, @Update, @Owner, @NowUtc, @ErrorCode, @ErrorMessage);
                 """, new { delivery.TrackId, State = expectedState, acknowledgement.Edition, acknowledgement.Update,
-                    Owner = acknowledgement.Source.ToString(), NowUtc = nowUtc, HistoryId = Guid.NewGuid(),
+                    Owner = acknowledgement.VerifiedBy ?? acknowledgement.Source.ToString(), NowUtc = nowUtc, HistoryId = Guid.NewGuid(),
                     ErrorCode = acknowledgement.Decision == IcEncDecision.Rejected ? "IC_ENC_REJECTED" : null,
                     ErrorMessage = rejectionMessage
                 }, transaction, cancellationToken: cancellationToken));
@@ -166,7 +166,7 @@ public sealed class EncPackageAcknowledgementRepository(DbConnectionFactory conn
                    t.published_edition AS BaseEdition, t.published_update AS BaseUpdate,
                    d.product_revision_id AS RevisionId, CASE WHEN @IncludeYaml = 1 AND t.product_specification = 'S101' THEN r.dataset_yaml END AS DatasetYaml,
                    CONVERT(datetime2(7), j.scan_through_utc) AS SnapshotUtc,
-                   COALESCE(TRY_CONVERT(int, JSON_VALUE(deliveryJob.payload, '$.Mode')), 2) AS Mode
+                   COALESCE(TRY_CONVERT(int, JSON_VALUE(deliveryJob.payload, '$.Mode')), 0) AS Mode
             FROM dbo.ProductExportTrack t JOIN dbo.Product p ON p.product_id = t.product_id
             JOIN dbo.ProductDelivery d ON d.product_export_track_id = t.product_export_track_id AND d.status = 'Accepted'
             JOIN dbo.ProductRevision r ON r.product_revision_id = d.product_revision_id AND r.product_export_track_id = t.product_export_track_id
@@ -182,7 +182,7 @@ public sealed class EncPackageAcknowledgementRepository(DbConnectionFactory conn
                 IncludeYaml = includeYaml, Accepted = ProductState.AcceptedForDistribution }, transaction, cancellationToken: cancellationToken))).ToArray();
         var s101 = rows.SingleOrDefault(row => row.Specification == "S101");
         var s57 = rows.SingleOrDefault(row => row.Specification == "S57");
-        return s101 is null || (package.S57DatasetName is null ? s57 is not null : s57 is null) ||
+        return s101 is null || s101.Mode is not (SendToIcEncMode.Live or SendToIcEncMode.Simulation) || (package.S57DatasetName is null ? s57 is not null : s57 is null) ||
             (s57 is not null && s57.Mode != s101.Mode) ? null : (s101, s57);
     }
 
@@ -218,9 +218,10 @@ public sealed class EncPackageAcknowledgementRepository(DbConnectionFactory conn
 
     /// <summary>Completes an accepted package in the transaction holding the execution lease.</summary>
     internal static async Task CompleteAsync(IDbConnection connection, IDbTransaction transaction, AcceptedEncPublication publication, DateTime nowUtc, CancellationToken cancellationToken) {
+        var simulation = publication.Mode == SendToIcEncMode.Simulation;
         var package = await connection.QuerySingleOrDefaultAsync<EncPackage>(new CommandDefinition("""
             SELECT package_id AS Id, source_dataset_name AS SourceDatasetName, s57_dataset_name AS S57DatasetName,
-                   detected_at_utc AS DetectedAtUtc, s57_discarded AS S57Discarded, s101_discarded AS S101Discarded
+                   scan_from_utc AS ScanFromUtc, detected_at_utc AS DetectedAtUtc, s57_discarded AS S57Discarded, s101_discarded AS S101Discarded
             FROM dbo.EncPackage WITH (UPDLOCK, HOLDLOCK) WHERE package_id = @PackageId;
             """, new { publication.PackageId }, transaction, cancellationToken: cancellationToken));
         if (package is null)
@@ -236,7 +237,8 @@ public sealed class EncPackageAcknowledgementRepository(DbConnectionFactory conn
             if (product.DatasetName is null)
                 continue;
             var changed = await connection.ExecuteAsync(new CommandDefinition("""
-                UPDATE t SET state = @Idle, published_edition = @Edition, published_update = @Update,
+                UPDATE t SET state = @Idle, published_edition = CASE WHEN @Simulation = 1 THEN t.published_edition ELSE @Edition END,
+                    published_update = CASE WHEN @Simulation = 1 THEN t.published_update ELSE @Update END,
                     candidate_edition = NULL, candidate_update = NULL, candidate_previous_state = NULL,
                     updated_at_utc = @NowUtc
                 FROM dbo.ProductExportTrack t JOIN dbo.Product p ON p.product_id = t.product_id
@@ -251,7 +253,7 @@ public sealed class EncPackageAcknowledgementRepository(DbConnectionFactory conn
                                       AND (newer.created_at_utc > r.created_at_utc OR
                                            (newer.created_at_utc = r.created_at_utc AND newer.product_revision_id > r.product_revision_id))));
                 """, new { product.DatasetName, product.Specification, product.Edition, product.Update,
-                    product.RevisionId, product.BaseEdition, product.BaseUpdate, Idle = ProductState.Idle, Accepted = ProductState.AcceptedForDistribution, NowUtc = nowUtc }, transaction, cancellationToken: cancellationToken));
+                    product.RevisionId, product.BaseEdition, product.BaseUpdate, Simulation = simulation, Idle = ProductState.Idle, Accepted = ProductState.AcceptedForDistribution, NowUtc = nowUtc }, transaction, cancellationToken: cancellationToken));
             if (changed != 1)
                 throw new InvalidOperationException("An accepted ENC revision changed before SQL finalization.");
             // Dapper can bind DateTime as SQL datetime. Convert before adding a microsecond so
@@ -261,14 +263,14 @@ public sealed class EncPackageAcknowledgementRepository(DbConnectionFactory conn
                     (product_state_history_id, product_export_track_id, state, edition_number, update_number, owner, occurred_at_utc)
                 SELECT @PublishedHistoryId, t.product_export_track_id, @Published, @Edition, @Update, 'IC-ENC acceptance', @NowUtc
                 FROM dbo.ProductExportTrack t JOIN dbo.Product p ON p.product_id = t.product_id
-                WHERE p.dataset_name = @DatasetName AND t.product_specification = @Specification;
+                WHERE p.dataset_name = @DatasetName AND t.product_specification = @Specification AND @Simulation = 0;
                 INSERT INTO dbo.ProductStateHistory
                     (product_state_history_id, product_export_track_id, state, edition_number, update_number, owner, occurred_at_utc)
-                SELECT @IdleHistoryId, t.product_export_track_id, @Idle, @Edition, @Update, 'ENC package finalization', DATEADD(microsecond, 1, CONVERT(datetime2(7), @NowUtc))
+                SELECT @IdleHistoryId, t.product_export_track_id, @Idle, t.published_edition, t.published_update, CASE WHEN @Simulation = 1 THEN 'Simulated catalogue finalization' ELSE 'ENC package finalization' END, DATEADD(microsecond, 1, CONVERT(datetime2(7), @NowUtc))
                 FROM dbo.ProductExportTrack t JOIN dbo.Product p ON p.product_id = t.product_id
                 WHERE p.dataset_name = @DatasetName AND t.product_specification = @Specification;
                 """, new { product.DatasetName, product.Specification, product.Edition, product.Update,
-                    Published = ProductState.Published, Idle = ProductState.Idle, NowUtc = nowUtc,
+                    Published = ProductState.Published, Idle = ProductState.Idle, NowUtc = nowUtc, Simulation = simulation,
                     PublishedHistoryId = Guid.NewGuid(), IdleHistoryId = Guid.NewGuid() }, transaction, cancellationToken: cancellationToken));
         }
         await connection.ExecuteAsync(new CommandDefinition("""
@@ -278,7 +280,7 @@ public sealed class EncPackageAcknowledgementRepository(DbConnectionFactory conn
             IF @@ROWCOUNT = 0
                 INSERT INTO dbo.JobRunState (source_dataset_name, scan_from_utc) VALUES (@SourceDatasetName, @DetectedAtUtc);
             DELETE FROM dbo.EncPackage WHERE package_id = @PackageId;
-            """, new { package.SourceDatasetName, DetectedAtUtc = publication.ReplayFromUtc ?? publication.DetectedAtUtc, publication.PackageId }, transaction, cancellationToken: cancellationToken));
+            """, new { package.SourceDatasetName, DetectedAtUtc = simulation ? package.ScanFromUtc : publication.ReplayFromUtc ?? publication.DetectedAtUtc, publication.PackageId }, transaction, cancellationToken: cancellationToken));
     }
 
     private sealed class AcknowledgementRow
@@ -324,5 +326,5 @@ public sealed class EncPackageAcknowledgementRepository(DbConnectionFactory conn
 internal sealed record AcceptedEncWork(Guid PackageId, Guid S101RevisionId, Guid? S57RevisionId)
 {
     /// <summary>Preserves the original delivery mode across restarts and application retries.</summary>
-    public SendToIcEncMode Mode { get; init; } = SendToIcEncMode.Live;
+    public SendToIcEncMode Mode { get; init; } = SendToIcEncMode.Disabled;
 }

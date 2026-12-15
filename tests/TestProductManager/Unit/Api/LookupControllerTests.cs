@@ -1,3 +1,4 @@
+using ProductCatalogue.Contracts;
 using SendToIcEncMode = ProductCatalogue.Contracts.SendToIcEncMode;
 using System.Text.Json;
 using Microsoft.AspNetCore.Mvc;
@@ -66,7 +67,7 @@ namespace TestProductCatalogueAPI.Unit.Api
             Assert.Null(response.SendToIcEnc.Reason);
         }
 
-        /// <summary>Only the development host can enable synthetic distributor decisions without an operator key.</summary>
+        /// <summary>Only the development host can enable synthetic distributor decisions in the development deployment.</summary>
         [Theory]
         [InlineData("Development", true)]
         [InlineData("Production", false)]
@@ -74,7 +75,7 @@ namespace TestProductCatalogueAPI.Unit.Api
         public void SimulationRequiresDevelopment(string environment, bool allowed) {
             var validator = new SendToIcEncOptionsValidator(new TestEnvironment { EnvironmentName = environment });
             Assert.Equal(allowed, validator.Validate(null, new SendToIcEncOptions { Mode = SendToIcEncMode.Simulation }).Succeeded);
-            Assert.False(validator.Validate(null, new SendToIcEncOptions { Mode = SendToIcEncMode.Live }).Succeeded);
+            Assert.True(validator.Validate(null, new SendToIcEncOptions { Mode = SendToIcEncMode.Live }).Succeeded);
         }
 
         private sealed class TestEnvironment : IHostEnvironment

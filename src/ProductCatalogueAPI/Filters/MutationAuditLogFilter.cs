@@ -16,7 +16,7 @@ public sealed class MutationAuditLogFilter(ILogger<MutationAuditLogFilter> logge
         if (HttpMethods.IsPost(method) || HttpMethods.IsPut(method) || HttpMethods.IsDelete(method)) {
             var descriptor = context.ActionDescriptor as ControllerActionDescriptor;
             var function = descriptor?.ActionName;
-            if (descriptor?.ControllerName == "Jobs" && function is not ("Cancel" or "CancelAsync")) {
+            if (descriptor?.ControllerName == "Jobs" && function is not ("Cancel" or "CancelAsync" or "ReconcileTransfer" or "ReconcileTransferAsync")) {
                 await next();
                 return;
             }

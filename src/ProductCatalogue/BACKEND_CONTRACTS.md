@@ -934,7 +934,7 @@ The BE-109 discovery at `76f7c182e67621e953626ed65372c431eb4f560a` identified
 an incomplete historical read: the artifact history endpoint reused the current
 candidate/failure track selector. BE-109A separates these read purposes.
 
-- `GET electronicproducts/{datasetName}/artifacts/history` includes stored
+- `GET artifact/{datasetName}/history` includes stored
   validation and IC-ENC report artifacts for the existing related S-57/S-101
   tracks, independently of current candidate fields or track state. Published
   and discarded candidates' retained files remain discoverable. Legacy files
@@ -1474,3 +1474,6 @@ A frontend cannot safely supply this key as a public build input. No
 Product-scoped, provider-provenance report-link contract was verified for
 Analyze, Review or Dashboard. See
 [PC-ICENC-01 integration gaps](docs/pc-icenc-01-backend-gaps.md).
+
+
+**Batch 4 contract update:** Current publication admission uses `AvailableActions` and the Windows `productmanager:distribute` policy, without an operator key. The existing publish route and operator rejection controls are unchanged. External decisions use `PUT /datasets/{datasetName}/publications/acknowledge?productSpecification=...`; exceptional transfer recovery uses `PUT /jobs/{jobId}/transfers/{deliveryId}/reconcile?datasetName=...&productSpecification=...`. These privileged evidence operations are not ordinary GUI rejection acknowledgement. Earlier operator-key and mailbox route descriptions above are historical, not current contracts. Automatic provider ingestion and a dedicated evidence/reconciliation UI remain outstanding.

@@ -24,6 +24,6 @@ public enum ProductAction
     CatalogueDataset,
     /// <summary>Start initial standalone production or retry its retained source observation.</summary>
     Export,
-    /// <summary>Retry exhausted ENC validation using the original exchange set.</summary>
-    RetryValidation
+    /// <summary>Validate the stored S-101 exchange set after exhausted infrastructure failures.</summary>
+    Validate
 }

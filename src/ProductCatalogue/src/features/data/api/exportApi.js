@@ -26,12 +26,10 @@ export function exportProduct(datasetName) {
 export async function exportRollback(datasetName) {
   const target = await readProductWorkflowTarget(datasetName);
   if (!target.success) return target;
-  const { packageName, packageId, datasetName: canonicalName, specification } = target.data;
-  if (packageName && packageId) {
-    return apiRequest(`packages/${encodeURIComponent(packageName)}/discard`, {
+  const { packageName, datasetName: canonicalName, specification } = target.data;
+  if (packageName) {
+    return apiRequest(`products/${encodeURIComponent(packageName)}/discard?productSpecification=S-101`, {
       method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ packageId }),
     });
   }
   return apiRequest(
