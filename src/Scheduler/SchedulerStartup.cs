@@ -36,7 +36,14 @@ internal sealed class SchedulerStartup(IServiceProvider services, IConfiguration
         // before spending time initializing the source reader or any native component.
         if (settings.EncSourceEnabled)
             RequireConnection("Connections:S128Connection");
-        if (settings.CataloguePublicationEnabled)
+        var modes = new[] { configuration["SendToIcEnc:Mode"], configuration["BathymetricSurfaceDelivery:Mode"] };
+        var simulationOnly = environment.IsDevelopment() &&
+            modes.Any(mode => string.Equals(mode, "Simulation", StringComparison.OrdinalIgnoreCase)) &&
+            modes.All(mode => string.IsNullOrWhiteSpace(mode) || string.Equals(mode, "Disabled", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(mode, "Simulation", StringComparison.OrdinalIgnoreCase));
+        var initializeWriter = settings.CataloguePublicationEnabled &&
+            (!simulationOnly || !string.IsNullOrWhiteSpace(configuration["Connections:S128PublicationConnection"]));
+        if (initializeWriter)
             RequireConnection("Connections:S128PublicationConnection");
 
         if (settings.PublicationEnabled) {
@@ -66,7 +73,7 @@ internal sealed class SchedulerStartup(IServiceProvider services, IConfiguration
         }
 
         stoppingToken.ThrowIfCancellationRequested();
-        if (!settings.EncSourceEnabled && !settings.CataloguePublicationEnabled && !settings.BathymetricDetectionEnabled)
+        if (!settings.EncSourceEnabled && !initializeWriter && !settings.BathymetricDetectionEnabled)
             return;
 
         using var startup = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
@@ -80,7 +87,7 @@ internal sealed class SchedulerStartup(IServiceProvider services, IConfiguration
                     _ = services.GetRequiredService<DetectENCChangesJob>();
                 await RunNativeStepAsync("ENC source reader", source.InitializeAsync, startup.Token);
             }
-            if (settings.CataloguePublicationEnabled) {
+            if (initializeWriter) {
                 var writer = services.GetRequiredService<CatalogueDatasetJob>();
                 await RunNativeStepAsync("S-128 publication writer", writer.InitializeAsync, startup.Token);
             }

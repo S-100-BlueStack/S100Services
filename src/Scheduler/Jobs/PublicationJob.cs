@@ -13,8 +13,9 @@ internal sealed class PublicationJob(ProductCatalogueClient client, IcEncFtpsTra
         if (plan.Publication is not { Length: > 0 } transfers)
             throw new InvalidDataException("A publication job requires reserved delivery IDs.");
 
-        foreach (var transfer in transfers)
+        foreach (var transfer in transfers) {
             EnsureMode(transfer.Mode, ConfiguredMode(transfer.Specification), environment.IsDevelopment());
+        }
 
         var outcomes = new List<PublicationOutcome>(transfers.Length);
         foreach (var transfer in transfers) {

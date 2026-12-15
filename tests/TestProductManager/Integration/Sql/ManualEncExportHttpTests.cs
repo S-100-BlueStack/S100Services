@@ -252,6 +252,22 @@ public sealed class ManualEncExportHttpTests
                 Assert.Equal(HttpStatusCode.Conflict, resend.StatusCode);
                 Assert.Equal(2, await db.QueryAsync<int>("SELECT COUNT(*) FROM dbo.ProductDelivery WHERE status='Sending';"));
                 Assert.Equal(1, await db.QueryAsync<int>("SELECT COUNT(*) FROM dbo.Job WHERE job_type=10 AND state=3;"));
+                var transfer = transfers[0];
+                var spec = transfer.Specification == "S101" ? "S-101" : "S-57";
+                var recovery = $"jobs/{publishId}/transfers/{transfer.DeliveryId}/reconcile?datasetName={transfer.DatasetName}&productSpecification={spec}";
+                var reset = new TransferResolutionRequest(false, true, "worker-stopped");
+                using var readOnly = OpenClient(api);
+                readOnly.DefaultRequestHeaders.Add("X-Test-Access-Only", "true");
+                using var forbidden = await readOnly.PutAsJsonAsync(recovery, reset);
+                Assert.Equal(HttpStatusCode.Forbidden, forbidden.StatusCode);
+                using var simulatedReceipt = await http.PutAsJsonAsync(recovery, reset with { Received = true });
+                Assert.Equal(HttpStatusCode.Conflict, simulatedReceipt.StatusCode);
+                using var recovered = await http.PutAsJsonAsync(recovery, reset);
+                Assert.Equal(HttpStatusCode.NoContent, recovered.StatusCode);
+                using var replayed = await http.PutAsJsonAsync(recovery, reset);
+                Assert.Equal(HttpStatusCode.NoContent, replayed.StatusCode);
+                Assert.Equal(1, await db.QueryAsync<int>("SELECT COUNT(*) FROM dbo.ProductDelivery WHERE status='NotDelivered';"));
+                Assert.Equal(1, await db.QueryAsync<int>("SELECT COUNT(*) FROM dbo.ProductDelivery WHERE status='Sending';"));
                 return;
             }
             using var receipt = await http.PutAsJsonAsync($"jobs/{publishId}/receipt", outcome);
@@ -416,6 +432,28 @@ public sealed class ManualEncExportHttpTests
         Assert.Equal(HttpStatusCode.NoContent, noCompilerRetry.StatusCode);
         using var afterCompilerFailure = await http.PostAsync(DryRun, null);
         Assert.NotEqual(nextId, await ReadAcceptedJobAsync(afterCompilerFailure));
+    }
+
+    /// <summary>External acknowledgement and recovery use the distribution policy, even with no active transport profile.</summary>
+    [DpcSqlFact]
+    public async Task DistributionEvidenceRoutesRequireDistributionAuthorizationWhenDisabled() {
+        await using var db = await DpcSqlDatabase.CreateAsync();
+        await using var api = await StartApiAsync(db);
+        using var http = OpenClient(api);
+        using var readOnly = OpenClient(api);
+        readOnly.DefaultRequestHeaders.Add("X-Test-Access-Only", "true");
+        var acknowledgement = new DeliveryDecisionRequest(Guid.NewGuid(), 4, 0, "Accepted", "verified-notice", null);
+        var route = $"datasets/{Source}/publications/acknowledge?productSpecification=S-101";
+        using var denied = await readOnly.PutAsJsonAsync(route, acknowledgement);
+        Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
+        using var unknown = await http.PutAsJsonAsync(route, acknowledgement);
+        Assert.Equal(HttpStatusCode.Conflict, unknown.StatusCode);
+        using var synthetic = await http.PutAsJsonAsync(route, acknowledgement with { NoticeReference = "SIMULATION-fake" });
+        Assert.Equal(HttpStatusCode.BadRequest, synthetic.StatusCode);
+        using var deniedSend = await readOnly.PostAsync(Publish, null);
+        Assert.Equal(HttpStatusCode.Forbidden, deniedSend.StatusCode);
+        using var unavailableSend = await http.PostAsync(Publish, null);
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, unavailableSend.StatusCode);
     }
 
     /// <summary>Production rejects the test override and leaves the queue empty.</summary>
@@ -590,18 +628,17 @@ public sealed class ManualEncExportHttpTests
         Assert.Equal(transfer.DeliveryId, applicationPlan.DeliveryId);
         Assert.Equal(plan.ThroughUtc, applicationPlan.ThroughUtc);
         var newer = await ScanBathymetryAsync(http, [Bathymetric]);
-        // A fake read-only catalogue emulates the exact evidence of a write whose original receipt was lost.
-        observed.BathymetricEdition = plan.Edition;
-        observed.BathymetricMarker = new(applicationPlan.RevisionId, applicationPlan.DeliveryId, Bathymetric, plan.PublishedEdition,
-            plan.Edition, plan.ThroughUtc, (int)applicationPlan.Mode, applicationPlan.Evidence.Metadata.IssueDate,
-            applicationPlan.Evidence.Metadata.NotForNavigation, applicationPlan.Evidence.ExchangeSha256, applicationPlan.Evidence.ReportSha256);
+        // Simulation completes without an authoritative marker or version change.
+        Assert.Equal(SendToIcEncMode.Simulation, applicationPlan.Mode);
+        Assert.Null(observed.BathymetricMarker);
         for (var attempt = 0; attempt < 2; attempt++) {
             using var receipt = await http.PutAsJsonAsync($"jobs/{retryId}/receipt", new CompleteJobRequest(retryApplication.Lease));
             Assert.Equal(ScheduledJobState.Succeeded, (await ReadAsync<JobReceipt>(receipt)).State);
         }
         var track = (await db.Workflows.GetTrackAsync(Bathymetric, ProductSpecification.S102))!;
         Assert.Equal(ProductState.Idle, track.State);
-        Assert.Equal(3, track.PublishedEdition);
+        Assert.Equal(2, track.PublishedEdition);
+        Assert.Equal(2, observed.BathymetricEdition);
         using var completedCatalogue = await http.PostAsync(retryPath, null);
         Assert.Equal(HttpStatusCode.NoContent, completedCatalogue.StatusCode);
         Assert.Null(track.CandidateEdition);

@@ -794,7 +794,7 @@ public sealed class ProductRepository(DbConnectionFactory connectionFactory) : I
         OUTER APPLY (SELECT TOP (1) r.product_revision_id, r.edition_number, r.update_number FROM dbo.ProductRevision r
             WHERE r.product_export_track_id = t.product_export_track_id
             ORDER BY r.created_at_utc DESC, r.product_revision_id DESC) latest
-        OUTER APPLY (SELECT TOP (1) d.status, COALESCE(TRY_CONVERT(int, JSON_VALUE(j.payload, '$.Mode')), 2) AS mode
+        OUTER APPLY (SELECT TOP (1) d.status, COALESCE(TRY_CONVERT(int, JSON_VALUE(j.payload, '$.Mode')), 0) AS mode
             FROM dbo.ProductDelivery d JOIN dbo.Job j ON j.job_id = d.job_id
             WHERE d.product_revision_id = latest.product_revision_id AND d.product_export_track_id = t.product_export_track_id
               AND latest.edition_number = t.candidate_edition AND latest.update_number = t.candidate_update

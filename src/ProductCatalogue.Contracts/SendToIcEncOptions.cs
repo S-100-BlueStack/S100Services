@@ -21,8 +21,6 @@ namespace ProductCatalogueAPI.Options
         public string? Username { get; set; }
         /// <summary>Supply through a secret configuration provider or environment variable, never appsettings.json.</summary>
         public string? Password { get; set; }
-        /// <summary>Required API operator key for live sends while API authentication is not enabled.</summary>
-        public string? OperatorKey { get; set; }
         /// <summary>Existing IC-ENC intake directories. The worker will not replace an existing delivery directory.</summary>
         public string? S57RemoteRoot { get; set; }
         /// <summary>Existing IC-ENC S-101 intake directory.</summary>

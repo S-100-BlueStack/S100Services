@@ -102,18 +102,28 @@ public sealed class IcEncDeliveryRepository(DbConnectionFactory connectionFactor
     /// <param name="owner">Operator recorded in history.</param>
     /// <param name="token">Cancels reconciliation before commit.</param>
     /// <param name="datasetName">Canonical dataset identity expected to own the delivery.</param>
-    /// <param name="mode">The configured delivery mode expected on the original job.</param>
-    /// <param name="bathymetric">Whether the selected profile is bathymetric.</param>
-    /// <param name="specification">Optional exact workflow specification.</param>
+    /// <param name="specification">Exact workflow specification.</param>
     /// <returns>Whether the exact pending delivery was reconciled.</returns>
     public async Task<bool> ReconcileOrphanedEncAsync(Guid deliveryId, Guid jobId, bool received,
-        string evidenceReference, string? owner, CancellationToken token, string datasetName, SendToIcEncMode mode = SendToIcEncMode.Live, bool bathymetric = false, ProductSpecification? specification = null) {
-        if (mode is not (SendToIcEncMode.Live or SendToIcEncMode.Simulation) || (mode == SendToIcEncMode.Simulation && received))
+        string evidenceReference, string? owner, CancellationToken token, string datasetName, ProductSpecification specification) {
+        if (specification is not (ProductSpecification.S57 or ProductSpecification.S101 or ProductSpecification.S102))
             return false;
         await using var connection = (Microsoft.Data.SqlClient.SqlConnection)connectionFactory.Create();
         await connection.OpenAsync(token);
         await using var tx = await connection.BeginTransactionAsync(IsolationLevel.Serializable, token);
         var affected = await connection.ExecuteScalarAsync<int>(new CommandDefinition("""
+            -- Idempotent replay never modifies the track or its newer candidate.
+            IF EXISTS (SELECT 1 FROM dbo.ProductDelivery d WITH (UPDLOCK, HOLDLOCK)
+                JOIN dbo.ProductExportTrack t ON t.product_export_track_id = d.product_export_track_id
+                JOIN dbo.Product p ON p.product_id = t.product_id
+                JOIN dbo.Job j ON j.job_id = d.job_id
+                WHERE d.delivery_id = @DeliveryId AND d.job_id = @JobId AND p.dataset_name = @DatasetName
+                    AND t.product_specification = @Specification AND j.finished_at_utc IS NOT NULL AND j.job_type = @JobType
+                    AND (d.status = @Status OR (@Status = 'Delivered' AND d.status IN ('Accepted','Rejected')))
+                    AND TRY_CONVERT(int, JSON_VALUE(j.payload, '$.Mode')) IN (1, 2)
+                    AND (@Status = 'NotDelivered' OR TRY_CONVERT(int, JSON_VALUE(j.payload, '$.Mode')) = 2))
+            BEGIN SELECT 1; RETURN; END;
+
             DECLARE @TrackId uniqueidentifier, @Edition int, @Update int;
             SELECT @TrackId = t.product_export_track_id, @Edition = r.edition_number, @Update = r.update_number
             FROM dbo.ProductDelivery d WITH (UPDLOCK, HOLDLOCK)
@@ -121,10 +131,12 @@ public sealed class IcEncDeliveryRepository(DbConnectionFactory connectionFactor
             JOIN dbo.Product p ON p.product_id = t.product_id
             JOIN dbo.ProductRevision r ON r.product_revision_id = d.product_revision_id AND r.product_export_track_id = t.product_export_track_id
             JOIN dbo.Job deliveryJob ON deliveryJob.job_id = d.job_id
-            WHERE COALESCE(TRY_CONVERT(int, JSON_VALUE(deliveryJob.payload, '$.Mode')), 2) = @Mode
+            WHERE deliveryJob.finished_at_utc IS NOT NULL AND deliveryJob.job_type = @JobType
+                AND TRY_CONVERT(int, JSON_VALUE(deliveryJob.payload, '$.Mode')) IN (1, 2)
+                AND (@Status = 'NotDelivered' OR TRY_CONVERT(int, JSON_VALUE(deliveryJob.payload, '$.Mode')) = 2)
                 AND p.dataset_name = @DatasetName AND d.delivery_id = @DeliveryId AND d.job_id = @JobId
-                AND (@Specification IS NULL OR t.product_specification = @Specification)
-                AND d.status IN ('Sending','Uncertain') AND ((@Bathymetric = 1 AND t.product_specification = 'S102') OR (@Bathymetric = 0 AND t.product_specification IN ('S57','S101'))) AND t.state = @InTransit
+                AND t.product_specification = @Specification
+                AND d.status IN ('Sending','Uncertain') AND t.state = @InTransit
                 AND t.candidate_edition = r.edition_number AND t.candidate_update = r.update_number
                 AND NOT EXISTS (SELECT 1 FROM dbo.ProductRevision newer WHERE newer.product_export_track_id = t.product_export_track_id
                     AND (newer.created_at_utc > r.created_at_utc OR (newer.created_at_utc = r.created_at_utc AND newer.product_revision_id > r.product_revision_id)));
@@ -137,9 +149,9 @@ public sealed class IcEncDeliveryRepository(DbConnectionFactory connectionFactor
                 owner, occurred_at_utc, error_code, error_message)
             VALUES (NEWID(), @TrackId, @TrackState, @Edition, @Update, @Owner, @Now, 'IC_ENC_ORPHAN_RECONCILED', @Evidence);
             SELECT 1;
-            """, new { DatasetName = datasetName, DeliveryId = deliveryId, JobId = jobId, Mode = (int)mode, Bathymetric = bathymetric, Specification = specification?.ToString(), InTransit = ProductState.InTransit,
+            """, new { DatasetName = datasetName, DeliveryId = deliveryId, JobId = jobId, Specification = specification.ToString(), JobType = specification == ProductSpecification.S102 ? ScheduledJobType.PublishBathymetricSurface : ScheduledJobType.PublishDataset, InTransit = ProductState.InTransit,
                 Status = received ? "Delivered" : "NotDelivered", TrackState = received ? ProductState.InTransit : ProductState.ReadyForDistribution,
-                Owner = owner, Evidence = $"{(received ? "Receipt confirmed" : "Absence confirmed")}. Evidence: {evidenceReference}." },
+                Owner = owner, Evidence = $"{(received ? "Receipt confirmed" : "Absence confirmed")}. Delivery: {deliveryId}. Evidence: {evidenceReference}." },
             tx, cancellationToken: token));
         if (affected != 1)
             return false;

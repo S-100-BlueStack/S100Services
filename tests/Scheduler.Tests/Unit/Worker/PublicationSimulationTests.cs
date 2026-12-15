@@ -1,4 +1,7 @@
 using System.Net;
+using System.IO.Compression;
+using System.Text.Json;
+using Microsoft.Extensions.Configuration;
 using System.Net.Http.Json;
 using System.Security.Cryptography;
 using Microsoft.Extensions.FileProviders;
@@ -42,6 +45,41 @@ public sealed class PublicationSimulationTests
         Assert.NotNull(result);
         Assert.Equal(new PublicationOutcome(transfer.DeliveryId, true), Assert.Single(result.Request!.Transfers!));
         Assert.Equal(2, requests);
+    }
+
+    /// <summary>Simulated cataloguing uses the accepted plan and lease but does not require an initialized writer.</summary>
+    [Theory]
+    [InlineData(SendToIcEncMode.Simulation, "Development", true)]
+    [InlineData(SendToIcEncMode.Simulation, "Production", false)]
+    [InlineData(SendToIcEncMode.Live, "Development", false)]
+    public async Task CatalogueWithoutWriterOnlySucceedsForDevelopmentSimulation(SendToIcEncMode mode, string environment, bool succeeds) {
+        var lease = new JobLease(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+        var job = new ClaimedJob(Guid.NewGuid(), ScheduledJobType.CatalogueDataset, lease, TimeSpan.FromMinutes(2), 1);
+        var plan = new AcceptedEncPublication(Guid.NewGuid(), null, 0, 0, "101DKTEST", 2, 0,
+            DateTime.UtcNow, "", [], [], 0, 0, 1, 0) { Mode = mode };
+        using var buffer = new MemoryStream();
+        using (var zip = new ZipArchive(buffer, ZipArchiveMode.Create, leaveOpen: true)) {
+            await using (var metadata = zip.CreateEntry("plan.json").Open())
+                await JsonSerializer.SerializeAsync(metadata, plan);
+            foreach (var name in new[] { "dataset.yaml", "index", "signature" }) {
+                await using var entry = zip.CreateEntry(name).Open();
+                entry.WriteByte(1);
+            }
+        }
+        using var http = new HttpClient(new Handler(request => {
+            if (request.RequestUri!.AbsolutePath.EndsWith("/input", StringComparison.Ordinal))
+                return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(buffer.ToArray()) };
+            Assert.EndsWith("/verify", request.RequestUri.AbsolutePath);
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = JsonContent.Create(new JobLeaseStatus(TimeSpan.FromMinutes(2))) };
+        })) { BaseAddress = new Uri("https://test.invalid/") };
+        using var executor = new CatalogueDatasetJob(new ProductCatalogueClient(http), new ConfigurationBuilder().Build(),
+            NullLogger<CatalogueDatasetJob>.Instance, new TestEnvironment { EnvironmentName = environment });
+        if (succeeds) {
+            var result = await executor.RunAsync(job, default);
+            Assert.Equal(lease, result!.Request!.Lease);
+        } else {
+            await Assert.ThrowsAsync<InvalidOperationException>(() => executor.RunAsync(job, default));
+        }
     }
 
     /// <summary>Mismatched or non-development simulated modes fail closed.</summary>

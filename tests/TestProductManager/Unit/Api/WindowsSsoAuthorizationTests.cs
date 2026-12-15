@@ -56,6 +56,17 @@ public sealed class WindowsSsoAuthorizationTests : IDisposable
         Assert.False((await authorization.AuthorizeAsync(Principal(wrongType, sid), null, policy)).Succeeded);
     }
 
+    /// <summary>Distribution cannot borrow a primary SID from an unauthenticated identity or use ambiguous identities.</summary>
+    [Fact]
+    public async Task DistributionRequiresOneAuthenticatedPrimarySid() {
+        using var services = CreateProvider();
+        var authorization = services.GetRequiredService<IAuthorizationService>();
+        var borrowed = new ClaimsPrincipal(new[] { new ClaimsIdentity([], "Negotiate"), new ClaimsIdentity([new Claim(ClaimTypes.PrimarySid, DistributeSid)]) });
+        Assert.False((await authorization.AuthorizeAsync(borrowed, null, Distribute)).Succeeded);
+        var ambiguous = new ClaimsPrincipal(new[] { new ClaimsIdentity([new Claim(ClaimTypes.PrimarySid, DistributeSid)], "Negotiate"), new ClaimsIdentity([new Claim(ClaimTypes.PrimarySid, ExecuteSid)], "Negotiate") });
+        Assert.False((await authorization.AuthorizeAsync(ambiguous, null, Distribute)).Succeeded);
+    }
+
     [Fact]
     public async Task EveryControllerRouteRejectsAnonymousAndRequiresItsOperationPolicy() {
         using var services = CreateProvider();
@@ -146,6 +157,7 @@ public sealed class WindowsSsoAuthorizationTests : IDisposable
             return action.Name switch {
                 nameof(JobsController.ListAsync) or nameof(JobsController.GetAsync) => Access,
                 nameof(JobsController.CancelAsync) => Manage,
+                nameof(JobsController.ReconcileTransferAsync) => Distribute,
                 _ => Execute
             };
         if (controller == typeof(ArtifactController)) return action.GetCustomAttributes(inherit: true).OfType<IAuthorizeData>().Any(data => data.Policy == Manage) ? Manage : Access;

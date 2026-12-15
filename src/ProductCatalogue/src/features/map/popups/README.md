@@ -858,3 +858,6 @@ remain available when the refreshed backend snapshot explicitly allows them. A f
 action snapshot is required after terminal evidence or recovery.
 Closing the popup releases its subscription. Reopening discovers active work again.
 Legacy Hangfire discovery and simulated Send examples above do not govern these sessions.
+
+
+**Batch 4 contract update:** Current publication admission uses `AvailableActions` and the Windows `productmanager:distribute` policy, without an operator key. The existing publish route and operator rejection controls are unchanged. External decisions use `PUT /datasets/{datasetName}/publications/acknowledge?productSpecification=...`; exceptional transfer recovery uses `PUT /jobs/{jobId}/transfers/{deliveryId}/reconcile?datasetName=...&productSpecification=...`. These privileged evidence operations are not ordinary GUI rejection acknowledgement. Earlier operator-key and mailbox route descriptions above are historical, not current contracts. Automatic provider ingestion and a dedicated evidence/reconciliation UI remain outstanding.

@@ -343,7 +343,7 @@ namespace ProductCatalogueAPI.Controllers
                 actual is not (ProductSpecification.S57 or ProductSpecification.S101 or ProductSpecification.S102))
                 return NotFound(new ApiResponse { Success = false, Message = "No matching product exists.", DurationMs = sw.ElapsedMilliseconds });
 
-            var permissions = actionService is null ? default : await actionService.PermissionsAsync(User, Request.Headers["X-ICENC-Operator-Key"].ToString());
+            var permissions = actionService is null ? default : await actionService.PermissionsAsync(User);
             if (actual == ProductSpecification.S102) {
                 var status = await (bathymetry ?? throw new InvalidOperationException("Bathymetric surface service is unavailable."))
                     .GetCurrentAsync(product.datasetName!, cancellationToken, permissions);
@@ -409,7 +409,7 @@ namespace ProductCatalogueAPI.Controllers
                 return NotFound(new ApiResponse { Success = false, Message = $"No electronic product with name '{name}' was found.", DurationMs = sw.ElapsedMilliseconds });
 
             var pair = await ReadPackageAttributesAsync(electronicProduct, cancellationToken);
-            var permissions = actionService is null ? default : await actionService.PermissionsAsync(User, Request.Headers["X-ICENC-Operator-Key"].ToString());
+            var permissions = actionService is null ? default : await actionService.PermissionsAsync(User);
             ProductResponse detail;
             if (pair is { } mapped && mapped.Attributes.Package is not null) {
                 if (actionService is not null)

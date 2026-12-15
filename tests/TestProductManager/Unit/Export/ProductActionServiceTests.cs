@@ -173,15 +173,13 @@ public sealed class ProductActionServiceTests
     }
 
     [Fact]
-    public void PublicationRequiresEndpointAuthorizationAndLiveKey() {
-        var options = new SendToIcEncOptions { Mode = SendToIcEncMode.Live, OperatorKey = "test-only-key" };
-        Assert.False(ProductActionService.PublicationAccess(options, null));
-        Assert.False(ProductActionService.PublicationAccess(options, "wrong"));
-        Assert.True(ProductActionService.PublicationAccess(options, "test-only-key"));
+    public void PublicationRequiresEndpointAuthorizationAndEnabledMode() {
+        var options = new SendToIcEncOptions { Mode = SendToIcEncMode.Live };
+        Assert.True(ProductActionService.PublicationAccess(options));
         options.Mode = SendToIcEncMode.Simulation;
-        Assert.True(ProductActionService.PublicationAccess(options, null));
+        Assert.True(ProductActionService.PublicationAccess(options));
         options.Mode = SendToIcEncMode.Disabled;
-        Assert.False(ProductActionService.PublicationAccess(options, "test-only-key"));
+        Assert.False(ProductActionService.PublicationAccess(options));
         var track = Track(ProductSpecification.S102, "BATHY", ProductState.ReadyForDistribution);
         Assert.Empty(ProductActionService.DatasetActions(ProductSpecification.S102, track, false, false, default));
         Assert.Equal(new[] { ProductAction.Publish }, ProductActionService.DatasetActions(ProductSpecification.S102, track, false, false, new(false, false, true)));

@@ -2,25 +2,23 @@ using System.IO.Compression;
 using System.Text;
 using System.Text.Json;
 using ProductCatalogue.Contracts;
-using Microsoft.Extensions.Options;
 using Microsoft.Data.SqlClient;
-using ProductCatalogueAPI.Options;
 using ProductCatalogueAPI.Catalogue;
 using ProductCatalogueAPI.Data.Repositories;
 using ProductCatalogueAPI.Services.Scheduling;
 
 namespace ProductCatalogueAPI.Services.Distribution;
 
-/// <summary>Reads exact accepted revisions and finalizes SQL after observing the authoritative S-128 write.</summary>
-public sealed class AcceptedEncPublicationWorkflow(ScheduledJobRepository jobs, IS128Catalogue catalogue, TimeProvider clock, IOptionsMonitor<SendToIcEncOptions> options)
+/// <summary>Finalizes exact accepted revisions after authoritative read-back for live delivery or a simulated receipt.</summary>
+public sealed class AcceptedEncPublicationWorkflow(ScheduledJobRepository jobs, IS128Catalogue catalogue, TimeProvider clock)
 {
     /// <summary>Checks whether the exact accepted package can be catalogued.</summary>
     internal async Task<bool> CanCatalogueAsync(string name, Guid packageId, CancellationToken token) => catalogue.IsAvailable &&
-        await jobs.CatalogueEncAsync(name, packageId, options.CurrentValue.Mode == SendToIcEncMode.Simulation, enqueue: false, token) is not null;
+        await jobs.CatalogueEncAsync(name, packageId, enqueue: false, token) is not null;
 
     /// <summary>Queues or returns the current catalogue job without changing accepted candidates or contacting the distributor.</summary>
     internal Task<Guid?> CatalogueAsync(string name, Guid packageId, CancellationToken token) => catalogue.IsAvailable
-        ? jobs.CatalogueEncAsync(name, packageId, options.CurrentValue.Mode == SendToIcEncMode.Simulation, enqueue: true, token)
+        ? jobs.CatalogueEncAsync(name, packageId, enqueue: true, token)
         : Task.FromResult<Guid?>(null);
 
     /// <summary>Packages the leased publication metadata and binary inputs without JSON-encoding artifacts.</summary>
@@ -53,19 +51,22 @@ public sealed class AcceptedEncPublicationWorkflow(ScheduledJobRepository jobs, 
         }
     }
 
-    /// <summary>Commits the authoritative version observation, domain changes and job receipt together.</summary>
+    /// <summary>Commits domain changes and the receipt; only live delivery requires authoritative version observation.</summary>
     internal Task<JobReceipt?> CompleteAsync(Guid id, JobLease lease, string sid, CancellationToken token) =>
         jobs.CompleteWorkflowAsync(id, lease, sid, ScheduledJobType.CatalogueDataset, async (db, tx, payload) => {
             var plan = await ReadPublicationAsync(db, tx, payload, token);
             if (plan is null)
                 return false;
 
-            var (s101, s57) = await catalogue.ReadFreshMappedEncVersionsAsync(plan.S101DatasetName, token);
-            if (s101?.Edition != plan.S101Edition || s101.Update != plan.S101Update ||
-                (plan.S57DatasetName is null ? s57 is not null :
-                    !string.Equals(s57?.DatasetName, plan.S57DatasetName, StringComparison.OrdinalIgnoreCase) ||
-                    s57?.Edition != plan.S57Edition || s57.Update != plan.S57Update))
-                return false;
+            // A simulated acceptance is not evidence of an authoritative catalogue write.
+            if (plan.Mode == SendToIcEncMode.Live) {
+                var (s101, s57) = await catalogue.ReadFreshMappedEncVersionsAsync(plan.S101DatasetName, token);
+                if (s101?.Edition != plan.S101Edition || s101.Update != plan.S101Update ||
+                    (plan.S57DatasetName is null ? s57 is not null :
+                        !string.Equals(s57?.DatasetName, plan.S57DatasetName, StringComparison.OrdinalIgnoreCase) ||
+                        s57?.Edition != plan.S57Edition || s57.Update != plan.S57Update))
+                    return false;
+            }
 
             await EncPackageAcknowledgementRepository.CompleteAsync(db, tx, plan, clock.GetUtcNow().UtcDateTime, token);
             return true;
@@ -85,7 +86,7 @@ public sealed class AcceptedEncPublicationWorkflow(ScheduledJobRepository jobs, 
             return current == expected ? current : null;
         }, token) is not null;
 
-    /// <summary>Allows simulated application only while the API is explicitly configured for simulation.</summary>
+    /// <summary>Reads only accepted work with a recognized persisted delivery mode.</summary>
     private Task<AcceptedEncPublication?> ReadPublicationAsync(SqlConnection db, SqlTransaction tx, string? payload, CancellationToken token) {
         var work = ReadWork(payload);
         if (!ModePermits(work.Mode))
@@ -94,8 +95,7 @@ public sealed class AcceptedEncPublicationWorkflow(ScheduledJobRepository jobs, 
     }
 
     private bool ModePermits(SendToIcEncMode mode) =>
-        (mode is SendToIcEncMode.Live or SendToIcEncMode.Simulation) &&
-        (mode == SendToIcEncMode.Simulation) == (options.CurrentValue.Mode == SendToIcEncMode.Simulation);
+        mode is SendToIcEncMode.Live or SendToIcEncMode.Simulation;
 
     private static AcceptedEncWork ReadWork(string? payload) =>
         JsonSerializer.Deserialize<AcceptedEncWork>(payload ?? "{}")

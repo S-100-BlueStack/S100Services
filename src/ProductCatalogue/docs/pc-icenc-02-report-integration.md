@@ -50,3 +50,6 @@ The backend's `electronicproducts/dashboard` activity projection currently retur
 6. Run the local ProductCatalogue gate: `npm run format` and `npm run check` from `src/ProductCatalogue`. Browser/backend acceptance remains user-owned.
 
 No package dependencies, `package-lock.json`, API/auth contracts, backend projects, DataCatalogue files or migrations are changed.
+
+
+**Batch 4 contract update:** Current publication admission uses `AvailableActions` and the Windows `productmanager:distribute` policy, without an operator key. The existing publish route and operator rejection controls are unchanged. External decisions use `PUT /datasets/{datasetName}/publications/acknowledge?productSpecification=...`; exceptional transfer recovery uses `PUT /jobs/{jobId}/transfers/{deliveryId}/reconcile?datasetName=...&productSpecification=...`. These privileged evidence operations are not ordinary GUI rejection acknowledgement. Earlier operator-key and mailbox route descriptions above are historical, not current contracts. Automatic provider ingestion and a dedicated evidence/reconciliation UI remain outstanding.

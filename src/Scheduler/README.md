@@ -55,19 +55,19 @@ SevenCs credentials continue to come from `productcatalogue_7cs_credentials` and
 | `Scheduler:EncDetectionEnabled`, `Scheduler:EncDetectionIntervalSeconds` | Enables periodic ENC detection and sets the interval. |
 | `Scheduler:EncExecutionEnabled` | Runs SevenCs validation. When the source reader is also enabled, runs ENC snapshot and compile work. |
 | `Scheduler:PublicationEnabled` | Runs distributor transfer or development-only simulation. The `SendToIcEnc:Mode` must match the API. |
-| `Scheduler:CataloguePublicationEnabled` | Applies accepted revisions to S-128 with the dedicated `Connections:S128PublicationConnection` writer connection. |
+| `Scheduler:CataloguePublicationEnabled` | Catalogues accepted revisions; simulated delivery skips the S-128 write. |
 | `Connections:S128Connection` | Read-only S-128 catalogue and ENC source path for the Scheduler. |
-| `Connections:S128PublicationConnection` | Explicit, fully qualified S-128 connection path for applying accepted versions. Required when catalogue publication is enabled. |
+| `Connections:S128PublicationConnection` | Explicit, fully qualified authoritative S-128 writer path. Required for authoritative catalogue publication. |
 
-For local testing, both connection keys may explicitly name the same writable test `.sde` file. The writer never falls back to `S128Connection`. An environment-specific JSON file or environment variable may override either setting, including with an empty value. Set both keys in the effective configuration beside the executable and restart. Connection values are not logged.
+For a simulation-only Development host, the normal writer connection may be omitted. The writer never falls back to `S128Connection`. An environment-specific JSON file or environment variable may override either setting, including with an empty value. Set required keys in the effective configuration beside the executable and restart. Connection values are not logged.
 
 Configure the compiler and validator on Scheduler using the existing `S100Compiler`, `S100Mapper`, `S57Compiler`, `ArtifactsPath` and SevenCs settings. The Scheduler uses the API for artifacts, receipts and checkpoints.
 
 ## Simulated publication (Development only)
 
-Set `SendToIcEnc:Mode` to `Simulation` in both hosts' `appsettings.Development.json` and enable `Scheduler:PublicationEnabled` and `Scheduler:CataloguePublicationEnabled`. Restart both hosts. Use an isolated System database and an isolated writable S-128 catalogue, read by the API and written by Scheduler's `Connections:S128PublicationConnection`. Simulation does not simulate the S-128 write.
+Set `SendToIcEnc:Mode` to `Simulation` in both hosts' `appsettings.Development.json` (or `BathymetricSurfaceDelivery:Mode` for S-102). Enable `Scheduler:PublicationEnabled` and `Scheduler:CataloguePublicationEnabled`. Keep the normal reader and System database connections. The normal writer connection can be omitted on a simulation-only host; live recovery requires a configured writer. Restart both hosts. Simulated cataloguing does not contact the S-128 writer and does not advance the authoritative published versions.
 
-Queue or observe an ENC export, wait for the required candidates to be ready, then send `POST /datasets/{packageName}/publications?productSpecification=S-101`. Supply the observed `packageId` if you want to require that build. Use the canonical S-101 source as the package name. Windows distribution and execution policies remain required. No operator key or FTPS settings are needed for simulation. The worker downloads and checks each reserved archive but never contacts the distributor. The API atomically records successful simulated deliveries and synthetic acceptances and queues `CatalogueDataset` after every required member is accepted. Monitor `GET /jobs` and product status until Idle. History identifies simulations (`IsSimulation`, decision source `Simulation`); real distribution counters exclude them. No database migration is needed. A failed/interrupted handoff remains protected; after the worker stops, use the existing transfer-resolution endpoint in simulation mode with `Received: false` to reset it to ready. Never switch modes mid-package.
+Queue or observe an ENC export, wait for the required candidates to be ready, then send `POST /datasets/{packageName}/publications?productSpecification=S-101`. Supply the observed `packageId` if you want to require that build. Use the canonical S-101 source as the package name. Windows distribution and execution policies remain required. No FTPS settings are needed for simulation. The worker downloads and checks each reserved archive but never contacts the distributor. The API atomically records successful simulated deliveries and synthetic acceptances and queues `CatalogueDataset` after every required member is accepted. Monitor `GET /jobs` and product status until Idle. History identifies simulations (`IsSimulation`, decision source `Simulation`); real distribution counters exclude them. No database migration is needed. A failed/interrupted handoff remains protected; after the worker stops, use `PUT /jobs/{jobId}/transfers/{deliveryId}/reconcile?datasetName=...&productSpecification=...` with `received: false` to reset it to ready. Never switch modes mid-package.
 
 Normal publication is initiated through the API. Successful heartbeat renewals are logged at Debug; the lease renewal interval and expiry safeguards are unchanged. A partial delivery must be reconciled before normal publication can be considered again; the API does not automatically resend a subset. An uncertain transfer stays protected until an operator verifies provider intake and confirms that the original worker has stopped. If authoritative application succeeds and its SQL receipt is lost, the replacement attempt checks the exact S-128 version and attachment before completing the same revision.
 
@@ -172,7 +172,7 @@ An in-place HDF5/depth-content change with unchanged source row evidence is not 
 
 #### Distribution and registration
 
-A distributor with the required policy and (live mode) operator key requests
+A distributor with the required Windows policy requests
 `POST /datasets/{datasetName}/publications?productSpecification=S-102`. Only an exact ready,
 verified candidate can be reserved. The shared transfer receipt and decision paths retain existing
 uncertain-transfer and rejection safeguards. Acceptance automatically queues standalone
@@ -192,10 +192,8 @@ requires manual reconciliation; never reset an edition to force the application.
 Configure `Scheduler:PublicationEnabled`, `Scheduler:CataloguePublicationEnabled` and
 `Connections:S128PublicationConnection`, and matching `BathymetricSurfaceDelivery:Mode` profiles.
 The API read-only S-128 account must be able to read the existing attachment table as well as
-surface; the Scheduler writer must be able to edit both. For live mode use the existing API
-`OperatorKey` and Scheduler `Host`, `Port`, `Username`, `Password`, `StagingRoot`, `IntakeRoot`.
-Simulation is Development-only, with synthetic acceptance and no provider handoff; registration
-still writes S-128, so configure an isolated test catalogue. Do not test against shared/live data.
+surface; the Scheduler writer must be able to edit both. For live mode configure Scheduler `Host`, `Port`, `Username`, `Password`, `StagingRoot`, `IntakeRoot`.
+Simulation is Development-only. Set the applicable delivery profile to `Simulation` in both hosts. Simulated accepted jobs use the persisted mode and skip the S-128 write entirely; live accepted jobs still require the normal writer connection and authoritative verification.
 
 #### System schema deployment and old data
 

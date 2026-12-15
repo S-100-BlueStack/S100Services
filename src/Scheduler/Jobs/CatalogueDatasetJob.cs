@@ -8,18 +8,19 @@ using S100FC.ProductCatalogue;
 
 namespace ProductCatalogue.Scheduler.Jobs;
 
-/// <summary>Writes accepted ENC pairs and standalone bathymetric products to S-128 using the Scheduler's dedicated writer account.</summary>
+/// <summary>Catalogues accepted ENC and bathymetric revisions; simulated plans never access the writer.</summary>
 internal sealed class CatalogueDatasetJob(ProductCatalogueClient client, IConfiguration configuration, ILogger<CatalogueDatasetJob> logger, IHostEnvironment environment) : IDisposable
 {
     private IProductManager? _manager;
 
     /// <summary>Connects the writer only on Scheduler instances that explicitly enable finalization.</summary>
     internal async Task InitializeAsync() {
-        var path = configuration["Connections:S128PublicationConnection"];
+        const string key = "Connections:S128PublicationConnection";
+        var path = configuration[key];
         if (string.IsNullOrWhiteSpace(path))
-            throw new InvalidOperationException("Connections:S128PublicationConnection is missing or empty. Configure the Scheduler's publication connection explicitly.");
+            throw new InvalidOperationException($"{key} is missing or empty. Configure the Scheduler's publication connection explicitly.");
         if (!Path.IsPathFullyQualified(path))
-            throw new InvalidOperationException("Connections:S128PublicationConnection must be a fully qualified geodatabase connection path.");
+            throw new InvalidOperationException($"{key} must be a fully qualified geodatabase connection path.");
         var uri = new Uri(path);
         _manager = await ProductManagerGDB.CreateInstanceAsync(() =>
             string.Equals(Path.GetExtension(path), ".gdb", StringComparison.OrdinalIgnoreCase)
@@ -29,21 +30,18 @@ internal sealed class CatalogueDatasetJob(ProductCatalogueClient client, IConfig
 
     /// <summary>Applies exactly the accepted revisions supplied by the leased job.</summary>
     internal async Task<JobExecutionResult?> RunAsync(ClaimedJob job, CancellationToken token) {
-        var writer = _manager?.ElectronicProductManager ?? throw new InvalidOperationException("The S-128 publication writer is unavailable.");
         var path = Path.Combine(Path.GetTempPath(), $"catalogue-apply-{job.Lease.LeaseId:N}.zip");
         try {
             logger.LogInformation("Downloading accepted publication input. JobId: {JobId}.", job.JobId);
             await client.DownloadInputAsync(job, path, token);
             using var zip = ZipFile.OpenRead(path);
             if (zip.GetEntry("bathymetric-plan.json") is not null)
-                return await ApplyBathymetryAsync(job, writer, zip, token);
+                return await ApplyBathymetryAsync(job, zip, token);
             AcceptedEncPublication plan;
             await using (var metadata = OpenEntry(zip, "plan.json", 64 * 1024))
                 plan = await JsonSerializer.DeserializeAsync<AcceptedEncPublication>(metadata, cancellationToken: token)
                     ?? throw new InvalidDataException("The authoritative application plan is missing.");
-            var mode = configuration.GetValue<SendToIcEncMode>("SendToIcEnc:Mode");
-            if (plan.Mode == SendToIcEncMode.Simulation || mode == SendToIcEncMode.Simulation)
-                PublicationJob.EnsureMode(plan.Mode, mode, environment.IsDevelopment());
+            EnsureCatalogueMode(plan.Mode);
             using var yaml = new StreamReader(OpenEntry(zip, "dataset.yaml", 256 * 1024 * 1024));
             var datasetYaml = await yaml.ReadToEndAsync(token);
             var index = await ReadBytesAsync(zip, "index", token);
@@ -51,6 +49,9 @@ internal sealed class CatalogueDatasetJob(ProductCatalogueClient client, IConfig
 
             if (await client.CheckAsync(job, renew: false, token) is not { LeaseLifetime.Ticks: > 0 })
                 return null;
+            if (plan.Mode == SendToIcEncMode.Simulation)
+                return Simulated(job);
+            var writer = RequireWriter();
             logger.LogInformation("Applying accepted revisions to S-128. JobId: {JobId}. PackageId: {PackageId}. S101DatasetName: {S101DatasetName}. Mode: {Mode}.", job.JobId, plan.PackageId, plan.S101DatasetName, plan.Mode);
             await writer.PublishAcceptedEncPackageAsync(new(plan.PackageId, plan.S57DatasetName, plan.S57Edition, plan.S57Update,
                 plan.S101DatasetName, plan.S101Edition, plan.S101Update, plan.DetectedAtUtc, datasetYaml, index, signature,
@@ -70,7 +71,7 @@ internal sealed class CatalogueDatasetJob(ProductCatalogueClient client, IConfig
     }
 
     /// <summary>Checks the exact accepted S-102 inputs before writing authoritative catalogue metadata.</summary>
-    private async Task<JobExecutionResult?> ApplyBathymetryAsync(ClaimedJob job, IElectronicProductManager writer, ZipArchive zip, CancellationToken token) {
+    private async Task<JobExecutionResult?> ApplyBathymetryAsync(ClaimedJob job, ZipArchive zip, CancellationToken token) {
         if (zip.Entries.Count != 3 || zip.Entries.Select(e => e.FullName).Distinct(StringComparer.Ordinal).Count() != 3)
             throw new InvalidDataException("Invalid S-102 application bundle.");
         AcceptedBathymetricPublication plan;
@@ -83,9 +84,7 @@ internal sealed class CatalogueDatasetJob(ProductCatalogueClient client, IConfig
             plan.Edition, plan.ThroughUtc, (int)plan.Mode, registration.IssueDate, registration.NotForNavigation,
             plan.Evidence.ExchangeSha256, plan.Evidence.ReportSha256);
         if (!identity.IsValid()) throw new InvalidDataException("Invalid S-102 application identity.");
-        var mode = configuration.GetValue<SendToIcEncMode>("BathymetricSurfaceDelivery:Mode");
-        if (plan.Mode == SendToIcEncMode.Simulation || mode == SendToIcEncMode.Simulation)
-            PublicationJob.EnsureMode(plan.Mode, mode, environment.IsDevelopment());
+        EnsureCatalogueMode(plan.Mode);
         await using var exchange = new MemoryStream();
         await using (var input = OpenEntry(zip, "exchange.zip", 256L * 1024 * 1024))
             await input.CopyToAsync(exchange, token);
@@ -100,10 +99,29 @@ internal sealed class CatalogueDatasetJob(ProductCatalogueClient client, IConfig
             if (Convert.ToHexString(await SHA256.HashDataAsync(report, token)) != identity.ReportSha256)
                 throw new InvalidDataException("S-102 validation evidence integrity check failed.");
         if (await client.CheckAsync(job, renew: false, token) is not { LeaseLifetime.Ticks: > 0 }) return null;
+        if (plan.Mode == SendToIcEncMode.Simulation)
+            return Simulated(job);
+        var writer = RequireWriter();
         logger.LogInformation("Applying accepted S-102 revision. JobId: {JobId}. DatasetName: {DatasetName}. Edition: {Edition}.", job.JobId, plan.DatasetName, plan.Edition);
         await writer.PublishAcceptedBathymetricAsync(identity, token);
         return new(Request: new(job.Lease));
     }
+
+    /// <summary>Rejects invalid modes and restricts simulated execution to Development.</summary>
+    private void EnsureCatalogueMode(SendToIcEncMode mode) {
+        if (mode is not (SendToIcEncMode.Live or SendToIcEncMode.Simulation) || (mode == SendToIcEncMode.Simulation && !environment.IsDevelopment()))
+            throw new InvalidOperationException("Accepted delivery mode is unsupported in this environment.");
+    }
+
+    /// <summary>Returns a successful lease receipt without contacting S-128 for a simulated accepted plan.</summary>
+    private JobExecutionResult Simulated(ClaimedJob job) {
+        logger.LogInformation("S-128 cataloguing simulated; no geodatabase write performed. JobId: {JobId}.", job.JobId);
+        return new(Request: new(job.Lease));
+    }
+
+    /// <summary>Obtains the authoritative writer only for a live accepted plan.</summary>
+    private IElectronicProductManager RequireWriter() => _manager?.ElectronicProductManager
+        ?? throw new InvalidOperationException("The S-128 publication writer is unavailable. Configure Connections:S128PublicationConnection for live cataloguing.");
 
     private static Stream OpenEntry(ZipArchive zip, string name, long limit) =>
         zip.GetEntry(name) is { Length: > 0 } entry && entry.Length <= limit

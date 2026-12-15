@@ -27,7 +27,7 @@ public static class BackendRegistrations
         services.AddScoped<AcceptedBathymetricPublicationWorkflow>();
         services.AddScoped<ScheduledEncWorkflow>();
         services.AddScoped<CandidateDiscard>();
-        services.AddSingleton<DbConnectionFactory>();
+        services.AddSingleton(new DbConnectionFactory(configuration));
         services.AddScoped<BathymetricSurfaceService>();
         services.AddScoped<EncPackageControls>();
         services.AddScoped<ProductActionService>();
