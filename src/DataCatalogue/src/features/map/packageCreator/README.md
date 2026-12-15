@@ -2,14 +2,16 @@
 
 A separate MapView uses shared basemap settings, default view constraints
 and a Creator-specific position slot. One public `arcgis-sketch` component
-owns the editable GraphicsLayer. Creator allocates 8 rem for Simplified
-AOI and 12 rem for Detailed geometry in the native docked, horizontal
+owns the editable GraphicsLayer. Creator allocates 16 rem for AOI (Simple)
+and 22 rem for AOI (Detailed) in the native docked, horizontal
 toolbar. Each allocation stays fixed across native operation states in
 that mode. The visible controls share a bottom edge and the groups wrap
-on narrow maps. The bottom inset leaves space for wrapped attribution. Simplified AOI starts with Rectangle, Polygon and
+on narrow maps. The Sketch host shrinks only when its own row is too narrow.
+Native overflow remains available when controls cannot fit. Check both modes
+while idle and during creation and update at desktop widths. The bottom inset leaves space for wrapped attribution. Simplified AOI starts with Rectangle, Polygon and
 Circle. Detailed geometry enables Point, Polyline, Polygon, Rectangle and
 Circle. Select active graphics to edit or delete them. Escape cancels the
-current operation. One small Calcite Undo/Redo pair remains in place.
+current operation. One Calcite Undo/Redo pair remains in place.
 It uses Sketch's native history during a known active create or update
 and the draft history between operations. The native Undo/Redo menu stays
 hidden. Availability comes from the public asynchronous Sketch methods

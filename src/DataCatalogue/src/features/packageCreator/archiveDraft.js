@@ -1,12 +1,10 @@
 export const WORK_ZONE = Object.freeze({
   id: "WorkZone",
-  label: "WorkZone",
   extension: ".zip",
   limit: 16 * 1024 * 1024,
+  examplePath: "samples/ExamplePackage.zip",
   guidance:
-    "Use a DataCatalogue WorkZone ZIP with workzone.json and aoi.geojson at the root. " +
-    "Declare optional documents/ files in the manifest. Maximum compressed size is 16 MiB. " +
-    "The server validates contents during Package creation.",
+    "Import Package details, AOI and optional documents from a prepared ZIP archive (max. 16 MiB compressed).",
 });
 
 export function archiveAvailable(categories) {
@@ -36,7 +34,7 @@ export function archiveMessage(state) {
   const upload = stage === "upload";
   if (status === "pending") return upload ? "Uploading archive…" : "Creating Package from archive…";
   if (status === "rejected") {
-    if (upload) return `Upload rejected. ${message}`;
+    if (upload) return `Upload rejected. ${message} Correct the issue before trying again.`;
     const action = unavailable
       ? "The upload is unavailable. Clear the selection and choose a replacement."
       : "Replace invalid archive contents. If access or server conditions change, retry creation with the stored upload.";
@@ -44,12 +42,16 @@ export function archiveMessage(state) {
   }
   if (status === "unknown") {
     if (upload)
-      return `Upload outcome unknown. ${message} An attachment may exist. No Package creation was sent.`;
+      return `Upload outcome unknown. ${message} An attachment may exist. No Package creation was sent. Check with an operator before uploading again.`;
     const result = acknowledged
-      ? "Package creation acknowledged. Metadata verification incomplete."
+      ? "Package creation acknowledged. Metadata verification pending. Do not import again."
       : "Creation outcome unknown. A Package may already exist.";
     const identity = knownId ? `Package ID: ${knownId}.` : "No trusted Package ID is available.";
-    return `${result} ${identity} ${checking ? "Checking Package…" : state.readError || message}`;
+    const action = knownId
+      ? "Check Package by ID reads metadata only."
+      : "Ask an operator to verify the result before trying again.";
+    return `${result} ${identity} ${checking ? "Checking Package…" : state.readError || message} ${action}`;
   }
-  return state.file ? archiveError(state.file) : "";
+  const error = state.file && archiveError(state.file);
+  return error ? `${error} Clear the selection and choose another archive.` : "";
 }

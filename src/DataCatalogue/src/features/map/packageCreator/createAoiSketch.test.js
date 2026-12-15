@@ -121,6 +121,7 @@ function fixture(groupPolicy) {
 
 test("Simplified AOI starts and resets with three tools and inactive visibility enabled", async () => {
   const { sketch, component, current } = fixture();
+  assert.equal(component.label, "Edit AOI (Simple)");
   const aoiTools = ["rectangle", "polygon", "circle"];
   assert.deepEqual(component.availableCreateTools, aoiTools);
   sketch.setEditing(true);
@@ -129,6 +130,7 @@ test("Simplified AOI starts and resets with three tools and inactive visibility 
   component.arm(null);
   await setTimeout(0);
   assert.equal(sketch.setMode("detailed"), true);
+  assert.equal(component.label, "Edit AOI (Detailed)");
   assert.deepEqual(component.availableCreateTools, [
     "point",
     "polyline",
@@ -153,7 +155,7 @@ test("native rectangle, polygon and circle draw independently and Fit reads all 
   assert.equal(component.layer, layer);
   assert.equal(component.toolbarKind, "docked");
   assert.equal(component.layout, "horizontal");
-  assert.equal(component.visualScale, "s");
+  assert.equal(component.visualScale, "l");
   assert.equal(component.defaultUpdateOptions.tool, "reshape");
   assert.equal(component.hidden, true);
   sketch.setEditing(true);
@@ -1224,6 +1226,7 @@ test("A seeded Editor group preserves untouched structures through edits, mode s
     labels: { aoi: "AOI", curves: "Curves", surfaces: "Surfaces" },
     replaceOnCreate: ["aoi"],
   });
+  assert.equal(component.visualScale, "s");
   function seed(key, positions, type) {
     const original = shape(positions, type);
     const graphic = {

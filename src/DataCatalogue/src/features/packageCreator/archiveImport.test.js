@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { createCatalogueClient } from "../../shared/api/catalogueClient.js";
 import { createCatalogueService } from "../../shared/api/catalogueService.js";
@@ -660,6 +662,44 @@ const geometry = reply(200, {
   detailedGeometry: { points: [], curves: null, surfaces: polygon },
 });
 
+test("the public ZIP example stays local until explicit import", async (t) => {
+  const api = transport(upload, created, geometry);
+  const { get, page } = mount(t, api);
+  await tick();
+  const link = get("example");
+  assert.match(page.element.innerHTML, /<a data-creator="example" download>Download example ZIP/);
+  assert.equal(link.href, "/samples/ExamplePackage.zip");
+  const bytes = await readFile(new URL(`../../../public${link.href}`, import.meta.url));
+  assert.equal(
+    createHash("sha256").update(bytes).digest("hex"),
+    "6060b91e007863936fb643bf0feabf3bb21db4996184f0c0eb3bc3e38056bb90"
+  );
+  link.click();
+  assert.equal(page.allowLeave(), true);
+  assert.equal(get("import").disabled, true);
+  const sample = new File([bytes], "ExamplePackage.zip");
+  get("archiveFile").files = [sample];
+  get("archiveFile").dispatchEvent(new Event("change"));
+  assert.equal(get("import").disabled, false);
+  link.click();
+  assert.equal(api.calls.length, 0);
+  get("import").click();
+  await tick();
+  const uploaded = api.calls[0].body.get("File");
+  assert.equal(uploaded.name, sample.name);
+  assert.deepEqual(JSON.parse(api.calls[1].body), {
+    category,
+    absoluteUri,
+    importFromArchive: true,
+  });
+  assert.deepEqual(Buffer.from(await uploaded.arrayBuffer()), bytes);
+  assert.equal(get("result").hidden, false);
+  assert.deepEqual(
+    api.calls.map((call) => call.method),
+    ["POST", "POST", "GET"]
+  );
+});
+
 test("Creator shares category retries, guards pending and uncertain uploads and keeps manual mode independent", async (t) => {
   let reads = 0;
   const api = transport(offline);
@@ -672,13 +712,22 @@ test("Creator shares category retries, guards pending and uncertain uploads and 
   });
   await tick();
   assert.match(get("archiveCategory").textContent, /offline/);
+  assert.match(page.element.innerHTML, /Import ZIP archive/);
+  assert.match(page.element.innerHTML, /prepared ZIP archive .*16 MiB compressed/);
+  assert.match(page.element.innerHTML, /ZIP requirements/);
+  assert.match(page.element.innerHTML, /workzone\.json .*caseNumber .*aoi\.geojson .*WGS 84/);
+  assert.doesNotMatch(page.element.innerHTML, /WorkZone/);
+  assert.match(page.element.innerHTML, /dc-archive-help dc-archive-category dc-archive-selection/);
   get("retryArchiveCategory").click();
   await tick();
   assert.equal(get("archiveFile").disabled, true);
+  assert.match(get("archiveCategory").textContent, /required category is missing/);
+  assert.doesNotMatch(get("archiveCategory").textContent, /WorkZone/);
   assert.equal(get("reloadCategories").hidden, true);
   get("retryArchiveCategory").click();
   await tick();
   assert.equal(reads, 3);
+  assert.equal(get("archiveCategory").textContent, "");
   assert.match(page.element.innerHTML, /type="file"[^>]+aria-describedby/);
   select();
   assert.equal(get("import").focused, true);
@@ -722,12 +771,15 @@ for (const failMap of [false, true]) {
     }
     assert.equal(get("retryPreview").hidden, false);
     assert.match(get("mapStatus").textContent, /unavailable/);
+    assert.equal(get("retryHelp").hidden, false);
+    assert.equal(get("references").open, false);
     assert.match(get("status").textContent, /ALT-003-26 created/);
     get("retryPreview").click();
     get("retryPreview").click();
     await tick();
     assert.equal(get("retryPreview").hidden, true);
     assert.match(get("mapStatus").textContent, /AOI displayed/);
+    assert.equal(get("retryHelp").hidden, true);
     assert.deepEqual(
       api.calls.map((c) => [c.method, c.url]),
       [
@@ -773,6 +825,9 @@ test("page preserves acknowledgement and source through failure and checks metad
   get("import").click();
   await tick();
   assert.match(get("status").textContent, /acknowledged/);
+  assert.match(get("status").textContent, /Do not import again/);
+  assert.match(get("status").textContent, /reads metadata only/);
+  assert.equal(api.calls.length, 2);
   assert.equal(page.allowLeave(), false);
   get("reconcile").click();
   await tick();
@@ -855,4 +910,17 @@ test("an empty stored result offers read-only recovery and reset retires the pen
   assert.equal(get("geometryPanel").hidden, true);
   assert.equal(get("retryPreview").hidden, true);
   assert.equal(api.calls.length, 4);
+});
+
+test("an invalid selection explains replacement without sending an upload", async (t) => {
+  const api = transport();
+  const { get } = mount(t, api);
+  await tick();
+  get("archiveFile").files = [{ name: "empty.zip", size: 0 }];
+  get("archiveFile").dispatchEvent(new Event("change"));
+  assert.equal(get("archiveFile").attributes.get("aria-invalid"), "true");
+  assert.match(get("status").textContent, /must not be empty.*Clear the selection/);
+  assert.equal(get("clearArchive").focused, true);
+  assert.equal(get("import").disabled, true);
+  assert.equal(api.calls.length, 0);
 });

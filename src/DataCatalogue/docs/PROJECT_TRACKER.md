@@ -61,8 +61,8 @@ integration details.
   by the user. The baseline includes the local `{ cause: error }` fix. Local
   format/check acceptance follows the project convention for a user-reported
   frontend commit. Exact output and deployment completion are unconfirmed.
-  Creator sidebar and coordinate editor UI/UX review is deferred until the
-  functional priorities are addressed.
+  Creator sidebar and coordinate entry guidance are now in DC-CREATOR-UX-01,
+  pending local acceptance.
 - PAGE-01-BE-01 was locally accepted and committed on 2026-12-01 at
   `968c7a95a9631659e095f522aec9b7c2bb954efb`, as reported by the user. Local
   checks reported 28/28 focused tests, 438/438 complete backend tests, 6/6
@@ -225,14 +225,35 @@ integration details.
 | 6a       | DC-QC-ACTOR-01                       | Locally accepted and committed at `58cfd560`. Deployment and distinct-account verification remain pending.                        |
 | 6b       | PAGE-02A                             | BE-01 and FE-01 accepted locally at `8faeebd0` and `a43331d4` respectively.                                                       |
 | 6c       | PAGE-02B                             | BE-01 and FE-01 accepted locally at `cbfae380` and `4b6873d1`. Deployment unverified. PAGE-02C parked.                            |
-| 7        | DC-ARCHIVE-IMPORT-FE-01              | WorkZone ZIP import candidate pending local acceptance. Other archive categories and direct integrations remain deferred.         |
+| 7        | DC-ARCHIVE-IMPORT-FE-01              | Accepted including CORRECTION-01 at `760e6c8f` (user-reported). Deployment unverified.                                            |
+| 8        | DC-CREATOR-UX-01                     | Active Creator presentation candidate. Local acceptance and commit pending.                                                       |
 
-Parallel backend work covers STORE-01, Source URI and BIND-02. Creator UI/UX
-review remains deferred.
+Parallel backend work covers STORE-01, Source URI and BIND-02. Other archive
+categories and direct integrations remain deferred.
+
+### DC-CREATOR-UX-01 (2026-12-15)
+
+Candidate against `964012d4b470bf6fad877933c69e1b774a06f6e6`. The live
+Creator clarifies manual and archive choices, Source link, priority,
+AOI (Simple), AOI (Detailed), coordinate input and read-only recovery.
+CORRECTION-01 (v2) keeps the reviewed layout, shortens routine hints,
+enlarges Creator map tools and adds a fictional example under **Import
+archive**. The user confirmed the reduced text and enlarged buttons in v2.
+CORRECTION-02 (v3) boxes the fixed category, reserves 16/22 rem for Sketch
+and presents a neutral ZIP workflow with a synthetic survey template.
+The WorkZone compatibility contract remains the sole archive format.
+
+The user plans to organise the future Process catalogue around operational
+processes independently of source systems and archive formats. Current names,
+IDs and automatic bindings remain authoritative installation data. Process
+configuration and sample initialization remain unchanged.
+Local browser acceptance and commit are pending. PAGE-02C remains parked.
 
 ### DC-ARCHIVE-IMPORT-FE-01 (2026-12-14)
 
-Pending local acceptance and commit against the PAGE-02B merge export.
+The user reported local acceptance and commit of archive import including
+CORRECTION-01 at `760e6c8f4e6276fd3ec11b5aa0322903482b177f`.
+Deployment remains unverified.
 The live [Creator](../src/features/packageCreator/README.md) defaults to
 manual creation. WorkZone import uses one repository upload and one Package
 creation, then reads stored geometry. Incomplete receipts require explicit
@@ -363,7 +384,7 @@ remain separate.
 `9a6d7adcef4091ebe0a0bc93737c1e5ff3100df3` on 2026-12-01, as reported by
 the user. The committed implementation preserves the caught error as
 `{ cause: error }`. Exact local gate output and deployment completion are
-unconfirmed. The Creator UI/UX review remains deferred.
+unconfirmed. The earlier UX deferral is superseded by DC-CREATOR-UX-01.
 In Detailed geometry, users can enter bounded WGS 84 DD/DDM Points, one Polyline
 or one Polygon with explicit order and row errors. Preview uses a separate
 read-only layer and labels source order; Add validates the whole prospective

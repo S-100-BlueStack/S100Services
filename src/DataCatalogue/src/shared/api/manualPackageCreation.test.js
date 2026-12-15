@@ -371,7 +371,7 @@ test("one POST carries drawn coverage and each populated Esri geometry group", a
         aoi,
         { points: { points: [] } }
       ),
-    /invalid detailed geometry/
+    /invalid AOI \(Detailed\)/
   );
   assert.equal(calls.length, cases.length);
 });

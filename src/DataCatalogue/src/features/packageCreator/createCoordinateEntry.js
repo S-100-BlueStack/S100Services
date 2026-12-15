@@ -46,6 +46,8 @@ export function createCoordinateEntry({
   onAdded,
   geometryType,
   allowedTypes,
+  formatError,
+  coordinateHelp,
 }) {
   const opener = get("coordinateOpen");
   const panel = get("coordinatePanel");
@@ -64,6 +66,10 @@ export function createCoordinateEntry({
     get("coordinateOrderField").hidden = ddm;
     order.disabled = ddm;
     const example = order.value === "lat-lon" ? "55.7246167, 12.6333833" : "12.6333833, 55.7246167";
+    if (coordinateHelp) {
+      get("coordinateHelp").textContent = coordinateHelp({ ddm, example, type: type.value });
+      return;
+    }
     get("coordinateHelp").textContent = ddm
       ? "Example: 55° 43.477'N - 012° 38.003'E. N/S and E/W determine the axes. Decimal commas are accepted."
       : `Example: ${example}. Use comma, semicolon, tab or space; use semicolon or tab for decimal commas.`;
@@ -116,7 +122,7 @@ export function createCoordinateEntry({
       : getMap().previewCoordinates(current, batch);
     if (current !== owner) return;
     if (!result.ok) {
-      error.textContent = result.message;
+      error.textContent = formatError ? formatError(result.message) : result.message;
       text.setAttribute("aria-invalid", "true");
       onChange();
       return;

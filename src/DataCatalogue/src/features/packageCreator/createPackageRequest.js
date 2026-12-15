@@ -33,13 +33,13 @@ export function createPackageRequest(fields, categories, aoi, details, detailErr
   if (!generalSubmissionCategory(categories)) {
     throw new PackageDraftError(
       "category",
-      "General submission is unavailable. Retry the category read."
+      "General submission is unavailable. Reload available categories."
     );
   }
   if (!isAbsoluteUri(fields.absoluteUri)) {
     throw new PackageDraftError(
       "absoluteUri",
-      "Enter a real absolute Source URI. Enter the case or reference number separately."
+      "Enter an absolute Source link. Put the case number in the separate reference field."
     );
   }
   const request = {
@@ -84,25 +84,22 @@ export function createPackageRequest(fields, categories, aoi, details, detailErr
   }
   const manualCoverage = Array.isArray(aoi?.rings) && aoi.rings.length > 0;
   if (aoi != null && !manualCoverage) {
-    throw new PackageDraftError("geometry", "Edit or clear the invalid Simplified AOI draft.");
+    throw new PackageDraftError("geometry", "Edit or clear the invalid AOI (Simple) draft.");
   }
   if (detailError) {
     throw new PackageDraftError(
       "geometry",
-      `${detailError} Edit or clear the detailed geometry draft.`
+      `${detailError} Edit or clear the AOI (Detailed) draft.`
     );
   }
   if (manualCoverage) {
     request.esriJSON = JSON.stringify(aoi);
   } else if (fields.calculateSimplifiedAoiIfMissing !== true) {
-    throw new PackageDraftError(
-      "geometry",
-      "Draw at least one valid AOI area, or enable calculation and draw detailed geometry."
-    );
+    throw new PackageDraftError("geometry", "Draw at least one valid AOI (Simple) area.");
   } else if (!Array.isArray(details?.aoi?.rings) || !details.aoi.rings.length) {
     throw new PackageDraftError(
       "geometry",
-      "Draw valid detailed geometry to calculate the Simplified AOI, or draw a manual AOI."
+      "Draw AOI (Simple) or add valid AOI (Detailed) shapes for automatic coverage."
     );
   } else {
     request.calculateSimplifiedAoiIfMissing = true;
@@ -117,7 +114,7 @@ export function createPackageRequest(fields, categories, aoi, details, detailErr
       !groups.length ||
       groups.some(([, group, key]) => !Array.isArray(group[key]) || !group[key].length)
     ) {
-      throw new PackageDraftError("geometry", "Edit or clear the invalid detailed geometry draft.");
+      throw new PackageDraftError("geometry", "Edit or clear the invalid AOI (Detailed) draft.");
     }
     // Nested coverage is used as fallback only when the server calculates the AOI.
     request.detailedGeometry = { aoi: request.esriJSON ?? JSON.stringify(details.aoi) };

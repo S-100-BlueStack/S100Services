@@ -8,6 +8,29 @@ owning feature's needs. The [Workspace popup header section](#dc-map-popup-05---
 documents the existing compatibility exception. Dated entries and the original
 Jobs/AOI inventory record decisions in their delivery context.
 
+## DC-CREATOR-UX-01 - Creator guidance
+
+Native details and summary keep examples, coverage rules and source links
+keyboard-accessible inside the scrolling form. They need no hover, popup
+positioning, extra requests or separate visibility state. Native inputs keep
+form submission and error focus. The map retains Calcite history actions and
+tooltips alongside native Sketch.
+
+Creator uses the public [Sketch visualScale](https://developers.arcgis.com/javascript/latest/references/map-components/components/arcgis-sketch/#visualScale)
+at `l` for selection, drawing and contextual tools. The Editor group policy
+keeps `s`. Creator reserves 16 rem for AOI (Simple) and 22 rem for AOI (Detailed).
+The docked host keeps its basis across operations. Adjacent actions wrap
+above attribution before the host shrinks. Native overflow remains available
+on constrained maps. Check tool visibility locally after SDK or sizing changes.
+Public [Action](https://developers.arcgis.com/calcite-design-system/components/action/)
+scale `l` keeps native and completed history on the same pair. The visibility
+[Icon](https://developers.arcgis.com/calcite-design-system/components/icon/)
+uses `m` inside a native toggle. Visibility, Clear and Fit retain native
+keyboard and disabled behavior with 40 px minimum targets. SDK internals
+determine actual icon and hit sizes. Check both modes and active tools locally.
+A native download anchor supports keyboard use without a click handler or
+upload state. No private shadow access or visual scaling transform is used.
+
 ## PAGE-01-FE-01 - Assignment information tabs
 
 Use native buttons for a compact ARIA tab strip in the existing information
@@ -35,7 +58,12 @@ button. A secondary reorder action exposes keyboard-accessible move buttons
 only while arranging the list. The persistent footer keeps the existing native
 Cancel and Save behaviors.
 
-## WorkZone archive controls
+## Creator category and ZIP archive controls
+
+The unnamed native read-only Category field reuses Priority's sizing and
+theme. Its label and linked status remain accessible without adding category
+data to FormData. Archive controls use neutral wording and keep the required
+template filenames in the disclosure. Server metadata remains authoritative.
 
 Native pressed buttons reuse the Creator switch and visible focus treatment.
 The labelled native file input preserves the browser picker, keyboard and

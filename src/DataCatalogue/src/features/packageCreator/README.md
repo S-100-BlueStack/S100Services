@@ -1,10 +1,13 @@
 # Package Creator
 
 The live `packages/create` route defaults to manual Package creation in the same
-shell as Main Map and Package Assignment. **General submission** is fixed in manual mode.
-Creation requires its exact catalogue ID, an absolute Source URI and valid
-coverage. Draw Simplified AOI or supply valid detailed geometry for
-automatic calculation. Retry the category read if General submission is missing
+shell as Main Map and Package Assignment. Choose **Create manually** or
+**Import archive** under **Create a Package**. **General submission** is read-only in manual mode.
+The unnamed Category input displays the fixed value next to Priority.
+The request builder selects `GeneralSubmission` from the category catalogue.
+Creation requires its exact catalogue ID, an absolute **Source link** and valid
+coverage. Draw **AOI (Simple)** or supply valid **AOI (Detailed)** shapes for
+automatic calculation. Select **Reload available categories** if General submission is missing
 or the catalogue is unavailable. The server owns category eligibility,
 identifiers and automatic Process binding.
 
@@ -12,28 +15,29 @@ Title, Source name, Source type, Case / reference number and Description
 text are optional. Choosing Danish, English or Other makes Description text
 required. Other also requires a language code. Description text is encoded
 at submission for existing HTML-capable readers. **Not prioritized** uses
-the server default. **Highest priority** sends zero. **Custom severity**
+the server default. **Highest priority (0)** sends zero. **Set a number**
 requires a whole uint64 and sends an exact decimal integer token. Known
 structured rejections appear beside their fields. Other messages appear in
-the create status. Source URI continues to accept absolute references,
+the create status. Source link (absoluteUri) continues to accept absolute references,
 including rooted DOS and UNC paths. Source timestamps, source-provided
-short IDs, charts and display scale remain separate.
+short IDs, charts and display scale remain separate. Source placeholders
+and the four link examples illustrate possible inputs. They supply no values
+and impose no additional restrictions.
 
-**Simplified AOI** opens first and uses Rectangle (including square),
-Polygon and Circle. Use Rectangle for straightforward manual coverage. **Detailed geometry** is optional and uses Point, Polyline,
+**AOI (Simple)** opens first and uses Rectangle (including square),
+Polygon and Circle. Use Rectangle for straightforward manual coverage. **AOI (Detailed)** is optional with valid manual coverage and uses Point, Polyline,
 Polygon, Rectangle and Circle. Use the editing switch to choose a draft.
 Both are visible by default. The other draft is muted and can be hidden
 with the visibility button. Each draft has its own counts. Clear affects
 the active draft. Fit uses visible drafts or the confirmed geometry. Reset
-confirms before clearing the form and both drafts and restores Simplified
-AOI and inactive visibility. Select graphics to edit or delete them. Use
+confirms before clearing the form and both drafts and restores AOI (Simple) and inactive visibility. Select graphics to edit or delete them. Use
 native Undo/Redo during an operation and Escape to cancel. Between operations,
 the toolbar's Undo and Redo apply to completed changes in the active draft,
 including Clear. Both histories are held in memory and Reset discards them.
 
 ### Enter coordinates (CE-04)
 
-In Detailed geometry, open **Enter coordinates** when Sketch is idle. Choose
+In AOI (Detailed), open **Enter coordinates** when Sketch is idle. Choose
 Points (default), Polyline or Polygon and a coordinate format. All input is
 WGS 84 (EPSG:4326), two-dimensional. Decimal degrees defaults to Latitude,
 longitude; select Longitude, latitude explicitly when appropriate. For example,
@@ -86,8 +90,8 @@ detailed draft requires a valid edit or Clear before submission. The
 describes the request and authoritative stored readback.
 
 The result uses the 201 response for metadata and active Process IDs and
-reads stored geometry by canonical ID. It shows the submitted Source URI
-alongside the server's source projection. A preview failure leaves the create
+reads stored geometry by canonical ID. Expand **Package ID and source links** to compare the submitted link
+with the server projection when available. A preview failure leaves the create
 confirmed and **Retry stored geometry** repeats only the geometry read.
 
 Definite rejection keeps the form editable. Pending and unknown outcomes block
@@ -102,13 +106,25 @@ for operating limits and the delivered Review for acceptance steps.
 
 ### Import archive
 
-Choose **Import archive** and a fictional DataCatalogue WorkZone ZIP (up to
-16 MiB compressed). Retry the category read if WorkZone is missing. Include
-root `workzone.json` and `aoi.geojson` and declare any files under
-`documents/`. Selection stays local until **Import Package**. Clear the
-selection to replace it. The server validates contents during creation,
-assigns priority and Processes and supplies metadata and stored geometry.
-Import requires no drawing or map initialization.
+**Import archive** opens **Import ZIP archive**. Use **Download example ZIP**
+to save the synthetic [survey example](../../../public/samples/ExamplePackage.zip).
+Vite serves it under the configured public base. Download and file selection
+send no API writes. Only prepared DataCatalogue ZIPs up to 16 MiB compressed
+are supported. The existing server contract requires the exact WorkZone category.
+Use **Reload available categories** if unavailable. Manual creation is independent.
+
+Keep both root files. In `workzone.json`, retain `schemaVersion: "1.0"` and
+`category: "WorkZone"`. Supply a nonempty `title`, `summary` and `caseNumber`
+(reference). In `aoi.geojson`, use a WGS 84 Polygon or MultiPolygon. List each
+optional file under `documents/` in the manifest with a unique `documentId`,
+a title and the exact file path. The example uses a fictional survey, synthetic
+polygon and one survey note. Returned metadata and diagnostics retain the
+server's original names.
+
+Choose **Import Package** to upload and create. Clear the selection to
+replace it. The server validates contents, supplies metadata and geometry,
+defaults priority to **Not prioritized** and applies automatic Process bindings
+from category configuration. Import requires no drawing or map initialization.
 
 After a definite creation rejection, correct server conditions or access
 before **Retry creation only**. This reuses the uploaded bytes. Replace

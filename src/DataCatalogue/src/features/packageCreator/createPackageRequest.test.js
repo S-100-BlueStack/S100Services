@@ -57,7 +57,7 @@ test("absolute source reference is preserved and unset optionals are omitted", (
           categories,
           aoi
         ),
-      /absolute Source URI/
+      /absolute Source link/
     );
   }
 });
@@ -91,7 +91,7 @@ test("metadata text is preserved and descriptions are encoded as literal text", 
   for (const severity of ["18446744073709551616", "-1", "1e4", "0.1", " 0"]) {
     assert.throws(() => createPackageRequest({ ...fields, severity }, categories, aoi), /Severity/);
   }
-  assert.throws(() => createPackageRequest(fields, categories, null), /valid AOI area/);
+  assert.throws(() => createPackageRequest(fields, categories, null), /valid AOI \(Simple\) area/);
 });
 
 test("priority presets omit or encode exact Severity and never submit stale custom content", () => {
@@ -198,7 +198,10 @@ test("ordered details use the supplied multipart coverage even if a different fa
 test("detailed-only, invalid supplied groups and rejected edits cannot submit", () => {
   const fields = { absoluteUri: "urn:example:item" };
   const valid = { points: { points: [[12, 55]], spatialReference: aoi.spatialReference } };
-  assert.throws(() => createPackageRequest(fields, categories, null, valid), /valid AOI area/);
+  assert.throws(
+    () => createPackageRequest(fields, categories, null, valid),
+    /valid AOI \(Simple\) area/
+  );
   for (const invalid of [
     {},
     { ...valid, curves: { paths: [] } },
@@ -206,7 +209,7 @@ test("detailed-only, invalid supplied groups and rejected edits cannot submit", 
   ]) {
     assert.throws(
       () => createPackageRequest(fields, categories, aoi, invalid),
-      /invalid detailed geometry/
+      /invalid AOI \(Detailed\)/
     );
   }
   assert.throws(
@@ -248,7 +251,7 @@ test("explicit calculation submits only grouped details and the fallback if cove
   }
   assert.throws(
     () => createPackageRequest(fields, categories, { rings: [] }, details),
-    /invalid Simplified AOI/
+    /invalid AOI \(Simple\)/
   );
   const manual = createPackageRequest(fields, categories, aoi, details);
   assert.equal(manual.esriJSON, JSON.stringify(aoi));

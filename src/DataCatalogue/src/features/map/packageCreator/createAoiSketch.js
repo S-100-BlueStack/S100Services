@@ -8,7 +8,7 @@ const UNFINISHED_DRAWING = "Sketch could not finish this drawing.";
 const DEFAULT_MODE = "aoi";
 const HISTORY_LIMIT = 25;
 const UPDATE_PROGRESS_EVENTS = new Set(["move", "reshape", "rotate", "scale"]);
-const LABELS = { aoi: "Edit simplified AOI", detailed: "Edit detailed geometry" };
+const LABELS = { aoi: "Edit AOI (Simple)", detailed: "Edit AOI (Detailed)" };
 
 function newDraft() {
   return { accepted: new Map(), result: null, error: null, undo: [], redo: [] };
@@ -53,7 +53,7 @@ export function createAoiSketch({
     toolbarKind: "docked",
     relativePosition: "bottom-left",
     layout: "horizontal",
-    visualScale: "s",
+    visualScale: groupPolicy ? "s" : "l",
     label: labels[DEFAULT_MODE],
   });
 

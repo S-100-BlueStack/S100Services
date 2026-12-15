@@ -1,6 +1,19 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { createPackageCreatorPage } from "./createPackageCreatorPage.js";
+
+test("Creator reserves the enlarged Sketch widths and lets adjacent actions wrap", async () => {
+  const css = await readFile(new URL("../../styles/packageCreator.css", import.meta.url), "utf8");
+  const simple = css.match(/\.dc-creator-map-tools\s*\{([^}]+)\}/)?.[1];
+  const detailed = css.match(
+    /\.dc-creator-map-tools\[data-geometry-mode="detailed"\]\s*\{([^}]+)\}/
+  )?.[1];
+  assert.match(simple, /--dc-creator-sketch-width:\s*16rem;/);
+  assert.match(simple, /flex-wrap:\s*wrap;/);
+  assert.match(detailed, /--dc-creator-sketch-width:\s*22rem;/);
+  assert.match(css, /flex: 0 1 var\(--dc-creator-sketch-width\)/);
+});
 
 class Control extends EventTarget {
   value = "";
@@ -279,7 +292,44 @@ test("the Creator guards drafts, pending writes and explicit unknown abandonment
   page.activate();
   assert.equal(get("editAoi").attributes.get("aria-pressed"), "true");
   assert.equal(get("inactiveVisible").attributes.get("aria-pressed"), "true");
-  assert.match(root.innerHTML, /General submission/);
+  const ids = [...root.innerHTML.matchAll(/\bid="([^"]+)"/g)].map((match) => match[1]);
+  assert.equal(new Set(ids).size, ids.length);
+  for (const [, references] of root.innerHTML.matchAll(
+    /aria-(?:describedby|controls)="([^"]+)"/g
+  )) {
+    for (const id of references.split(" ")) assert.ok(ids.includes(id), id);
+  }
+  const category = root.innerHTML.match(/<label>Category\s*(<input[^>]+>)/)?.[1];
+  assert.ok(category);
+  assert.match(category, /\breadonly\b/);
+  assert.match(category, /value="General submission"/);
+  assert.match(category, /aria-describedby="dc-creator-category-error dc-creator-category-status"/);
+  assert.doesNotMatch(category, /\b(?:name|disabled)\b/);
+  assert.match(root.innerHTML, /aria-describedby="dc-manual-help">Create manually/);
+  assert.match(root.innerHTML, /aria-describedby="dc-import-help">Import archive/);
+  assert.match(root.innerHTML, /aria-describedby="dc-link-help dc-creator-uri-error"/);
+  assert.match(root.innerHTML, /id="dc-link-help">Enter a full link/);
+  assert.equal(get("editHelp").textContent, "");
+  assert.match(root.innerHTML, /Leave AOI \(Simple\) empty .*AOI \(Detailed\)/);
+  assert.doesNotMatch(root.innerHTML, /New buoy|Description text|Leave other fields blank/);
+  assert.match(root.innerHTML, /<label for="dc-description">Description /);
+  assert.match(
+    root.innerHTML,
+    /<textarea id="dc-description"[^>]+aria-describedby="dc-creator-description-error"/
+  );
+  for (const example of ["Hydrographic Survey Team", "Harbour survey", "SAMPLE-2026-001"]) {
+    assert.ok(root.innerHTML.includes(`placeholder="e.g. ${example}"`));
+  }
+  for (const link of [
+    "https://nautiskinformation.soefartsstyrelsen.dk/",
+    "https://api.raastofindvinding.dk/v1/extraction-sites",
+    "K:\\Data\\Eksempel",
+    "K:\\Data\\HarbourSurveySubmission.zip",
+  ]) {
+    assert.ok(root.innerHTML.includes(link));
+    assert.ok(!root.innerHTML.includes(`href="${link}"`));
+  }
+  assert.equal(get("inactiveVisible").title, "Hide AOI (Detailed)");
   assert.doesNotMatch(root.innerHTML, /name="category"|Creation mode/);
   assert.doesNotMatch(
     root.innerHTML,
@@ -310,16 +360,24 @@ test("the Creator guards drafts, pending writes and explicit unknown abandonment
   assert.equal(inputs.language.disabled, true);
   assert.equal(get("coordinateOpen").hidden, true);
   selectMode("detailed");
+  assert.equal(get("editHelp").textContent, "");
   assert.equal(get("coordinateOpen").hidden, false);
   assert.equal(get("coordinateOpen").disabled, false);
   sketch({ drawing: true });
+  assert.match(get("editHelp").textContent, /Finish the edit or press Escape/);
   assert.equal(get("coordinateOpen").disabled, true);
   sketch({ drawing: false });
   get("coordinateOpen").click();
   assert.equal(get("coordinatePanel").hidden, false);
   assert.equal(get("coordinateText").focused, true);
+  assert.equal(get("coordinateGuide").hidden, false);
+  assert.equal(get("coordinateAdd").attributes.get("aria-describedby"), "dc-coordinate-guide");
+  assert.match(get("editHelp").textContent, /Add coordinates or cancel/);
+  assert.equal(reads, 3);
+  assert.equal(creates, 0);
   assert.equal(get("coordinateType").value, "point");
   assert.equal(get("coordinateFormat").value, "dd");
+  assert.match(get("coordinateHelp").textContent, /55.7246167, 12.6333833.*tab or semicolon/);
   assert.equal(get("coordinateOrder").value, "lat-lon");
   assert.equal(get("editAoi").disabled, true);
   assert.equal(get("clear").disabled, true);
@@ -369,6 +427,7 @@ test("the Creator guards drafts, pending writes and explicit unknown abandonment
   get("coordinateFormat").value = "ddm";
   get("coordinateFormat").dispatchEvent(new Event("change"));
   assert.equal(get("coordinateOrderField").hidden, true);
+  assert.match(get("coordinateHelp").textContent, /N\/S and E\/W in either order/);
   assert.equal(get("coordinateOrder").disabled, true);
   assert.equal(coordinatePreview, undefined);
   enterCoordinates("55° 43,477'N - 012° 38,003'E");
@@ -474,10 +533,14 @@ test("the Creator guards drafts, pending writes and explicit unknown abandonment
     submit();
     assert.equal(creates, 0);
     assert.match(get("descriptionError").textContent, /Enter a description/);
+    assert.equal(inputs.description.focused, true);
+    assert.equal(inputs.description.attributes.get("aria-invalid"), "true");
+    inputs.description.focused = false;
   }
   edit("descriptionLanguage", "");
   assert.equal(inputs.language.required, false);
   assert.equal(inputs.description.required, false);
+  assert.equal(inputs.description.attributes.has("aria-invalid"), false);
   assert.equal(get("descriptionRequired").hidden, true);
   assert.equal(get("descriptionError").textContent, "");
 
@@ -490,8 +553,14 @@ test("the Creator guards drafts, pending writes and explicit unknown abandonment
   selectMode("aoi");
   submit();
   assert.equal(creates, 0);
-  assert.match(get("geometryError").textContent, /Draw valid detailed geometry/);
-  assert.match(get("aoiStatus").textContent, /Automatic AOI · Awaiting valid details/);
+  assert.match(
+    get("geometryError").textContent,
+    /Draw AOI \(Simple\) or add valid AOI \(Detailed\)/
+  );
+  assert.match(
+    get("aoiStatus").textContent,
+    /AOI \(Simple\) · Automatic · Needs valid AOI \(Detailed\)/
+  );
   assert.match(get("detailStatus").textContent, /Required · 0 points/);
   assert.doesNotMatch(root.innerHTML, /type="checkbox" name="calculateSimplifiedAoiIfMissing"/);
   assert.equal(get("geometryError").focused, true);
@@ -502,11 +571,14 @@ test("the Creator guards drafts, pending writes and explicit unknown abandonment
   assert.equal(get("languageField").hidden, false);
   submit();
   assert.equal(creates, 0);
-  assert.match(get("geometryError").textContent, /Draw valid detailed geometry/);
+  assert.match(
+    get("geometryError").textContent,
+    /Draw AOI \(Simple\) or add valid AOI \(Detailed\)/
+  );
   assert.equal(calculatedPreview, null);
   sketch(drawn);
   assert.equal(calculatedPreview, null);
-  assert.match(get("aoiStatus").textContent, /Manual AOI · 1 area/);
+  assert.match(get("aoiStatus").textContent, /AOI \(Simple\) · Manual · 1 area/);
   sketch({ ...drawn, drawing: true, nativeHistory: true, canUndo: false });
   form.dispatchEvent(new Event("submit"));
   assert.equal(creates, 0);
@@ -529,13 +601,13 @@ test("the Creator guards drafts, pending writes and explicit unknown abandonment
   assert.equal(get("undoDraft"), sameAction);
   assert.equal(get("mapTools").attributes.get("data-geometry-mode"), "aoi");
   assert.equal(get("undoDraft").disabled, false);
-  assert.match(get("undoDraft").attributes.get("label"), /completed.*simplified AOI/);
+  assert.match(get("undoDraft").attributes.get("label"), /completed.*AOI \(Simple\)/);
   assert.equal(get("undoDraftTooltip").referenceElement, get("undoDraft"));
-  assert.match(get("undoDraftTooltip").textContent, /completed.*simplified AOI/);
+  assert.match(get("undoDraftTooltip").textContent, /completed.*AOI \(Simple\)/);
   assert.equal(get("undoDraftTooltip").hidden, false);
   assert.equal(get("redoDraftTooltip").hidden, true);
-  assert.match(root.innerHTML, /<calcite-action icon="undo" text="Undo" scale="s"/);
-  assert.match(root.innerHTML, /<calcite-action icon="redo" text="Redo" scale="s"/);
+  assert.match(root.innerHTML, /<calcite-action icon="undo" text="Undo" scale="l"/);
+  assert.match(root.innerHTML, /<calcite-action icon="redo" text="Redo" scale="l"/);
 
   form.dispatchEvent(new Event("submit"));
   form.dispatchEvent(new Event("submit"));
@@ -603,7 +675,7 @@ test("the Creator guards drafts, pending writes and explicit unknown abandonment
     assert.equal(button.attributes.get("aria-pressed"), "true");
   }
   selectMode("detailed");
-  assert.equal(get("clear").attributes.get("aria-label"), "Clear detailed geometry draft");
+  assert.equal(get("clear").attributes.get("aria-label"), "Clear AOI (Detailed) draft");
   assert.match(get("detailStatus").textContent, /Optional · 0 points/);
   sketch({ count: 0, detailError: "Invalid point." });
   selectMode("aoi");
@@ -638,10 +710,10 @@ test("the Creator guards drafts, pending writes and explicit unknown abandonment
   selectMode("aoi");
   sketch({ ...drawn, aoi: fallback });
   assert.equal(calculatedPreview, null);
-  assert.match(get("aoiStatus").textContent, /Manual AOI · 1 area/);
+  assert.match(get("aoiStatus").textContent, /AOI \(Simple\) · Manual · 1 area/);
   sketch({ count: 0 });
   assert.equal(calculatedPreview, fallback);
-  assert.match(get("aoiStatus").textContent, /Automatic AOI · Envelope preview/);
+  assert.match(get("aoiStatus").textContent, /AOI \(Simple\) · Automatic · Dashed preview only/);
   sketch(drawn);
   assert.equal(calculatedPreview, null);
   get("undoDraft").click();
@@ -657,12 +729,15 @@ test("the Creator guards drafts, pending writes and explicit unknown abandonment
   get("clear").click();
   assert.equal(calculatedPreview, fallback);
   assert.equal(calculatedPreview, fallback);
-  assert.match(get("aoiStatus").textContent, /Automatic AOI · Envelope preview/);
+  assert.match(get("aoiStatus").textContent, /AOI \(Simple\) · Automatic · Dashed preview only/);
   assert.equal(get("fit").disabled, false);
   selectMode("detailed");
   get("undoDraft").click();
   assert.equal(calculatedPreview, null);
-  assert.match(get("aoiStatus").textContent, /Automatic AOI · Awaiting valid details/);
+  assert.match(
+    get("aoiStatus").textContent,
+    /AOI \(Simple\) · Automatic · Needs valid AOI \(Detailed\)/
+  );
   submit();
   assert.equal(creates, 2);
   get("redoDraft").click();
@@ -687,7 +762,7 @@ test("the Creator guards drafts, pending writes and explicit unknown abandonment
   await settle();
   sketch(drawn);
   assert.equal(calculatedPreview, null);
-  assert.match(get("aoiStatus").textContent, /Manual AOI · 1 area/);
+  assert.match(get("aoiStatus").textContent, /AOI \(Simple\) · Manual · 1 area/);
   expectCalculated = false;
   selectMode("detailed");
   submit();
@@ -714,6 +789,9 @@ test("the Creator guards drafts, pending writes and explicit unknown abandonment
   assert.equal(get("inactiveVisible").attributes.get("aria-pressed"), "true");
   assert.equal(page.allowLeave(), true);
   assert.equal(calculatedPreview, null);
-  assert.match(get("aoiStatus").textContent, /Automatic AOI · Awaiting valid details/);
+  assert.match(
+    get("aoiStatus").textContent,
+    /AOI \(Simple\) · Automatic · Needs valid AOI \(Detailed\)/
+  );
   assert.equal(reads, 3);
 });
