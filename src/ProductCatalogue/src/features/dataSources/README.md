@@ -11,7 +11,7 @@ records the normalized backend evidence and remaining limitations.
 | ENC-package (`s101`) | `GET electronicproducts/aoi?layer=ENC`                | One Main-map work unit with capability-gated workspace navigation and package workflow actions. |
 | S-57 (`s57`)         | `GET electronicproducts/{datasetName}/aoi`            | Workspace compatibility only.                                                                   |
 | Paper Charts         | None                                                  | Synthetic registry fixture for explicit tests.                                                  |
-| S-102 (`s102`)       | `GET electronicproducts/aoi?layer=BathymetricSurface` | Deployment opt-in. API-authorized popup actions, Product search and Product Collection.                   |
+| S-102 (`s102`)       | `GET electronicproducts/aoi?layer=BathymetricSurface` | Deployment opt-in. API-authorized popup actions, Product search and Product Collection.         |
 
 The [package foundation](../../../docs/enc-package-frontend-foundation.md) retains the technical
 `s101` provider, S-101 dataset key, geometry and DisplayScale. Its declarative `workUnit` describes
