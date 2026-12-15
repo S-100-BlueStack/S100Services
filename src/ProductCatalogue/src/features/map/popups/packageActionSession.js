@@ -294,7 +294,6 @@ export function createPackageActionSession({
         catalogueDataset: {
           path: `catalogue/${encodeURIComponent(sourceName)}?productSpecification=S-101`,
           method: "POST",
-          body: { packageId: currentPackageId },
         },
         discard: { path: `${packagePath}/discard`, body: { packageId: currentPackageId } },
         accept: {

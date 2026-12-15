@@ -205,6 +205,9 @@ public sealed class ManualEncExportHttpTests
         Assert.Equal(s101.EncMember.RevisionId, storedFile.RevisionId);
 
         if (simulatePublication) {
+            var cataloguePath = $"catalogue/{Source}?productSpecification=S-101";
+            using (var notAccepted = await http.PostAsync(cataloguePath, null))
+                Assert.Equal(HttpStatusCode.Conflict, notAccepted.StatusCode);
             var sourceTrack = (await db.Workflows.GetTrackAsync(Source, ProductSpecification.S101))!;
             await db.Workflows.SetStateAsync(sourceTrack.Id, ProductState.InTransit, "test", DateTime.UtcNow);
             using var mixed = await http.PostAsJsonAsync(Publish, new PublishPackageRequest(s101.EncMember.PackageId));
@@ -270,14 +273,22 @@ public sealed class ManualEncExportHttpTests
             using var metadata = archive.GetEntry("plan.json")!.Open();
             Assert.Equal(SendToIcEncMode.Simulation, (await System.Text.Json.JsonSerializer.DeserializeAsync<AcceptedEncPublication>(metadata))!.Mode);
 
-            // The common recovery route must retain the package guard and never send another exchange set.
-            var cataloguePath = $"catalogue/{Source}?productSpecification=S-101";
+            // Even after input download, losing acceptance for either member must block the final write check.
+            var peer = (await db.Workflows.GetTrackAsync(Mapped, ProductSpecification.S57))!;
+            await db.Workflows.SetStateAsync(peer.Id, ProductState.InTransit, "test", DateTime.UtcNow);
+            using (var blockedWrite = await http.PutAsJsonAsync($"jobs/{application.JobId}/verify", new VerifyJobRequest(application.Lease)))
+                Assert.Equal(HttpStatusCode.Conflict, blockedWrite.StatusCode);
+            using (var incompletePair = await http.PostAsync(cataloguePath, null))
+                Assert.Equal(HttpStatusCode.Conflict, incompletePair.StatusCode);
+            await db.Workflows.SetStateAsync(peer.Id, ProductState.AcceptedForDistribution, "test", DateTime.UtcNow);
+            using (var verified = await http.PutAsJsonAsync($"jobs/{application.JobId}/verify", new VerifyJobRequest(application.Lease)))
+                Assert.Equal(HttpStatusCode.OK, verified.StatusCode);
             using var terminal = await http.PutAsJsonAsync($"jobs/{application.JobId}/fail",
                 new FailJobRequest(application.Lease, JobFailureCode.ExecutionNotImplemented));
             Assert.Equal(ScheduledJobState.Failed, (await ReadAsync<JobReceipt>(terminal)).State);
-            using var staleRegistration = await http.PostAsJsonAsync(cataloguePath, new PublishPackageRequest(Guid.NewGuid()));
-            Assert.Equal(HttpStatusCode.Conflict, staleRegistration.StatusCode);
-            using var catalogueDataset = await http.PostAsJsonAsync(cataloguePath, new PublishPackageRequest(s101.EncMember.PackageId));
+            using var legacyBody = await http.PostAsJsonAsync(cataloguePath, new PublishPackageRequest(s101.EncMember.PackageId));
+            Assert.Equal(HttpStatusCode.BadRequest, legacyBody.StatusCode);
+            using var catalogueDataset = await http.PostAsync(cataloguePath, null);
             var newJobId = await ReadAcceptedJobAsync(catalogueDataset);
             Assert.Equal("/pc/jobs/" + newJobId, catalogueDataset.Headers.Location?.AbsolutePath);
             using var repeat = await http.PostAsync(cataloguePath, null);
@@ -536,6 +547,9 @@ public sealed class ManualEncExportHttpTests
         for (var attempt = 0; attempt < 2; attempt++)
             Assert.Equal(ScheduledJobState.Succeeded, await SubmitAsync(http, producer, true, ("exchangeSet", "test.zip", exchange), ("validationReport", "validation.vld", report)));
         Assert.Equal(1, await db.QueryAsync<int>("SELECT COUNT(*) FROM dbo.ProductRevision;"));
+        var retryPath = $"catalogue/{Bathymetric}?productSpecification=S-102";
+        using (var notAccepted = await http.PostAsync(retryPath, null))
+            Assert.Equal(HttpStatusCode.Conflict, notAccepted.StatusCode);
         using var publish = await http.PostAsync($"datasets/{Bathymetric}/publications?productSpecification=S-102", null);
         var publishId = await ReadAcceptedJobAsync(publish);
         var publication = await ClaimAsync(http, ScheduledJobType.PublishBathymetricSurface);
@@ -553,7 +567,6 @@ public sealed class ManualEncExportHttpTests
         Assert.Equal(Bathymetric, appStatus.DatasetName);
         Assert.Equal(producer.JobId, appStatus.RevisionId);
         Assert.Null(appStatus.PackageId);
-        var retryPath = $"catalogue/{Bathymetric}?productSpecification=S-102";
         using (var active = await http.PostAsync(retryPath, null)) Assert.Equal(application.JobId, await ReadAcceptedJobAsync(active));
         using (var rejected = await http.PutAsJsonAsync($"jobs/{application.JobId}/receipt", new CompleteJobRequest(application.Lease)))
             Assert.Equal(HttpStatusCode.Conflict, rejected.StatusCode); // No authoritative marker: edition alone is insufficient.

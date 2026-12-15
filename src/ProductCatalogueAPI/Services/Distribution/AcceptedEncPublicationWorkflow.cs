@@ -71,11 +71,19 @@ public sealed class AcceptedEncPublicationWorkflow(ScheduledJobRepository jobs, 
             return true;
         }, token);
 
-    /// <summary>Rechecks the persisted mode immediately before a worker can write the authoritative catalogue.</summary>
-    internal async Task<bool> IsModeCurrentAsync(Guid id, JobLease lease, string sid, CancellationToken token) {
-        var work = await jobs.ReadWorkflowAsync<AcceptedEncWork>(id, lease, sid, ScheduledJobType.CatalogueDataset, token);
-        return work is not null && ModePermits(work.Mode);
-    }
+    /// <summary>Rechecks acceptance after input download, before the Scheduler writes the ENC package to S-128.</summary>
+    /// <param name="id">Catalogue job being verified.</param>
+    /// <param name="lease">Worker lease for this attempt.</param>
+    /// <param name="sid">Authenticated worker identity.</param>
+    /// <param name="token">Cancels verification.</param>
+    /// <returns>True only for a valid lease and the same accepted revisions and delivery mode.</returns>
+    internal async Task<bool> IsCurrentAsync(Guid id, JobLease lease, string sid, CancellationToken token) =>
+        await jobs.UseWorkflowAsync<AcceptedEncWork>(id, lease, sid, ScheduledJobType.CatalogueDataset, async (db, tx, payload) => {
+            var expected = ReadWork(payload);
+            if (!ModePermits(expected.Mode)) return null;
+            var current = await EncPackageAcknowledgementRepository.ReadAcceptedWorkAsync(db, tx, expected.PackageId, token);
+            return current == expected ? current : null;
+        }, token) is not null;
 
     /// <summary>Allows simulated application only while the API is explicitly configured for simulation.</summary>
     private Task<AcceptedEncPublication?> ReadPublicationAsync(SqlConnection db, SqlTransaction tx, string? payload, CancellationToken token) {

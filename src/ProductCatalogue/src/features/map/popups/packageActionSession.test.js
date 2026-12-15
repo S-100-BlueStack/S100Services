@@ -367,7 +367,7 @@ test("publication count reflects only the outstanding API-selected member", asyn
   h.session.destroy();
 });
 
-test("cataloguing queues the exact single-member package without publication", async () => {
+test("cataloguing uses the canonical source with no request body", async () => {
   const h = harness({
     memberNames: { s101: "PRIMARY" },
     snapshot: fixture({
@@ -387,7 +387,7 @@ test("cataloguing queues the exact single-member package without publication", a
   assert.deepEqual(h.calls[1], {
     path: "catalogue/PRIMARY?productSpecification=S-101",
     method: "POST",
-    body: { packageId },
+    body: undefined,
   });
   h.session.destroy();
 });

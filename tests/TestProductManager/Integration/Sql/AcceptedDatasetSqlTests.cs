@@ -207,11 +207,11 @@ public sealed class AcceptedDatasetSqlTests
         Assert.False(await queue.IsCataloguedAsync(Source, ProductSpecification.S101, Guid.NewGuid(), default));
         if (simulation) {
             options.CurrentValue.Mode = SendToIcEncMode.Live;
-            Assert.False(await apply.IsModeCurrentAsync(application.JobId, application.Lease, Sid, default));
+            Assert.False(await apply.IsCurrentAsync(application.JobId, application.Lease, Sid, default));
             Assert.Null(await apply.PrepareAsync(application.JobId, application.Lease, Sid, default));
             options.CurrentValue.Mode = mode;
         }
-        Assert.True(await apply.IsModeCurrentAsync(application.JobId, application.Lease, Sid, default));
+        Assert.True(await apply.IsCurrentAsync(application.JobId, application.Lease, Sid, default));
         Assert.Null(await apply.CompleteAsync(application.JobId, application.Lease, Sid, default));
         Assert.Equal(expectedFreshReads + 1, catalogue.FreshReads);
         await using var bytes = await apply.PrepareAsync(application.JobId, application.Lease, Sid, default);

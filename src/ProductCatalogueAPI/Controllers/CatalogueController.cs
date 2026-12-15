@@ -1,7 +1,6 @@
 using System.ComponentModel.DataAnnotations;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.AspNetCore.Mvc.ModelBinding;
 using ProductCatalogueAPI.Contracts;
 using ProductCatalogueAPI.Data.Models;
 using ProductCatalogueAPI.Data.Repositories;
@@ -29,18 +28,20 @@ public sealed class CatalogueController(IEncPackageRepository packages, Accepted
     /// <param name="datasetName">Canonical S-101 source or standalone S-102 dataset name.</param>
     /// <param name="productSpecification">S-101 for the complete package or S-102 for a standalone surface.</param>
     /// <param name="token">Cancels admission before the queue transaction commits.</param>
-    /// <param name="request">Optional observed ENC package ID to guard against a changed build. Omit for S-102.</param>
     /// <returns>HTTP 202 with a new or active job link, 204 for an already catalogued revision, 400 for invalid input, 403 for insufficient access, 404 for an unknown surface or 409 for conflicting work.</returns>
     [HttpPost("catalogue/{datasetName}")]
     public async Task<IActionResult> CatalogueAsync(string datasetName, [FromQuery, Required, SwaggerAllowedValues(ProductSpecificationNames.S101, ProductSpecificationNames.S102)] string productSpecification,
-        CancellationToken token, [FromBody(EmptyBodyBehavior = EmptyBodyBehavior.Allow)] PublishPackageRequest? request = null) {
+        CancellationToken token) {
+        // Reject old clients explicitly so their package precondition is never silently ignored.
+        if (Request.ContentLength is > 0 || (Request.ContentLength is null && await Request.Body.ReadAsync(new byte[1], 0, 1, token) != 0))
+            return BadRequest("Catalogue requests must have an empty body.");
         if (!ProductSpecificationNames.TryParse(productSpecification, out var specification) ||
             specification is not (ProductSpecification.S101 or ProductSpecification.S102))
             return BadRequest("productSpecification must be S-101 or S-102.");
 
         if (specification == ProductSpecification.S102) {
-            if (request is not null || !BathymetricSurfaceService.IsDatasetName(datasetName))
-                return BadRequest("Provide a valid standalone S-102 dataset name without a package ID.");
+            if (!BathymetricSurfaceService.IsDatasetName(datasetName))
+                return BadRequest("Provide a valid standalone S-102 dataset name.");
             if (surfaces.ResolveDataset(datasetName) is not { } product) return NotFound();
             if (await bathymetry.CatalogueAsync(product.DatasetName, enqueue: true, token) is Guid id)
                 return AcceptedAtRoute(JobsController.StatusRoute, new { id }, new { jobId = id, datasetName = product.DatasetName });
@@ -50,14 +51,12 @@ public sealed class CatalogueController(IEncPackageRepository packages, Accepted
 
         // Package operations require both access and manage, while standalone recovery requires manage alone.
         if (!(await authorization.AuthorizeAsync(User, "productmanager:access")).Succeeded) return Forbid();
-        if (!ScheduledEncWorkflow.ValidName(datasetName) || request?.PackageId == Guid.Empty)
-            return BadRequest("Provide a valid S-101 source dataset name and, if supplied, a valid package ID.");
+        if (!ScheduledEncWorkflow.ValidName(datasetName))
+            return BadRequest("Provide a valid S-101 source dataset name.");
         var package = await packages.GetCurrentForDatasetAsync(datasetName, ProductSpecification.S101, token);
         if (package is null)
-            return await jobs.IsCataloguedAsync(datasetName, ProductSpecification.S101, request?.PackageId, token)
+            return await jobs.IsCataloguedAsync(datasetName, ProductSpecification.S101, null, token)
                 ? NoContent() : Conflict("No matching accepted package was found.");
-        if (request?.PackageId is Guid expected && package.Id != expected)
-            return Conflict("The selected package build changed or is unavailable.");
         if (await enc.CatalogueAsync(package.SourceDatasetName, package.Id, token) is Guid jobId)
             return AcceptedAtRoute(JobsController.StatusRoute, new { id = jobId }, new { jobId, packageName = package.SourceDatasetName, packageId = package.Id });
         return await jobs.IsCataloguedAsync(package.SourceDatasetName, ProductSpecification.S101, package.Id, token)

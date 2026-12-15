@@ -23,8 +23,8 @@ source-level capabilities for direct product-based workspace resolution are reta
 retain their existing contracts. Analyze, Review and Dashboard remain product-based surfaces.
 
 Both popup sessions use `POST catalogue/{datasetName}?productSpecification=...`
-only when the API offers `CatalogueDataset`. The S-101 request uses the canonical source name and
-includes the displayed package ID. The S-102 request has no body. Its popup replaces Send with
+only when the API offers `CatalogueDataset`. Both requests have empty bodies. The API resolves
+the current accepted package from the S-101 source name. The S-102 popup replaces Send with
 Catalogue dataset when eligible. S-57 is registered with its S-101 package.
 
 The package layer uses the backend aggregate `Package.Status` (the `EncPackageStatus` enum)

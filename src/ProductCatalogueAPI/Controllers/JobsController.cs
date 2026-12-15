@@ -164,10 +164,10 @@ public sealed class JobsController(ScheduledJobRepository jobs, EncCatalogueVers
                     return Conflict();
             }
             if (checkedLease.JobType == ScheduledJobType.CatalogueDataset) {
-                stage = "CheckApplicationMode";
+                stage = "CheckAcceptedRevisions";
                 if (!(checkedLease.IsBathymetricApplication
                     ? acceptedBathymetry is not null && await acceptedBathymetry.IsCurrentAsync(id, lease, WorkerSid, token)
-                    : await accepted.IsModeCurrentAsync(id, lease, WorkerSid, token)))
+                    : await accepted.IsCurrentAsync(id, lease, WorkerSid, token)))
                     return Conflict();
             }
             if (checkedLease.JobType == ScheduledJobType.ExportBathymetricSurface) {

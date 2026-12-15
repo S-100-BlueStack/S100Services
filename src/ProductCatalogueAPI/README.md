@@ -5,7 +5,9 @@ ProductCatalogue owns the System database and reads S-128. The Scheduler prepare
 ## Catalogue an accepted dataset
 
 Acceptance queues `CatalogueDataset` (job type 6) in the same SQL transaction. The Scheduler writes S-128 and the API verifies the result before finalizing SQL.
-Managers can also use `POST /catalogue/{datasetName}?productSpecification=S-101` for the whole ENC package, including its mapped S-57 member. This requires access permission as well. Supply the observed `packageId` in the JSON body to guard against a replacement package. Use `S-102` with no body for a standalone surface.
+Managers can also use `POST /catalogue/{datasetName}?productSpecification=S-101` for the whole ENC package, including its mapped S-57 member. This requires access permission as well. Use `S-102` for a standalone surface. Both requests have an empty body. The API resolves the current build when called and rechecks it under SQL locks. A request cannot select a historical package. A popup left open across builds targets the current eligible build.
+
+Each member must be `AcceptedForDistribution` with an accepted delivery for its exact current revision. The Scheduler requests another check after downloading input and before writing S-128. A changed revision or missing acceptance prevents verification.
 
 The API returns 202 and the new or existing job location. A replay after successful finalization returns 204 when SQL still shows the same accepted revisions as current and published. This acknowledges the verified completion and does not check for subsequent external S-128 edits. Conflicting work or stale candidates return 409. Only an explicit operator request can restart exhausted work. Clients should offer the action only when `availableActions` includes `CatalogueDataset`.
 
