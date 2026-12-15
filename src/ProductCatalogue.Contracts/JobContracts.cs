@@ -15,7 +15,7 @@ public enum ScheduledJobType
     /// <summary>Retrieves a bounded page of validation mailbox evidence on the execution host.</summary>
     PollDeliveryDecisionEmails = 4,
     /// <summary>Runs the external S-128 writer for durably accepted packages and reports completion.</summary>
-    ApplyAcceptedDataset = 6,
+    CatalogueDataset = 6,
     /// <summary>Compares archived ENC source data against the last committed checkpoint.</summary>
     DetectENCChanges = 7,
     /// <summary>Delivers the exact candidate exchange sets to the configured distributor.</summary>

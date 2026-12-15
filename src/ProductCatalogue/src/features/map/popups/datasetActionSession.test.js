@@ -106,7 +106,7 @@ test("standalone action session cannot dispatch ENC member holds", async () => {
   }
 });
 
-test("export and registration recovery use only API-advertised standalone actions", async () => {
+test("export and cataloguing use only API-advertised standalone actions", async () => {
   const calls = [];
   let response = status(["Export"]);
   const session = createDatasetActionSession({
@@ -118,17 +118,17 @@ test("export and registration recovery use only API-advertised standalone action
       if (path.startsWith("jobs?") && options.method === "GET")
         return { success: true, status: 200, data: [] };
       calls.push([path, options.method]);
-      response = status(path.includes("/exports") ? ["RetryRegistration"] : []);
+      response = status(path.includes("/exports") ? ["CatalogueDataset"] : []);
       return { success: true };
     },
   });
   await session.refresh();
-  assert.equal(await session.invoke("RetryRegistration"), false);
+  assert.equal(await session.invoke("CatalogueDataset"), false);
   assert.equal(await session.invoke("Export"), true);
-  assert.equal(await session.invoke("RetryRegistration"), true);
+  assert.equal(await session.invoke("CatalogueDataset"), true);
   assert.deepEqual(calls, [
     [`datasets/${name}/exports?productSpecification=S-102`, "POST"],
-    [`datasets/${name}/registration/retry?productSpecification=S-102`, "POST"],
+    [`catalogue/${name}?productSpecification=S-102`, "POST"],
   ]);
   session.destroy();
 });

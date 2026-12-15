@@ -13,7 +13,7 @@ The Scheduler hosts Windows Service execution slots. It submits a periodic ENC s
 | `ExportDataset` | `ExportJob` (source snapshot or member compilation, selected by the verified plan) |
 | `ValidateDataset` | `ValidationJob` |
 | `PublishDataset`, `PublishBathymetricSurface` | `PublicationJob` (shared transfer protocol, independent profiles) |
-| `ApplyAcceptedDataset` | `ApplyAcceptedDatasetJob` |
+| `CatalogueDataset` | `CatalogueDatasetJob` |
 
 `Execution/ENC/` owns the shared `EncSourceReader`, `EncSnapshotBuilder` and lease-scoped `EncMemberWorkspace`. Both ENC detection and snapshot preparation use the same initialized source catalogue. Bathymetric scan support lives in `Execution/Bathymetry/`; distributor FTPS transport lives in `Execution/Publication/`. `ExportBathymetricSurface` remains external and `PollDeliveryDecisionEmails` is not dispatched by this Scheduler.
 
@@ -67,7 +67,7 @@ Configure the compiler and validator on Scheduler using the existing `S100Compil
 
 Set `SendToIcEnc:Mode` to `Simulation` in both hosts' `appsettings.Development.json` and enable `Scheduler:PublicationEnabled` and `Scheduler:CataloguePublicationEnabled`. Restart both hosts. Use an isolated System database and an isolated writable S-128 catalogue, read by the API and written by Scheduler's `Connections:S128PublicationConnection`. Simulation does not simulate the S-128 write.
 
-Queue or observe an ENC export, wait for the required candidates to be ready, then send `POST /datasets/{packageName}/publications?productSpecification=S-101`. Supply the observed `packageId` if you want to require that build. Use the canonical S-101 source as the package name. Windows distribution and execution policies remain required. No operator key or FTPS settings are needed for simulation. The worker downloads and checks each reserved archive but never contacts the distributor. The API atomically records successful simulated deliveries and synthetic acceptances and queues `ApplyAcceptedDataset` after every required member is accepted. Monitor `GET /jobs` and product status until Idle. History identifies simulations (`IsSimulation`, decision source `Simulation`); real distribution counters exclude them. No database migration is needed. A failed/interrupted handoff remains protected; after the worker stops, use the existing transfer-resolution endpoint in simulation mode with `Received: false` to reset it to ready. Never switch modes mid-package.
+Queue or observe an ENC export, wait for the required candidates to be ready, then send `POST /datasets/{packageName}/publications?productSpecification=S-101`. Supply the observed `packageId` if you want to require that build. Use the canonical S-101 source as the package name. Windows distribution and execution policies remain required. No operator key or FTPS settings are needed for simulation. The worker downloads and checks each reserved archive but never contacts the distributor. The API atomically records successful simulated deliveries and synthetic acceptances and queues `CatalogueDataset` after every required member is accepted. Monitor `GET /jobs` and product status until Idle. History identifies simulations (`IsSimulation`, decision source `Simulation`); real distribution counters exclude them. No database migration is needed. A failed/interrupted handoff remains protected; after the worker stops, use the existing transfer-resolution endpoint in simulation mode with `Received: false` to reset it to ready. Never switch modes mid-package.
 
 Normal publication is initiated through the API. Successful heartbeat renewals are logged at Debug; the lease renewal interval and expiry safeguards are unchanged. A partial delivery must be reconciled before normal publication can be considered again; the API does not automatically resend a subset. An uncertain transfer stays protected until an operator verifies provider intake and confirms that the original worker has stopped. If authoritative application succeeds and its SQL receipt is lost, the replacement attempt checks the exact S-128 version and attachment before completing the same revision.
 
@@ -176,7 +176,7 @@ A distributor with the required policy and (live mode) operator key requests
 `POST /datasets/{datasetName}/publications?productSpecification=S-102`. Only an exact ready,
 verified candidate can be reserved. The shared transfer receipt and decision paths retain existing
 uncertain-transfer and rejection safeguards. Acceptance automatically queues standalone
-`ApplyAcceptedDataset`, with no ENC package. The Scheduler downloads the leased immutable bundle
+`CatalogueDataset`, with no ENC package. The Scheduler downloads the leased immutable bundle
 (`bathymetric-plan.json`, `exchange.zip`, `validation.vld`), checks exact hashes and edition,
 verifies the lease again and applies the accepted version with its dedicated writer connection.
 The S-128 update and exact revision/delivery marker are one geodatabase edit; the API independently
@@ -184,7 +184,7 @@ reads that marker and product metadata before SQL finalization. A matching editi
 marker is a conflict, not a successful retry. SQL finalization retires the candidate and preserves
 artifacts, accepted delivery, history, and later observations. Geodatabase and SQL commits are
 separate consistency boundaries. A manager can use
-`POST /datasets/{datasetName}/registration/retry?productSpecification=S-102` if the exact current
+`POST /catalogue/{datasetName}?productSpecification=S-102` if the exact current
 acceptance is recoverable and no conflicting execution is active. The action does not export or
 redistribute. A lost receipt can be retried using the marker. A conflicting authoritative version
 requires manual reconciliation; never reset an edition to force the application.

@@ -37,8 +37,8 @@ public sealed class ProductActionService(IAuthorizationService authorization, IO
     public async Task<(ProductAction[] Actions, PackageControlResponse Control)> PackageAsync(EncPackage package, ProductExportTrackRecord? s101,
         ProductExportTrackRecord? s57, ActionPermissions permissions, CancellationToken token) {
         var actions = PackageActions(package, s101, s57, permissions, distribution.CurrentValue.Mode).ToList();
-        if (actions.Contains(ProductAction.RetryRegistration) && !await registration.CanRetryAsync(package.SourceDatasetName, package.Id, token))
-            actions.Remove(ProductAction.RetryRegistration);
+        if (actions.Contains(ProductAction.CatalogueDataset) && !await registration.CanCatalogueAsync(package.SourceDatasetName, package.Id, token))
+            actions.Remove(ProductAction.CatalogueDataset);
         if (permissions.Manage && s101?.State == ProductState.Error &&
             await versions.RecoverValidationAsync(package.SourceDatasetName, package.Id, false, token) is not null)
             actions.Add(ProductAction.RetryValidation);
@@ -63,7 +63,7 @@ public sealed class ProductActionService(IAuthorizationService authorization, IO
                 actions.Add(ProductAction.Discard);
             if (EncPackageFailureRules.CanAcknowledge(package, s101, s57)) actions.Add(ProductAction.Acknowledge);
             if (PackageAllowsPublication(package) && members.All(t => t.State == ProductState.AcceptedForDistribution &&
-                CanRetainDelivery(t, t.ConfirmedDeliveryMode ?? mode))) actions.Add(ProductAction.RetryRegistration);
+                CanRetainDelivery(t, t.ConfirmedDeliveryMode ?? mode))) actions.Add(ProductAction.CatalogueDataset);
         }
         if (permissions.PublishEnc && PublicationMembers(package, s101, s57, mode).Length != 0) actions.Add(ProductAction.Publish);
         return actions.ToArray();

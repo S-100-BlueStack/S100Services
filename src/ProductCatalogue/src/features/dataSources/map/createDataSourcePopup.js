@@ -212,20 +212,29 @@ function mountDatasetActions(container, section, graphic, datasetName) {
   });
 
   function descriptors() {
-    return ["Hold", "Release", "Discard", "Publish"].map((action) => ({
+    const primary = session.available("CatalogueDataset") ? "CatalogueDataset" : "Publish";
+    return ["Hold", "Release", "Discard", primary].map((action) => ({
       id: `dataset-${action}`,
       operation: action,
-      label: action === "Publish" ? "Send" : action,
+      label:
+        action === "CatalogueDataset"
+          ? "Catalogue dataset"
+          : action === "Publish"
+            ? "Send"
+            : action,
       icon:
         action === "Publish"
           ? "send"
           : action === "Discard"
             ? "x-circle"
-            : action === "Release"
+            : action === "Release" || action === "CatalogueDataset"
               ? "play"
               : "pause",
-      ariaLabel: action,
-      helpText: `${action} this S-102 dataset.`,
+      ariaLabel: action === "CatalogueDataset" ? "Catalogue dataset" : action,
+      helpText:
+        action === "CatalogueDataset"
+          ? "Catalogue the accepted dataset in S-128 without sending it again."
+          : `${action} this S-102 dataset.`,
       disabled: !session.available(action),
       disabledReason: "This action is unavailable right now.",
       controlKind: "live-package",

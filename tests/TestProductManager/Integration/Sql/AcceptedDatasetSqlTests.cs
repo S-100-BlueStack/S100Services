@@ -70,7 +70,7 @@ public sealed class AcceptedDatasetSqlTests
             publication.QueuePairAsync(Source, package.Id, members.ToArray(), default, mode));
         var jobId = Assert.IsType<Guid>(Assert.Single(requests.Where(id => id.HasValue)));
         Assert.Null(await publication.QueuePairAsync(Source, package.Id, members.ToArray(), default, mode));
-        Assert.Equal(Source, (await queue.GetAsync(jobId, default))!.DatasetName);
+        Assert.Equal(Source, (await queue.GetAsync(jobId, default))!.PackageName);
         var delivery = await ClaimAsync(queue, ScheduledJobType.PublishDataset);
         Assert.Equal(jobId, delivery.JobId);
         if (simulation) {
@@ -191,16 +191,27 @@ public sealed class AcceptedDatasetSqlTests
             return;
         }
 
-        var application = await ClaimAsync(queue, ScheduledJobType.ApplyAcceptedDataset);
+        if (simulation && !paired) {
+            // Model a previously accepted revision with no catalogue job in the isolated test database.
+            await db.ExecuteAsync("DELETE FROM dbo.Job WHERE job_id = @Id AND job_type = 6 AND state = 0;", new { Id = applicationId });
+            Assert.True(await apply.CanCatalogueAsync(Source, package.Id, default));
+            var replacement = await apply.CatalogueAsync(Source, package.Id, default);
+            Assert.NotNull(replacement);
+            Assert.NotEqual(applicationId, replacement);
+            applicationId = replacement;
+        }
+        var application = await ClaimAsync(queue, ScheduledJobType.CatalogueDataset);
         Assert.Equal(applicationId, application.JobId);
-        Assert.Equal(Source, (await queue.GetAsync(application.JobId, default))!.DatasetName);
+        Assert.Equal(Source, (await queue.GetAsync(application.JobId, default))!.PackageName);
+        Assert.False(await queue.IsCataloguedAsync(Source, ProductSpecification.S101, package.Id, default));
+        Assert.False(await queue.IsCataloguedAsync(Source, ProductSpecification.S101, Guid.NewGuid(), default));
         if (simulation) {
             options.CurrentValue.Mode = SendToIcEncMode.Live;
-            Assert.False(await apply.IsModeCurrentAsync(application.JobId, application.Lease, Sid, default));
+            Assert.False(await apply.IsCurrentAsync(application.JobId, application.Lease, Sid, default));
             Assert.Null(await apply.PrepareAsync(application.JobId, application.Lease, Sid, default));
             options.CurrentValue.Mode = mode;
         }
-        Assert.True(await apply.IsModeCurrentAsync(application.JobId, application.Lease, Sid, default));
+        Assert.True(await apply.IsCurrentAsync(application.JobId, application.Lease, Sid, default));
         Assert.Null(await apply.CompleteAsync(application.JobId, application.Lease, Sid, default));
         Assert.Equal(expectedFreshReads + 1, catalogue.FreshReads);
         await using var bytes = await apply.PrepareAsync(application.JobId, application.Lease, Sid, default);
@@ -217,21 +228,21 @@ public sealed class AcceptedDatasetSqlTests
             UPDATE dbo.Job SET lease_expires_at_utc = DATEADD(second, -1, SYSUTCDATETIME()) WHERE job_id = @JobId;
             """, application);
         Assert.Null(await apply.CompleteAsync(application.JobId, application.Lease, Sid, default));
-        Assert.Null(await queue.ClaimAsync(new(Guid.NewGuid(), Guid.NewGuid(), ScheduledJobType.ApplyAcceptedDataset), Sid, default));
+        Assert.Null(await queue.ClaimAsync(new(Guid.NewGuid(), Guid.NewGuid(), ScheduledJobType.CatalogueDataset), Sid, default));
         Guid expectedRetryId = application.JobId;
         if (recoverRegistration) {
-            Assert.False(await apply.CanRetryAsync(Source, package.Id, default));
+            Assert.False(await apply.CanCatalogueAsync(Source, package.Id, default));
             await db.ExecuteAsync("UPDATE dbo.Job SET finished_at_utc = DATEADD(second, -31, SYSUTCDATETIME()) WHERE job_id = @JobId;", application);
-            Assert.True(await apply.CanRetryAsync(Source, package.Id, default));
-            var recoveryRequests = await Task.WhenAll(apply.RetryAsync(Source, package.Id, default), apply.RetryAsync(Source, package.Id, default));
-            expectedRetryId = Assert.IsType<Guid>(Assert.Single(recoveryRequests.Where(id => id.HasValue)));
+            Assert.True(await apply.CanCatalogueAsync(Source, package.Id, default));
+            var recoveryRequests = await Task.WhenAll(apply.CatalogueAsync(Source, package.Id, default), apply.CatalogueAsync(Source, package.Id, default));
+            expectedRetryId = Assert.IsType<Guid>(Assert.Single(recoveryRequests.Distinct()));
             Assert.NotEqual(application.JobId, expectedRetryId);
-            Assert.False(await apply.CanRetryAsync(Source, package.Id, default));
-            Assert.Null(await apply.RetryAsync(Source, package.Id, default));
+            Assert.False(await apply.CanCatalogueAsync(Source, package.Id, default));
+            Assert.Equal(expectedRetryId, await apply.CatalogueAsync(Source, package.Id, default));
         } else {
             await db.ExecuteAsync("UPDATE dbo.Job SET available_at_utc = SYSUTCDATETIME() WHERE job_id = @JobId;", application);
         }
-        var retry = await ClaimAsync(queue, ScheduledJobType.ApplyAcceptedDataset);
+        var retry = await ClaimAsync(queue, ScheduledJobType.CatalogueDataset);
         Assert.Equal(expectedRetryId, retry.JobId);
         Assert.NotEqual(application.Lease, retry.Lease);
         await using var retryBytes = await apply.PrepareAsync(retry.JobId, retry.Lease, Sid, default);
@@ -242,8 +253,10 @@ public sealed class AcceptedDatasetSqlTests
         Assert.Equal(expectedFreshReads + 2, catalogue.FreshReads); // Replay does not scan again.
         // Both package-level jobs keep their source identity even after the live package is retired.
         Assert.Equal(0, await db.QueryAsync<int>("SELECT COUNT(*) FROM dbo.EncPackage WHERE package_id = @Id;", new { package.Id }));
-        Assert.Equal(Source, (await queue.GetAsync(jobId, default))!.DatasetName);
-        Assert.Equal(Source, (await queue.GetAsync(application.JobId, default))!.DatasetName);
+        Assert.Equal(Source, (await queue.GetAsync(jobId, default))!.PackageName);
+        Assert.Equal(Source, (await queue.GetAsync(application.JobId, default))!.PackageName);
+        Assert.True(await queue.IsCataloguedAsync(Source, ProductSpecification.S101, package.Id, default));
+        Assert.False(await queue.IsCataloguedAsync(Source, ProductSpecification.S101, Guid.NewGuid(), default));
         Assert.Equal(4, (await catalogue.ReadMappedEncVersionsAsync(Source, default)).S101!.Edition);
         Assert.Equal(ProductState.Idle, (await db.Workflows.GetTrackAsync(Source, ProductSpecification.S101))!.State);
         if (paired)

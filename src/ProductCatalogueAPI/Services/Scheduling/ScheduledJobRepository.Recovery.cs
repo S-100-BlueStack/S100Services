@@ -72,7 +72,7 @@ public sealed partial class ScheduledJobRepository
         JobFailureCode.CompilerUnavailable or JobFailureCode.ProductionFailed => type == ScheduledJobType.ExportDataset,
         JobFailureCode.ValidatorUnavailable => type == ScheduledJobType.ValidateDataset,
         JobFailureCode.TransferUncertain => IsPublication(type),
-        JobFailureCode.RegistrationUnavailable => type == ScheduledJobType.ApplyAcceptedDataset,
+        JobFailureCode.RegistrationUnavailable => type == ScheduledJobType.CatalogueDataset,
         JobFailureCode.ExecutionFailed or JobFailureCode.ExecutionNotImplemented or JobFailureCode.TransferInterrupted or
         JobFailureCode.ExecutionTimeout or JobFailureCode.InvalidSource or JobFailureCode.VersionConflict or JobFailureCode.ResultRejected => true,
         _ => false

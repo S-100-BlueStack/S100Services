@@ -24,7 +24,7 @@ public sealed class SchedulerReceiptTests
         Assert.Equal(JobFailureCode.ValidatorUnavailable, SchedulerWorker.ClassifyFailure(ScheduledJobType.ValidateDataset, new InvalidOperationException()));
         Assert.Equal(JobFailureCode.TransferInterrupted, SchedulerWorker.ClassifyFailure(ScheduledJobType.ValidateDataset, new HttpRequestException()));
         Assert.Equal(JobFailureCode.TransferUncertain, SchedulerWorker.ClassifyFailure(ScheduledJobType.PublishBathymetricSurface, new TimeoutException()));
-        Assert.Equal(JobFailureCode.RegistrationUnavailable, SchedulerWorker.ClassifyFailure(ScheduledJobType.ApplyAcceptedDataset, new IOException()));
+        Assert.Equal(JobFailureCode.RegistrationUnavailable, SchedulerWorker.ClassifyFailure(ScheduledJobType.CatalogueDataset, new IOException()));
     }
 
     /// <summary>Verification or executor failures must submit a failure receipt for the exact claimed attempt.</summary>
@@ -101,7 +101,7 @@ public sealed class SchedulerReceiptTests
     /// <summary>Prepared results preserve their lease and use the existing completion endpoint.</summary>
     [Fact]
     public async Task PreparedResultUsesExistingReceiptEndpoint() {
-        var job = new ClaimedJob(Guid.NewGuid(), ScheduledJobType.ApplyAcceptedDataset,
+        var job = new ClaimedJob(Guid.NewGuid(), ScheduledJobType.CatalogueDataset,
             new(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid()), TimeSpan.FromMinutes(2), 1);
         using var http = CreateClient(async (message, token) => {
             Assert.Equal($"/jobs/{job.JobId:D}/receipt", message.RequestUri!.AbsolutePath);

@@ -9,7 +9,7 @@ using S100FC.ProductCatalogue;
 namespace ProductCatalogue.Scheduler.Jobs;
 
 /// <summary>Writes accepted ENC pairs and standalone bathymetric products to S-128 using the Scheduler's dedicated writer account.</summary>
-internal sealed class ApplyAcceptedDatasetJob(ProductCatalogueClient client, IConfiguration configuration, ILogger<ApplyAcceptedDatasetJob> logger, IHostEnvironment environment) : IDisposable
+internal sealed class CatalogueDatasetJob(ProductCatalogueClient client, IConfiguration configuration, ILogger<CatalogueDatasetJob> logger, IHostEnvironment environment) : IDisposable
 {
     private IProductManager? _manager;
 
