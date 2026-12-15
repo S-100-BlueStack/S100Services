@@ -77,7 +77,7 @@ The existing `ProductStateHistory` schema does not carry the immutable `ProductR
 3. Verify accepted deliveries remain counted after their Package is finalized and the Product track has returned to `Idle`.
 4. Verify a delivered-but-unacknowledged revision appears in `Pending`, and an `Uncertain` delivery is not counted as sent.
 5. Check `OperationalHealth` with a real `Error`/`Rejected` track, an `Exporting`/`Validating` track and a manual freeze hold.
-6. Compare `ReportSummary`/`ReportArtifacts` with the Product-scoped `artifacts/history` endpoint, including legacy files with a null `RevisionId`, without disclosing artifact contents.
+6. Compare `ReportSummary`/`ReportArtifacts` with the dataset-scoped `GET /artifact/{name}/history` endpoint, including legacy files with a null `RevisionId`, without disclosing artifact contents.
 7. Repeat with `product`, `reports`, other filters, `pageSize=1`, a cursor and Denmark's DST-change dates. Check that aggregate counts do not change when only the page/cursor changes.
 8. Verify invalid query parameters still return HTTP 400 before any SQL reporting read and that the Dashboard endpoint retains Windows authorization.
 

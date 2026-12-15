@@ -181,12 +181,16 @@ public sealed class AcceptedDatasetSqlTests
             await db.ExecuteAsync("UPDATE dbo.JobRunState SET observed_through_utc = CONVERT(datetime2(7), @Observed, 127) WHERE source_dataset_name = @Source;",
                 new { Source, Observed = newerEdit.ToString("yyyy-MM-ddTHH:mm:ss.fffffff", System.Globalization.CultureInfo.InvariantCulture) });
             var before = (await db.Packages.GetReplayBoundsAsync())[Source];
-            var acknowledged = await db.Packages.TryAcknowledgeFailureAsync(Source, package.Id, [rejected.DeliveryId], Sid, acknowledgedAt);
+            Assert.Equal(EncPackageFailureAcknowledgementStatus.Conflict,
+                (await db.Packages.TryAcknowledgeFailureAsync(Source + "X", [rejected.DeliveryId], Sid, acknowledgedAt)).Status);
+            Assert.Equal(EncPackageFailureAcknowledgementStatus.Conflict,
+                (await db.Packages.TryAcknowledgeFailureAsync(Source, [Guid.NewGuid()], Sid, acknowledgedAt)).Status);
+            var acknowledged = await db.Packages.TryAcknowledgeFailureAsync(Source, [rejected.DeliveryId], Sid, acknowledgedAt);
             Assert.Equal(EncPackageFailureAcknowledgementStatus.Acknowledged, acknowledged.Status);
             Assert.Equal(paired ? before : snapshotUtc, (await db.Packages.GetReplayBoundsAsync())[Source]);
             Assert.Equal(newerEdit, await db.QueryAsync<DateTime>("SELECT observed_through_utc FROM dbo.JobRunState WHERE source_dataset_name = @Source;", new { Source }));
             Assert.Equal(EncPackageFailureAcknowledgementStatus.AlreadyAcknowledged,
-                (await db.Packages.TryAcknowledgeFailureAsync(Source, package.Id, [rejected.DeliveryId], Sid, acknowledgedAt.AddMinutes(1))).Status);
+                (await db.Packages.TryAcknowledgeFailureAsync(Source, [rejected.DeliveryId], Sid, acknowledgedAt.AddMinutes(1))).Status);
             Assert.Equal(paired ? ProductState.ChangesDetected : ProductState.Idle,
                 (await db.Workflows.GetTrackAsync(rejected.DatasetName, Enum.Parse<ProductSpecification>(rejected.Specification)))!.State);
             if (paired) {

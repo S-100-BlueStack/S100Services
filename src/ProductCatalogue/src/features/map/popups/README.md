@@ -142,10 +142,9 @@ used to implement Pause/Discard/Send, or treated as supported for an unrelated s
 ### Electronic Products
 
 The popup reads the current package status before enabling operations. Pause and Resume target
-`PUT` or `DELETE /packages/{packageName}/pause`. Discard and rejection acknowledgement use
-`PUT /packages/{packageName}/discard`. Send uses `POST /datasets/{packageName}/publications?productSpecification=S-101`.
-Each command pins the exact build returned by status. A send job is verified against the package
-name and build ID while it is polled.
+`PUT` or `DELETE /products/{packageName}/hold?productSpecification=S-101`. Discard and rejection acknowledgement use
+`PUT /products/{packageName}/discard?productSpecification=S-101`. Send uses `POST /datasets/{packageName}/publications?productSpecification=S-101`.
+Hold and ordinary discard require no request body. Rejection acknowledgement includes the exact rejected delivery IDs. The server pins the current build; publication retains its observed package precondition. A send job is verified against the package name and build ID while it is polled.
 
 The retained export helper resolves the canonical package before posting to
 `/datasets/{packageName}/exports?productSpecification=S-101`. Standalone S-102 export uses
@@ -825,8 +824,7 @@ uses standalone actions below and opens no ENC compatibility session.
 
 The selected S-101 product status includes the exact package identity, authorized controls,
 pause version and rejected delivery IDs. The package Pause/Resume control uses
-`PUT/DELETE /packages/{packageName}/pause`. S-101 and S-57 do not have individual
-hold or release controls. Discard and Accept use the package discard resource.
+`PUT/DELETE /products/{packageName}/hold?productSpecification=S-101`. Individual ENC member holds are not supported. Discard and Accept use `PUT /products/{packageName}/discard?productSpecification=S-101`; Accept supplies exact rejected delivery IDs only. Validate uses `POST /datasets/{packageName}/validations?productSpecification=S-101` when advertised.
 Send enqueues publication for the exact package and polls the shared job.
 The UI refreshes authoritative status after a command and keeps the selected
 popup session and focus. S-102 uses its independent action session and retains

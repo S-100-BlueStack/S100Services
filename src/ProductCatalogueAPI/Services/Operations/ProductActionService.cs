@@ -37,7 +37,7 @@ public sealed class ProductActionService(IAuthorizationService authorization, IO
             actions.Remove(ProductAction.CatalogueDataset);
         if (permissions.Manage && s101?.State == ProductState.Error &&
             await versions.RecoverValidationAsync(package.SourceDatasetName, package.Id, false, token) is not null)
-            actions.Add(ProductAction.RetryValidation);
+            actions.Add(ProductAction.Validate);
         var rejected = actions.Contains(ProductAction.Acknowledge) ? await packages.GetCurrentRejectedDeliveryIdsAsync(package.Id, token) : [];
         if (rejected.Length == 0 || rejected.Length != (s101?.State == ProductState.Rejected ? 1 : 0) + (s57?.State == ProductState.Rejected ? 1 : 0)) actions.Remove(ProductAction.Acknowledge);
         string[] outstanding = actions.Contains(ProductAction.Publish)

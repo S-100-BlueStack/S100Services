@@ -419,7 +419,7 @@ async function fetchElectronicAnalyzeProduct(productContext, get, detail = null,
       detail
         ? Promise.resolve(detail)
         : get(base, `Product metadata request failed for ${datasetName}`),
-      get(`${base}/artifacts/history`, `Validation artifact history failed for ${datasetName}`),
+      get(`artifact/${encodeURIComponent(datasetName)}/history`, `Validation artifact history failed for ${datasetName}`),
     ]);
     if (metadata.status === "rejected") throw metadata.reason;
     if (metadata.value?.Success === false || metadata.value?.success === false) {

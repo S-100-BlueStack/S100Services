@@ -50,7 +50,7 @@ function harness(memberNames = names) {
     }),
   });
   const get = async (path) =>
-    path.endsWith("/artifacts/history")
+    path.endsWith("/history")
       ? { Data: [] }
       : { Data: payload(decodeURIComponent(path.split("/").at(-1))) };
   return { service, get };

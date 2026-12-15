@@ -11,7 +11,7 @@ export function createPopupWorkflowActions({
   subject = "product",
 } = {}) {
   const pauseOperation = paused ? "resume" : "pause";
-  const primaryOperation = ["accept", "catalogueDataset", "retryValidation", "export"].includes(
+  const primaryOperation = ["accept", "catalogueDataset", "validate", "export"].includes(
     primaryAction
   )
     ? primaryAction
@@ -21,8 +21,8 @@ export function createPopupWorkflowActions({
       ? "Accept"
       : primaryOperation === "export"
         ? "Retry export"
-        : primaryOperation === "retryValidation"
-          ? "Retry validation"
+        : primaryOperation === "validate"
+          ? "Validate"
           : primaryOperation === "catalogueDataset"
             ? "Catalogue dataset"
             : eligibleMembers?.length
@@ -78,8 +78,8 @@ export function createPopupWorkflowActions({
           : `Accept the ${subject} results.`
         : primaryOperation === "export"
           ? "Retry the retained source observation."
-          : primaryOperation === "retryValidation"
-            ? "Retry validation of the stored exchange set."
+          : primaryOperation === "validate"
+            ? "Validate the stored exchange set again."
             : primaryOperation === "catalogueDataset"
               ? "Catalogue the accepted package in S-128."
               : `Send the ${subject} to IC-ENC.`

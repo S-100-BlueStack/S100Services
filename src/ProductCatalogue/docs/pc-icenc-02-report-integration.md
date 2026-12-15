@@ -19,7 +19,7 @@
 
 ## Verified public contract
 
-`GET electronicproducts/{datasetName}/artifacts/history` returns an `ApiResponse` with artifact rows containing `Id`, `TrackId`, `RevisionId`, `DatasetName`, `ProductSpecification`, `Kind`, `FileName`, `MediaType`, `CreatedAtUtc` and `Url`.
+`GET artifact/{datasetName}/history` returns an `ApiResponse` with artifact rows containing `Id`, `TrackId`, `RevisionId`, `DatasetName`, `ProductSpecification`, `Kind`, `FileName`, `MediaType`, `CreatedAtUtc` and `Url`.
 
 The public API uses `ProductArtifactKind.IcEncReport` for stored IC-ENC attachments, and `ValidationReport` or `ValidationDiagnostic` for internal validation. `normalizeArtifactHistory()` validates public artifact URLs and normalizes Product identity, specification, revision and kind. The URL leads to the public `GET electronicproducts/{datasetName}/artifacts/{artifactId}` route.
 

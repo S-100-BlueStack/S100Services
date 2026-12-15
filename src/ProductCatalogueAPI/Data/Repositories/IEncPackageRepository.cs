@@ -32,6 +32,16 @@ public interface IEncPackageRepository
     Task<EncPackageFailureAcknowledgementResult> TryAcknowledgeFailureAsync(string sourceName, Guid packageId, Guid[] rejectedDeliveryIds, string actor, DateTime nowUtc, CancellationToken cancellationToken = default) =>
         throw new NotSupportedException("Failed ENC package acknowledgement is unavailable.");
 
+    /// <summary>Resolves the package from immutable rejected delivery evidence, including already retired packages.</summary>
+    /// <param name="sourceName">Canonical S-101 source name.</param>
+    /// <param name="rejectedDeliveryIds">Exact observed distributor rejections.</param>
+    /// <param name="actor">Authenticated operator recorded in history.</param>
+    /// <param name="nowUtc">UTC acknowledgement timestamp.</param>
+    /// <param name="cancellationToken">Cancels before commit.</param>
+    /// <returns>The committed or replayed acknowledgement, or a conflict.</returns>
+    Task<EncPackageFailureAcknowledgementResult> TryAcknowledgeFailureAsync(string sourceName, Guid[] rejectedDeliveryIds, string actor, DateTime nowUtc, CancellationToken cancellationToken = default) =>
+        throw new NotSupportedException("Name-based failed ENC package acknowledgement is unavailable.");
+
     /// <summary>Gets one exact current snapshot without loading its YAML.</summary>
     /// <summary>Reads the active pair by either canonical member name.</summary>
     Task<EncPackage?> GetCurrentForDatasetAsync(string datasetName, ProductSpecification specification, CancellationToken token) => Task.FromResult<EncPackage?>(null);

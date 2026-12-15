@@ -57,7 +57,7 @@ for (const routeName of ["analyze", "review"]) {
         workspaceWorkUnitService: { resolveWorkUnit: (name) => service.resolveProduct(name) },
         get: async (endpoint) => {
           calls.push(endpoint);
-          if (endpoint.endsWith("/artifacts/history")) return { Data: [] };
+          if (endpoint.endsWith("/history")) return { Data: [] };
           return { Data: { DatasetName: "A&B", Geometry: { rings: [] } } };
         },
       });
@@ -68,7 +68,7 @@ for (const routeName of ["analyze", "review"]) {
       assert.equal(results[0].productContext.sourceId, sourceProduct.sourceId);
       assert.equal(results[1].productContext, null);
       assert.equal(results[1].isMock, false);
-      assert.deepEqual(calls, ["products/A%26B", "products/A%26B/artifacts/history"]);
+      assert.deepEqual(calls, ["products/A%26B", "artifact/A%26B/history"]);
     } else {
       const results = await loadReviewHistories(route.datasetNames, {
         workspaceProductService: service,

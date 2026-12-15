@@ -43,7 +43,6 @@ export function createPackageActionSession({
   let restrictionCode = null;
   const abort = new AbortController();
   const path = `products/${encodeURIComponent(sourceName)}`;
-  const packagePath = `packages/${encodeURIComponent(sourceName)}`;
 
   function current() {
     return !disposed && isCurrent?.() !== false;
@@ -163,7 +162,7 @@ export function createPackageActionSession({
       rejectedDeliveryIds: canAcknowledge ? rejectedDeliveryIds : [],
       canSend: allowed("Publish") && eligibleMembers.length > 0,
       canExport: allowed("Export"),
-      canRetryValidation: allowed("RetryValidation"),
+      canValidate: allowed("Validate"),
       canCatalogueDataset: allowed("CatalogueDataset"),
       eligibleMembers,
     };
@@ -234,8 +233,8 @@ export function createPackageActionSession({
           ? "accept"
           : snapshot?.canExport
             ? "export"
-            : snapshot?.canRetryValidation
-              ? "retryValidation"
+            : snapshot?.canValidate
+              ? "validate"
               : snapshot?.canCatalogueDataset
                 ? "catalogueDataset"
                 : "send",
@@ -253,7 +252,7 @@ export function createPackageActionSession({
           !hasRetiredPackage,
         accept: !busy && !hasRetiredPackage && snapshot?.canAcknowledge === true,
         export: !busy && !hasRetiredPackage && snapshot?.canExport === true,
-        retryValidation: !busy && !hasRetiredPackage && snapshot?.canRetryValidation === true,
+        validate: !busy && !hasRetiredPackage && snapshot?.canValidate === true,
         catalogueDataset: !busy && !hasRetiredPackage && snapshot?.canCatalogueDataset === true,
       },
     };
@@ -286,28 +285,25 @@ export function createPackageActionSession({
           path: `datasets/${encodeURIComponent(sourceName)}/exports?productSpecification=S-101`,
           method: "POST",
         },
-        retryValidation: {
-          path: `${packagePath}/validation/retry`,
+        validate: {
+          path: `datasets/${encodeURIComponent(sourceName)}/validations?productSpecification=S-101`,
           method: "POST",
-          body: { packageId: currentPackageId },
         },
         catalogueDataset: {
           path: `catalogue/${encodeURIComponent(sourceName)}?productSpecification=S-101`,
           method: "POST",
         },
-        discard: { path: `${packagePath}/discard`, body: { packageId: currentPackageId } },
+        discard: { path: `${path}/discard?productSpecification=S-101` },
         accept: {
-          path: `${packagePath}/discard`,
-          body: { packageId: currentPackageId, rejectedDeliveryIds: snapshot.rejectedDeliveryIds },
+          path: `${path}/discard?productSpecification=S-101`,
+          body: { rejectedDeliveryIds: snapshot.rejectedDeliveryIds },
         },
         pause: {
-          path: `${packagePath}/pause`,
-          body: { packageId: currentPackageId, expectedControlVersion: snapshot.controlVersion },
+          path: `${path}/hold?productSpecification=S-101`,
         },
         resume: {
-          path: `${packagePath}/pause`,
+          path: `${path}/hold?productSpecification=S-101`,
           method: "DELETE",
-          body: { packageId: currentPackageId, expectedControlVersion: snapshot.controlVersion },
         },
       }[operation];
       const result = await request(command.path, {
@@ -334,7 +330,7 @@ export function createPackageActionSession({
         if (!accepted) notify.warning?.(unavailable, "Refresh the package before retrying.");
         return accepted;
       }
-      if (["catalogueDataset", "retryValidation", "export"].includes(operation)) {
+      if (["catalogueDataset", "validate", "export"].includes(operation)) {
         snapshot = null;
         if (operation === "catalogueDataset" && result.status === 204) {
           globalThis.window?.dispatchEvent?.(new CustomEvent("pc-package-action-refresh"));
@@ -343,7 +339,7 @@ export function createPackageActionSession({
         if (result.status !== 202 || !(result.data?.jobId ?? result.data?.JobId)) return false;
         if (operation === "export")
           notify.info?.("Export queued", "The retained source observation will be retried.");
-        else if (operation === "retryValidation")
+        else if (operation === "validate")
           notify.info?.("Validation queued", "The stored exchange set will be checked again.");
         else
           notify.info?.(
@@ -405,9 +401,8 @@ export function createPackageActionSession({
         globalThis.window?.dispatchEvent?.(new CustomEvent("pc-package-action-refresh"));
         return true;
       }
-      const responseId = result.data?.packageId ?? result.data?.PackageId;
-      const paused = result.data?.paused ?? result.data?.Paused;
-      if (responseId !== currentPackageId || typeof paused !== "boolean") return false;
+      if (result.status !== 204) return false;
+      const paused = operation === "pause";
       snapshot = null;
       notify.success?.(
         paused ? "Package paused" : "Package resumed",

@@ -18,7 +18,7 @@ for (const alias of memberNames) {
     );
     t.diagnostic(JSON.stringify({ alias, memberReportIds: ids }));
     assert.deepEqual(ids, [[validationArtifact(0).Id], [validationArtifact(1).Id]]);
-    assert.equal(h.calls.filter((path) => path.endsWith("/artifacts/history")).length, 2);
+    assert.equal(h.calls.filter((path) => path.endsWith("/history")).length, 2);
     const normalized = normalizeArtifactHistory(h.state.response);
     for (const [index, member] of product.members.entries()) {
       assert.equal(member.internalValidationReports[0].url, normalized[index].url);

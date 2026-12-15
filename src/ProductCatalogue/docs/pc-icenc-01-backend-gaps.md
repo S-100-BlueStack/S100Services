@@ -49,7 +49,7 @@
 
 1. **Report provenance (superseded by PC-ICENC-02):** The integrated backend now
    exposes `Kind: IcEncReport` through
-   `GET /electronicproducts/{name}/artifacts/history` together with the owning
+   `GET /artifact/{name}/history` together with the owning
    Product, specification, revision and download URL. This closes the original
    distinction-between-internal-and-external-files gap for attachments. Analyze,
    Review and Dashboard may display **report files**, not inferred provider

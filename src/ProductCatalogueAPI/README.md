@@ -29,10 +29,10 @@ Startup and refresh logs include product and ENC pair counts and total refresh t
 
 ## Job flow
 
-1. An operator requests an export or publication. Validation is automatic. Scheduler requests recurring ENC scan work through `POST /jobs`.
+1. An operator requests an export or publication. Validation is automatic after S-101 compilation, with a guarded manual admission after exhausted infrastructure failures. Scheduler requests recurring ENC scan work through `POST /jobs`.
 2. Scheduler claims work with `PUT /jobs/claim` and verifies or renews its exact lease with `PUT /jobs/{id}/verify`.
 3. Scheduler downloads immutable input through `POST /jobs/{id}/input` when needed. It submits the result using `PUT /jobs/{id}/receipt` or reports execution failure using `PUT /jobs/{id}/fail`.
-4. The ENC and bathymetric detector receipts commit eligible ChangesDetected transitions, retained observations, export jobs and the checkpoint together. A successful S-101 or S-57 compile queues validation. Final acceptance for the current ENC members queues application to S-128.
+4. The ENC and bathymetric detector receipts commit eligible ChangesDetected transitions, retained observations, export jobs and the checkpoint together. A successful S-101 compile queues validation; S-57 skips validation. Final acceptance for the current ENC members queues application to S-128.
 
 ENC source preparation uses the export job type. One preparation receipt freezes the shared YAML and creates the exact S-101 and optional S-57 compiler reservations. A compiler receives the fixed revision and published and candidate versions. A validation job pins the exchange-set artifact from that revision.
 
@@ -42,17 +42,16 @@ ENC source preparation uses the export job type. One preparation receipt freezes
 | --- | --- |
 | Export | `POST /datasets/{datasetName}/exports?productSpecification=S-101` (canonical ENC package name) or `S-102` (standalone dataset). |
 | Development test export | Use `POST /datasets/{datasetName}/exports/dry-run?productSpecification=S-101` or `S-102`. Creates real test candidates without requiring detector evidence. Holds, pending detected work and protected candidates still apply. |
-| Validate | Automatic after each S-101 and S-57 compiler receipt. No manual validation endpoint. |
+| Validate | Automatic after S-101 compilation; S-57 skips validation. `POST /datasets/{datasetName}/validations?productSpecification=S-101` is available only after exhausted transient validation failures. |
 | Publish | `POST /datasets/{datasetName}/publications?productSpecification=S-101` or `S-102`. Requires eligible ready members or a ready standalone candidate; accepted members are not retransmitted. |
 | Distributor decision | `PUT /datasets/{datasetName}/publications/acknowledge?productSpecification=S-101` with `deliveryId`, `edition`, `update`, `decision`, `noticeReference` and optional `reason`. |
 | Uncertain transfer resolution | `PUT /jobs/{jobId}/transfers/{deliveryId}/reconcile?datasetName=...&productSpecification=S-101` with `received`, `workerStopped` and `evidenceReference`. The API reads the delivered revision from the delivery record. |
-| Standalone S-102 hold or release | `PUT /products/{name}/hold?productSpecification=S-102` or `DELETE /products/{name}/hold?productSpecification=S-102`. Individual ENC holds are rejected. |
-| Hold or release the entire ENC package (Pause/Resume) | `PUT /packages/{packageName}/pause` or `DELETE /packages/{packageName}/pause`. |
-| Discard an ENC package | `PUT /packages/{packageName}/discard`. Include `rejectedDeliveryIds` to acknowledge exact distributor rejections and retire the package. |
-| Discard a standalone candidate | `PUT /products/{name}/discard` with optional `productSpecification`. |
+| Hold or release | `PUT /products/{name}/hold` or `DELETE /products/{name}/hold`, with `productSpecification=S-101` for the whole ENC package or `S-102` for a standalone dataset. Individual S-57 holds are rejected. |
+| Discard | `PUT /products/{name}/discard?productSpecification=S-101` for the whole ENC package or `S-102` for a standalone candidate. For rejection acknowledgement, supply only the exact `rejectedDeliveryIds`. |
+| Artifact history | `GET /artifact/{name}/history` with optional `productSpecification`. |
 | Add a supporting file | `POST /datasets/{datasetName}/artifacts/supporting-file?productSpecification={productSpecification}` with the multipart file and its `X-Content-SHA256` digest. |
 
-A package name stays stable across builds. The API resolves the current package or dataset candidate when admitting a command and pins its exact snapshot or revision for execution. Package actions accept an optional `packageId` as a stale-build precondition, and pause and resume additionally accept `expectedControlVersion`. The GUI supplies these preconditions for the build the operator reviewed. S-102 has its own dataset, revision and export workflow. The single-product AOI endpoint reads the stored Surface footprint for an S-101 or S-102 dataset, and an S-57 request uses its mapped S-101 footprint.
+A package name stays stable across builds. The API resolves the current package or dataset candidate when admitting a command and pins its exact snapshot or revision for execution. Hold, release, discard and validation resolve the active build by name and do not accept a package ID or control version. The database mutation still checks the exact server-resolved snapshot and its state. A name-based command targets the current build at request time, not an earlier UI observation. Rejection acknowledgement retains exact delivery IDs. Publication retains its separate optional stale-build precondition. S-102 has its own dataset, revision and export workflow. The single-product AOI endpoint reads the stored Surface footprint for an S-101 or S-102 dataset, and an S-57 request uses its mapped S-101 footprint.
 
 A valid ENC detector receipt preserves observations for held, paused and busy sources and resolves eligible S-101/S-57 members against S-128. The receipt changes eligible tracks, queues export and advances the watermark in one System database transaction. Bathymetric detection independently retains pending observations in `JobRunState` and admits its own producer jobs in the receipt. Normal export returns HTTP 409 when no eligible detected work exists. Dry-run tests should use an isolated System database.
 
@@ -62,7 +61,7 @@ Catalogue, status, history, job inspection, and artifact listing, metadata and d
 
 S-101 compilation records `Exported` and reserves validation in the same SQL transaction. S-57 skips validation and becomes ready for distribution. S-101 validation executes with the track in `Validating`. Delivery requires a ready candidate, and application to S-128 requires acceptance of the exact delivered revision. Decision and uncertain-transfer resolution requests retain exact identifiers and evidence.
 
-`GET /products/{name}` now returns package-level status and a single `members` collection with each dataset's published and candidate edition/update, status and current validation artifact links. Consumers must migrate from the previous duplicated `s101`, `s57`, `package` and `exports` detail fields. The separate status and history routes are unchanged.
+`GET /products/{name}` now returns package-level status and a single `members` collection with each dataset's published and candidate edition/update, status and current validation artifact links. Consumers must migrate from the previous duplicated `s101`, `s57`, `package` and `exports` detail fields. The separate product status and state history routes are unchanged. Artifact history is served by ArtifactController.
 
 Use the returned `jobId` with `GET /jobs/{id}`. Job status reports `packageName` and `packageId` for ENC work, `datasetName` and `productSpecification` for dataset-targeted work, and the diagnostic `revisionId` for jobs bound to one candidate. Filter the queue with `packageName`, `datasetName`, `productSpecification` or `revisionId`. For an S-101 dataset view, `includePackageJobs=true` also includes its package-level jobs. The publication routes require the distribution role. Artifact links use `GET /artifact/{id}/download`.
 

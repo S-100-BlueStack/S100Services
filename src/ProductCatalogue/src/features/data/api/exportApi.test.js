@@ -31,8 +31,8 @@ test("Discard commits through the resolved package resource", async (t) => {
         },
       });
     }
-    assert.equal(url, "/packages/101DK0040943E/discard");
-    assert.deepEqual(JSON.parse(options.body), { packageId: "build-id" });
+    assert.equal(url, "/products/101DK0040943E/discard?productSpecification=S-101");
+    assert.equal(options.body, undefined);
     assert.equal(options.method, "PUT");
     return new Response(null, { status: 204 });
   });

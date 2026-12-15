@@ -6,7 +6,9 @@ import { createPopupWorkflowActions } from "./popupWorkflowActions.js";
 const packageId = "71ccb411-30f7-4b58-bb85-4af5f6c9872e";
 const deliveryId = "f2fa2ec0-3fe9-4dae-b2d4-bc9c44d518bd";
 const base = "products/PRIMARY";
-const packagePath = "packages/PRIMARY";
+const holdPath = `${base}/hold?productSpecification=S-101`;
+const discardPath = `${base}/discard?productSpecification=S-101`;
+const validatePath = "datasets/PRIMARY/validations?productSpecification=S-101";
 
 function fixture({ packageFields, actions, availableActions = ["Pause", "Discard"] }) {
   return {
@@ -57,23 +59,16 @@ function harness({
         if (response) return response;
       }
       if (path === `${base}/status`) return { success: true, data: snapshot };
-      if (path === `${packagePath}/pause`) {
+      if (path === holdPath) {
         const paused = options.method === "PUT";
         Object.assign(snapshot.Data.PackageControl, {
           Paused: paused,
-          ControlVersion: body.expectedControlVersion + 1,
+          ControlVersion: snapshot.Data.PackageControl.ControlVersion + 1,
         });
         snapshot.Data.AvailableActions = [paused ? "Resume" : "Pause", "Discard"];
-        return {
-          success: true,
-          data: {
-            PackageId: packageId,
-            Paused: paused,
-            ControlVersion: body.expectedControlVersion + 1,
-          },
-        };
+        return { success: true, status: 204 };
       }
-      if (path === `${packagePath}/discard`) return { success: true, status: 204 };
+      if (path === discardPath) return { success: true, status: 204 };
       throw new Error(`Unexpected request ${path}`);
     },
     notify: Object.fromEntries(
@@ -98,7 +93,7 @@ test("development demo configuration cannot grant send permission", async () => 
   h.session.destroy();
 });
 
-test("Pause and Resume use the same resource and exact successive control versions", async () => {
+test("Hold and release use the same name-based resource without request bodies", async () => {
   const h = harness();
   await h.session.start();
   assert.equal(h.calls[0].path, `${base}/status`);
@@ -110,14 +105,14 @@ test("Pause and Resume use the same resource and exact successive control versio
     h.calls.filter(({ method }) => method !== "GET"),
     [
       {
-        path: `${packagePath}/pause`,
+        path: holdPath,
         method: "PUT",
-        body: { packageId, expectedControlVersion: 0 },
+        body: undefined,
       },
       {
-        path: `${packagePath}/pause`,
+        path: holdPath,
         method: "DELETE",
-        body: { packageId, expectedControlVersion: 1 },
+        body: undefined,
       },
     ]
   );
@@ -143,7 +138,7 @@ test("Discard waits for the server transaction and refreshes the popup before su
   const order = [];
   const h = harness({
     respond: (path) => {
-      if (path.endsWith("/discard")) order.push("mutation");
+      if (path === discardPath) order.push("mutation");
     },
     onDiscardSucceeded: async () => {
       order.push("refresh");
@@ -158,9 +153,9 @@ test("Discard waits for the server transaction and refreshes the popup before su
     ["success", "warning"]
   );
   assert.deepEqual(h.calls[1], {
-    path: `${packagePath}/discard`,
+    path: discardPath,
     method: "PUT",
-    body: { packageId },
+    body: undefined,
   });
   assert.equal(h.session.projection(), null);
   h.session.destroy();
@@ -267,9 +262,9 @@ test("Accept retires only the exact rejected delivery and package", async () => 
   assert.equal(h.session.projection().primaryAction, "accept");
   assert.equal(await h.session.invoke("accept"), true);
   assert.deepEqual(h.calls[1], {
-    path: `${packagePath}/discard`,
+    path: discardPath,
     method: "PUT",
-    body: { packageId, rejectedDeliveryIds: [deliveryId] },
+    body: { rejectedDeliveryIds: [deliveryId] },
   });
   assert.equal(retired, 1);
   assert.equal(await h.session.invoke("accept"), false);
@@ -302,7 +297,7 @@ test("a conflicting or late rejection write cannot retire another selection", as
       actions: { RejectedDeliveryIds: [deliveryId] },
     }),
     respond: (path) =>
-      path.endsWith("/discard")
+      path === discardPath
         ? new Promise((resolve) => {
             finish = resolve;
           })
@@ -335,7 +330,7 @@ test("ENC member hold and release are ignored even if a stale server advertises 
   assert.equal(await h.session.invoke("s57:Release"), false);
   assert.equal(h.calls.length, 1);
   assert.equal(await h.session.invoke("pause"), true);
-  assert.equal(h.calls[1].path, `${packagePath}/pause`);
+  assert.equal(h.calls[1].path, holdPath);
   h.session.destroy();
 });
 
@@ -416,22 +411,22 @@ test("validation recovery queues the exact single-member package without publica
     memberNames: { s101: "PRIMARY" },
     snapshot: fixture({
       packageFields: { S57: null },
-      availableActions: ["RetryValidation"],
+      availableActions: ["Validate"],
       actions: { PublicationDatasetNames: [] },
     }),
     respond: (path) =>
-      path.endsWith("/validation/retry")
+      path === validatePath
         ? { success: true, status: 202, data: { jobId: deliveryId } }
         : undefined,
   });
   await h.session.start();
-  assert.equal(h.session.projection().primaryAction, "retryValidation");
+  assert.equal(h.session.projection().primaryAction, "validate");
   assert.equal(h.session.projection().actionEligibility.send, false);
-  assert.equal(await h.session.invoke("retryValidation"), true);
+  assert.equal(await h.session.invoke("validate"), true);
   assert.deepEqual(h.calls[1], {
-    path: `${packagePath}/validation/retry`,
+    path: validatePath,
     method: "POST",
-    body: { packageId },
+    body: undefined,
   });
   h.session.destroy();
 });

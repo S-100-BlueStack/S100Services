@@ -240,7 +240,7 @@ test("Analyze loads public metadata and validation history while retaining sourc
         : { Data: { Name: "PRODUCT", Edition: 3, Update: 2, Status: 11 } };
     },
   });
-  assert.deepEqual(calls, ["products/PRODUCT", "products/PRODUCT/artifacts/history"]);
+  assert.deepEqual(calls, ["products/PRODUCT", "artifact/PRODUCT/history"]);
   assert.deepEqual(product.aoiGeometry, geometry);
   assert.equal(product.edition, 3);
   assert.equal(product.status, 11);

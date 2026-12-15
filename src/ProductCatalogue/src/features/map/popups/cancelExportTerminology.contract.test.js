@@ -37,7 +37,7 @@ test("retired Cancel Export popup action leaves the normalized backend wire cont
   assert.match(actionAvailability, /Cancel Export requires an unverified candidate/);
 
   assert.match(exportApi, /export async function exportRollback\(datasetName\)/);
-  assert.match(exportApi, /packages.+\/discard/);
+  assert.match(exportApi, /products.+\/discard\?productSpecification=S-101/);
   assert.match(exportApi, /products.+\/discard\?productSpecification=/);
   assert.match(productJob, /ROLLBACK: "CancelExport"/);
   assert.match(operationState, /ROLLBACK: "rollback"/);
