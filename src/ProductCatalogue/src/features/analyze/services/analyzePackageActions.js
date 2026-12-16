@@ -7,7 +7,7 @@ import { resolveProductContext } from "../../products/domain/productContext.js";
 /**
  * Analyze owns these sessions independently of the Main Map popup. Only a
  * source-resolved, active Package with matching member identities may start
- * a backend action read; a UI control never grants its own permission.
+ * a backend action read; selected inactive sources observe jobs only.
  */
 export function createAnalyzePackageActions({
   getProduct,
@@ -42,7 +42,7 @@ export function createAnalyzePackageActions({
       sessions.get(entry.key) === entry &&
       getProduct?.(entry.key) === entry.product &&
       isEnabled?.(entry.product) === true &&
-      resolvePackageIdentity(entry.product)?.active === true
+      resolvePackageIdentity(entry.product)?.active === entry.active
     );
   }
 
@@ -58,7 +58,7 @@ export function createAnalyzePackageActions({
     }
     for (const [key, entry] of sessions) {
       const next = current.get(key);
-      if (next?.product !== entry.product || next.identity.active !== true) {
+      if (next?.product !== entry.product || next.identity.active !== entry.active) {
         sessions.delete(key);
         entry.session.destroy();
         changed = true;
@@ -66,29 +66,34 @@ export function createAnalyzePackageActions({
     }
     for (const [key, { product, identity }] of current) {
       if (identity.active !== true || sessions.has(key)) continue;
-      const entry = { key, product, session: null };
-      entry.session = createSession({
-        sourceName: identity.sourceName,
-        identityKey: identity.productIdentityKey,
-        memberNames: identity.memberNames,
-        hasActivePackage: () => isEntryCurrent(entry),
-        isCurrent: () => isEntryCurrent(entry),
-        onChange: () => {
-          if (isEntryCurrent(entry)) notify();
-        },
-        // Refresh after invoke() returns so the successful server result can
-        // publish its notice before Analyze replaces the accepted Product.
-        onTerminal: () => {
-          if (isEntryCurrent(entry)) void refreshEntry(entry);
-        },
-        onDiscardSucceeded: () => true,
-        onAcknowledgeSucceeded: () => true,
-      });
-      sessions.set(key, entry);
+      const entry = createEntry(product, identity);
       changed = true;
       void entry.session.start();
     }
     if (changed) notify();
+  }
+
+  function createEntry(product, identity) {
+    const entry = { key: identity.key, product, active: identity.active, session: null };
+    entry.session = createSession({
+      sourceName: identity.sourceName,
+      identityKey: identity.productIdentityKey,
+      memberNames: identity.memberNames,
+      hasActivePackage: () => entry.active && isEntryCurrent(entry),
+      isCurrent: () => isEntryCurrent(entry),
+      onChange: () => {
+        if (isEntryCurrent(entry)) notify();
+      },
+      // Refresh after invoke() returns so the successful server result can
+      // publish its notice before Analyze replaces the accepted Product.
+      onTerminal: () => {
+        if (isEntryCurrent(entry)) void refreshEntry(entry);
+      },
+      onDiscardSucceeded: () => true,
+      onAcknowledgeSucceeded: () => true,
+    });
+    sessions.set(entry.key, entry);
+    return entry;
   }
 
   function actionsFor(product) {
@@ -100,6 +105,7 @@ export function createAnalyzePackageActions({
     const current = entry?.product === product && isEntryCurrent(entry);
     const projection = current ? entry.session.projection() : null;
     const verified =
+      identity.active &&
       projection?.verified === true &&
       projection.identityKey === identity.productIdentityKey &&
       projection.liveVerified === true;
@@ -131,13 +137,31 @@ export function createAnalyzePackageActions({
   }
 
   function observeGraphic(graphic, connected) {
-    const entry = graphicEntry(graphic);
-    if (!entry) return;
+    if (destroyed) return;
+    let entry = graphicEntry(graphic);
+    if (!entry) {
+      const product = resolveGraphicProduct(graphic);
+      const identity = resolvePackageIdentity(product);
+      if (
+        !identity ||
+        identity.active ||
+        sessions.has(identity.key) ||
+        getProduct?.(identity.key) !== product
+      )
+        return;
+      entry = createEntry(product, identity);
+    }
     const token = {};
     entry.selection = token;
     entry.session.select?.(true, () => connected() && graphicEntry(graphic) === entry);
     return () => {
-      if (entry.selection === token) entry.session.select?.(false);
+      if (entry.selection !== token) return;
+      entry.session.select?.(false);
+      if (!entry.active && sessions.get(entry.key) === entry) {
+        sessions.delete(entry.key);
+        entry.session.destroy();
+        notify();
+      }
     };
   }
 
@@ -183,7 +207,7 @@ export function createAnalyzePackageActions({
   }
 
   async function invoke(entry, operation, anchorElement) {
-    if (!entry || !isEntryCurrent(entry) || (anchorElement && !anchorElement.isConnected))
+    if (!entry?.active || !isEntryCurrent(entry) || (anchorElement && !anchorElement.isConnected))
       return false;
     if (operation === "discard" || operation === "accept") {
       const acceptingResults = operation === "accept";

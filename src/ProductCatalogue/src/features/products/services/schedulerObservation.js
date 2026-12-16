@@ -2,6 +2,8 @@ import {
   jobIssueMessage,
   jobMessage,
   matchesOwner,
+  matchesSourceSnapshot,
+  sameName,
   sameJob,
   schedulerRecord,
   unavailable,
@@ -30,11 +32,11 @@ function createChannel(request, owner, remove) {
   const abort = new AbortController();
   const query = new URLSearchParams({
     active: "true",
-    ...(owner.packageId
-      ? { packageId: owner.packageId, packageName: owner.packageName }
+    ...(owner.packageName
+      ? { packageName: owner.packageName }
       : { datasetName: owner.datasetName, productSpecification: "S-102" }),
   });
-  const publication = owner.packageId ? "PublishDataset" : "PublishBathymetricSurface";
+  const publication = owner.packageName ? "PublishDataset" : "PublishBathymetricSurface";
   let timer;
   let pending;
   let failures = 0;
@@ -86,11 +88,15 @@ function createChannel(request, owner, remove) {
     return response.data;
   }
 
+  function matchesObservation(job) {
+    return matchesSourceSnapshot(job, owner) || matchesOwner(job, owner);
+  }
+
   async function read(id) {
     const job = schedulerRecord(await get(`jobs/${encodeURIComponent(id)}`));
     const previous = known.get(id);
     if (
-      !matchesOwner(job, owner) ||
+      !matchesObservation(job) ||
       job.jobId !== id ||
       (previous && !sameJob(previous, job)) ||
       (id === accepted && job.jobType !== publication)
@@ -121,12 +127,25 @@ function createChannel(request, owner, remove) {
     if (!accepted) {
       const rows = await get(`jobs?${query}`);
       if (!Array.isArray(rows) || rows.length > 100) throw new Error(unavailable);
+      const seen = new Set();
       for (const row of rows) {
         const job = schedulerRecord(row);
+        if (!job || !["Pending", "Running"].includes(job.status) || seen.has(job.jobId)) {
+          invalid = true;
+          continue;
+        }
+        seen.add(job.jobId);
+        // Name-scoped discovery can include jobs for an earlier Package generation.
+        // Never ignore a conflicting identity for an already tracked job.
         if (
-          !matchesOwner(job, owner) ||
-          !["Pending", "Running"].includes(job.status) ||
-          active.has(job.jobId) ||
+          sameName(job.packageName, owner.packageName) &&
+          job.packageId != null &&
+          job.packageId !== owner.packageId &&
+          !known.has(job.jobId)
+        )
+          continue;
+        if (
+          !matchesObservation(job) ||
           (known.has(job.jobId) && !sameJob(known.get(job.jobId), job))
         ) {
           invalid = true;
@@ -169,13 +188,15 @@ function createChannel(request, owner, remove) {
       // statuses remain authoritative for the underlying operation.
       lastIssue = "";
     }
+    // Exact-ID follow can leave other known jobs unread. Only this poll can attest to a delay.
+    const activeIssues = new Set([...active.values()].map(jobIssueMessage).filter(Boolean));
     const messages = [...new Set([...terminal, ...jobs].map(jobMessage))];
     const wasUnavailable = failures > 0;
     failures = invalid ? failures + 1 : 0;
     publish(
       {
         message: invalid ? unavailable : messages.join(" · ") || lastTerminal,
-        issue: invalid ? unavailable : lastIssue,
+        issue: invalid ? unavailable : [lastIssue, ...activeIssues].filter(Boolean).join(" · "),
         blocked: invalid || jobs.some((job) => job.jobType === publication),
         terminal: finished,
       },
@@ -201,7 +222,7 @@ function createChannel(request, owner, remove) {
         if (!live()) return;
         if (epoch !== version) return run();
         nextRead = started + interval * 2 ** Math.min(failures, 2);
-        if (owner.packageId) timer = setTimeout(run, interval * 2 ** Math.min(failures, 2));
+        if (owner.packageName) timer = setTimeout(run, interval * 2 ** Math.min(failures, 2));
       });
     return pending;
   }

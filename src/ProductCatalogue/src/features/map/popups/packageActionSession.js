@@ -1,5 +1,5 @@
 import { createSessionJobs } from "./sessionJobs.js";
-import { validId, unavailable } from "../../products/domain/schedulerJob.js";
+import { field, sameName, validId, unavailable } from "../../products/domain/schedulerJob.js";
 import { apiRequest } from "../../../shared/api/apiClient.js";
 import { getApiResultErrorMessage } from "../../../shared/api/apiResult.js";
 import {
@@ -56,8 +56,12 @@ export function createPackageActionSession({
   let visible = () => true;
   const jobs = createSessionJobs({
     request,
-    current: () =>
-      current() && selected && visible() && !hasRetiredPackage && hasActivePackage() === true,
+    current: (owner) =>
+      current() &&
+      selected &&
+      visible() &&
+      !hasRetiredPackage &&
+      (!owner.packageId || hasActivePackage() === true),
     publish,
     reconcile: () => {
       if (!busy) void refresh();
@@ -176,7 +180,8 @@ export function createPackageActionSession({
     if (hasActivePackage() !== true) {
       snapshot = null;
       simulatedAccept = false;
-      jobs.stop();
+      if (selected) jobs.attach({ packageName: sourceName });
+      else jobs.stop();
       restrictionCode = "PACKAGE_NOT_FOUND";
       publish();
       return false;
@@ -190,13 +195,23 @@ export function createPackageActionSession({
         signal: abort.signal,
       });
       if (!current() || id !== requestId) return false;
+      if (hasActivePackage() !== true) return refresh();
       snapshot = response.success ? validate(response.data) : null;
+      const pkg = field(field(response.data, "data"), "package");
+      const sourceWithoutPackage =
+        response.success &&
+        field(pkg, "hasActivePackage") === false &&
+        field(pkg, "packageId") == null &&
+        sameName(field(pkg, "sourceDatasetName"), sourceName);
       const packageMissing =
+        sourceWithoutPackage ||
         response.data?.packageAvailable === false ||
         response.data?.PackageAvailable === false ||
         response.status === 404;
-      if (snapshot && selected) jobs.attach(snapshot.owner);
-      if (packageMissing || (response.success && !snapshot)) jobs.stop();
+      if (sourceWithoutPackage) snapshot = null;
+      if (sourceWithoutPackage && selected) jobs.attach({ packageName: sourceName });
+      else if (packageMissing || (response.success && !snapshot)) jobs.stop();
+      else if (snapshot && selected) jobs.attach(snapshot.owner);
       restrictionCode =
         snapshot?.restrictionCode ??
         (packageMissing ? "PACKAGE_NOT_FOUND" : "PACKAGE_STATE_UNAVAILABLE");

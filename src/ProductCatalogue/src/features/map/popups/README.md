@@ -833,9 +833,13 @@ popup session and focus. S-102 uses its independent action session and retains
 ### Scheduler job observation and popup presentation
 
 Package and member statuses (or standalone Status) are the primary workflow display.
-Pending, Running and Succeeded jobs do not add a Jobs row in Main Map or Analyze.
+Routine Pending, retry, Running and Succeeded jobs add no row in Main Map or Analyze.
 A compact **Job issue** row is shown only for exceptional observation feedback:
-failed, cancelled or superseded jobs, or unavailable job status. It updates in place
+failed, cancelled or superseded jobs, unavailable job status, or a current server
+warning. Pending jobs with `LongPending` show “waiting 5+ min” and add “no recent
+claim observed” only for `NotRecentlyObserved`. Running jobs with `LeaseExpired`
+show “execution lease expired”. These warnings identify the operation and any ENC
+member standard. They clear when the observation clears. The row updates in place
 without replacing metadata or focused controls. Successful job execution does not
 establish successful validation or publication. Popup body text uses the application
 font, normal-weight metadata values and medium-weight labels. Package status,
@@ -846,7 +850,11 @@ color. Terminal issue text identifies the affected operation and, for an ENC
 member job, the standard. Only recognized public failure codes add explanatory
 text; otherwise the operation outcome is shown without inventing a cause.
 The selected owner discovers active
-work independently of Product freshness. A validated HTTP 202 starts exact-ID observation
+work independently of Product freshness. ENC discovery uses the canonical PackageName
+to include an unbound ExportDataset snapshot before Package receipt. When there is no
+active Package, the popup observes only the source snapshot, without requesting
+Package action status or granting Package actions. A validated Package status replaces
+source-only observation; jobs of another Package generation do not establish ownership. A validated HTTP 202 starts exact-ID observation
 and refreshes action eligibility in every mounted consumer of that owner. Newly
 discovered active jobs and changes in their state or cancellation flag also refresh
 authority; unchanged observations do not. Only terminal evidence requests the shared
@@ -856,6 +864,5 @@ remain available when the refreshed backend snapshot explicitly allows them. A f
 action snapshot is required after terminal evidence or recovery.
 Closing the popup releases its subscription. Reopening discovers active work again.
 Legacy Hangfire discovery and simulated Send examples above do not govern these sessions.
-
 
 **Batch 4 contract update:** Current publication admission uses `AvailableActions` and the Windows `productmanager:distribute` policy, without an operator key. The existing publish route and operator rejection controls are unchanged. External decisions use `PUT /datasets/{datasetName}/publications/acknowledge?productSpecification=...`; exceptional transfer recovery uses `PUT /jobs/{jobId}/transfers/{deliveryId}/reconcile?datasetName=...&productSpecification=...`. These privileged evidence operations are not ordinary GUI rejection acknowledgement. Earlier operator-key and mailbox route descriptions above are historical, not current contracts. Automatic provider ingestion and a dedicated evidence/reconciliation UI remain outstanding.

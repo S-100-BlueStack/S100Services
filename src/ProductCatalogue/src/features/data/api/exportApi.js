@@ -28,9 +28,12 @@ export async function exportRollback(datasetName) {
   if (!target.success) return target;
   const { packageName, datasetName: canonicalName, specification } = target.data;
   if (packageName) {
-    return apiRequest(`products/${encodeURIComponent(packageName)}/discard?productSpecification=S-101`, {
-      method: "PUT",
-    });
+    return apiRequest(
+      `products/${encodeURIComponent(packageName)}/discard?productSpecification=S-101`,
+      {
+        method: "PUT",
+      }
+    );
   }
   return apiRequest(
     `products/${encodeURIComponent(canonicalName)}/discard?productSpecification=${encodeURIComponent(specification)}`,

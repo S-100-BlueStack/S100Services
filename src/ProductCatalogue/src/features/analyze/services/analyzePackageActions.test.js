@@ -462,3 +462,84 @@ test("Analyze Accept confirmation does not survive a removed Package", async () 
   assert.deepEqual(h.sessions[0].invokes, []);
   h.manager.destroy();
 });
+
+test("Analyze observes an inactive Package source only while its validated Graphic is selected", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let product = packageProduct({ active: false });
+  const context = createWorkspaceProductContext({
+    sourceId: "s101",
+    datasetName: memberNames[0],
+    productKey: memberNames[0],
+    productType: "electronic-product",
+    capabilities: { analyze: true },
+    workUnit: product.workUnit,
+    data: { attributes: product.productContext.data.attributes },
+  });
+  product = { ...product, productContext: context };
+  const layer = {
+    visible: true,
+    appAnalyzeWorkUnitKey: product.workUnit.identityKey,
+    graphics: [],
+  };
+  const graphic = { layer, attributes: createProductContextIdentityAttributes(context) };
+  layer.graphics.push(graphic);
+  assert.equal(registerGraphicProductContext(graphic, context), true);
+  let overdue = true;
+  const requests = [];
+  const manager = createAnalyzePackageActions({
+    getProduct: (key) => (key === product.workUnit.identityKey ? product : null),
+    getProducts: () => [product],
+    isEnabled: () => true,
+    isCurrentGraphicLayer: (candidate) => candidate === layer,
+    createSession: (config) =>
+      createPackageActionSession({
+        ...config,
+        notify: {},
+        request: async (path) => {
+          requests.push(path);
+          assert.equal(path, "jobs?active=true&packageName=101DK001A");
+          return {
+            success: true,
+            status: 200,
+            data: [
+              {
+                JobId: "02e30bdf-92c8-4ee9-953d-98326b5b8586",
+                OperationId: "3bbc3ab8-ee69-429c-9ebb-0685762aabad",
+                JobType: "ExportDataset",
+                State: "Pending",
+                PackageName: memberNames[0],
+                PackageId: null,
+                DatasetName: null,
+                ProductSpecification: null,
+                RevisionId: null,
+                LongPending: overdue,
+                CapabilityObservation: "NotRecentlyObserved",
+              },
+            ],
+          };
+        },
+      }),
+  });
+  const flush = () => new Promise((resolve) => setImmediate(resolve));
+  try {
+    manager.reconcile([product], [product.datasetName]);
+    assert.deepEqual(requests, []);
+    const release = manager.observeGraphic(graphic, () => true);
+    await flush();
+    assert.equal(manager.jobIssue(graphic), "Export waiting 5+ min: no recent claim observed");
+    assert.ok(manager.actionsForGraphic(graphic).every((action) => action.disabled));
+    assert.equal(await manager.actionsForGraphic(graphic)[0].onClick({}), false);
+    overdue = false;
+    t.mock.timers.tick(15000);
+    await flush();
+    assert.equal(manager.jobIssue(graphic), "");
+    release();
+    const count = requests.length;
+    t.mock.timers.tick(90000);
+    await flush();
+    assert.equal(requests.length, count);
+    assert.equal(manager.jobIssue(graphic), undefined);
+  } finally {
+    manager.destroy();
+  }
+});

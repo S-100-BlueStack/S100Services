@@ -1475,5 +1475,4 @@ Product-scoped, provider-provenance report-link contract was verified for
 Analyze, Review or Dashboard. See
 [PC-ICENC-01 integration gaps](docs/pc-icenc-01-backend-gaps.md).
 
-
 **Batch 4 contract update:** Current publication admission uses `AvailableActions` and the Windows `productmanager:distribute` policy, without an operator key. The existing publish route and operator rejection controls are unchanged. External decisions use `PUT /datasets/{datasetName}/publications/acknowledge?productSpecification=...`; exceptional transfer recovery uses `PUT /jobs/{jobId}/transfers/{deliveryId}/reconcile?datasetName=...&productSpecification=...`. These privileged evidence operations are not ordinary GUI rejection acknowledgement. Earlier operator-key and mailbox route descriptions above are historical, not current contracts. Automatic provider ingestion and a dedicated evidence/reconciliation UI remain outstanding.

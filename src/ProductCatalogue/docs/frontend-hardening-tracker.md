@@ -107,13 +107,20 @@ Dataset sessions observe API-owned Scheduler jobs independently of Product statu
 STATUS-01 remains accepted. See the [Product job owner](../src/features/products/README.md)
 for the read lifecycle.
 
-PC-SCHEDULER-JOBS-01-UI-FINAL is a presentation follow-up on that baseline, pending local
-browser acceptance. Routine job rows are removed, popup typography and alignment are refined,
-and manual refresh retains a fixed timestamp slot with CSS-only progress dots. The developer
-accepted typography and the refresh indicator on v1. The v2 correction aligns Activity and
-Job issue with the Package status summary layout and adds known public failure-code context.
-The Scheduler observation lifecycle and backend contracts remain unchanged. CAPABILITIES-01, DASHBOARD-01
-and CLEANUP-01 remain deferred.
+PC-SCHEDULER-JOBS-01-UI-FINAL was developer-accepted and committed at
+`a0cca3cd610a04302c7cc19c905ec83421697b0b`. Routine job rows are hidden. Activity
+and Job issue follow the Package status summary layout with refined typography
+and public failure-code context. Manual refresh retains a fixed timestamp slot
+with CSS-only progress dots.
+
+PC-SCHEDULER-CAPABILITIES-01-CORRECTION-01 (v2) is a candidate awaiting local acceptance.
+ENC source snapshot jobs with a null PackageId are observed by canonical PackageName
+in the selected Main Map or Analyze popup, including before Package receipt.
+Package action authority and bound job ownership remain unchanged. The existing
+Job issue row shows server-reported overdue Pending jobs and expired Running leases.
+Claim observations never determine Scheduler availability or gate admission.
+Polling, action authority and backend contracts are unchanged. DASHBOARD-01 and
+CLEANUP-01 remain deferred.
 
 **PC-TOOLTIP-REVIEW-01** was developer-tested, accepted and committed at
 `56b883895f1b78254de5db40ef8623df377819d1`. See the [tooltip contract](../src/shared/ui/tooltips/README.md).

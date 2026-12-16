@@ -263,7 +263,10 @@ and the shared session enables Accept only when the current backend snapshot ret
 Product cannot dispatch.
 
 The controller destroys sessions when Products are removed, disabled, replaced or the page
-is destroyed. Only an attached, selected Graphic observes Scheduler jobs.
+is destroyed. Only an attached, selected Graphic observes Scheduler jobs. A resolved
+inactive ENC work unit starts a source-only observer lazily on popup selection, not
+during Analyze loading. It reads no Package action status, grants no actions and is
+destroyed on selection release.
 The popup displays authoritative Product statuses and exceptional job feedback only. Opening revalidates the action snapshot. Send admission preserves
 the Product and observer. Verified terminal evidence triggers targeted Product refresh.
 Closing or replacing the selection releases observation. Successful Pause/Resume/Discard/Accept

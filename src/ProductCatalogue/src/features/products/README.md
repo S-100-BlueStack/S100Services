@@ -103,12 +103,18 @@ candidate reports remain recoverable through Git history.
 `domain/schedulerJob.js` normalizes ExportDataset, ValidateDataset, PublishDataset,
 CatalogueDataset, ExportBathymetricSurface and PublishBathymetricSurface. Stored records
 retain the exact public job identity. A Package-only job keeps its dataset null. An
-ENC source snapshot can also have a null PackageId; it does not belong to an existing
-Package observer solely because its canonical name matches. The legacy
+ENC source snapshot can also have a null PackageId. Source observation matches only
+ExportDataset with the canonical PackageName and null PackageId, DatasetName,
+ProductSpecification and RevisionId; it does not establish Package ownership. The legacy
 simulation contract still applies to untyped Send records. Browser storage grants no actions.
 
 `services/schedulerObservation.js` shares reads only among mounted owners using the same
-transport and exact target. One read chain runs at a time. Discovery stops on final release.
+transport and exact target. ENC discovery uses the canonical PackageName so it can see
+pre-Package snapshots, including while an existing Package is retained. Bound jobs
+still require the current Package and member/revision identity; valid jobs of other
+Package generations are ignored unless they conflict with a tracked ID. An unbound
+source observer grants no Package actions. S-102 discovery is unchanged.
+One read chain runs at a time. Discovery stops on final release.
 Known IDs absent from discovery require individual verification. At most eight IDs are retained
 per owner. Overflow or invalid evidence yields unavailable status. The 15-second cadence matches
 the standalone popup clock. Read failures slow retries to 30 then 60 seconds. A read times out
@@ -121,6 +127,20 @@ feedback, with recognized public failure-code explanations and exact ENC member
 standard where available. Unknown failure details are not exposed as raw text.
 Observation, terminal notices, and authoritative action reconciliation continue
 independently of its visibility.
+
+The wire and stored formats accept camelCase and PascalCase. Only boolean
+`LongPending` and `LeaseExpired` values and exact `Busy`, `RecentlyObserved` or
+`NotRecentlyObserved` strings for `CapabilityObservation` survive normalization.
+Missing or unsupported values become null. Conflicting field casings still invalidate
+the record. Pending delays use the server's five-minute threshold from current
+availability, including retry backoff. Running lease expiry also uses server time.
+Claim evidence describes a job type and cannot establish worker availability.
+
+Only jobs verified in the current poll contribute active issues. Exact publication
+follow can temporarily skip other known IDs. Unavailable status takes precedence.
+Active issues clear on recovery and can coexist with terminal issues from the same
+poll. Advisory changes alone never refresh action authority, affect Send eligibility
+or emit terminal events. The API still owns admission and `AvailableActions`.
 
 ## Legacy jobs and mutations (historical compatibility)
 

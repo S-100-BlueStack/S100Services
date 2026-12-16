@@ -92,13 +92,23 @@ function setup(t, standalone = false) {
   const model = {
     actions: ["Publish", "Pause", "Hold"],
     packageId,
+    active: true,
     rows: [],
     byId: ok(job),
     admission: ok({ jobId, ...(standalone ? surface : enc) }, 202),
   };
   const request = async (path, options) => {
     calls.push({ path, ...options });
-    if (path.startsWith("jobs?")) return ok(model.rows);
+    if (path.startsWith("jobs?")) {
+      if (model.pendingRows) return model.pendingRows;
+      const filter = new URLSearchParams(path.split("?")[1]).get("packageId");
+      return ok(
+        model.rows.filter(
+          (row) => !model.sourceName || !filter || (row.packageId ?? row.PackageId) === filter
+        )
+      );
+    }
+    if (path === "jobs/02e30bdf-92c8-4ee9-953d-98326b5b8586") return model.snapshotById;
     if (path === "jobs/" + jobId) {
       if (model.byId instanceof Error) throw model.byId;
       return model.byId;
@@ -115,8 +125,8 @@ function setup(t, standalone = false) {
           : {
               package: {
                 packageId: model.packageId,
-                sourceDatasetName: "CELL",
-                s101: { datasetName: "CELL" },
+                sourceDatasetName: model.sourceName ?? "CELL",
+                s101: { datasetName: model.sourceName ?? "CELL" },
                 s57: { datasetName: "SECOND", status: "Error" },
               },
               packageControl: { packageId: model.packageId, paused: false, controlVersion: 1 },
@@ -124,7 +134,7 @@ function setup(t, standalone = false) {
       },
     });
   };
-  function open(observe = true) {
+  function open(observe = true, onChange) {
     const session = standalone
       ? createDatasetActionSession({
           datasetName: "CELL",
@@ -133,9 +143,11 @@ function setup(t, standalone = false) {
           onError: () => {},
         })
       : createPackageActionSession({
-          sourceName: "CELL",
-          memberNames: { s101: "CELL", s57: "SECOND" },
+          sourceName: model.sourceName ?? "CELL",
+          hasActivePackage: () => model.active,
+          memberNames: { s101: model.sourceName ?? "CELL", s57: "SECOND" },
           observe,
+          onChange,
           request,
           notify: { info: (message) => notices.push(message) },
         });
@@ -162,7 +174,7 @@ test("two selections share a clock, keep Pending past 30s and reconcile one exac
   const b = open();
   await Promise.all([a.start(), b.start()]);
   assert.equal(reads().length, 1);
-  assert.equal(reads()[0].path, `jobs?active=true&packageId=${packageId}&packageName=CELL`);
+  assert.equal(reads()[0].path, "jobs?active=true&packageName=CELL");
   await advance();
   assert.equal(reads().length, 2);
   assert.equal(await a.invoke("send"), true);
@@ -237,6 +249,8 @@ for (const [failure, expected] of [
     await advance();
     assert.equal(session.jobIssue(), expected);
     assert.equal(session.jobMessage(), "Publication job failed");
+    await advance();
+    assert.equal(session.jobIssue(), expected);
   });
 }
 
@@ -578,4 +592,384 @@ test("job transitions refresh action authority once without increasing steady-st
   await advance(60000);
   assert.equal(statusReads(), 5);
   assert.equal(reads().length, 8);
+});
+
+const validation = {
+  ...job,
+  jobType: "ValidateDataset",
+  datasetName: "CELL",
+  productSpecification: "S-101",
+  revisionId,
+};
+
+test("Scheduler advisories survive storage only as public typed values", () => {
+  for (const observation of ["Busy", "RecentlyObserved", "NotRecentlyObserved"]) {
+    const wire = {
+      ...job,
+      LongPending: true,
+      LeaseExpired: false,
+      CapabilityObservation: observation,
+    };
+    const record = createProductJobRecord({ response: normalizeScheduledJob(wire) });
+    assert.equal(record.longPending, true);
+    assert.equal(record.leaseExpired, false);
+    assert.equal(record.capabilityObservation, observation);
+    assert.deepEqual(normalizeStoredProductJob(JSON.parse(JSON.stringify(record))), record);
+    assert.equal(normalizeScheduledJob({ ...wire, longPending: false }), null);
+    assert.equal(normalizeScheduledJob({ ...wire, State: "Failed" }), null);
+    assert.equal(normalizeScheduledJob({ ...wire, JobId: revisionId }), null);
+  }
+  for (const value of [undefined, null, 1, "true", {}, ["Busy"], "private diagnostic"]) {
+    const record = normalizeScheduledJob({
+      ...job,
+      longPending: value,
+      leaseExpired: value,
+      capabilityObservation: value,
+    });
+    assert.equal(record.longPending, null);
+    assert.equal(record.leaseExpired, null);
+    assert.equal(record.capabilityObservation, null);
+    assert.equal(record.label, "Publication queued");
+  }
+});
+
+test("shared ENC advisory changes only update feedback on the existing clock", async (t) => {
+  const { open, model, calls, advance, notices } = setup(t);
+  const events = [];
+  const previous = globalThis.window;
+  globalThis.window = { dispatchEvent: (event) => events.push(event.type) };
+  t.after(() => {
+    if (previous === undefined) delete globalThis.window;
+    else globalThis.window = previous;
+  });
+  const retry = {
+    ...validation,
+    attempt: 2,
+    awaitingRetry: true,
+    availableAtUtc: "1970-01-01T00:00:00Z",
+  };
+  model.rows = [retry];
+  const updates = [];
+  const a = open(true, () => updates.push(a.jobIssue()));
+  const b = open();
+  await Promise.all([a.start(), b.start()]);
+  await flush();
+  const waiting = "S-101 Validation waiting 5+ min";
+  const overdue = { longPending: true };
+  const running = { state: "Running" };
+  assert.equal(a.jobIssue(), "");
+  for (const [change, issue] of [
+    [{ leaseExpired: true, longPending: "true" }, ""],
+    [
+      { ...overdue, capabilityObservation: "NotRecentlyObserved" },
+      waiting + ": no recent claim observed",
+    ],
+    [{ ...overdue, capabilityObservation: "Busy" }, waiting],
+    [{ ...overdue, capabilityObservation: "RecentlyObserved" }, waiting],
+    [{ ...overdue, capabilityObservation: "notrecentlyobserved" }, waiting],
+    [overdue, waiting],
+    [{ longPending: false, capabilityObservation: "NotRecentlyObserved" }, ""],
+    [{ ...running, longPending: true, leaseExpired: 1 }, ""],
+    [{ ...running, leaseExpired: true }, "S-101 Validation: execution lease expired"],
+    [running, ""],
+  ]) {
+    const before = calls.length;
+    const transition = change.state && a.jobMessage() === "Validation queued";
+    model.rows = [{ ...retry, ...change }];
+    await advance(14999);
+    assert.equal(calls.length, before);
+    await advance(1);
+    const tick = calls.slice(before);
+    assert.equal(tick.filter(({ path }) => path.startsWith("jobs?")).length, 1);
+    assert.equal(tick.length, transition ? 3 : 1);
+    for (const session of [a, b]) {
+      assert.equal(session.jobIssue(), issue);
+      assert.equal(
+        session.jobMessage(),
+        change.state ? "Validation in progress" : "Validation queued"
+      );
+      assert.equal(session.projection().actionEligibility.send, true);
+      assert.equal(session.projection().actionEligibility.discard, false);
+    }
+  }
+  assert.deepEqual(updates.filter(Boolean), [
+    waiting + ": no recent claim observed",
+    waiting,
+    "S-101 Validation: execution lease expired",
+  ]);
+  assert.equal(updates.at(-1), "");
+  assert.ok(calls.every(({ method }) => method === "GET"));
+  assert.deepEqual(events, []);
+  assert.deepEqual(notices, []);
+});
+
+test("Send accepts 202 without claim evidence and follows only the admitted ID", async (t) => {
+  const { model, open, advance, calls, reads } = setup(t);
+  model.rows = [{ ...validation, jobId: operationId, longPending: true }];
+  const session = open();
+  await session.start();
+  await flush();
+  assert.equal(session.jobIssue(), "S-101 Validation waiting 5+ min");
+  assert.equal(await session.invoke("send"), true);
+  await flush();
+  assert.equal(session.jobIssue(), "");
+  const before = calls.length;
+  model.byId = ok({ ...job, LongPending: true, CapabilityObservation: "NotRecentlyObserved" });
+  await advance();
+  assert.equal(session.jobIssue(), "Publication waiting 5+ min: no recent claim observed");
+  assert.equal(await session.invoke("send"), false);
+  assert.equal(calls.length, before + 1);
+  assert.equal(reads().at(-1).path, "jobs/" + jobId);
+  assert.equal(calls.filter(({ method }) => method === "POST").length, 1);
+  model.byId = ok({ ...job, state: "Running", leaseExpired: true });
+  await advance();
+  assert.equal(session.jobIssue(), "Publication: execution lease expired");
+  model.byId = ok({ ...job, state: "Failed", leaseExpired: true, lastFailure: "ResultRejected" });
+  await advance();
+  assert.equal(session.jobIssue(), "Publication failed: result rejected by API");
+  await advance();
+  assert.equal(session.jobIssue(), "S-101 Validation waiting 5+ min");
+});
+
+for (const state of ["Succeeded", "Failed"]) {
+  test(`current member issues survive a neighboring ${state} without duplicates`, async (t) => {
+    const { model, open, advance } = setup(t);
+    const member = {
+      ...validation,
+      jobId: operationId,
+      jobType: "ExportDataset",
+      datasetName: "SECOND",
+      productSpecification: "S-57",
+      state: "Running",
+      leaseExpired: true,
+    };
+    model.rows = [job, member];
+    const session = open();
+    await session.start();
+    assert.equal(session.jobIssue(), "S-57 Export: execution lease expired");
+    model.rows = [
+      member,
+      { ...validation, jobId: revisionId, longPending: true },
+      { ...member, jobId: packageId },
+    ];
+    model.byId = ok({ ...job, state, lastFailure: "private diagnostic", longPending: true });
+    await advance();
+    const active = "S-57 Export: execution lease expired · S-101 Validation waiting 5+ min";
+    assert.equal(session.jobIssue(), (state === "Failed" ? "Publication failed · " : "") + active);
+    await advance();
+    assert.equal(session.jobIssue(), active);
+    model.rows[0] = { ...member, revisionId: packageId };
+    await advance();
+    assert.equal(session.jobIssue(), "Job status unavailable");
+    model.rows[0] = member;
+    await advance(30000);
+    assert.equal(session.jobIssue(), active);
+  });
+}
+
+test("S-102 advisories share the action tick and cannot grant Publish", async (t) => {
+  const { model, open, advance, calls } = setup(t, true);
+  model.actions = ["Export", "CatalogueDataset"];
+  const catalogue = { ...surface, jobId, operationId, revisionId, jobType: "CatalogueDataset" };
+  model.rows = [{ ...catalogue, state: "Pending" }];
+  const session = open();
+  await session.refresh();
+  await flush();
+  for (const [longPending, issue] of [
+    [true, "Catalogue update waiting 5+ min"],
+    [false, ""],
+  ]) {
+    const before = calls.length;
+    model.rows = [{ ...catalogue, state: "Pending", longPending }];
+    await advance();
+    await Promise.all([session.tick(), session.tick()]);
+    assert.equal(session.jobIssue(), issue);
+    assert.equal(session.available("Export"), true);
+    assert.equal(session.available("CatalogueDataset"), true);
+    assert.equal(await session.invoke("Publish"), false);
+    assert.deepEqual(
+      calls.slice(before).map(({ path }) => path),
+      [
+        "jobs?active=true&datasetName=CELL&productSpecification=S-102",
+        "products/CELL/status?productSpecification=S-102",
+      ]
+    );
+  }
+  assert.ok(calls.every(({ method, path }) => method === "GET" && path.includes("S-102")));
+});
+
+test("retiring the owner drops the issue and ignores late lease evidence on reopen", async (t) => {
+  const { model, open, advance, reads } = setup(t);
+  model.rows = [{ ...job, longPending: true }];
+  const session = open();
+  await session.start();
+  assert.equal(session.jobIssue(), "Publication waiting 5+ min");
+  model.rows = [];
+  const late = Promise.withResolvers();
+  model.byId = late.promise;
+  await advance();
+  session.select(false);
+  assert.equal(session.jobIssue(), "");
+  assert.equal(reads().at(-1).signal.aborted, true);
+  session.destroy();
+  model.packageId = revisionId;
+  const reopened = open();
+  await reopened.start();
+  late.resolve(ok({ ...job, state: "Running", leaseExpired: true }));
+  await flush();
+  assert.equal(reopened.jobIssue(), "");
+  model.rows = [{ ...job, packageId: revisionId, longPending: true }];
+  await advance();
+  assert.equal(reopened.jobIssue(), "Publication waiting 5+ min");
+  reopened.destroy();
+  const count = reads().length;
+  await advance(60000);
+  assert.equal(reads().length, count);
+});
+
+const reportedSnapshot = {
+  JobId: "02e30bdf-92c8-4ee9-953d-98326b5b8586",
+  OperationId: "3bbc3ab8-ee69-429c-9ebb-0685762aabad",
+  JobType: "ExportDataset",
+  State: "Pending",
+  CreatedAtUtc: "2026-12-16T07:20:04.9331468+00:00",
+  AvailableAtUtc: "2026-12-16T07:20:04.9331468+00:00",
+  FinishedAtUtc: null,
+  Attempt: 0,
+  MaxAttempts: 3,
+  CancellationRequested: false,
+  LastFailure: null,
+  LeaseExpired: false,
+  AwaitingRetry: false,
+  LongPending: true,
+  CapabilityObservation: "NotRecentlyObserved",
+  AttemptsExhausted: false,
+  DatasetName: null,
+  ProductSpecification: null,
+  PackageName: "101DK0021733C",
+  PackageId: null,
+  RevisionId: null,
+};
+
+for (const active of [true, false]) {
+  test(`reported pre-Package export is observed with active Package = ${active}`, async (t) => {
+    const { model, open, advance, reads, calls } = setup(t);
+    model.sourceName = reportedSnapshot.PackageName;
+    model.active = active;
+    model.rows = [{ ...reportedSnapshot, LongPending: false }];
+    const session = open();
+    await session.start();
+    assert.equal(session.jobIssue(), "");
+    const before = calls.length;
+    model.rows = [reportedSnapshot];
+    await advance();
+    assert.equal(session.jobIssue(), "Export waiting 5+ min: no recent claim observed");
+    assert.equal(calls.length, before + 1);
+    assert.ok(reads().every(({ path }) => path === "jobs?active=true&packageName=101DK0021733C"));
+    if (!active) {
+      assert.equal(session.projection(), null);
+      assert.equal(await session.invoke("send"), false);
+      assert.ok(calls.every(({ path }) => path.startsWith("jobs")));
+    }
+    model.rows = [{ ...reportedSnapshot, State: "Running", LongPending: false }];
+    await advance();
+    assert.equal(session.jobIssue(), "");
+    model.rows = [];
+    model.snapshotById = ok({ ...reportedSnapshot, State: "Succeeded", LongPending: false });
+    await advance();
+    assert.equal(reads().at(-1).path, "jobs/" + reportedSnapshot.JobId);
+    assert.equal(session.jobIssue(), "");
+    session.destroy();
+    const count = reads().length;
+    await advance(90000);
+    assert.equal(reads().length, count);
+  });
+}
+
+test("source discovery ignores another Package generation but rejects conflicting IDs", async (t) => {
+  const { model, open, advance } = setup(t);
+  model.sourceName = reportedSnapshot.PackageName;
+  const foreign = { ...job, packageName: model.sourceName, packageId: revisionId };
+  model.rows = [reportedSnapshot, foreign];
+  const session = open();
+  await session.start();
+  assert.equal(session.jobIssue(), "Export waiting 5+ min: no recent claim observed");
+  model.rows = [reportedSnapshot, { ...foreign, jobId: reportedSnapshot.JobId }];
+  await advance();
+  assert.equal(session.jobIssue(), "Job status unavailable");
+});
+
+test("explicit matching no-Package status allows source observation but no mutation", async (t) => {
+  const { model, open, reads } = setup(t);
+  model.sourceName = reportedSnapshot.PackageName;
+  model.rows = [reportedSnapshot];
+  model.status = ok({
+    Data: {
+      Package: {
+        HasActivePackage: false,
+        PackageId: null,
+        SourceDatasetName: model.sourceName,
+      },
+      AvailableActions: ["Publish"],
+    },
+  });
+  const session = open();
+  await session.start();
+  assert.equal(session.jobIssue(), "Export waiting 5+ min: no recent claim observed");
+  assert.equal(session.projection(), null);
+  assert.equal(await session.invoke("send"), false);
+  assert.equal(reads().length, 1);
+});
+
+test("validated Package adoption aborts obsolete source reads and retains exact member ownership", async (t) => {
+  const { model, open, advance, reads } = setup(t);
+  model.sourceName = reportedSnapshot.PackageName;
+  model.active = false;
+  const session = open();
+  await session.start();
+  const late = Promise.withResolvers();
+  model.pendingRows = late.promise;
+  await advance();
+  const old = reads().at(-1);
+  model.pendingRows = null;
+  model.active = true;
+  model.rows = [
+    {
+      ...job,
+      packageName: model.sourceName,
+      jobType: "ValidateDataset",
+      datasetName: model.sourceName,
+      productSpecification: "S-101",
+      revisionId,
+      longPending: true,
+    },
+  ];
+  await session.refresh();
+  await flush();
+  assert.equal(old.signal.aborted, true);
+  assert.equal(session.jobIssue(), "S-101 Validation waiting 5+ min");
+  late.resolve(ok([reportedSnapshot]));
+  await flush();
+  assert.equal(session.jobIssue(), "S-101 Validation waiting 5+ min");
+  assert.equal(session.projection().liveVerified, true);
+});
+
+test("source observation cannot adopt another source, missing member identity or bathymetry", async (t) => {
+  const { model, open, advance } = setup(t);
+  model.sourceName = reportedSnapshot.PackageName;
+  model.active = false;
+  model.rows = [reportedSnapshot];
+  const session = open();
+  await session.start();
+  for (const row of [
+    { ...reportedSnapshot, PackageName: "UNRELATED" },
+    { ...reportedSnapshot, DatasetName: model.sourceName },
+    { ...reportedSnapshot, ProductSpecification: "S-102" },
+  ]) {
+    model.rows = [row];
+    model.snapshotById = ok(row);
+    await advance(60000);
+    assert.equal(session.jobIssue(), "Job status unavailable");
+    assert.equal(session.projection(), null);
+  }
 });

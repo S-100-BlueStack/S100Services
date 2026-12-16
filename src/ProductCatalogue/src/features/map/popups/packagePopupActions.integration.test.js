@@ -285,7 +285,7 @@ function createHarness({ diagnosticLookup = [], readJobs } = {}) {
           { status: 202, headers: { "content-type": "application/json" } }
         );
       }
-      if (url.startsWith("/jobs?active=true&packageId=")) return json([]);
+      if (url.startsWith("/jobs?active=true&packageName=")) return json([]);
       if (url === "/jobs/71ccb411-30f7-4b58-bb85-4af5f6c9872a") {
         return json({
           JobId: "71ccb411-30f7-4b58-bb85-4af5f6c9872a",
@@ -296,7 +296,10 @@ function createHarness({ diagnosticLookup = [], readJobs } = {}) {
           PackageId: actionsSnapshot?.PackageId ?? actionsSnapshot?.packageId,
         });
       }
-      if (url === "/products/PRIMARY/discard?productSpecification=S-101" && options.method === "PUT") {
+      if (
+        url === "/products/PRIMARY/discard?productSpecification=S-101" &&
+        options.method === "PUT"
+      ) {
         discardHandler();
         return new Response(null, { status: 204 });
       }
@@ -473,7 +476,12 @@ test("completed Discard updates current popup attributes without closing the pop
     discardButton.click();
     await h.settle();
     assert.equal(discarded, false);
-    assert.equal(h.requests.filter((item) => item.url === "/products/PRIMARY/discard?productSpecification=S-101").length, 0);
+    assert.equal(
+      h.requests.filter(
+        (item) => item.url === "/products/PRIMARY/discard?productSpecification=S-101"
+      ).length,
+      0
+    );
     confirmation.cancelButton.click();
     await h.settle();
     h.frames();
@@ -513,7 +521,12 @@ test("completed Discard updates current popup attributes without closing the pop
     assert.equal(popup.querySelector(".popup-section"), section);
     assert.equal(popup.querySelectorAll(".popup-action-bar__action")[1], discardButton);
     assert.equal(h.requests.filter((item) => item.url === "/products/PRIMARY").length >= 2, true);
-    assert.equal(h.requests.filter((item) => item.url === "/products/PRIMARY/discard?productSpecification=S-101").length, 1);
+    assert.equal(
+      h.requests.filter(
+        (item) => item.url === "/products/PRIMARY/discard?productSpecification=S-101"
+      ).length,
+      1
+    );
   } finally {
     h.destroy();
   }
@@ -1659,6 +1672,56 @@ test("live S-102 popup reuses one clock, stops on disable and ignores the develo
       element.remove();
       h.notify();
     }
+  } finally {
+    h.destroy();
+  }
+});
+
+test("Main Map shows the unbound export issue without active Package actions", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let overdue = false;
+  const h = createHarness({
+    readJobs: (url) => {
+      if (url !== "/jobs?active=true&packageName=PRIMARY") return [];
+      return [
+        {
+          JobId: "02e30bdf-92c8-4ee9-953d-98326b5b8586",
+          OperationId: "3bbc3ab8-ee69-429c-9ebb-0685762aabad",
+          JobType: "ExportDataset",
+          State: "Pending",
+          PackageName: "PRIMARY",
+          PackageId: null,
+          DatasetName: null,
+          ProductSpecification: null,
+          RevisionId: null,
+          LongPending: overdue,
+          CapabilityObservation: "NotRecentlyObserved",
+        },
+      ];
+    },
+  });
+  try {
+    h.graphic.attributes.hasActivePackage = false;
+    await loadStatuses();
+    const popup = h.open();
+    await h.settle();
+    assert.equal(popup.querySelector(".popup-job-row"), null);
+    overdue = true;
+    t.mock.timers.tick(15000);
+    await h.settle();
+    const issue = popup.querySelector(".popup-job-status");
+    assert.equal(issue?.textContent, "Export waiting 5+ min: no recent claim observed");
+    assert.equal(issue.getAttribute("role"), "status");
+    assert.ok(!h.requests.some(({ url }) => url.endsWith("/status")));
+    overdue = false;
+    t.mock.timers.tick(15000);
+    await h.settle();
+    assert.equal(popup.querySelector(".popup-job-row"), null);
+    h.close();
+    const count = h.requests.filter(({ url }) => url.startsWith("/jobs")).length;
+    t.mock.timers.tick(90000);
+    await h.settle();
+    assert.equal(h.requests.filter(({ url }) => url.startsWith("/jobs")).length, count);
   } finally {
     h.destroy();
   }

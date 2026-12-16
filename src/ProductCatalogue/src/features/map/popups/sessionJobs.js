@@ -13,29 +13,29 @@ export function createSessionJobs({ request, current, publish, reconcile, onTerm
   }
 
   function attach(next) {
-    if (!current() || !next) return;
+    if (!next || !current(next)) return;
     if (JSON.stringify(owner) === JSON.stringify(next)) return;
     stop();
     owner = next;
     observation = observeScheduler({
       request,
       owner,
-      current,
+      current: () => current(next),
       onUpdate(state, refresh, first) {
-        if (!current() || owner !== next) return;
+        if (!current(next) || owner !== next) return;
         if (refresh) reconcile();
         publish();
-        if (state.terminal && current()) {
+        if (state.terminal && current(next) && owner === next) {
           if (first)
             globalThis.window?.dispatchEvent?.(new CustomEvent("pc-package-action-refresh"));
-          if (current()) onTerminal?.(state.terminal);
+          if (current(next) && owner === next) onTerminal?.(state.terminal);
         }
       },
     });
   }
 
   function follow(result) {
-    if (!observation || !current()) return false;
+    if (!observation || !current(owner)) return false;
     const id = publicationId(result, owner);
     void observation.follow(id);
     return Boolean(id);
@@ -46,8 +46,8 @@ export function createSessionJobs({ request, current, publish, reconcile, onTerm
     stop,
     follow,
     blocked: () => observation?.state.blocked ?? false,
-    message: () => observation?.state.message ?? "",
-    issue: () => observation?.state.issue ?? "",
+    message: () => (observation && current(owner) ? observation.state.message : ""),
+    issue: () => (observation && current(owner) ? observation.state.issue : ""),
     tick: () => observation?.tick(),
     ready: () => observation?.ready,
   };

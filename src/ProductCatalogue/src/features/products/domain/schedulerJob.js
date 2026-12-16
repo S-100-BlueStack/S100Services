@@ -44,21 +44,31 @@ export function jobMessage(job) {
   return type && suffix ? `${type[1]} ${suffix}` : unavailable;
 }
 
+const observations = new Set(["Busy", "RecentlyObserved", "NotRecentlyObserved"]);
+
 const failureDetails = new Map([
   ["ExecutionNotImplemented", "not supported by worker"],
   ["LeaseExpired", "worker lease expired"],
   ["ResultRejected", "result rejected by API"],
 ]);
 
-// Only known public failure codes may add detail. Never expose raw diagnostics or infer a cause.
+// Only public observations and known failure codes may add detail. Never expose raw diagnostics.
 export function jobIssueMessage(job) {
   const operation = types.get(job.jobType)?.[1];
   const status = job.status === "Failed" ? "failed" : states.get(job.status);
+  if (!operation || !status) return unavailable;
   const member = job.packageId && job.productSpecification ? `${job.productSpecification} ` : "";
+  if (job.status === "Pending") {
+    if (job.longPending !== true) return "";
+    const detail =
+      job.capabilityObservation === "NotRecentlyObserved" ? ": no recent claim observed" : "";
+    return `${member}${operation} waiting 5+ min${detail}`;
+  }
+  if (job.status === "Running") {
+    return job.leaseExpired === true ? `${member}${operation}: execution lease expired` : "";
+  }
   const reason = job.status === "Failed" ? failureDetails.get(job.lastFailure) : null;
-  return operation && status
-    ? `${member}${operation} ${status}${reason ? `: ${reason}` : ""}`
-    : unavailable;
+  return `${member}${operation} ${status}${reason ? `: ${reason}` : ""}`;
 }
 
 function validTarget(job) {
@@ -141,6 +151,12 @@ export function schedulerRecord(value) {
     if (job[key] != null && !["string", "boolean", "number"].includes(typeof job[key])) return null;
   }
   if (!validId(job.jobId) || !validId(job.operationId) || !validTarget(job)) return null;
+  for (const key of ["longPending", "leaseExpired"]) {
+    const flag = read(key);
+    job[key] = typeof flag === "boolean" ? flag : null;
+  }
+  const observation = read("capabilityObservation");
+  job.capabilityObservation = observations.has(observation) ? observation : null;
   return { ...job, createdAt: job.createdAtUtc, code: job.lastFailure, label: jobMessage(job) };
 }
 
@@ -183,6 +199,18 @@ export function matchesOwner(job, owner) {
     (!owner.exportId ||
       owner.exportId === job.revisionId ||
       (job.jobType === "ExportBathymetricSurface" && owner.exportId === job.jobId))
+  );
+}
+
+// A source snapshot is observable before receipt creates a Package. It grants no Package ownership.
+export function matchesSourceSnapshot(job, owner) {
+  return (
+    job?.jobType === "ExportDataset" &&
+    sameName(job.packageName, owner.packageName) &&
+    job.packageId == null &&
+    job.datasetName == null &&
+    job.productSpecification == null &&
+    job.revisionId == null
   );
 }
 
