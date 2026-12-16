@@ -1,3 +1,4 @@
+import { requireReferenceAcknowledgement } from "./packageReferences.js";
 import { normalizePackage } from "./catalogueService.js";
 import { UNPRIORITIZED_SEVERITY } from "../domain/severity.js";
 
@@ -26,6 +27,7 @@ function locationId(location, endpoint) {
 }
 
 function verifyMetadata(item, id, receipt) {
+  requireReferenceAcknowledgement(item, receipt);
   if (
     !canonical(id) ||
     item.id !== id ||
@@ -81,8 +83,9 @@ function createOutcome(raw, receipt, code, routeId, invalidLocation, message) {
       ) {
         return { status: "confirmed", item, evidence, knownId, acknowledged };
       }
-    } catch {
+    } catch (error) {
       // The write acknowledgement survives a malformed metadata projection.
+      message ??= error.message;
     }
   }
   return {

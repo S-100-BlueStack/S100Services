@@ -2,6 +2,7 @@ import { resolveSourceMode } from "./sourceMode.js";
 
 export function getRuntimeConfig() {
   return {
+    packageReferencesEnabled: readStringEnv("VITE_PACKAGE_REFERENCES_ENABLED") === "true",
     sourceMode: resolveSourceMode(readStringEnv("VITE_CATALOGUE_SOURCE") || "mock"),
     catalogueApiBaseUrl: readStringEnv("VITE_CATALOGUE_API_BASE_URL"),
     catalogueApiCredentials: readStringEnv("VITE_CATALOGUE_API_CREDENTIALS") || "same-origin",

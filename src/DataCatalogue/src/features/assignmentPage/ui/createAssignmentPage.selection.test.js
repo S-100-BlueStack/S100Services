@@ -72,7 +72,8 @@ function fakeDom(parsedDescription) {
       this.listeners?.delete(type);
     }
     click() {
-      for (const handler of this.clickListeners ?? []) handler({ target: this });
+      for (const handler of this.clickListeners ?? [])
+        handler({ target: this, button: 0, preventDefault() {} });
     }
     append(...nodes) {
       for (const node of nodes) {
@@ -3392,6 +3393,222 @@ test("An empty live catalogue uses the plural Processes", async () => {
     assert.equal(dom.get("work-stream-status").textContent, "No Processes are available.");
   } finally {
     page?.destroy();
+    dom.restore();
+  }
+});
+
+test("Reference navigation uses the dirty-draft guard and selects off-page Packages without changing search", async () => {
+  const dom = fakeDom();
+  const reads = [];
+  const batches = [];
+  const selected = [];
+  let page;
+  try {
+    page = createAssignmentPage({
+      services: {
+        source: "live",
+        categories: async () => [],
+        features: {
+          search: async () => ({ items: [], total: 0, page: 0, pageSize: 25 }),
+          async get(id) {
+            reads.push(id);
+            return { ...packageData(id), referencedPackageIds: id === "A" ? ["B"] : [] };
+          },
+        },
+        assignments: { load: async () => record(false) },
+        workStreams: { list: async () => ({ items: [{ id: "ENC", name: "ENC" }], total: 1 }) },
+        async readPackageReferences(ids) {
+          batches.push(ids);
+          return { items: [packageData("B")], missingPackageIds: [] };
+        },
+      },
+      createMap: () => ({ view: null, selectContext() {}, destroy() {} }),
+      onPackageSelected: (id) => selected.push(id),
+    });
+    page.activate();
+    await page.selectPackage("A");
+    await flush();
+    assert.deepEqual(batches, [["B"]]);
+    const checkbox = dom.get("work-streams").children[0].children[0].children[0].children[0];
+    checkbox.checked = true;
+    checkbox.listeners.get("change")();
+    const reference = descendants(dom.get("information"), "A")[0];
+    assert.equal(reference.href, "/assignments/packages/B");
+    assert.equal(reference.parent.children[0], reference);
+    const dialog = page.element.children.find(({ tagName }) => tagName === "DIALOG");
+    reference.click();
+    assert.equal(dialog.open, true);
+    dialog.returnValue = "cancel";
+    dialog.close();
+    await flush();
+    assert.deepEqual(reads, ["A"]);
+    assert.equal(page.hasUnsavedDraft(), true);
+    reference.click();
+    dialog.returnValue = "discard";
+    dialog.close();
+    await flush();
+    await flush();
+    assert.deepEqual(reads, ["A", "B"]);
+    assert.deepEqual(selected, ["A", "B"]);
+    assert.equal(page.getSelectedPackageShortId(), "B");
+    assert.equal(page.hasUnsavedDraft(), false);
+    assert.deepEqual(batches, [["B"]]);
+  } finally {
+    page?.destroy();
+    dom.restore();
+  }
+});
+
+function referenceNavigationFixture(dom, readPackage = async (id) => packageData(id)) {
+  const selected = [];
+  const reads = [];
+  const page = createAssignmentPage({
+    services: {
+      source: "live",
+      categories: async () => [],
+      features: {
+        search: async () => ({ items: [], total: 0, page: 0, pageSize: 25 }),
+        async get(id) {
+          reads.push(id);
+          return {
+            ...(await readPackage(id)),
+            referencedPackageIds: id === "A" ? ["B", "C"] : id === "B" ? ["C"] : [],
+          };
+        },
+      },
+      assignments: { load: async () => record(false) },
+      workStreams: { list: async () => ({ items: [{ id: "ENC", name: "ENC" }], total: 1 }) },
+      readPackageReferences: async (ids) => ({
+        items: ids.map(packageData),
+        missingPackageIds: [],
+      }),
+    },
+    createMap: () => ({ view: null, selectContext() {}, destroy() {} }),
+    onPackageSelected: (id) => selected.push(id),
+  });
+  const [back, forward] = dom.get("package-editor-actions").children;
+  return {
+    page,
+    reads,
+    selected,
+    back,
+    forward,
+    links: () => descendants(dom.get("information"), "A"),
+    dialog: page.element.children.find(({ tagName }) => tagName === "DIALOG"),
+    dirty() {
+      const checkbox = dom.get("work-streams").children[0].children[0].children[0].children[0];
+      checkbox.checked = true;
+      checkbox.listeners.get("change")();
+    },
+  };
+}
+
+test("Package Back and Forward traverse only committed selections and guard dirty drafts and failed reads", async () => {
+  const dom = fakeDom();
+  let fail = false;
+  const f = referenceNavigationFixture(dom, async (id) => {
+    if (fail && id === "B") throw new Error("Package unavailable");
+    return packageData(id);
+  });
+  try {
+    await f.page.selectPackage("A");
+    await flush();
+    assert.equal(f.back.disabled, true);
+    assert.equal(f.forward.disabled, true);
+    assert.equal(descendants(dom.get("information"), "DL").length, 1);
+    assert.equal(f.links().length, 2);
+    f.links()[0].click();
+    await flush();
+    assert.equal(f.page.getSelectedPackageShortId(), "B");
+    assert.equal(f.back.disabled, false);
+    assert.equal(f.forward.disabled, true);
+    f.dirty();
+    f.back.click();
+    assert.equal(f.dialog.open, true);
+    f.forward.click();
+    f.back.click();
+    f.dialog.returnValue = "cancel";
+    f.dialog.close();
+    await flush();
+    assert.deepEqual(f.reads, ["A", "B"]);
+    assert.equal(f.page.hasUnsavedDraft(), true);
+    assert.equal(f.back.disabled, false);
+    f.back.click();
+    f.dialog.returnValue = "discard";
+    f.dialog.close();
+    await flush();
+    assert.equal(f.page.getSelectedPackageShortId(), "A");
+    assert.equal(f.forward.disabled, false);
+    fail = true;
+    f.forward.click();
+    await flush();
+    assert.equal(f.page.getSelectedPackageShortId(), "A");
+    assert.equal(f.forward.disabled, false);
+    assert.deepEqual(f.selected, ["A", "B", "A"]);
+    fail = false;
+    dom.get("selection-retry").click();
+    await flush();
+    assert.equal(f.page.getSelectedPackageShortId(), "B");
+    assert.equal(f.forward.disabled, true);
+    f.back.click();
+    await flush();
+    f.links()[1].click();
+    await flush();
+    assert.equal(f.page.getSelectedPackageShortId(), "C");
+    assert.equal(f.forward.disabled, true, "new selection truncates the forward branch");
+    assert.equal(f.back.disabled, false);
+    assert.deepEqual(f.selected, ["A", "B", "A", "B", "A", "C"]);
+    await f.page.selectPackage("A", { notify: false });
+    assert.equal(f.forward.disabled, false, "browser selection updates the same Package trail");
+    assert.equal(f.selected.at(-1), "C", "popstate must not publish a second route");
+  } finally {
+    f.page.destroy();
+    dom.restore();
+  }
+});
+
+test("concurrent reference clicks, a superseding selection and workflow retirement cannot commit stale trail entries", async () => {
+  const dom = fakeDom();
+  const pendingB = deferred();
+  const pendingA = deferred();
+  let delayA = false;
+  const f = referenceNavigationFixture(dom, (id) => {
+    if (id === "B") return pendingB.promise;
+    if (id === "A" && delayA) return pendingA.promise;
+    return Promise.resolve(packageData(id));
+  });
+  try {
+    await f.page.selectPackage("A");
+    await flush();
+    const [b, c] = f.links();
+    b.click();
+    c.click();
+    await flush();
+    assert.deepEqual(f.reads, ["A", "B"], "duplicate Details intents cannot start another read");
+    assert.equal(f.back.disabled, true);
+    assert.equal(await f.page.selectPackage("C"), true);
+    pendingB.resolve(packageData("B"));
+    await flush();
+    assert.deepEqual(f.selected, ["A", "C"]);
+    assert.equal(f.back.disabled, false);
+    delayA = true;
+    f.back.click();
+    await flush();
+    f.page.deactivate();
+    pendingA.resolve(packageData("A"));
+    await flush();
+    assert.deepEqual(f.selected, ["A", "C"]);
+    assert.equal(f.page.getSelectedPackageShortId(), "C");
+    f.page.activate();
+    assert.equal(f.back.disabled, false);
+    delayA = false;
+    f.back.click();
+    await flush();
+    assert.equal(f.page.getSelectedPackageShortId(), "A");
+    assert.equal(f.forward.disabled, false);
+    assert.deepEqual(f.selected, ["A", "C", "A"]);
+  } finally {
+    f.page.destroy();
     dom.restore();
   }
 });

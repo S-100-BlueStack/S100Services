@@ -394,6 +394,13 @@ export function createAssignmentSession({ services }) {
   return {
     snapshot,
     select,
+    cancelSelection() {
+      if (!alive || !state.loading) return;
+      generation++;
+      pendingSelection = null;
+      state.loading = false;
+      emit();
+    },
     save,
     reconcile,
     changePackageDecision,

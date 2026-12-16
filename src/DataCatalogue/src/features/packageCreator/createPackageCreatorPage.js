@@ -1,3 +1,4 @@
+import { createPackageReferencePicker } from "./createPackageReferencePicker.js";
 import {
   WORK_ZONE,
   archiveAvailable,
@@ -30,6 +31,7 @@ export function createPackageCreatorPage({
   service,
   archiveService,
   readCategories,
+  searchReferences,
   createMap,
   basemapSettings,
   onCatalogueChange,
@@ -49,6 +51,7 @@ export function createPackageCreatorPage({
         <p id="dc-manual-help">Draw on the map or enter coordinates.</p>
         <p id="dc-import-help">Use a supported ZIP format.</p>
       </div>
+      <div data-creator="packageReferences"></div>
       <fieldset class="dc-creator-group" data-creator="archiveFields" hidden>
         <legend>Import ZIP archive</legend>
         <p class="dc-creator-help" id="dc-archive-help">${WORK_ZONE.guidance}</p>
@@ -300,6 +303,18 @@ export function createPackageCreatorPage({
     get(name).setAttribute("aria-describedby", "dc-coordinate-guide");
   }
 
+  const references = searchReferences
+    ? createPackageReferencePicker({
+        read: searchReferences,
+        onChange: syncControls,
+        onOpenChange: syncControls,
+      })
+    : null;
+  if (references) {
+    get("packageReferences").append(references.element);
+    element.append(references.dialog);
+  }
+
   function blockUnload(event) {
     event.preventDefault();
     event.returnValue = "";
@@ -320,6 +335,7 @@ export function createPackageCreatorPage({
 
   function draftChanged() {
     const state = session.snapshot();
+    if (state.status !== "confirmed" && references?.ids().length) return true;
     if (state.archive) return Boolean(state.file) && state.status !== "confirmed";
     return hasFields || sketch.hasDraft || sketch.drawing || coordinates.hasInput();
   }
@@ -385,7 +401,11 @@ export function createPackageCreatorPage({
     } else get("archiveFile").removeAttribute("aria-invalid");
     get("archiveFile").disabled = locked || !archive || !available || Boolean(file);
     get("clearArchive").disabled = locked || !file || !unlocked;
-    get("import").disabled = !active || Boolean(categoryRead) || !canImport(state, categories);
+    get("import").disabled =
+      !active ||
+      Boolean(references?.isOpen()) ||
+      Boolean(categoryRead) ||
+      !canImport(state, categories);
     get("import").textContent =
       receipt && phase === "rejected" && !state.unavailable
         ? "Retry creation only"
@@ -403,6 +423,10 @@ export function createPackageCreatorPage({
     });
     const coordinateOpen = coordinates.isOpen() || sketch.coordinateEntryOpen;
     get("coordinateGuide").hidden = !coordinates.isOpen();
+    references?.sync({
+      visible: phase !== "confirmed",
+      editable: active && unlocked && !coordinateOpen && !sketch.drawing,
+    });
     const protect = (active && draftChanged()) || phase === "pending" || phase === "unknown";
     if (protect !== unloadGuard) {
       if (protect) window.addEventListener("beforeunload", blockUnload);
@@ -415,7 +439,8 @@ export function createPackageCreatorPage({
       !generalSubmissionCategory(categories) ||
       !ready ||
       sketch.drawing ||
-      coordinateOpen;
+      coordinateOpen ||
+      Boolean(references?.isOpen());
     const switchDisabled = !editable || !ready || sketch.drawing || coordinateOpen;
     get("editAoi").disabled = switchDisabled;
     get("editDetails").disabled = switchDisabled;
@@ -529,6 +554,7 @@ export function createPackageCreatorPage({
       ["Case / reference number", item.references],
       ["Priority", severityLabel(item.severity)],
       ["Processes", item.pipelineIds.join(", ") || "None"],
+      ["Package references", item.referencedPackageIds?.length || null],
     ];
     renderFields(get("resultFields"), fields);
     get("references").open = false;
@@ -675,6 +701,7 @@ export function createPackageCreatorPage({
 
   function reset({ abandon = false, focus = true, archive = session.snapshot().archive } = {}) {
     if (!session.reset({ abandon, archive })) return;
+    references?.reset();
     get("archiveFile").value = "";
     get("retryPreview").hidden = true;
     get("retryHelp").hidden = true;
@@ -703,9 +730,9 @@ export function createPackageCreatorPage({
     if (session.snapshot().unavailable)
       return "Clear the selection and discard the reference to this unavailable upload?";
     if (session.snapshot().receipt) {
-      return "Forget this upload? This does not delete the stored attachment.";
+      return "Forget this upload and discard Package references? This does not delete the stored attachment.";
     }
-    return "Discard the selected archive?";
+    return "Discard the selected archive and Package references?";
   }
 
   function switchMode(archive) {
@@ -714,7 +741,7 @@ export function createPackageCreatorPage({
     if (["pending", "unknown"].includes(state.status)) return;
     const warning = state.archive
       ? discardMessage()
-      : "Discard the manual draft, geometry and coordinate input?";
+      : "Discard the manual draft, geometry, coordinate input and Package references?";
     if (!draftChanged() || confirm(warning)) reset({ archive });
   }
 
@@ -732,7 +759,7 @@ export function createPackageCreatorPage({
     if (!get("clearArchive").disabled && confirm(discardMessage())) reset();
   });
   listen(get("import"), "click", () => {
-    if (!get("import").disabled) void session.importArchive(categories);
+    if (!get("import").disabled) void session.importArchive(categories, references?.ids());
   });
 
   listen(form, "input", (event) => {
@@ -761,6 +788,7 @@ export function createPackageCreatorPage({
       clearValidation();
       const fields = Object.fromEntries(new FormData(form));
       fields.calculateSimplifiedAoiIfMissing = !sketch.aoi;
+      fields.referencedPackageIds = references?.ids();
       const request = createPackageRequest(
         fields,
         categories,
@@ -804,7 +832,9 @@ export function createPackageCreatorPage({
     if (
       !session.snapshot().archive &&
       draftChanged() &&
-      confirm("Discard this Package draft, including both geometry layers and coordinate input?")
+      confirm(
+        "Discard this Package draft, including both geometry layers, coordinate input and Package references?"
+      )
     ) {
       reset();
     }
@@ -870,6 +900,7 @@ export function createPackageCreatorPage({
       lifetime.abort();
       window.removeEventListener("beforeunload", blockUnload);
       categoryRead?.abort();
+      references?.destroy();
       session.destroy();
       basemap?.destroy();
       map?.destroy();

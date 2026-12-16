@@ -6,5 +6,7 @@ export default defineConfig({
   server: {
     host: true,
     https: true,
+    port: 5174,
+    strictPort: true,
   },
 });

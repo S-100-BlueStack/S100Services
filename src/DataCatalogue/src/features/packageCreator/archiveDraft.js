@@ -37,7 +37,7 @@ export function archiveMessage(state) {
     if (upload) return `Upload rejected. ${message} Correct the issue before trying again.`;
     const action = unavailable
       ? "The upload is unavailable. Clear the selection and choose a replacement."
-      : "Replace invalid archive contents. If access or server conditions change, retry creation with the stored upload.";
+      : "Correct invalid Package references or server conditions before retrying creation with the stored upload. Replace invalid archive contents.";
     return `Package creation rejected. ${message} ${action}`;
   }
   if (status === "unknown") {

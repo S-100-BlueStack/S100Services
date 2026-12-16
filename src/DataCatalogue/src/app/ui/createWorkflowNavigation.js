@@ -184,7 +184,7 @@ export function createWorkflowNavigation({
       if (intent.fromHistory && intent.workflow === "assignment" && intent.packageId) {
         const selected = await page?.selectPackage?.(intent.packageId, { notify: false });
         if (!isCurrent()) return false;
-        if (!selected && page?.hasUnsavedDraft?.()) {
+        if (!selected && (page?.hasUnsavedDraft?.() || page?.getSelectedPackageShortId?.())) {
           historyRef?.replaceState?.({}, "", acceptedPath);
           return false;
         }

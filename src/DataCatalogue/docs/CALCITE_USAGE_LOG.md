@@ -797,3 +797,21 @@ compact styling and keyboard focus rules as the existing Assignment controls.
 The map legend retains its native disclosure and shares the prospective outline
 color and width with the ArcGIS symbol. The expected Workspace names use
 native ArcGIS polygon labels with the same outline color.
+
+## Package reference selection and navigation (DC-PACKAGE-REFERENCES-01-FE)
+
+The UX correction replaces the inline reference search with a public
+`calcite-dialog` in modal mode (registered in `main.js`, existing Calcite
+dependency). Use the dialog's public open/close events and focus trap,
+theme tokens and footer slot. Native search input, labelled checkboxes and pagination buttons keep efficient
+repeated selection and keyboard interaction. The Creator trigger and dialog
+footer use public `calcite-button` variants: neutral outline for management
+and Cancel, brand solid for Apply.
+The independent modal draft is applied explicitly; Escape and close discard it.
+
+Assignment Details uses semantic native hyperlinks for Package navigation
+inside the existing definition list, with native icon-only Back/Forward
+actions in the information header and a status region for metadata read
+failures. The ordinary link click and both actions use the existing selection
+guard; modified link clicks retain native browser behavior. No private
+Calcite DOM access is required.

@@ -391,3 +391,18 @@ test("Creator stays unavailable in the legacy workflow", async () => {
   assert.equal(await f.navigation.openCreator(), false);
   f.navigation.destroy();
 });
+
+test("failed browser Package selection restores the committed route without pushing history", async () => {
+  const f = fixture();
+  try {
+    await openPackage(f);
+    f.page.getSelectedPackageShortId = () => "A";
+    f.page.selectPackage = async () => false;
+    f.pop("/assignments/packages/unavailable");
+    await flush();
+    assert.equal(f.locationRef.pathname, assignmentPath("A"));
+    assert.deepEqual(f.historyChanges.at(-1), { type: "replace", path: assignmentPath("A") });
+  } finally {
+    f.navigation.destroy();
+  }
+});

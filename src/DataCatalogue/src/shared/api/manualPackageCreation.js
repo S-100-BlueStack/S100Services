@@ -1,3 +1,4 @@
+import { requireReferenceAcknowledgement } from "./packageReferences.js";
 import { CatalogueApiError } from "./catalogueClient.js";
 import { normalizePackage } from "./catalogueService.js";
 import { UNPRIORITIZED_SEVERITY } from "../domain/severity.js";
@@ -57,6 +58,7 @@ function locationIdentity(location, endpoint) {
 }
 
 function validateCreatedPackage(item, request, id) {
+  requireReferenceAcknowledgement(item, request);
   if (
     !CANONICAL_ID.test(item.id) ||
     (id && id !== item.id) ||

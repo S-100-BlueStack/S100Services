@@ -125,6 +125,9 @@ See [DC-SDK-01 validation](docs/DC_SDK_01_VALIDATION.md) for the historical
 upgrade checks and later compatibility follow-ups.
 
 Edit `.env.local` before starting Vite. To test the live API, set `VITE_CATALOGUE_SOURCE=live`.
+After verifying compatible backend creation in both modes, set
+`VITE_PACKAGE_REFERENCES_ENABLED=true` to enable optional Creator reference input.
+The default is off; existing reference lists remain readable in Assignment.
 `VITE_CATALOGUE_API_BASE_URL` specifies the **public API URL prefix**, not the controller
 route or an API on/off switch. The frontend resource paths always start at `/v1/...`:
 

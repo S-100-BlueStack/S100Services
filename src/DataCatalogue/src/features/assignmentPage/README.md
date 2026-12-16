@@ -145,3 +145,23 @@ only when the view already uses a compatible reference and the public SDK
 round-trips the curve structure. Projection of native curves would densify them. Unsupported
 geometry fails the affected Process without clipping the list or drawing
 partial results. Mock Assignment has no prospective preview.
+
+## Package references
+
+Details shows immutable outgoing references in the existing definition list.
+One metadata batch (up to 200 IDs) resolves Short ID hyperlinks and titles in
+stored order. Missing targets are shown as unavailable; failed reads offer
+Retry references. Selection changes and workflow retirement cancel obsolete
+reads. Following a Short ID in the current tab uses the established guarded
+Package selection, including off-page targets. Modified clicks retain native
+link behavior and the correct application mount path.
+
+The Back and Forward actions next to the Short ID traverse an in-memory
+Package-only selection trail. Successful new selections extend it and truncate
+the forward branch; a cancelled, failed or superseded selection does not
+move its cursor. In-panel navigation uses the same Save/Discard/Cancel guard,
+canonical selection and route notification as list selection. The existing
+workflow navigation remains the only browser-history writer; browser
+popstate selections synchronize the trail without writing a second route.
+Filters, map, bindings and History retain their established lifecycle.
+Target references are not eagerly followed. Mock Assignment is unchanged.

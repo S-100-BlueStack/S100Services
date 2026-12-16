@@ -622,6 +622,7 @@ export function createLiveAssignmentServices(
     source: "live",
     ...(editor ? { editor } : {}),
     categories: catalogue.categories,
+    readPackageReferences: catalogue.packageMetadataBatch,
     readPackageHistory: catalogue.packageHistory,
     readPackageHistoryProfile: catalogue.packageHistoryProfile,
     features: {

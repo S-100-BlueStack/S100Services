@@ -326,7 +326,8 @@ export function createPackageActionSession({
         method: command.method ?? "PUT",
         headers: {
           "Content-Type": "application/json",
-          ...(["send", "discard", "validate", "catalogueDataset"].includes(operation) && snapshot.actionSnapshot
+          ...(["send", "discard", "validate", "catalogueDataset"].includes(operation) &&
+          snapshot.actionSnapshot
             ? { "X-Action-Snapshot": snapshot.actionSnapshot }
             : {}),
         },

@@ -5,7 +5,14 @@ import { createDatasetActionSession } from "./datasetActionSession.js";
 const name = "102DK00TEST";
 const status = (names, owner = name) => ({
   success: true,
-  data: { Data: { ActionSnapshot: "observed-surface", DatasetName: owner, Status: "ReadyForDistribution", AvailableActions: names } },
+  data: {
+    Data: {
+      ActionSnapshot: "observed-surface",
+      DatasetName: owner,
+      Status: "ReadyForDistribution",
+      AvailableActions: names,
+    },
+  },
 });
 
 test("standalone actions are exact-owner server commands and refresh invalidates stale eligibility", async () => {
@@ -118,8 +125,10 @@ test("export and cataloguing use only API-advertised standalone actions", async 
       if (path.startsWith("jobs?") && options.method === "GET")
         return { success: true, status: 200, data: [] };
       calls.push([path, options.method]);
-      if (path.startsWith("catalogue/")) assert.equal(options.headers["X-Action-Snapshot"], "observed-surface");
-      if (path.includes("/exports")) assert.equal(options.headers?.["X-Action-Snapshot"], undefined);
+      if (path.startsWith("catalogue/"))
+        assert.equal(options.headers["X-Action-Snapshot"], "observed-surface");
+      if (path.includes("/exports"))
+        assert.equal(options.headers?.["X-Action-Snapshot"], undefined);
       response = status(path.includes("/exports") ? ["CatalogueDataset"] : []);
       return { success: true };
     },

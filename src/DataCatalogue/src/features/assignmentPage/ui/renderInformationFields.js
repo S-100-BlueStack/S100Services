@@ -15,15 +15,18 @@ export function getLivePackageInformation(feature, { title = feature.title } = {
   };
 }
 
-export function renderLivePackageInformation(container, { fields, descriptionEntries }) {
-  renderInformationFields(container, fields, { live: true, descriptionEntries });
+export function renderLivePackageInformation(
+  container,
+  { fields, descriptionEntries, referenceContent }
+) {
+  renderInformationFields(container, fields, { live: true, descriptionEntries, referenceContent });
 }
 
 // Preserve the definition-list semantics and sanitized description nodes for every field.
 export function renderInformationFields(
   container,
   fields,
-  { live = false, descriptionEntries } = {}
+  { live = false, descriptionEntries, referenceContent } = {}
 ) {
   container.replaceChildren();
   if (!fields.length) return;
@@ -42,6 +45,14 @@ export function renderInformationFields(
     } else {
       description.textContent = value || "Not provided";
     }
+    list.append(term, description);
+  }
+  if (live && referenceContent && !referenceContent.hidden) {
+    const term = document.createElement("dt");
+    term.textContent = "Package references";
+    const description = document.createElement("dd");
+    description.className = "dc-assignment-text";
+    description.append(referenceContent);
     list.append(term, description);
   }
   container.append(list);

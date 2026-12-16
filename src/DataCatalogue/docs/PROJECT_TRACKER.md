@@ -225,8 +225,9 @@ integration details.
 | 6b       | PAGE-02A                             | BE-01 and FE-01 accepted locally at `8faeebd0` and `a43331d4` respectively.                                                       |
 | 6c       | PAGE-02B                             | BE-01 and FE-01 accepted locally at `cbfae380` and `4b6873d1`. Deployment unverified. PAGE-02C parked.                            |
 | 7        | DC-ARCHIVE-IMPORT-FE-01              | Accepted including CORRECTION-01 at `760e6c8f` (user-reported). Deployment unverified.                                            |
-| 8        | DC-CREATOR-UX-01                     | Accepted v3 at `a2151a59`, merged at `9d23700e` (user-reported). Deployment unverified.                                             |
-| 9        | DC-PACKAGE-REFERENCES-01-BE          | Backend candidate pending local acceptance. Frontend adoption follows contract acceptance.                                          |
+| 8        | DC-CREATOR-UX-01                     | Accepted v3 at `a2151a59`, merged at `9d23700e` (user-reported). Deployment unverified.                                           |
+| 9a       | DC-PACKAGE-REFERENCES-01-BE          | Accepted and committed at `c4728110` (user-reported). Deployment unverified.                                                      |
+| 9b       | DC-PACKAGE-REFERENCES-01-FE          | Candidate pending local acceptance; backend-first activation.                                                                     |
 
 Parallel backend work covers STORE-01, Source URI and BIND-02. Other archive
 categories and direct integrations remain deferred.
@@ -235,9 +236,24 @@ categories and direct integrations remain deferred.
 
 The backend candidate adds [immutable outgoing Package references](BACKEND_CONTRACTS.md#dc-package-references-01-be---package-references)
 at manual and archive creation, including automatic Process bindings.
-Review and local Windows acceptance are pending. Deployment is unverified.
-Defer DC-PACKAGE-REFERENCES-01-FE selection in both Creator modes and
-read-only navigation in Package Assignment until backend contract acceptance.
+The user reported local tests passed and acceptance/commit at
+`c472811000be40c20d1db4fe6a2be60c21bf31cc` on 2026-12-16. Deployment is unverified.
+
+DC-PACKAGE-REFERENCES-01-FE is a candidate pending local acceptance. It adds
+optional ordered reference selection in both Creator modes and bounded,
+read-only navigation in Assignment Details. Reference input defaults off;
+verify both backend creation modes before enabling it.
+
+DC-PACKAGE-REFERENCES-01-FE-CORRECTION-01 (v2 candidate) addresses the user
+browser feedback without changing the accepted backend contract: compact
+Creator summary, modal draft selection with debounced catalogue search,
+integrated Details hyperlinks and guarded Package-only Back/Forward. The
+user reported creation and target navigation worked in v1; the presentation
+and return navigation required correction. The user reported the v2 modal,
+search, reference summary, hyperlinks and Back/Forward working locally.
+DC-PACKAGE-REFERENCES-01-FE-CORRECTION-02 (v3 candidate) aligns the new
+management and footer buttons with existing Calcite variants. Final visual
+acceptance is pending; broader design alignment remains deferred.
 
 Lifecycle discovery closed without implementation. The demo retains
 Compilation **Done** / **No update** and QC **Approved**. No whole-Package

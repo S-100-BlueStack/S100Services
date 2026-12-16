@@ -1,3 +1,4 @@
+import { packageReferenceRequest } from "../../shared/api/packageReferences.js";
 import { normalizeSeverity } from "../../shared/domain/severity.js";
 
 const GENERAL_SUBMISSION = "GeneralSubmission";
@@ -45,6 +46,7 @@ export function createPackageRequest(fields, categories, aoi, details, detailErr
   const request = {
     category: GENERAL_SUBMISSION,
     absoluteUri: fields.absoluteUri,
+    ...packageReferenceRequest(fields.referencedPackageIds),
   };
   if (fields.priority === "highest") request.severity = "0";
   if (fields.priority === "custom") {

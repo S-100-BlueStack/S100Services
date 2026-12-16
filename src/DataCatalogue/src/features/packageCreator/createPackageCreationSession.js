@@ -1,3 +1,4 @@
+import { packageReferenceRequest } from "../../shared/api/packageReferences.js";
 import { canImport, WORK_ZONE } from "./archiveDraft.js";
 
 export function createPackageCreationSession({
@@ -33,8 +34,9 @@ export function createPackageCreationSession({
       if (!alive || !state.archive || state.file || state.status !== "draft") return;
       publish({ ...state, file });
     },
-    async importArchive(categories) {
+    async importArchive(categories, referencedPackageIds = []) {
       if (!alive || !canImport(state, categories)) return;
+      const references = packageReferenceRequest(referencedPackageIds);
       const { file } = state;
       let { receipt } = state;
       const draft = { archive: true, file };
@@ -49,6 +51,8 @@ export function createPackageCreationSession({
         }
         receipt = upload.receipt;
       }
+      const { category, absoluteUri } = receipt;
+      receipt = { category, absoluteUri, ...references };
       const creating = { ...draft, receipt, status: "pending", stage: "create" };
       publish(creating);
       const result = await archiveService.create(receipt);

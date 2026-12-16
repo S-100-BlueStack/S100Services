@@ -53,7 +53,11 @@ function harness({
     onAcknowledgeSucceeded,
 
     request: async (path, options) => {
-      if (path.includes("/publications") || path.includes("/validations") || path.startsWith("catalogue/"))
+      if (
+        path.includes("/publications") ||
+        path.includes("/validations") ||
+        path.startsWith("catalogue/")
+      )
         assert.equal(options.headers["X-Action-Snapshot"], "observed-package");
       const body = options.body && JSON.parse(options.body);
       calls.push({ path, method: options.method, body });

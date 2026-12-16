@@ -1,3 +1,4 @@
+import { validPackageReferences } from "./packageReferences.js";
 import {
   jobQcRequest,
   jobStatusRequest,
@@ -114,6 +115,11 @@ export function normalizePackage(value) {
       refId: metadata.refId ?? null,
     },
     references: metadata.refId ?? null,
+    ...(Object.hasOwn(value, "referencedPackageIds") && {
+      referencedPackageIds: validPackageReferences(value.referencedPackageIds)
+        ? [...value.referencedPackageIds]
+        : null,
+    }),
     descriptionEntries,
     descriptionProjection: value.descriptions,
     details: Array.isArray(value.descriptions)

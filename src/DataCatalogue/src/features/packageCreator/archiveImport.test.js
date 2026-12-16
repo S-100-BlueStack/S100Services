@@ -541,6 +541,15 @@ test("late upload, create and reconciliation cannot publish after disposal or su
 });
 
 class Control extends EventTarget {
+  constructor(tagName = "div") {
+    super();
+    this.tagName = tagName.toUpperCase();
+  }
+  nodes = new Map();
+  querySelector(selector) {
+    if (!this.nodes.has(selector)) this.nodes.set(selector, new Control());
+    return this.nodes.get(selector);
+  }
   value = "";
   textContent = "";
   childNodes = [];
@@ -567,7 +576,18 @@ class Control extends EventTarget {
   remove() {}
 }
 
-function mount(t, api, { failMap = false, readCategories = async () => categories } = {}) {
+function mount(
+  t,
+  api,
+  {
+    failMap = false,
+    readCategories = async () => categories,
+    searchReferences,
+    initialArchive = true,
+    confirmDraft = false,
+    manualGeometry = false,
+  } = {}
+) {
   const controls = new Map();
   function get(name) {
     if (!controls.has(name)) controls.set(name, new Control());
@@ -584,7 +604,7 @@ function mount(t, api, { failMap = false, readCategories = async () => categorie
       if (tag === "section" && !root.innerHTML) return root;
       if (tag === "template")
         return { content: { childNodes: [{ nodeType: 1, tagName: "SCRIPT" }] } };
-      return new Control();
+      return new Control(tag);
     },
     createDocumentFragment: () => new Control(),
   };
@@ -593,12 +613,13 @@ function mount(t, api, { failMap = false, readCategories = async () => categorie
   const page = createPackageCreatorPage({
     ...api,
     readCategories,
+    searchReferences,
     confirm(message) {
       prompts.push(message);
-      return false;
+      return confirmDraft;
     },
     basemapSettings: { getValue() {}, getThemeMode() {}, subscribe: () => () => {} },
-    createMap({ onPreviewState, onReady }) {
+    createMap({ onPreviewState, onReady, onSketchState }) {
       if (failMap) {
         failMap = false;
         throw new Error("WebGL offline");
@@ -614,7 +635,18 @@ function mount(t, api, { failMap = false, readCategories = async () => categorie
           prepare: ({ aoi }) => ({ graphics: aoi ? [{}] : [], detailCount: aoi ? 1 : 0 }),
         },
       });
-      onReady(false, "Sketch unavailable");
+      onReady(manualGeometry, manualGeometry ? "" : "Sketch unavailable");
+      if (manualGeometry)
+        onSketchState({
+          mode: "aoi",
+          drawing: false,
+          aoi: polygon,
+          aoiCount: 1,
+          activeCount: 1,
+          visibleCount: 1,
+          hasDraft: true,
+          showInactive: true,
+        });
       return {
         view: null,
         clear() {},
@@ -633,10 +665,12 @@ function mount(t, api, { failMap = false, readCategories = async () => categorie
   });
   page.activate();
   assert.equal(get("manualMode").attributes.get("aria-pressed"), "true");
-  get("archiveMode").click();
-  assert.equal(get("mapTools").hidden, true);
-  assert.equal(get("fields").hidden, true);
-  assert.equal(get("coordinateOpen").hidden, true);
+  if (initialArchive) {
+    get("archiveMode").click();
+    assert.equal(get("mapTools").hidden, true);
+    assert.equal(get("fields").hidden, true);
+    assert.equal(get("coordinateOpen").hidden, true);
+  }
   function select() {
     get("archiveFile").files = [file];
     get("archiveFile").dispatchEvent(new Event("change"));
@@ -923,4 +957,143 @@ test("an invalid selection explains replacement without sending an upload", asyn
   assert.equal(get("clearArchive").focused, true);
   assert.equal(get("import").disabled, true);
   assert.equal(api.calls.length, 0);
+});
+
+test("archive references are sent only with creation and are checked on read-only recovery", async () => {
+  const ids = ["target-A", "target-B"];
+  const f = fixture(upload, created, reply(200, { ...item, referencedPackageIds: ids }));
+  await f.session.importArchive(categories, ids);
+  assert.equal(f.session.snapshot().status, "unknown");
+  assert.deepEqual(JSON.parse(f.calls[1].body).referencedPackageIds, ids);
+  assert.equal(f.calls[0].body.has("referencedPackageIds"), false);
+  await f.session.reconcile();
+  assert.equal(f.session.snapshot().status, "confirmed");
+  assert.equal(f.calls[2].method, "GET");
+});
+
+test("definite archive rejection permits reference correction without another upload", async () => {
+  const ids = ["target-A", "target-B"];
+  const f = fixture(
+    upload,
+    reply(400, { title: "Unknown reference" }),
+    reply(201, {
+      ...item,
+      referencedPackageIds: ["target-B"],
+    })
+  );
+  await f.session.importArchive(categories, ids);
+  assert.equal(f.session.snapshot().status, "rejected");
+  await f.session.importArchive(categories, ["target-B"]);
+  assert.equal(f.session.snapshot().status, "confirmed");
+  assert.deepEqual(
+    f.calls.map(({ url }) => url),
+    [packages + "/repository", packages, packages]
+  );
+  assert.deepEqual(JSON.parse(f.calls[2].body).referencedPackageIds, ["target-B"]);
+});
+
+const referencePage = async () => ({
+  items: [
+    { id: "target-A", shortId: "A", title: "First" },
+    { id: "target-B", shortId: "B", title: "Second" },
+  ],
+  page: 0,
+  pageSize: 25,
+  total: 2,
+});
+
+function pickerControls(page, get) {
+  const panel = get("packageReferences").childNodes[0];
+  const trigger = panel.querySelector("[data-manage]");
+  const dialog = page.element.childNodes.find(({ tagName }) => tagName === "CALCITE-DIALOG");
+  return {
+    trigger,
+    dialog,
+    summary: panel.querySelector("[data-summary]"),
+    async choose(...indexes) {
+      trigger.click();
+      await tick();
+      for (const index of indexes) {
+        const checkbox = dialog.querySelector("[data-results]").childNodes[index].childNodes[0];
+        checkbox.checked = true;
+        checkbox.dispatchEvent(new Event("change"));
+      }
+    },
+    apply() {
+      dialog.querySelector("[data-apply]").click();
+      dialog.dispatchEvent(new Event("calciteDialogClose"));
+    },
+  };
+}
+
+test("Creator modal supplies only applied references to manual creation and locks while pending", async (t) => {
+  const pending = Promise.withResolvers();
+  const api = transport(() => pending.promise);
+  api.service = createManualPackageService({ client: api.client, catalogue: api.catalogue });
+  const { page, get } = mount(t, api, {
+    initialArchive: false,
+    searchReferences: referencePage,
+    manualGeometry: true,
+  });
+  const originalFormData = globalThis.FormData;
+  globalThis.FormData = class {
+    *[Symbol.iterator]() {
+      yield ["absoluteUri", absoluteUri];
+    }
+  };
+  t.after(() => {
+    globalThis.FormData = originalFormData;
+  });
+  await tick();
+  const picker = pickerControls(page, get);
+  await picker.choose(1, 0);
+  assert.equal(get("submit").disabled, true);
+  get("form").dispatchEvent(new Event("submit", { cancelable: true }));
+  assert.equal(api.calls.length, 0);
+  assert.equal(picker.summary.childNodes.length, 0);
+  picker.apply();
+  assert.equal(picker.summary.childNodes.length, 2);
+  assert.equal(get("submit").disabled, false);
+  get("form").dispatchEvent(new Event("submit", { cancelable: true }));
+  await tick();
+  assert.deepEqual(JSON.parse(api.calls[0].body).referencedPackageIds, ["target-B", "target-A"]);
+  assert.equal(picker.trigger.disabled, true);
+  pending.resolve(reply(400, { title: "Rejected" })());
+  await tick();
+  assert.equal(picker.trigger.disabled, false);
+  assert.equal(picker.summary.childNodes.length, 2);
+});
+
+test("Creator mode transition discards applied references; archive sends the new applied IDs only with creation", async (t) => {
+  const api = transport(
+    upload,
+    reply(201, { ...item, referencedPackageIds: ["target-B"] }),
+    geometry
+  );
+  const { page, get, select, prompts } = mount(t, api, {
+    initialArchive: false,
+    confirmDraft: true,
+    searchReferences: referencePage,
+  });
+  await tick();
+  const picker = pickerControls(page, get);
+  await picker.choose(0);
+  picker.apply();
+  assert.equal(picker.summary.childNodes.length, 1);
+  get("archiveMode").click();
+  assert.equal(prompts.length, 1);
+  assert.equal(picker.summary.childNodes.length, 0);
+  select();
+  await picker.choose(1);
+  assert.equal(get("import").disabled, true);
+  get("import").click();
+  assert.equal(api.calls.length, 0);
+  picker.apply();
+  assert.equal(get("import").disabled, false);
+  get("import").click();
+  await tick();
+  assert.equal(api.calls[0].body.has("referencedPackageIds"), false);
+  assert.deepEqual(JSON.parse(api.calls[1].body).referencedPackageIds, ["target-B"]);
+  assert.equal(get("result").hidden, false);
+  assert.equal(picker.trigger.disabled, true);
 });

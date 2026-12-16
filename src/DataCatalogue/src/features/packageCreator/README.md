@@ -139,3 +139,30 @@ read-only check. Acknowledged creation survives metadata and map errors.
 Retry stored geometry separately. Consult an operator
 before abandoning an uncertain attempt because repeating it can create
 duplicates. Receipts and file selections are local to the active session.
+
+### Package references
+
+After compatible backend deployment, set `VITE_PACKAGE_REFERENCES_ENABLED=true`
+in local/build configuration to enable the optional selector in both modes.
+Add references opens a modal with Available packages and Selected packages.
+Opening browses the catalogue; typing sends a literal server-side query after
+300 ms. Previous and Next page through the results (25 per read). Selecting or
+removing a Package changes only the modal draft; selections persist across
+queries, pages and retries. Apply saves the ordered selection in the compact
+Creator summary. Cancel, Escape and the close action discard modal changes
+and return focus to Add references or Manage references. Retiring the workflow,
+resetting or locking the Creator cancels pending search work.
+
+Short IDs identify choices; creation sends ordered distinct canonical IDs
+(at most 200). Applied references participate in the existing draft leave/reset
+guards. Switching creation modes discards the previous draft after confirmation,
+as before. No data or bindings are copied from targets. Creation cannot start
+while the reference dialog is open.
+
+Archive upload is unchanged; references travel only in the creation JSON.
+A definite rejection allows correcting references and retrying creation using
+the same upload. Pending and unknown outcomes lock selection. Creation and
+read-only reconciliation must return the exact submitted order; missing or
+inconsistent acknowledgment retains the uncertain outcome, never retries a
+write. Submissions without references remain compatible with older servers
+that omit the field. A malformed or nonempty unexpected list is not accepted.

@@ -1,3 +1,4 @@
+import { packageReferenceRequest } from "./packageReferences.js";
 import { serializePackageEdit } from "./packageEditor.js";
 import { normalizeSeverity } from "../domain/severity.js";
 
@@ -15,8 +16,8 @@ export class CatalogueApiError extends Error {
 
 export function parseExactJson(text) {
   // Validate the original grammar before replacing integer tokens. Quoted content is untouched.
-  JSON.parse(text);
-  return JSON.parse(
+  const original = JSON.parse(text);
+  const parsed = JSON.parse(
     text.replace(/"(?:[^"\\]|\\.)*"|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g, (token) => {
       if (/^-?\d+$/.test(token) && !Number.isSafeInteger(Number(token))) {
         return JSON.stringify(token);
@@ -24,6 +25,17 @@ export function parseExactJson(text) {
       return token;
     })
   );
+  // Reference identities must retain their JSON types, even for unsafe integer tokens.
+  const restoreReferences = (target, source) => {
+    if (source && Object.hasOwn(source, "referencedPackageIds")) {
+      target.referencedPackageIds = source.referencedPackageIds;
+    }
+  };
+  restoreReferences(parsed, original);
+  if (Array.isArray(original?.items)) {
+    original.items.forEach((item, index) => restoreReferences(parsed.items[index], item));
+  }
+  return parsed;
 }
 
 function parseSeverityJson(text, { allowStrings = false } = {}) {
@@ -205,12 +217,17 @@ export function createCatalogueClient({
       form.append("File", file, file.name);
       return request("/v1/packages/repository", { method: "POST", form, signal, onResponse });
     },
-    postArchivePackage({ category, absoluteUri }, { signal, onResponse }) {
-      const json = JSON.stringify({ category, absoluteUri, importFromArchive: true });
+    postArchivePackage({ category, absoluteUri, referencedPackageIds }, { signal, onResponse }) {
+      const json = JSON.stringify({
+        category,
+        absoluteUri,
+        importFromArchive: true,
+        ...packageReferenceRequest(referencedPackageIds),
+      });
       return request("/v1/packages", { method: "POST", json, signal, onResponse });
     },
-    postManualPackage({ severity, ...body }, { signal, onResponse } = {}) {
-      let json = JSON.stringify(body);
+    postManualPackage({ severity, referencedPackageIds, ...body }, { signal, onResponse } = {}) {
+      let json = JSON.stringify({ ...body, ...packageReferenceRequest(referencedPackageIds) });
       if (severity !== undefined) {
         const exact = normalizeSeverity(severity);
         if (exact === null) throw new Error("Create Severity cannot be null.");

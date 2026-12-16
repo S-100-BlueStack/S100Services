@@ -5,6 +5,7 @@ import "@esri/calcite-components/components/calcite-shell-panel";
 import "@esri/calcite-components/components/calcite-panel";
 import "@esri/calcite-components/components/calcite-button";
 import "@esri/calcite-components/components/calcite-checkbox";
+import "@esri/calcite-components/components/calcite-dialog";
 import "@esri/calcite-components/components/calcite-icon";
 import "@esri/calcite-components/components/calcite-label";
 import "@esri/calcite-components/components/calcite-popover";

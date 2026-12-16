@@ -412,3 +412,36 @@ test("the calculated request keeps the boolean flag and omits top-level coverage
   });
   assert.equal(calls.length, 1);
 });
+
+test("selected references must be acknowledged in exact order on creation and recovery", async () => {
+  const ids = ["target-A", "target-B"];
+  for (const received of [undefined, null, [], [...ids].reverse(), [ids[0], ids[0]]]) {
+    const { service, calls } = fixture(() =>
+      response(
+        201,
+        JSON.stringify({
+          ...item,
+          severity: "18446744073709551615",
+          referencedPackageIds: received,
+        })
+      )
+    );
+    const result = await service.create({ ...request, referencedPackageIds: ids });
+    assert.equal(result.status, "unknown");
+    assert.equal(result.knownId, id);
+    assert.deepEqual(JSON.parse(calls[0].body).referencedPackageIds, ids);
+  }
+  const { service } = fixture(() =>
+    response(
+      201,
+      JSON.stringify({ ...item, severity: "18446744073709551615", referencedPackageIds: ids })
+    )
+  );
+  assert.equal(
+    (await service.create({ ...request, referencedPackageIds: ids })).status,
+    "confirmed"
+  );
+  await assert.rejects(
+    service.reconcile(id, { ...request, referencedPackageIds: [...ids].reverse() })
+  );
+});

@@ -451,6 +451,9 @@ export async function createApp(rootElement) {
             service: createManualPackageService({ client: catalogueClient, catalogue }),
             archiveService: createArchivePackageService({ client: catalogueClient, catalogue }),
             readCategories: catalogue.categories,
+            searchReferences: runtimeConfig.packageReferencesEnabled
+              ? catalogue.packages
+              : undefined,
             createMap: (options) =>
               createPackageCreatorMap({ ...options, runtimeConfig, catalogue, basemapSettings }),
             onCatalogueChange({ membership }) {
