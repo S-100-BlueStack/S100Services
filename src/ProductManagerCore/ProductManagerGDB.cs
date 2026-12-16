@@ -1981,9 +1981,9 @@ namespace S100FC.ProductCatalogue
         }
 
         /// <summary>Publishes accepted ENC metadata and the source attachment in one geodatabase edit transaction.</summary>
-        async Task IElectronicProductManager.PublishAcceptedEncPackageAsync(EncPackagePublication publication, CancellationToken cancellationToken) {
+        async Task IElectronicProductManager.RegisterAcceptedEncAsync(EncRegistration publication, CancellationToken cancellationToken) {
             ArgumentNullException.ThrowIfNull(publication);
-            if (publication.PackageId == Guid.Empty || string.IsNullOrWhiteSpace(publication.DatasetYaml) || publication.CompilerIndex.Length == 0)
+            if (publication.S101CandidateId == Guid.Empty || (publication.S57DatasetName is null) != (publication.S57CandidateId is null) || publication.S57CandidateId == Guid.Empty || string.IsNullOrWhiteSpace(publication.DatasetYaml) || publication.CompilerIndex.Length == 0)
                 throw new ArgumentException("The accepted package must include its identity, YAML and S-101 compiler index.", nameof(publication));
 
             await Dispatch(() => {
@@ -2005,13 +2005,14 @@ namespace S100FC.ProductCatalogue
                     var indexSha256 = Convert.ToHexString(SHA256.HashData(publication.CompilerIndex));
                     var signatureSha256 = Convert.ToHexString(SHA256.HashData(publication.CatalogueSignature));
                     using (var existing = attachment.Search(new QueryFilter {
-                        WhereClause = $"json LIKE '%{publication.PackageId:D}%'"
+                        WhereClause = $"json LIKE '%{publication.S101CandidateId:D}%'"
                     }, true)) {
                         while (existing.MoveNext()) {
                             using var existingAttachmentRow = existing.Current;
                             using var document = JsonDocument.Parse(Convert.ToString(existingAttachmentRow["json"])!);
-                            if (document.RootElement.TryGetProperty("PackageId", out var id) && id.GetGuid() == publication.PackageId) {
-                                if (existingAttachment || !document.RootElement.TryGetProperty("SourceSha256", out var hash) ||
+                            if (document.RootElement.TryGetProperty("S101CandidateId", out var id) && id.GetGuid() == publication.S101CandidateId) {
+                                if (existingAttachment || !document.RootElement.TryGetProperty("S57CandidateId", out var peer) ||
+                                    peer.GetGuid() != publication.S57CandidateId.GetValueOrDefault() || !document.RootElement.TryGetProperty("SourceSha256", out var hash) ||
                                     !string.Equals(hash.GetString(), sourceSha256, StringComparison.Ordinal) ||
                                     !document.RootElement.TryGetProperty("IndexSha256", out var indexHash) || indexHash.GetString() != indexSha256 ||
                                     !document.RootElement.TryGetProperty("SignatureSha256", out var signatureHash) || signatureHash.GetString() != signatureSha256 ||
@@ -2088,14 +2089,15 @@ namespace S100FC.ProductCatalogue
                     buffer["ps"] = "S-128.NuvionPro";
                     buffer["code"] = nameof(Dataset);
                     buffer["json"] = JsonSerializer.Serialize(new {
-                        publication.PackageId,
+                        publication.S101CandidateId,
+                        S57CandidateId = publication.S57CandidateId ?? Guid.Empty,
                         SourceSha256 = sourceSha256,
                         IndexSha256 = indexSha256,
                         SignatureSha256 = signatureSha256,
                         DatasetName = publication.S101DatasetName,
                         Edition = publication.S101Edition,
                         Update = publication.S101Update,
-                        ExportTypes = s101.editionNumber.GetValueOrDefault() == 0 ? ExportTypes.NewDataset : publication.S101Update > 0 ? ExportTypes.Update : ExportTypes.NewEdition,
+                        ExportTypes = publication.ExpectedBase.S101Edition == 0 ? ExportTypes.NewDataset : publication.S101Update > 0 ? ExportTypes.Update : ExportTypes.NewEdition,
                         TimestampUTC = publishedAtUtc,
                         ProductSpecification = "S-101"
                     }, jsonSerializerOptions);

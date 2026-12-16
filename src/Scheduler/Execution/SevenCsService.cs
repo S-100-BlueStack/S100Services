@@ -130,7 +130,7 @@ namespace ProductCatalogue.Scheduler.Execution
             var diagnostics = new List<SevenCsDiagnosticArtifact>();
 
             // Diagnostic downloads must not hide an otherwise useful validation summary.
-            // Each successfully downloaded file is persisted later with the candidate revision.
+            // Each successfully downloaded file is persisted later with the candidate.
             try {
                 diagnostics.Add(await GetAnalyzerShapefile(dsnm, directoryName, downloadPath, cancellationToken));
                 ExtractZip(downloadPath);

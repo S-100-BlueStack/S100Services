@@ -157,27 +157,24 @@ public sealed class S128CatalogueCacheTests
     [Fact]
     public void MappingDoesNotInferLinksOrChooseAnAmbiguousTarget() {
         var source = Entry("F101", Source, "S-101", 3, 5);
-        var unlinked = new S128CatalogueSnapshot([source, Entry("F057", Target, "S-57", 6, 2)], []);
-        Assert.Equal(3, unlinked.EncVersions(Source).S101!.Edition);
+        var unlinked = new S128CatalogueSnapshot([source], []);
         Assert.Null(unlinked.EncVersions(Source).S57);
-        var ambiguous = new S128CatalogueSnapshot([
+        Assert.Throws<ProductMappingIntegrityException>(() => new S128CatalogueSnapshot([source, Entry("F057", Target, "S-57", 6, 2)], []));
+        Assert.Throws<ProductMappingIntegrityException>(() => new S128CatalogueSnapshot([
             source, Entry("F057", Target, "S-57", 6, 2, Mapping), Entry("F058", "DKOTHER", "S-57", 7, 0, Mapping)
-        ], []);
-        Assert.Null(ambiguous.EncVersions(Source).S101);
-        Assert.Null(ambiguous.EncVersions(Source).S57);
-        Assert.Equal(2, ambiguous.Mapped(Source, "S57").Count);
+        ], []));
         Assert.Throws<ProductMappingIntegrityException>(() => new S128CatalogueSnapshot([source, Entry("F102", Source, "S-101", 4, 0)], []));
     }
 
-    /// <summary>Each specification has its own Surface geometry even when dataset names overlap.</summary>
+    /// <summary>Each specification has its own Surface geometry with distinct dataset names.</summary>
     [Fact]
     public void FootprintsAreScopedBySpecification() {
         var snapshot = new S128CatalogueSnapshot([
-            Entry("F101", Source, "S-101", 3, 5), Entry("F102", Source, "S-102", 2, 0)
-        ], [new(Source, "S-101", "enc rectangle", "enc footprint"), new(Source, "S-102", "bathy rectangle", "bathy footprint")]);
+            Entry("F101", Source, "S-101", 3, 5), Entry("F102", "102DK001", "S-102", 2, 0)
+        ], [new(Source, "S-101", "enc rectangle", "enc footprint"), new("102DK001", "S-102", "bathy rectangle", "bathy footprint")]);
 
         Assert.Equal("enc footprint", snapshot.Boundary(Source, "S-101"));
-        Assert.Equal("bathy footprint", snapshot.Boundary(Source.ToLowerInvariant(), "S-102"));
+        Assert.Equal("bathy footprint", snapshot.Boundary("102dk001", "S-102"));
         Assert.Null(snapshot.Boundary(Source, "S-57"));
         Assert.Null(snapshot.Boundary("UNKNOWN", "S-102"));
     }

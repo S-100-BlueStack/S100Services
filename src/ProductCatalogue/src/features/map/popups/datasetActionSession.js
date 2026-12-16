@@ -17,6 +17,7 @@ export function createDatasetActionSession({
   const name = encodeURIComponent(datasetName);
   const query = `?productSpecification=${encodeURIComponent(specification)}`;
   let actions = [];
+  let actionSnapshot;
   let busy = false;
   let reading;
   let revision = 0;
@@ -79,6 +80,7 @@ export function createDatasetActionSession({
         jobs.stop();
         return false;
       }
+      actionSnapshot = field(data, "actionSnapshot");
       jobs.attach({ datasetName, exportId });
       actions = names.filter((action) =>
         ["Publish", "Discard", "Hold", "Release", "Export", "CatalogueDataset"].includes(action)
@@ -118,6 +120,9 @@ export function createDatasetActionSession({
       }[action];
       const result = await request(command[0], {
         method: command[1],
+        ...(["Publish", "Discard", "CatalogueDataset"].includes(action) && actionSnapshot
+          ? { headers: { "X-Action-Snapshot": actionSnapshot } }
+          : {}),
         signal: abort.signal,
         timeoutMs: 15000,
       });

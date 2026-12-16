@@ -12,8 +12,6 @@ public enum ScheduledJobType
     ExportDataset = 2,
     /// <summary>Runs provider validation against the exact compiled exchange set.</summary>
     ValidateDataset = 3,
-    /// <summary>Retrieves a bounded page of validation mailbox evidence on the execution host.</summary>
-    PollDeliveryDecisionEmails = 4,
     /// <summary>Runs the external S-128 writer for durably accepted packages and reports completion.</summary>
     CatalogueDataset = 6,
     /// <summary>Compares archived ENC source data against the last committed checkpoint.</summary>
@@ -40,8 +38,6 @@ public enum ScheduledJobState
     Failed = 3,
     /// <summary>An operator stopped further claims and the lease was released or expired.</summary>
     Cancelled = 4,
-    /// <summary>The job no longer matches the domain state that it was created against.</summary>
-    Superseded = 5
 }
 
 /// <summary>Classifies execution failures without transporting exception text or credentials.</summary>
@@ -122,16 +118,16 @@ public sealed record ClaimedJob(Guid JobId, ScheduledJobType JobType, JobLease L
 /// <param name="SourceDatasetName">S-101 source whose snapshot both members use.</param>
 /// <param name="DatasetName">Exact compiled cell.</param>
 /// <param name="Specification">S101 or S57.</param>
-/// <param name="RevisionId">Reserved candidate revision.</param>
+/// <param name="CandidateId">Reserved candidate.</param>
 /// <param name="PublishedEdition">Observed S-128 edition.</param>
 /// <param name="PublishedUpdate">Observed S-128 update.</param>
 /// <param name="Edition">Reserved export edition.</param>
 /// <param name="Update">Reserved export update.</param>
-/// <param name="WorkflowVersion">Base64 SQL workflow concurrency token.</param>
+/// <param name="SnapshotId">Immutable shared ENC input identity.</param>
 /// <param name="SourceThroughUtc">Archive cutoff for the verified source snapshot.</param>
 /// <param name="ExchangeSetId">Exact immutable input when this is a validation job.</param>
-public sealed record EncMemberPlan(Guid PackageId, string SourceDatasetName, string DatasetName, string Specification, Guid RevisionId,
-    int PublishedEdition, int PublishedUpdate, int Edition, int Update, string WorkflowVersion, DateTimeOffset SourceThroughUtc, Guid? ExchangeSetId);
+public sealed record EncMemberPlan(Guid PackageId, string SourceDatasetName, string DatasetName, string Specification, Guid CandidateId,
+    int PublishedEdition, int PublishedUpdate, int Edition, int Update, Guid SnapshotId, DateTimeOffset SourceThroughUtc, Guid? ExchangeSetId);
 
 /// <summary>Signals that the worker could not finish an execution attempt.</summary>
 /// <param name="Lease">The execution attempt that failed.</param>
@@ -174,6 +170,9 @@ public sealed record ScheduledJobStatus(Guid JobId, Guid OperationId, ScheduledJ
     DateTimeOffset CreatedAtUtc, DateTimeOffset AvailableAtUtc, DateTimeOffset? FinishedAtUtc, int Attempt,
     int MaxAttempts, bool CancellationRequested, JobFailureCode? LastFailure)
 {
+    /// <summary>Actual reservations for this publication job. Receipt success alone gives no transfer guarantee.</summary>
+    public JobDelivery[] Deliveries { get; init; } = [];
+
     /// <summary>Whether SQL UTC has passed the running lease deadline.</summary>
     public bool LeaseExpired { get; init; }
 
@@ -183,13 +182,11 @@ public sealed record ScheduledJobStatus(Guid JobId, Guid OperationId, ScheduledJ
     /// <summary>Whether pending work has been due for at least five minutes.</summary>
     public bool LongPending { get; init; }
 
-    /// <summary>Busy, RecentlyObserved or NotRecentlyObserved for pending work of this type.</summary>
-    public string? CapabilityObservation { get; init; }
 
     /// <summary>Whether a failed operation has used its full attempt budget.</summary>
     public bool AttemptsExhausted => State == ScheduledJobState.Failed && Attempt >= MaxAttempts;
 
-    /// <summary>Exact dataset targeted by member or standalone work.</summary>
+    /// <summary>Exact dataset targeted by member or external producer work.</summary>
     public string? DatasetName { get; init; }
 
     /// <summary>IHO specification of the dataset or source scanned by the job.</summary>
@@ -201,9 +198,12 @@ public sealed record ScheduledJobStatus(Guid JobId, Guid OperationId, ScheduledJ
     /// <summary>Exact ENC snapshot when the job has been bound to a package build.</summary>
     public Guid? PackageId { get; init; }
 
-    /// <summary>Exact revision for a job targeting one candidate, when assigned.</summary>
-    public Guid? RevisionId { get; init; }
+    /// <summary>Exact candidate for a job targeting one candidate, when assigned.</summary>
+    public Guid? CandidateId { get; init; }
 }
+
+/// <summary>Current evidence for one exact transfer. Delivered awaits a decision. Simulation never implies a live transfer.</summary>
+public sealed record JobDelivery(Guid JobId, Guid DeliveryId, Guid CandidateId, string DatasetName, string ProductSpecification, string Status, string Mode);
 
 /// <summary>Requests a scan tick. Only implemented recurring jobs are admitted.</summary>
 public sealed record EnqueueRecurringJob(Guid RequestId, ScheduledJobType JobType);
@@ -220,9 +220,10 @@ public sealed record CompleteJobRequest(JobLease Lease, EncSourceChange[]? Chang
 /// <param name="PublishedEdition">Edition observed before queuing the candidate.</param>
 /// <param name="Edition">Reserved positive edition to declare in the exchange catalogue.</param>
 /// <param name="ThroughUtc">Inclusive historical source cutoff.</param>
-public sealed record BathymetricExportPlan(string DatasetName, int PublishedEdition, int Edition, DateTimeOffset ThroughUtc)
+/// <param name="CandidateId">Immutable producer reservation.</param>
+public sealed record BathymetricExportPlan(Guid CandidateId, string DatasetName, int PublishedEdition, int Edition, DateTimeOffset ThroughUtc)
 {
-    /// <summary>Exact product specification for the standalone producer.</summary>
+    /// <summary>Exact product specification for the external producer.</summary>
     public string ProductSpecification => "S-102";
     /// <summary>S-102 production always reserves a new edition, not an update.</summary>
     public int Update => 0;

@@ -21,6 +21,7 @@ function fixture({ packageFields, actions, availableActions = ["Pause", "Discard
         Status: 2,
         ...packageFields,
       },
+      ActionSnapshot: "observed-package",
       AvailableActions: availableActions,
       PackageControl: {
         PackageId: packageId,
@@ -52,6 +53,8 @@ function harness({
     onAcknowledgeSucceeded,
 
     request: async (path, options) => {
+      if (path.includes("/publications") || path.includes("/validations") || path.startsWith("catalogue/"))
+        assert.equal(options.headers["X-Action-Snapshot"], "observed-package");
       const body = options.body && JSON.parse(options.body);
       calls.push({ path, method: options.method, body });
       if (respond) {

@@ -1,356 +1,473 @@
-/*
-ProductCatalogue System schema for a SQL Server database without ProductCatalogue tables.
-Select the intended database in SSMS and run the complete file as its owner.
-Existing objects outside the ProductCatalogue table names can coexist, including S-128 objects.
-The script creates ProductCatalogue tables and indexes in dbo. It never drops or migrates data.
-*/
 SET NOCOUNT ON;
 SET XACT_ABORT ON;
 SET ANSI_NULLS ON;
-SET QUOTED_IDENTIFIER ON;
 SET ANSI_PADDING ON;
 SET ANSI_WARNINGS ON;
-SET CONCAT_NULL_YIELDS_NULL ON;
 SET ARITHABORT ON;
+SET CONCAT_NULL_YIELDS_NULL ON;
+SET QUOTED_IDENTIFIER ON;
 SET NUMERIC_ROUNDABORT OFF;
-
-IF DB_ID() <= 4
-    THROW 51100, 'Select the intended ProductCatalogue System database, not a SQL Server system database.', 1;
-IF @@TRANCOUNT <> 0
-    THROW 51101, 'Run this schema creation script outside an existing transaction.', 1;
-
-DECLARE @ApplicationTables TABLE (TableName sysname NOT NULL PRIMARY KEY);
-INSERT @ApplicationTables (TableName) VALUES
-    (N'JobRunState'),
-    (N'Product'),
-    (N'ProductExportTrack'),
-    (N'ProductStateHistory'),
-    (N'ProductRevision'),
-    (N'ProductArtifact'),
-    (N'ProductExportTrackFreezeHold'),
-    (N'EncPackage'),
-    (N'ProductDelivery'),
-    (N'ProductHistoryEvent'),
-    (N'Job'),
-    (N'JobReceipt');
 
 BEGIN TRY
     BEGIN TRANSACTION;
 
-    -- An occupied target name can indicate a partial installation or an unrelated object.
-    -- Check the exact dbo names before any DDL so neither kind of object is reused.
-    DECLARE @ConflictingTableName sysname;
-    SELECT TOP (1) @ConflictingTableName = expected.TableName
-    FROM @ApplicationTables AS expected
-    WHERE OBJECT_ID(N'dbo.' + QUOTENAME(expected.TableName)) IS NOT NULL
-    ORDER BY expected.TableName;
+    ------------------------------------------------------------
+    -- Package
+    ------------------------------------------------------------
 
-    IF @ConflictingTableName IS NOT NULL
-    BEGIN
-        DECLARE @ConflictMessage nvarchar(2048) = N'Cannot create the ProductCatalogue schema because '
-            + QUOTENAME(N'dbo') + N'.' + QUOTENAME(@ConflictingTableName)
-            + N' already exists. No tables were created.';
-        THROW 51102, @ConflictMessage, 1;
-    END;
+    CREATE TABLE [dbo].[Package]
+    (
+        [package_id] UNIQUEIDENTIFIER NOT NULL,
+        [package_name] NVARCHAR(64) COLLATE Latin1_General_100_CI_AS NOT NULL,
+        [held] BIT NOT NULL DEFAULT (0),
+        [catalogue_conflict] BIT NOT NULL DEFAULT (0),
+        [version_stamp] ROWVERSION NOT NULL,
+        [replay_from_utc] DATETIMEOFFSET(7) NULL,
+        [export_failed] BIT NOT NULL DEFAULT (0),
 
--- dbo.JobRunState
-CREATE TABLE dbo.JobRunState (
-    id bigint IDENTITY(1,1) NOT NULL CONSTRAINT PK_JobRunState PRIMARY KEY,
-    job_name nvarchar(256) NULL,
-    last_successful_run_utc datetime2(7) NULL,
-    source_dataset_name nvarchar(64) NULL,
-    scan_from_utc datetime2(7) NULL,
-    last_snapshot_attempt_utc datetime2(7) NULL,
-    observed_through_utc datetime2(7) NULL,
-    CONSTRAINT CK_JobRunState_Kind CHECK (
-        (job_name IS NOT NULL AND source_dataset_name IS NULL AND last_successful_run_utc IS NOT NULL AND scan_from_utc IS NULL)
-        OR (job_name IS NULL AND source_dataset_name IS NOT NULL AND last_successful_run_utc IS NULL AND scan_from_utc IS NOT NULL)),
-    CONSTRAINT CK_JobRunState_SourceWindow CHECK (last_snapshot_attempt_utc IS NULL OR last_snapshot_attempt_utc >= scan_from_utc)
-);
-CREATE UNIQUE INDEX UX_JobRunState_JobName ON dbo.JobRunState(job_name) WHERE job_name IS NOT NULL;
-CREATE UNIQUE INDEX UX_JobRunState_Source ON dbo.JobRunState(source_dataset_name) WHERE source_dataset_name IS NOT NULL;
+        CONSTRAINT [PK_Package]
+            PRIMARY KEY ([package_id]),
 
--- dbo.Product
-CREATE TABLE dbo.Product (
-    product_id uniqueidentifier NOT NULL CONSTRAINT PK_Product PRIMARY KEY,
-    dataset_name nvarchar(64) NOT NULL,
-    created_at_utc datetime2(7) NOT NULL,
-    CONSTRAINT UQ_Product_DatasetName UNIQUE (dataset_name)
-);
+        CONSTRAINT [UQ_Package_Name]
+            UNIQUE ([package_name])
+    );
 
--- dbo.ProductExportTrack
-CREATE TABLE dbo.ProductExportTrack (
-    product_export_track_id uniqueidentifier NOT NULL CONSTRAINT PK_ProductExportTrack PRIMARY KEY,
-    product_id uniqueidentifier NOT NULL,
-    product_specification varchar(8) NOT NULL,
-    export_engine varchar(16) NOT NULL,
-    state int NOT NULL,
-    published_edition int NOT NULL,
-    published_update int NOT NULL,
-    candidate_edition int NULL,
-    candidate_update int NULL,
-    candidate_previous_state int NULL,
-    updated_at_utc datetime2(7) NOT NULL,
-    row_version rowversion NOT NULL,
-    CONSTRAINT FK_ProductExportTrack_Product FOREIGN KEY (product_id) REFERENCES dbo.Product(product_id),
-    CONSTRAINT UQ_ProductExportTrack_ProductSpecification UNIQUE (product_id, product_specification),
-    CONSTRAINT CK_ProductExportTrack_ProductSpecification CHECK (product_specification IN ('S57', 'S101', 'S102', 'S122')),
-    CONSTRAINT CK_ProductExportTrack_ExportEngine CHECK (export_engine IN ('IsoIec8211', 'Hdf5', 'Gml')),
-    CONSTRAINT CK_ProductExportTrack_State CHECK (state IN (1, 2, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15)),
-    CONSTRAINT CK_ProductExportTrack_PreviousState CHECK (candidate_previous_state IN (1, 2, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15)),
-    CONSTRAINT CK_ProductExportTrack_PublishedVersion CHECK (published_edition >= 0 AND published_update >= 0),
-    CONSTRAINT CK_ProductExportTrack_CandidateVersion CHECK ((candidate_edition IS NULL AND candidate_update IS NULL) OR (candidate_edition IS NOT NULL AND candidate_update IS NOT NULL AND candidate_edition >= 0 AND candidate_update >= 0))
-);
+    ------------------------------------------------------------
+    -- Product
+    ------------------------------------------------------------
 
--- dbo.ProductStateHistory
-CREATE TABLE dbo.ProductStateHistory (
-    product_state_history_id uniqueidentifier NOT NULL CONSTRAINT PK_ProductStateHistory PRIMARY KEY,
-    product_export_track_id uniqueidentifier NOT NULL,
-    state int NOT NULL,
-    edition_number int NOT NULL,
-    update_number int NOT NULL,
-    owner nvarchar(256) NULL,
-    occurred_at_utc datetime2(7) NOT NULL,
-    error_code nvarchar(64) NULL,
-    error_message nvarchar(1024) NULL,
-    CONSTRAINT FK_ProductStateHistory_ProductExportTrack FOREIGN KEY (product_export_track_id) REFERENCES dbo.ProductExportTrack(product_export_track_id),
-    CONSTRAINT CK_ProductStateHistory_State CHECK (state IN (1, 2, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15)),
-    CONSTRAINT CK_ProductStateHistory_Version CHECK (edition_number >= 0 AND update_number >= 0)
-);
+    CREATE TABLE [dbo].[Product]
+    (
+        [product_id] UNIQUEIDENTIFIER NOT NULL,
+        [package_id] UNIQUEIDENTIFIER NOT NULL,
+        [dataset_name] NVARCHAR(64) COLLATE Latin1_General_100_CI_AS NOT NULL,
+        [product_specification] VARCHAR(5) NOT NULL,
+        [published_edition] INT NOT NULL,
+        [published_update] INT NOT NULL,
+        [current_candidate_id] UNIQUEIDENTIFIER NULL,
+        [repair] BIT NOT NULL DEFAULT (0),
 
-CREATE INDEX IX_ProductStateHistory_TrackOccurredAt ON dbo.ProductStateHistory(product_export_track_id, occurred_at_utc DESC);
-CREATE INDEX IX_ProductStateHistory_OccurredAt ON dbo.ProductStateHistory(occurred_at_utc DESC);
+        CONSTRAINT [PK_Product]
+            PRIMARY KEY ([product_id]),
 
--- dbo.ProductRevision
-CREATE TABLE dbo.ProductRevision (
-    product_revision_id uniqueidentifier NOT NULL CONSTRAINT PK_ProductRevision PRIMARY KEY,
-    product_export_track_id uniqueidentifier NOT NULL,
-    revision_type varchar(16) NOT NULL,
-    edition_number int NOT NULL,
-    update_number int NOT NULL,
-    dataset_yaml nvarchar(max) NOT NULL,
-    change_summary_yaml nvarchar(max) NULL,
-    created_by nvarchar(256) NULL,
-    created_at_utc datetime2(7) NOT NULL,
-    CONSTRAINT FK_ProductRevision_ProductExportTrack FOREIGN KEY (product_export_track_id) REFERENCES dbo.ProductExportTrack(product_export_track_id),
-    CONSTRAINT UQ_ProductRevision_IdTrack UNIQUE (product_revision_id, product_export_track_id),
-    CONSTRAINT CK_ProductRevision_Type CHECK (revision_type IN ('NewEdition', 'Update')),
-    CONSTRAINT CK_ProductRevision_Version CHECK (edition_number >= 0 AND update_number >= 0)
-);
+        CONSTRAINT [UQ_Product_DatasetName]
+            UNIQUE ([dataset_name]),
 
-CREATE INDEX IX_ProductRevision_TrackVersionCreatedAt ON dbo.ProductRevision(product_export_track_id, edition_number, update_number, created_at_utc DESC);
+        CONSTRAINT [FK_Product_Package]
+            FOREIGN KEY ([package_id])
+            REFERENCES [dbo].[Package] ([package_id]),
 
--- dbo.ProductArtifact
-CREATE TABLE dbo.ProductArtifact (
-    product_artifact_id uniqueidentifier NOT NULL CONSTRAINT PK_ProductArtifact PRIMARY KEY,
-    product_export_track_id uniqueidentifier NOT NULL,
-    product_revision_id uniqueidentifier NULL,
-    artifact_kind varchar(32) NOT NULL,
-    file_name nvarchar(260) NOT NULL,
-    media_type nvarchar(128) NOT NULL,
-    content varbinary(max) NOT NULL,
-    sha256 binary(32) NOT NULL,
-    metadata_json nvarchar(max) NULL,
-    created_at_utc datetime2(7) NOT NULL,
-    CONSTRAINT UQ_ProductArtifact_IdRevision UNIQUE (product_artifact_id, product_revision_id),
-    CONSTRAINT FK_ProductArtifact_ProductExportTrack FOREIGN KEY (product_export_track_id) REFERENCES dbo.ProductExportTrack(product_export_track_id),
-    CONSTRAINT FK_ProductArtifact_ProductRevision FOREIGN KEY (product_revision_id, product_export_track_id) REFERENCES dbo.ProductRevision(product_revision_id, product_export_track_id),
-    CONSTRAINT CK_ProductArtifact_MetadataJson CHECK (metadata_json IS NULL OR ISJSON(metadata_json) = 1)
-);
+        CONSTRAINT [CK_Product_Specification]
+            CHECK ([product_specification] IN ('S-101', 'S-57', 'S-102')),
 
-CREATE INDEX IX_ProductArtifact_TrackKindCreatedAt ON dbo.ProductArtifact(product_export_track_id, artifact_kind, created_at_utc DESC);
+        CONSTRAINT [CK_Product_PublishedEdition]
+            CHECK ([published_edition] >= 0),
 
--- dbo.ProductExportTrackFreezeHold
-CREATE TABLE dbo.ProductExportTrackFreezeHold (
-    product_export_track_id uniqueidentifier NOT NULL CONSTRAINT PK_ProductExportTrackFreezeHold PRIMARY KEY,
-    frozen_at_utc datetime2(7) NOT NULL,
-    frozen_by nvarchar(256) NULL,
-    CONSTRAINT FK_ProductExportTrackFreezeHold_ProductExportTrack
-        FOREIGN KEY (product_export_track_id) REFERENCES dbo.ProductExportTrack(product_export_track_id)
-);
+        CONSTRAINT [CK_Product_PublishedUpdate]
+            CHECK
+            (
+                [published_update] >= 0
+                AND
+                (
+                    [product_specification] <> 'S-102'
+                    OR [published_update] = 0
+                )
+            )
+    );
 
--- dbo.EncPackage
-CREATE TABLE dbo.EncPackage (
-    package_id uniqueidentifier NOT NULL CONSTRAINT PK_EncPackage PRIMARY KEY,
-    source_dataset_name nvarchar(64) NOT NULL,
-    s57_dataset_name nvarchar(64) NULL,
-    scan_from_utc datetime2(7) NOT NULL,
-    detected_at_utc datetime2(7) NOT NULL,
-    dataset_yaml nvarchar(max) NOT NULL,
-    summary_yaml nvarchar(max) NOT NULL,
-    s57_discarded bit NOT NULL CONSTRAINT DF_EncPackage_S57Discarded DEFAULT (0),
-    s101_discarded bit NOT NULL CONSTRAINT DF_EncPackage_S101Discarded DEFAULT (0),
-    is_paused bit NOT NULL CONSTRAINT DF_EncPackage_IsPaused DEFAULT (0),
-    control_version bigint NOT NULL CONSTRAINT DF_EncPackage_ControlVersion DEFAULT (0),
-    error_message nvarchar(1024) NULL,
-    CONSTRAINT UQ_EncPackage_SourceDataset UNIQUE (source_dataset_name),
-    built_at_utc datetime2(7) NULL CONSTRAINT DF_EncPackage_BuiltAtUtc DEFAULT (SYSUTCDATETIME()),
-    CONSTRAINT CK_EncPackage_ScanWindow CHECK (scan_from_utc <= detected_at_utc)
-);
+    CREATE INDEX [IX_Product_Package]
+        ON [dbo].[Product] ([package_id], [product_specification]);
 
-CREATE UNIQUE INDEX UX_EncPackage_S57Dataset ON dbo.EncPackage(s57_dataset_name) WHERE s57_dataset_name IS NOT NULL;
+    ------------------------------------------------------------
+    -- ENC Snapshot
+    ------------------------------------------------------------
 
--- dbo.ProductDelivery
-CREATE TABLE dbo.ProductDelivery (
-    delivery_id uniqueidentifier NOT NULL CONSTRAINT PK_ProductDelivery PRIMARY KEY,
-    product_export_track_id uniqueidentifier NOT NULL,
-    product_revision_id uniqueidentifier NOT NULL,
-    job_id uniqueidentifier NOT NULL,
-    exchange_set_id uniqueidentifier NOT NULL,
-    status varchar(16) NOT NULL,
-    reserved_at_utc datetime2 NOT NULL,
-    completed_at_utc datetime2 NULL,
-    error_message nvarchar(1000) NULL,
-    acknowledged_at_utc datetime2(7) NULL,
-    acknowledgement_source varchar(16) NULL,
-    source_event_id nvarchar(256) NULL,
-    notice_reference nvarchar(256) NULL,
-    rejection_reason nvarchar(1000) NULL,
-    CONSTRAINT FK_ProductDelivery_Track FOREIGN KEY (product_export_track_id) REFERENCES dbo.ProductExportTrack(product_export_track_id),
-    CONSTRAINT FK_ProductDelivery_Revision FOREIGN KEY (product_revision_id, product_export_track_id) REFERENCES dbo.ProductRevision(product_revision_id, product_export_track_id),
-    CONSTRAINT FK_ProductDelivery_ExchangeSet FOREIGN KEY (exchange_set_id, product_revision_id)
-        REFERENCES dbo.ProductArtifact(product_artifact_id, product_revision_id),
-    CONSTRAINT CK_ProductDelivery_Status CHECK (status IN ('Sending', 'Delivered', 'Uncertain', 'NotDelivered', 'Accepted', 'Rejected')),
-    CONSTRAINT CK_ProductDelivery_AcknowledgementSource CHECK (acknowledgement_source IS NULL OR acknowledgement_source IN ('Email', 'Manual'))
-);
+    CREATE TABLE [dbo].[EncSnapshot]
+    (
+        [snapshot_id] UNIQUEIDENTIFIER NOT NULL,
+        [package_id] UNIQUEIDENTIFIER NOT NULL,
+        [source_through_utc] DATETIMEOFFSET(7) NOT NULL,
+        [dataset_yaml] NVARCHAR(MAX) NOT NULL,
+        [summary_yaml] NVARCHAR(MAX) NOT NULL,
+        [s101_product_id] UNIQUEIDENTIFIER NOT NULL,
+        [s57_product_id] UNIQUEIDENTIFIER NULL,
 
-CREATE UNIQUE INDEX UX_ProductDelivery_ActiveRevision ON dbo.ProductDelivery(product_revision_id)
-        WHERE status <> 'NotDelivered';
-CREATE INDEX IX_ProductDelivery_Track ON dbo.ProductDelivery(product_export_track_id, reserved_at_utc DESC);
-CREATE UNIQUE INDEX UX_ProductDelivery_SourceEvent
-    ON dbo.ProductDelivery(acknowledgement_source, source_event_id, product_export_track_id)
-    WHERE source_event_id IS NOT NULL;
+        CONSTRAINT [PK_EncSnapshot]
+            PRIMARY KEY ([snapshot_id]),
 
--- dbo.ProductHistoryEvent
-CREATE TABLE [dbo].[ProductHistoryEvent]
-(
-    [Id] uniqueidentifier NOT NULL,
-    [OperationId] uniqueidentifier NOT NULL,
-    [StateRecordId] uniqueidentifier NULL,
-    [DatasetName] nvarchar(256) NOT NULL,
-    [EventType] nvarchar(64) NOT NULL,
-    [Outcome] nvarchar(32) NULL,
-    [Code] nvarchar(128) NULL,
-    [SafeMessage] nvarchar(1024) NULL,
-    [CorrelationId] nvarchar(128) NULL,
-    [JobId] nvarchar(128) NULL,
-    [ExportTarget] nvarchar(32) NULL,
-    [OperationMetadataJson] nvarchar(4000) NULL,
-    [CreatedAtUtc] datetime2(7) NOT NULL,
-    [UpdatedAtUtc] datetime2(7) NOT NULL,
-    [ExecutionStartedAtUtc] datetime2(7) NULL,
-    [FinalizedAtUtc] datetime2(7) NULL,
-    [OccurredAtUtc] datetime2(7) NULL,
-    CONSTRAINT [PK_ProductHistoryEvent] PRIMARY KEY CLUSTERED ([Id] ASC),
-    CONSTRAINT [UQ_ProductHistoryEvent_OperationId] UNIQUE NONCLUSTERED ([OperationId] ASC)
-);
+        CONSTRAINT [UQ_EncSnapshot_Package]
+            UNIQUE ([snapshot_id], [package_id]),
 
-CREATE NONCLUSTERED INDEX [IX_ProductHistoryEvent_DatasetName_OccurredAtUtc]
-        ON [dbo].[ProductHistoryEvent] ([DatasetName] ASC, [OccurredAtUtc] DESC);
-CREATE NONCLUSTERED INDEX [IX_ProductHistoryEvent_Pending]
-        ON [dbo].[ProductHistoryEvent] ([UpdatedAtUtc] ASC, [OperationId] ASC)
-        INCLUDE ([FinalizedAtUtc]) WHERE [FinalizedAtUtc] IS NULL;
+        CONSTRAINT [FK_EncSnapshot_Package]
+            FOREIGN KEY ([package_id])
+            REFERENCES [dbo].[Package] ([package_id]),
 
--- Scheduler owns execution via HTTP. These rows remain exclusively in the System database.
-CREATE TABLE dbo.Job (
-    job_id uniqueidentifier NOT NULL CONSTRAINT PK_Job PRIMARY KEY,
-    operation_id uniqueidentifier NOT NULL CONSTRAINT UQ_Job_Operation UNIQUE,
-    job_type int NOT NULL,
-    state int NOT NULL,
-    work_key nvarchar(240) NULL,
-    enqueue_request_id uniqueidentifier NULL,
-    payload nvarchar(max) NULL,
-    package_id uniqueidentifier NULL,
-    revision_id uniqueidentifier NULL CONSTRAINT FK_Job_Revision REFERENCES dbo.ProductRevision(product_revision_id),
-    related_revision_id uniqueidentifier NULL CONSTRAINT FK_Job_RelatedRevision REFERENCES dbo.ProductRevision(product_revision_id),
-    expected_track_version binary(8) NULL,
-    input_artifact_id uniqueidentifier NULL,
-    created_at_utc datetimeoffset(7) NOT NULL,
-    available_at_utc datetimeoffset(7) NOT NULL,
-    finished_at_utc datetimeoffset(7) NULL,
-    scan_through_utc datetimeoffset(7) NOT NULL,
-    attempt int NOT NULL,
-    max_attempts int NOT NULL,
-    lease_id uniqueidentifier NULL,
-    lease_expires_at_utc datetimeoffset(7) NULL,
-    cancellation_requested bit NOT NULL CONSTRAINT DF_Job_Cancellation DEFAULT (0),
-    last_failure int NULL,
-    CONSTRAINT FK_Job_InputArtifact FOREIGN KEY (input_artifact_id, revision_id)
-        REFERENCES dbo.ProductArtifact(product_artifact_id, product_revision_id),
-    CONSTRAINT CK_Job_Type CHECK (job_type IN (1, 2, 3, 6, 7, 10, 11, 12)),
-    CONSTRAINT CK_Job_State CHECK (state BETWEEN 0 AND 5),
-    CONSTRAINT CK_Job_Payload CHECK (payload IS NULL OR ISJSON(payload) = 1),
-    CONSTRAINT CK_Job_Request CHECK (enqueue_request_id IS NULL OR work_key IS NOT NULL),
-    CONSTRAINT CK_Job_ArtifactTarget CHECK (input_artifact_id IS NULL OR revision_id IS NOT NULL),
-    CONSTRAINT CK_Job_EncTarget CHECK (
-        job_type NOT IN (2, 3) OR
-        (job_type = 2 AND revision_id IS NULL AND package_id IS NULL AND work_key IS NOT NULL AND payload IS NOT NULL) OR
-        (package_id IS NOT NULL AND revision_id IS NOT NULL AND expected_track_version IS NOT NULL AND payload IS NOT NULL
-            AND ((job_type = 2 AND input_artifact_id IS NULL) OR (job_type = 3 AND input_artifact_id IS NOT NULL)))),
-    CONSTRAINT CK_Job_ApplicationTarget CHECK (job_type <> 6 OR (revision_id IS NOT NULL AND
-        (package_id IS NOT NULL OR (related_revision_id IS NULL AND work_key IS NOT NULL AND work_key LIKE 'S102/%' AND payload IS NOT NULL)))),
-    CONSTRAINT CK_Job_Attempts CHECK (attempt BETWEEN 0 AND max_attempts AND max_attempts BETWEEN 1 AND 10),
-    CONSTRAINT CK_Job_Lease CHECK (
-        (state = 1 AND lease_id IS NOT NULL AND lease_expires_at_utc IS NOT NULL) OR
-        (state <> 1 AND lease_id IS NULL AND lease_expires_at_utc IS NULL)),
-    CONSTRAINT CK_Job_Terminal CHECK (
-        (state IN (0, 1) AND finished_at_utc IS NULL) OR (state IN (2, 3, 4, 5) AND finished_at_utc IS NOT NULL))
-);
+        CONSTRAINT [FK_EncSnapshot_S101Product]
+            FOREIGN KEY ([s101_product_id])
+            REFERENCES [dbo].[Product] ([product_id]),
 
-CREATE INDEX IX_Job_TypeCreated ON dbo.Job(job_type, created_at_utc DESC);
+        CONSTRAINT [FK_EncSnapshot_S57Product]
+            FOREIGN KEY ([s57_product_id])
+            REFERENCES [dbo].[Product] ([product_id])
+    );
 
-CREATE INDEX IX_Job_Claim ON dbo.Job(job_type, available_at_utc, created_at_utc) WHERE finished_at_utc IS NULL;
-CREATE INDEX IX_Job_Work ON dbo.Job(job_type, work_key) WHERE work_key IS NOT NULL;
-CREATE UNIQUE INDEX UX_Job_ActiveWork ON dbo.Job(job_type, work_key) INCLUDE (finished_at_utc)
-    WHERE finished_at_utc IS NULL AND work_key IS NOT NULL;
-CREATE UNIQUE INDEX UX_Job_EnqueueRequest ON dbo.Job(job_type, work_key, enqueue_request_id)
-    WHERE enqueue_request_id IS NOT NULL;
-CREATE UNIQUE INDEX UX_Job_ExportRevision ON dbo.Job(revision_id) WHERE job_type = 2 AND revision_id IS NOT NULL;
-CREATE INDEX IX_Job_RevisionType ON dbo.Job(revision_id, job_type) WHERE revision_id IS NOT NULL;
-CREATE INDEX IX_Job_PackageType ON dbo.Job(package_id, job_type) INCLUDE (revision_id)
-    WHERE package_id IS NOT NULL;
+    ------------------------------------------------------------
+    -- Candidate
+    ------------------------------------------------------------
 
-CREATE TABLE dbo.JobReceipt (
-    lease_id uniqueidentifier NOT NULL CONSTRAINT PK_JobReceipt PRIMARY KEY,
-    job_id uniqueidentifier NOT NULL CONSTRAINT FK_JobReceipt_Job REFERENCES dbo.Job(job_id),
-    instance_id uniqueidentifier NOT NULL,
-    request_id uniqueidentifier NOT NULL,
-    worker_sid varchar(184) COLLATE Latin1_General_100_BIN2 NOT NULL,
-    claimed_at_utc datetimeoffset(7) NOT NULL,
-    receipt_kind int NULL,
-    receipt_state int NULL,
-    receipt_failure int NULL,
-    received_at_utc datetimeoffset(7) NULL,
-    result_sha256 binary(32) NULL,
-    CONSTRAINT CK_JobReceipt_Result CHECK (result_sha256 IS NULL OR (receipt_kind IS NOT NULL AND receipt_kind = 1 AND receipt_state = 2)),
-    CONSTRAINT UQ_JobReceipt_ClaimRequest UNIQUE (worker_sid, instance_id, request_id),
-    CONSTRAINT CK_JobReceipt_Receipt CHECK (
-        (receipt_kind IS NULL AND receipt_state IS NULL AND received_at_utc IS NULL AND receipt_failure IS NULL) OR
-        (receipt_kind IS NOT NULL AND receipt_kind BETWEEN 1 AND 3 AND receipt_state IS NOT NULL
-            AND receipt_state BETWEEN 0 AND 5 AND received_at_utc IS NOT NULL AND
-            ((receipt_kind = 1 AND receipt_failure IS NULL) OR (receipt_kind IN (2, 3) AND receipt_failure IS NOT NULL))))
-);
+    CREATE TABLE [dbo].[Candidate]
+    (
+        [candidate_id] UNIQUEIDENTIFIER NOT NULL,
+        [product_id] UNIQUEIDENTIFIER NOT NULL,
+        [package_id] UNIQUEIDENTIFIER NOT NULL,
+        [snapshot_id] UNIQUEIDENTIFIER NULL,
+        [base_edition] INT NOT NULL,
+        [base_update] INT NOT NULL,
+        [edition] INT NOT NULL,
+        [update_number] INT NOT NULL,
+        [source_through_utc] DATETIMEOFFSET(7) NOT NULL,
+        [status] INT NOT NULL,
+        [validation_passed] BIT NULL,
+        [repaired] BIT NOT NULL DEFAULT (0),
+        [registration_evidence] NVARCHAR(MAX) NULL,
+        [outcome] INT NULL,
 
+        CONSTRAINT [PK_Candidate]
+            PRIMARY KEY ([candidate_id]),
 
-    ALTER TABLE dbo.ProductDelivery ADD CONSTRAINT FK_ProductDelivery_Job FOREIGN KEY (job_id) REFERENCES dbo.Job(job_id);
+        CONSTRAINT [UQ_Candidate_ProductPackage]
+            UNIQUE ([product_id], [package_id], [candidate_id]),
 
-    IF EXISTS (
-        SELECT 1 FROM @ApplicationTables expected
-        WHERE OBJECT_ID(N'dbo.' + QUOTENAME(expected.TableName), N'U') IS NULL
-    )
-        THROW 51103, 'Application schema creation is incomplete; the transaction will be rolled back.', 1;
+        CONSTRAINT [FK_Candidate_Product]
+            FOREIGN KEY ([product_id])
+            REFERENCES [dbo].[Product] ([product_id]),
+
+        CONSTRAINT [FK_Candidate_Package]
+            FOREIGN KEY ([package_id])
+            REFERENCES [dbo].[Package] ([package_id]),
+
+        CONSTRAINT [FK_Candidate_EncSnapshot]
+            FOREIGN KEY ([snapshot_id], [package_id])
+            REFERENCES [dbo].[EncSnapshot] ([snapshot_id], [package_id]),
+
+        CONSTRAINT [CK_Candidate_Edition]
+            CHECK ([edition] > [base_edition]),
+
+        CONSTRAINT [CK_Candidate_UpdateNumber]
+            CHECK ([update_number] >= 0),
+
+        CONSTRAINT [CK_Candidate_Status]
+            CHECK ([status] BETWEEN 2 AND 10),
+
+        CONSTRAINT [CK_Candidate_RegistrationEvidence]
+            CHECK (ISJSON([registration_evidence]) = 1),
+
+        CONSTRAINT [CK_Candidate_Outcome]
+            CHECK ([outcome] BETWEEN 0 AND 4)
+    );
+
+    CREATE INDEX [IX_Candidate_History]
+        ON [dbo].[Candidate] ([product_id], [source_through_utc])
+        INCLUDE ([outcome], [edition]);
+
+    CREATE UNIQUE INDEX [UX_Candidate_Current]
+        ON [dbo].[Candidate] ([product_id])
+        WHERE [outcome] IS NULL;
+
+    ALTER TABLE [dbo].[Product]
+        ADD CONSTRAINT [FK_Product_CurrentCandidate]
+        FOREIGN KEY ([product_id], [package_id], [current_candidate_id])
+        REFERENCES [dbo].[Candidate] ([product_id], [package_id], [candidate_id]);
+
+    ------------------------------------------------------------
+    -- Candidate Artifact
+    ------------------------------------------------------------
+
+    CREATE TABLE [dbo].[CandidateArtifact]
+    (
+        [artifact_id] UNIQUEIDENTIFIER NOT NULL,
+        [candidate_id] UNIQUEIDENTIFIER NOT NULL,
+        [kind] VARCHAR(32) NOT NULL,
+        [file_name] NVARCHAR(200) NOT NULL,
+        [content] VARBINARY(MAX) NOT NULL,
+        [sha256] CHAR(64) NOT NULL,
+        [created_at_utc] DATETIMEOFFSET(7) NOT NULL DEFAULT (SYSUTCDATETIME()),
+
+        CONSTRAINT [PK_CandidateArtifact]
+            PRIMARY KEY ([artifact_id]),
+
+        CONSTRAINT [FK_CandidateArtifact_Candidate]
+            FOREIGN KEY ([candidate_id])
+            REFERENCES [dbo].[Candidate] ([candidate_id]),
+
+        CONSTRAINT [CK_CandidateArtifact_Content]
+            CHECK (DATALENGTH([content]) > 0)
+    );
+
+    CREATE INDEX [IX_CandidateArtifact_Lookup]
+        ON [dbo].[CandidateArtifact] ([candidate_id], [kind]);
+
+    CREATE UNIQUE INDEX [UX_CandidateArtifact_Exchange]
+        ON [dbo].[CandidateArtifact] ([candidate_id])
+        WHERE [kind] = 'ExchangeSet';
+
+    ------------------------------------------------------------
+    -- Job
+    ------------------------------------------------------------
+
+    CREATE TABLE [dbo].[Job]
+    (
+        [job_id] UNIQUEIDENTIFIER NOT NULL,
+        [operation_id] UNIQUEIDENTIFIER NOT NULL,
+        [package_id] UNIQUEIDENTIFIER NULL,
+        [candidate_id] UNIQUEIDENTIFIER NULL,
+        [job_type] INT NOT NULL,
+        [payload] NVARCHAR(MAX) NOT NULL,
+        [state] INT NOT NULL DEFAULT (0),
+        [created_at_utc] DATETIMEOFFSET(7) NOT NULL DEFAULT (SYSUTCDATETIME()),
+        [available_at_utc] DATETIMEOFFSET(7) NOT NULL DEFAULT (SYSUTCDATETIME()),
+        [finished_at_utc] DATETIMEOFFSET(7) NULL,
+        [attempt] INT NOT NULL DEFAULT (0),
+        [max_attempts] INT NOT NULL,
+        [cancellation_requested] BIT NOT NULL DEFAULT (0),
+        [last_failure] INT NULL,
+        [prepared] BIT NOT NULL DEFAULT (0),
+
+        CONSTRAINT [PK_Job]
+            PRIMARY KEY ([job_id]),
+
+        CONSTRAINT [UQ_Job_Operation]
+            UNIQUE ([operation_id]),
+
+        CONSTRAINT [FK_Job_Package]
+            FOREIGN KEY ([package_id])
+            REFERENCES [dbo].[Package] ([package_id]),
+
+        CONSTRAINT [FK_Job_Candidate]
+            FOREIGN KEY ([candidate_id])
+            REFERENCES [dbo].[Candidate] ([candidate_id]),
+
+        CONSTRAINT [CK_Job_Type]
+            CHECK ([job_type] IN (1, 2, 3, 6, 7, 10, 11, 12)),
+
+        CONSTRAINT [CK_Job_Payload]
+            CHECK (ISJSON([payload]) = 1),
+
+        CONSTRAINT [CK_Job_State]
+            CHECK ([state] BETWEEN 0 AND 4),
+
+        CONSTRAINT [CK_Job_MaxAttempts]
+            CHECK ([max_attempts] > 0),
+
+        CONSTRAINT [CK_Job_Finished]
+            CHECK
+            (
+                ([state] IN (0, 1) AND [finished_at_utc] IS NULL)
+                OR
+                ([state] IN (2, 3, 4) AND [finished_at_utc] IS NOT NULL)
+            ),
+
+        CONSTRAINT [CK_Job_Target]
+            CHECK
+            (
+                (
+                    [job_type] IN (1, 7)
+                    AND [package_id] IS NULL
+                    AND [candidate_id] IS NULL
+                )
+                OR
+                (
+                    [job_type] NOT IN (1, 7)
+                    AND [package_id] IS NOT NULL
+                )
+            )
+    );
+
+    CREATE UNIQUE INDEX [UX_Job_Active]
+        ON [dbo].[Job] ([job_type], [package_id], [candidate_id])
+        WHERE [finished_at_utc] IS NULL;
+
+    CREATE INDEX [IX_Job_Claim]
+        ON [dbo].[Job] ([job_type], [state], [available_at_utc]);
+
+    ------------------------------------------------------------
+    -- Job Receipt
+    ------------------------------------------------------------
+
+    CREATE TABLE [dbo].[JobReceipt]
+    (
+        [lease_id] UNIQUEIDENTIFIER NOT NULL,
+        [job_id] UNIQUEIDENTIFIER NOT NULL,
+        [attempt] INT NOT NULL,
+        [instance_id] UNIQUEIDENTIFIER NOT NULL,
+        [request_id] UNIQUEIDENTIFIER NOT NULL,
+        [worker_sid] NVARCHAR(184) NOT NULL,
+        [expires_at_utc] DATETIMEOFFSET(7) NOT NULL,
+        [received_at_utc] DATETIMEOFFSET(7) NULL,
+        [result_hash] CHAR(64) NULL,
+        [state] INT NULL,
+        [failure] INT NULL,
+
+        CONSTRAINT [PK_JobReceipt]
+            PRIMARY KEY ([lease_id]),
+
+        CONSTRAINT [UQ_JobReceipt_Request]
+            UNIQUE ([request_id]),
+
+        CONSTRAINT [UQ_JobReceipt_Attempt]
+            UNIQUE ([job_id], [attempt]),
+
+        CONSTRAINT [FK_JobReceipt_Job]
+            FOREIGN KEY ([job_id])
+            REFERENCES [dbo].[Job] ([job_id])
+    );
+
+    CREATE INDEX [IX_JobReceipt_Expiry]
+        ON [dbo].[JobReceipt] ([expires_at_utc])
+        WHERE [received_at_utc] IS NULL;
+
+    ------------------------------------------------------------
+    -- Candidate Delivery
+    ------------------------------------------------------------
+
+    CREATE TABLE [dbo].[CandidateDelivery]
+    (
+        [delivery_id] UNIQUEIDENTIFIER NOT NULL,
+        [candidate_id] UNIQUEIDENTIFIER NOT NULL,
+        [job_id] UNIQUEIDENTIFIER NOT NULL,
+        [mode] INT NOT NULL,
+        [state] INT NOT NULL DEFAULT (0),
+        [decision] INT NULL,
+        [reserved_at_utc] DATETIMEOFFSET(7) NOT NULL DEFAULT (SYSUTCDATETIME()),
+        [completed_at_utc] DATETIMEOFFSET(7) NULL,
+        [acknowledged_at_utc] DATETIMEOFFSET(7) NULL,
+        [evidence_reference] NVARCHAR(128) NULL,
+        [notice_reference] NVARCHAR(128) NULL,
+        [reason] NVARCHAR(500) NULL,
+
+        CONSTRAINT [PK_CandidateDelivery]
+            PRIMARY KEY ([delivery_id]),
+
+        CONSTRAINT [UQ_CandidateDelivery_JobCandidate]
+            UNIQUE ([job_id], [candidate_id]),
+
+        CONSTRAINT [FK_CandidateDelivery_Candidate]
+            FOREIGN KEY ([candidate_id])
+            REFERENCES [dbo].[Candidate] ([candidate_id]),
+
+        CONSTRAINT [FK_CandidateDelivery_Job]
+            FOREIGN KEY ([job_id])
+            REFERENCES [dbo].[Job] ([job_id]),
+
+        CONSTRAINT [CK_CandidateDelivery_Mode]
+            CHECK ([mode] IN (1, 2)),
+
+        CONSTRAINT [CK_CandidateDelivery_State]
+            CHECK ([state] BETWEEN 0 AND 3),
+
+        CONSTRAINT [CK_CandidateDelivery_Decision]
+            CHECK ([decision] IN (0, 1)),
+
+        CONSTRAINT [CK_CandidateDelivery_Acknowledgement]
+            CHECK
+            (
+                [decision] IS NULL
+                OR
+                (
+                    [state] = 3
+                    AND [acknowledged_at_utc] IS NOT NULL
+                    AND [notice_reference] IS NOT NULL
+                )
+            )
+    );
+
+    CREATE UNIQUE INDEX [UX_CandidateDelivery_Protected]
+        ON [dbo].[CandidateDelivery] ([candidate_id])
+        WHERE [state] <> 2;
+
+    CREATE UNIQUE INDEX [UX_CandidateDelivery_Notice]
+        ON [dbo].[CandidateDelivery] ([notice_reference])
+        WHERE [notice_reference] IS NOT NULL;
+
+    ------------------------------------------------------------
+    -- Package History
+    ------------------------------------------------------------
+
+    CREATE TABLE [dbo].[PackageHistory]
+    (
+        [event_id] BIGINT IDENTITY(1,1) NOT NULL,
+        [package_id] UNIQUEIDENTIFIER NOT NULL,
+        [product_id] UNIQUEIDENTIFIER NOT NULL,
+        [candidate_id] UNIQUEIDENTIFIER NULL,
+        [operation] VARCHAR(64) NOT NULL,
+        [status] INT NOT NULL,
+        [at_utc] DATETIMEOFFSET(7) NOT NULL DEFAULT (SYSUTCDATETIME()),
+        [actor] NVARCHAR(184) NOT NULL,
+
+        CONSTRAINT [PK_PackageHistory]
+            PRIMARY KEY ([event_id]),
+
+        CONSTRAINT [FK_PackageHistory_Package]
+            FOREIGN KEY ([package_id])
+            REFERENCES [dbo].[Package] ([package_id]),
+
+        CONSTRAINT [FK_PackageHistory_Product]
+            FOREIGN KEY ([product_id])
+            REFERENCES [dbo].[Product] ([product_id]),
+
+        CONSTRAINT [FK_PackageHistory_Candidate]
+            FOREIGN KEY ([product_id], [package_id], [candidate_id])
+            REFERENCES [dbo].[Candidate] ([product_id], [package_id], [candidate_id]),
+
+        CONSTRAINT [CK_PackageHistory_Status]
+            CHECK ([status] BETWEEN 0 AND 10)
+    );
+
+    CREATE INDEX [IX_PackageHistory_Product]
+        ON [dbo].[PackageHistory] ([product_id], [event_id]);
+
+    ------------------------------------------------------------
+    -- Job Run State
+    ------------------------------------------------------------
+
+    CREATE TABLE [dbo].[JobRunState]
+    (
+        [job_name] VARCHAR(64) NOT NULL,
+        [through_utc] DATETIMEOFFSET(7) NOT NULL,
+
+        CONSTRAINT [PK_JobRunState]
+            PRIMARY KEY ([job_name])
+    );
+
+    ------------------------------------------------------------
+    -- Pending Observation
+    ------------------------------------------------------------
+
+    CREATE TABLE [dbo].[PendingObservation]
+    (
+        [package_id] UNIQUEIDENTIFIER NOT NULL,
+        [through_utc] DATETIMEOFFSET(7) NOT NULL,
+        [changes] NVARCHAR(MAX) NULL,
+
+        CONSTRAINT [PK_PendingObservation]
+            PRIMARY KEY ([package_id], [through_utc]),
+
+        CONSTRAINT [FK_PendingObservation_Package]
+            FOREIGN KEY ([package_id])
+            REFERENCES [dbo].[Package] ([package_id]),
+
+        CONSTRAINT [CK_PendingObservation_Changes]
+            CHECK (ISJSON([changes]) = 1)
+    );
 
     COMMIT TRANSACTION;
+
+    PRINT 'ProductCatalogue tables created successfully.';
+
 END TRY
 BEGIN CATCH
-    IF XACT_STATE() <> 0 ROLLBACK TRANSACTION;
+    IF XACT_STATE() <> 0
+        ROLLBACK TRANSACTION;
+
     THROW;
 END CATCH;
-
-PRINT N'Created the ProductCatalogue application schema in ' + QUOTENAME(DB_NAME()) + N'.';
-SELECT N'dbo.' + expected.TableName AS created_table,
-       (SELECT COUNT(*) FROM sys.columns c WHERE c.object_id = t.object_id) AS column_count,
-       (SELECT COUNT(*) FROM sys.indexes i WHERE i.object_id = t.object_id AND i.index_id > 0) AS index_count
-FROM @ApplicationTables expected
-JOIN sys.tables t ON t.schema_id = SCHEMA_ID(N'dbo') AND t.name = expected.TableName
-ORDER BY expected.TableName;

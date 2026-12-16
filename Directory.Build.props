@@ -6,7 +6,7 @@
   <Import Project="$(ProductCatalogueParentBuildProps)" Condition="'$(ProductCatalogueParentBuildProps)' != ''" />
 
   <!-- Isolate restore, generated sources and compiler metadata before Microsoft.Common.props consumes these paths. -->
-  <PropertyGroup Condition="'$(MSBuildProjectName)' == 'Scheduler' Or '$(MSBuildProjectName)' == 'Scheduler.Tests' Or '$(MSBuildProjectName)' == 'Scheduler.Core' Or '$(MSBuildProjectName)' == 'ProductCatalogue.Core'">
+  <PropertyGroup Condition="'$(MSBuildProjectName)' == 'Scheduler' Or '$(MSBuildProjectName)' == 'Scheduler.Tests' Or '$(MSBuildProjectName)' == 'Scheduler.Core'">
     <BaseIntermediateOutputPath>obj/$(MSBuildProjectName)/</BaseIntermediateOutputPath>
     <BaseIntermediateOutputPath Condition="'$(MSBuildProjectName)' == 'Scheduler.Tests' And '$(PortableTests)' == 'true'">obj/Scheduler.Tests.Portable/</BaseIntermediateOutputPath>
     <MSBuildProjectExtensionsPath>$(BaseIntermediateOutputPath)</MSBuildProjectExtensionsPath>
@@ -14,8 +14,8 @@
     <DefaultItemExcludes>$(DefaultItemExcludes);obj/**;bin/**</DefaultItemExcludes>
   </PropertyGroup>
 
-  <!-- The two Core projects are colocated but have different dependency versions. Their DLLs must not share an output directory. -->
-  <PropertyGroup Condition="'$(MSBuildProjectName)' == 'Scheduler.Core' Or '$(MSBuildProjectName)' == 'ProductCatalogue.Core'">
+  <!-- Isolate Scheduler.Core outputs from stale build directories. -->
+  <PropertyGroup Condition="'$(MSBuildProjectName)' == 'Scheduler.Core'">
     <BaseOutputPath>bin/$(MSBuildProjectName)/</BaseOutputPath>
   </PropertyGroup>
 

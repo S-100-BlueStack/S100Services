@@ -91,8 +91,11 @@ public sealed class WindowsSsoAuthorizationTests : IDisposable
                 var claimType = expected is Distribute or Execute ? ClaimTypes.PrimarySid : ClaimTypes.GroupSid;
                 var sid = expected switch { Access => AccessSid, Manage => ManageSid, Execute => ExecuteSid, _ => DistributeSid };
                 var permitted = Principal(claimType, sid);
-                if (expected == Manage && (controller == typeof(ProductController) || controller == typeof(ValidationController) || controller == typeof(ArtifactController)))
+                if (expected == Manage && (controller == typeof(ArtifactController) || controller == typeof(PackageController) &&
+                    action.Name is not (nameof(PackageController.Export) or nameof(PackageController.DryRun)))) {
+                    Assert.False((await authorization.AuthorizeAsync(permitted, null, combined!)).Succeeded);
                     ((ClaimsIdentity)permitted.Identity!).AddClaim(new(ClaimTypes.GroupSid, AccessSid));
+                }
                 Assert.True((await authorization.AuthorizeAsync(permitted, null, combined!)).Succeeded);
                 Assert.False((await authorization.AuthorizeAsync(Principal(claimType, sid, authenticated: false), null, combined!)).Succeeded);
                 if (expected != Access)
@@ -102,8 +105,27 @@ public sealed class WindowsSsoAuthorizationTests : IDisposable
         }
 
         // A new route/controller must be deliberately included in the security review.
-        Assert.Equal(8, controllers.Length);
-        Assert.Equal(39, routeCount);
+        Assert.Equal(6, controllers.Length);
+        Assert.Equal(33, routeCount);
+    }
+
+    /// <summary>Package operations have one route family and no command observation header.</summary>
+    [Fact]
+    public void PackageRoutesUseNamesAndDoNotRequireSnapshotHeaders() {
+        Assert.Equal("packages", typeof(PackageController).GetCustomAttribute<RouteAttribute>()!.Template);
+        var routes = typeof(PackageController).GetMethods()
+            .SelectMany(method => method.GetCustomAttributes<HttpMethodAttribute>().SelectMany(route =>
+                route.HttpMethods.Select(verb => $"{verb} {route.Template}"))).Order().ToArray();
+        string[] expected = [
+            "GET ", "GET {packageName}", "POST {packageName}/export", "POST {packageName}/export/dry-run",
+            "POST {packageName}/validate", "POST {packageName}/publish", "POST {packageName}/catalogue",
+            "PUT {packageName}/acknowledge", "PUT {packageName}/hold", "DELETE {packageName}/hold", "PUT {packageName}/discard"
+        ];
+        Assert.Equal(expected.Order(), routes);
+        Assert.All(typeof(PackageController).GetMethods().Where(m => m.GetCustomAttributes<HttpMethodAttribute>().Any()),
+            m => Assert.DoesNotContain(m.GetParameters(), p => p.GetCustomAttribute<FromHeaderAttribute>() != null));
+        Assert.All(typeof(ArtifactController).GetMethods().Where(m => m.GetCustomAttributes<HttpMethodAttribute>().Any()),
+            m => Assert.DoesNotContain(m.GetParameters(), p => p.GetCustomAttribute<FromHeaderAttribute>()?.Name == "X-Action-Snapshot"));
     }
 
     [Fact]
@@ -151,8 +173,6 @@ public sealed class WindowsSsoAuthorizationTests : IDisposable
         new(new ClaimsIdentity([new Claim(claimType, sid)], authenticated ? "Negotiate" : null));
 
     private static string ExpectedPolicy(Type controller, MethodInfo action) {
-        if (controller == typeof(PublicationController)) return Distribute;
-        if (controller == typeof(ExportController) || controller == typeof(CatalogueController)) return Manage;
         if (controller == typeof(JobsController))
             return action.Name switch {
                 nameof(JobsController.ListAsync) or nameof(JobsController.GetAsync) => Access,
@@ -161,9 +181,15 @@ public sealed class WindowsSsoAuthorizationTests : IDisposable
                 _ => Execute
             };
         if (controller == typeof(ArtifactController)) return action.GetCustomAttributes(inherit: true).OfType<IAuthorizeData>().Any(data => data.Policy == Manage) ? Manage : Access;
-        if (controller == typeof(ValidationController)) return Manage;
-        if (controller == typeof(ProductController))
-            return action.Name is nameof(ProductController.Hold) or nameof(ProductController.Release) or nameof(ProductController.Discard) ? Manage : Access;
+        if (controller == typeof(ProductController) || controller == typeof(DashboardController)) return Access;
+        if (controller == typeof(PackageController))
+            return action.Name switch {
+                nameof(PackageController.List) or nameof(PackageController.Get) => Access,
+                nameof(PackageController.Publish) or nameof(PackageController.Acknowledge) => Distribute,
+                nameof(PackageController.Export) or nameof(PackageController.DryRun) or nameof(PackageController.Validate) or
+                    nameof(PackageController.CatalogueDataset) or nameof(PackageController.Hold) or nameof(PackageController.Release) or nameof(PackageController.Discard) => Manage,
+                _ => throw new InvalidOperationException("Unreviewed package action: " + action.Name)
+            };
         if (controller == typeof(LookupController)) return Access;
         throw new InvalidOperationException("Unreviewed controller authorization: " + controller.FullName);
     }

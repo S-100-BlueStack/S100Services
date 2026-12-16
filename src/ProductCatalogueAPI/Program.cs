@@ -3,7 +3,6 @@ using System.Reflection;
 using System.Security.Claims;
 using System.Text.Json;
 using Asp.Versioning;
-using ProductCatalogueAPI.Services.Artifacts;
 using ProductCatalogueAPI.Services.Scheduling;
 using Microsoft.AspNetCore.Authentication.Negotiate;
 using ProductCatalogueAPI.Filters;
@@ -106,7 +105,7 @@ namespace ProductCatalogueAPI
                  o.WriteIndented = false;
                  o.Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping;
                  o.PropertyNameCaseInsensitive = true;
-                 o.PropertyNamingPolicy = null;
+                 o.PropertyNamingPolicy = JsonNamingPolicy.CamelCase;
                  o.AppendTypeInfoResolver();
              });
             builder.Services.AddEndpointsApiExplorer();
@@ -135,8 +134,6 @@ namespace ProductCatalogueAPI
 #endif
             // API authentication is separate from the background Worker's service identity.
             ConfigureWindowsSso(builder.Services, builder.Configuration);
-            // Preserve the legacy versioning error envelope for existing API clients.
-            builder.Services.AddErrorObjects();
             builder.Services.AddApiVersioning(options => {
                 options.AssumeDefaultVersionWhenUnspecified = true;
                 options.DefaultApiVersion = new ApiVersion(1, 0);
@@ -153,11 +150,6 @@ namespace ProductCatalogueAPI
                 .Validate(options => options.LeaseSeconds is >= 30 and <= 1800 && options.MaxAttempts is >= 1 and <= 10
                     && options.RetryLimitSeconds is >= 5 and <= 3600, "Invalid ScheduledJobs configuration.")
                 .ValidateOnStart();
-            builder.Services.AddScoped<ScheduledJobRepository>();
-            builder.Services.AddHostedService<JobLeaseRecovery>();
-            builder.Services.AddHostedService<CatalogueReconciliation>();
-            builder.Services.AddScoped<EncCatalogueVersionFence>();
-            builder.Services.AddScoped<ProductArtifactQuery>();
 
             // Problem details & Exception handling
             builder.Services.AddProblemDetails();
@@ -189,7 +181,7 @@ namespace ProductCatalogueAPI
             app.MapControllers();
             app.Use(async (context, next) => {
                 if (context.Request.Path == "/") {
-                    context.Response.Redirect("/api/swagger");
+                    context.Response.Redirect($"{context.Request.PathBase}/swagger");
                     return;
                 }
                 await next();

@@ -11,20 +11,19 @@ public sealed record BathymetricRegistrationMetadata(DateOnly IssueDate, bool No
 /// <param name="ReportSha256">Uppercase hexadecimal SHA-256 of the associated technical validation report.</param>
 public sealed record BathymetricValidatedEvidence(BathymetricRegistrationMetadata Metadata, string ExchangeSha256, string ReportSha256);
 
-/// <summary>Immutable accepted standalone application input; contains no ENC package identity.</summary>
+/// <summary>Verified S-102 registration input for one accepted candidate.</summary>
 /// <param name="DatasetName">Canonical S-102 dataset name.</param>
-/// <param name="RevisionId">Exact accepted candidate revision.</param>
+/// <param name="CandidateId">Exact accepted candidate.</param>
 /// <param name="DeliveryId">Exact accepted handoff.</param>
 /// <param name="PublishedEdition">Authoritative base edition reserved by the producer.</param>
 /// <param name="Edition">Accepted new edition; S-102 workflow uses update zero.</param>
 /// <param name="ThroughUtc">Original source observation cutoff.</param>
 /// <param name="Mode">Persisted delivery mode.</param>
 /// <param name="Evidence">Validation evidence and authoritative metadata for the exact accepted bytes.</param>
-/// <param name="Manual">True for a Development-only export that must not consume detector observations.</param>
-public sealed record AcceptedBathymetricPublication(string DatasetName, Guid RevisionId, Guid DeliveryId, int PublishedEdition, int Edition,
-    DateTimeOffset ThroughUtc, SendToIcEncMode Mode, BathymetricValidatedEvidence Evidence, bool Manual)
+public sealed record AcceptedBathymetricPublication(string DatasetName, Guid CandidateId, Guid DeliveryId, int PublishedEdition, int Edition,
+    DateTimeOffset ThroughUtc, SendToIcEncMode Mode, BathymetricValidatedEvidence Evidence)
 {
-    /// <summary>Standalone application specification.</summary>
+    /// <summary>Specification of the package’s bathymetric product.</summary>
     public string ProductSpecification => "S-102";
     /// <summary>The required authoritative base update.</summary>
     public int PublishedUpdate => 0;

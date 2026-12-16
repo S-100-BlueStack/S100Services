@@ -43,6 +43,6 @@ internal sealed class EncSnapshotBuilder(EncSourceReader source, ILogger<EncSnap
             }
         }
         logger.LogInformation("Source snapshot ready. JobId: {JobId}. IncludedFeatureCount: {IncludedFeatureCount}.", job.JobId, included.Length);
-        return new(Request: new(job.Lease, Snapshot: new(job.Lease, yaml, included, []) { PriorPublishedMembers = priorMembers }));
+        return new(Request: new(job.Lease, Snapshot: new(job.Lease, yaml, included) { PriorPublishedMembers = priorMembers }));
     }
 }

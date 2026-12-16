@@ -1,6 +1,6 @@
 # ProductCatalogue Scheduler
 
-The Scheduler hosts Windows Service execution slots. It submits a periodic ENC source scan tick when enabled and polls the API for work. Windows authentication must grant its service account the API's `productmanager:execute` policy. Each slot claims a job, verifies the lease, runs the implementation and submits a receipt. A renewal uses the same verify endpoint. The worker logs claim, verification, execution, heartbeat, receipt submission and final attempt status. Executors return prepared results; the worker submits the result or a bounded fallback failure receipt during finalization. A process kill or unavailable API cannot guarantee a receipt: the API recovers the expired lease on a later claim. If a native operation does not stop after cancellation, the worker exits without releasing a potentially active writer lease early.
+The Scheduler hosts Windows Service execution slots. It submits a periodic ENC source scan tick when enabled and polls the API for work. Windows authentication must grant its service account the API's `productmanager:execute` policy. Each slot claims a job, verifies the lease, runs the implementation and submits a receipt. A renewal uses the same verify endpoint. The worker logs claim, verification, execution, heartbeat, receipt submission and final attempt status. Executors return prepared results; the worker submits the result or a bounded fallback failure receipt during finalization. A process kill or unavailable API cannot guarantee a receipt: a hosted API service recovers expired leases independently of polling. If a native operation does not stop after cancellation, the worker exits without releasing a potentially active writer lease early.
 
 ## Source layout
 
@@ -15,9 +15,9 @@ The Scheduler hosts Windows Service execution slots. It submits a periodic ENC s
 | `PublishDataset`, `PublishBathymetricSurface` | `PublicationJob` (shared transfer protocol, independent profiles) |
 | `CatalogueDataset` | `CatalogueDatasetJob` |
 
-`Execution/ENC/` owns the shared `EncSourceReader`, `EncSnapshotBuilder` and lease-scoped `EncMemberWorkspace`. Both ENC detection and snapshot preparation use the same initialized source catalogue. Bathymetric scan support lives in `Execution/Bathymetry/`; distributor FTPS transport lives in `Execution/Publication/`. `ExportBathymetricSurface` remains external and `PollDeliveryDecisionEmails` is not dispatched by this Scheduler.
+`Execution/ENC/` owns the shared `EncSourceReader`, `EncSnapshotBuilder` and lease-scoped `EncMemberWorkspace`. Both ENC detection and snapshot preparation use the same initialized source catalogue. Bathymetric scan support lives in `Execution/Bathymetry/`; distributor FTPS transport lives in `Execution/Publication/`. `ExportBathymetricSurface` remains external.
 
-An ENC scan reports canonical S-101 source names and archive evidence in its normal leased receipt. The API resolves the mapped members, marks eligible tracks, queues the shared snapshot export and advances the checkpoint in one transaction. Held, paused and busy sources retain replay observations. Executors use the leased plans and the shared jobs protocol. Operator-facing package and revision routes are independent of the Scheduler.
+An ENC scan reports canonical S-101 source names and archive evidence in its normal leased receipt. The API resolves the mapped members, records pending package observations, queues the shared snapshot export and advances the checkpoint in one transaction. Held and busy sources retain replay observations. Executors use the leased plans and the shared jobs protocol. Operator-facing package and product routes are independent of the Scheduler.
 
 ## Startup readiness
 
@@ -25,7 +25,7 @@ Before polling any job or enqueueing a recurring detection tick, the Scheduler c
 
 ## Local job workspaces
 
-ENC compiler and validation attempts use `%TEMP%\ProductCatalogueScheduler\<lease-id-without-hyphens>`, relative to the account running Scheduler. The absolute path is logged when the workspace is created. For S-101 exports, `source.yaml` contains the downloaded UTF-16 snapshot and `<dataset>\<edition>\temp_<dataset>.yaml` is the actual UTF-8 compiler input. The generated `S100_ROOT` directory and compiler index remain there until successful receipt confirmation. For S-57 exports, `<source-dataset>.yaml` is the original S-101 mapper input. `mapper-output/<target-dataset>.yaml` preserves the raw S-57 mapper output. `<target-dataset>/S57/<edition>/000/<target-dataset>.yaml` is the compiler input with the independently reserved S-57 base edition assigned. Only the complete base-edition workflow is supported by the mapper integration; the API verifies artifact integrity and leaves dataset-content validation to the execution tools. S-101 and S-57 validation attempts download `exchange-set.zip` into their own lease directory and restore only the exact reserved base cell. The API continues to store the shared YAML and completed exchange-set artifacts in SQL Server.
+ENC compiler and validation attempts use `%TEMP%\ProductCatalogueScheduler\<lease-id-without-hyphens>`, relative to the account running Scheduler. The absolute path is logged when the workspace is created. For S-101 exports, `source.yaml` contains the downloaded UTF-16 snapshot and `<dataset>\<edition>\temp_<dataset>.yaml` is the actual UTF-8 compiler input. The generated `S100_ROOT` directory and compiler index remain there until successful receipt confirmation. For S-57 exports, `<source-dataset>.yaml` is the original S-101 mapper input. `mapper-output/<target-dataset>.yaml` preserves the raw S-57 mapper output. `<target-dataset>/S57/<edition>/000/<target-dataset>.yaml` is the compiler input with the independently reserved S-57 base edition assigned. Only the complete base-edition workflow is supported by the mapper integration; the API verifies artifact integrity and leaves dataset-content validation to the execution tools. S-101 validation attempts download `exchange-set.zip` into their own lease directory and restore only the exact reserved base cell. The API continues to store the shared YAML and completed exchange-set artifacts in SQL Server.
 
 The worker deletes a workspace only when the API confirms `Succeeded` and validation, if performed, has no critical findings. Failed, cancelled and unconfirmed attempts are retained, including across worker crashes, without a new configuration option. These files are local diagnostic data, not authoritative artifacts; inspect them only with appropriate access, and remove old failed attempt directories manually when no worker is using them. Windows temporary-file cleanup may also remove them. Compiler stdout and stderr are drained but logged only on export failure; the exit code and duration remain visible on success. Build warnings can be hidden for a local launch with a separate `dotnet build .\src\Scheduler\Scheduler.csproj --nologo -clp:ErrorsOnly` followed by `dotnet run --no-build --no-launch-profile --project .\src\Scheduler\Scheduler.csproj`; ordinary builds still show warnings.
 
@@ -55,7 +55,7 @@ SevenCs credentials continue to come from `productcatalogue_7cs_credentials` and
 | `Scheduler:EncDetectionEnabled`, `Scheduler:EncDetectionIntervalSeconds` | Enables periodic ENC detection and sets the interval. |
 | `Scheduler:EncExecutionEnabled` | Runs SevenCs validation. When the source reader is also enabled, runs ENC snapshot and compile work. |
 | `Scheduler:PublicationEnabled` | Runs distributor transfer or development-only simulation. The `SendToIcEnc:Mode` must match the API. |
-| `Scheduler:CataloguePublicationEnabled` | Catalogues accepted revisions; simulated delivery skips the S-128 write. |
+| `Scheduler:CataloguePublicationEnabled` | Catalogues accepted candidates. Simulated delivery skips the S-128 write. |
 | `Connections:S128Connection` | Read-only S-128 catalogue and ENC source path for the Scheduler. |
 | `Connections:S128PublicationConnection` | Explicit, fully qualified authoritative S-128 writer path. Required for authoritative catalogue publication. |
 
@@ -67,9 +67,7 @@ Configure the compiler and validator on Scheduler using the existing `S100Compil
 
 Set `SendToIcEnc:Mode` to `Simulation` in both hosts' `appsettings.Development.json` (or `BathymetricSurfaceDelivery:Mode` for S-102). Enable `Scheduler:PublicationEnabled` and `Scheduler:CataloguePublicationEnabled`. Keep the normal reader and System database connections. The normal writer connection can be omitted on a simulation-only host; live recovery requires a configured writer. Restart both hosts. Simulated cataloguing does not contact the S-128 writer and does not advance the authoritative published versions.
 
-Queue or observe an ENC export, wait for the required candidates to be ready, then send `POST /datasets/{packageName}/publications?productSpecification=S-101`. Supply the observed `packageId` if you want to require that build. Use the canonical S-101 source as the package name. Windows distribution and execution policies remain required. No FTPS settings are needed for simulation. The worker downloads and checks each reserved archive but never contacts the distributor. The API atomically records successful simulated deliveries and synthetic acceptances and queues `CatalogueDataset` after every required member is accepted. Monitor `GET /jobs` and product status until Idle. History identifies simulations (`IsSimulation`, decision source `Simulation`); real distribution counters exclude them. No database migration is needed. A failed/interrupted handoff remains protected; after the worker stops, use `PUT /jobs/{jobId}/transfers/{deliveryId}/reconcile?datasetName=...&productSpecification=...` with `received: false` to reset it to ready. Never switch modes mid-package.
-
-Normal publication is initiated through the API. Successful heartbeat renewals are logged at Debug; the lease renewal interval and expiry safeguards are unchanged. A partial delivery must be reconciled before normal publication can be considered again; the API does not automatically resend a subset. An uncertain transfer stays protected until an operator verifies provider intake and confirms that the original worker has stopped. If authoritative application succeeds and its SQL receipt is lost, the replacement attempt checks the exact S-128 version and attachment before completing the same revision.
+Read GET /packages/{packageName} and wait for Publish in availableActions. Send POST /packages/{packageName}/publish. The worker verifies the reserved files and skips FTPS. The API records synthetic acceptance for successful simulated transfers and queues CatalogueDataset when all required candidates are accepted. Inspect GET /jobs and GET /products/{datasetName}/history for evidence. A failed or uncertain handoff requires reconciliation as described in the API README.
 
 ## Bathymetric work
 
@@ -91,131 +89,13 @@ footprints to the current S-102 AOIs. The API commits each scan's producer reser
 checkpoint with the receipt. An active producer retains its fixed cutoff. The API retains
 newer observations and defers busy or held datasets while letting the scan advance.
 
-### External S-102 producer and standalone registration (Batch 2)
+### External S-102 producer
 
-The actual S-102 HDF5 engine and technical validator are **not included**. The producer is an
-independent execution host using Windows authentication and the API's `productmanager:execute`
-policy (authenticated Windows SID). It must not connect to the ProductCatalogue System database.
-The Scheduler still owns detection, delivery and authoritative application, not HDF5 production.
+The first committed detector baseline permits initial export of an unpublished surface. Each external production job has a fixed CandidateId and UTC cutoff. No S-102 compiler runs in this Scheduler.
 
-#### Producer HTTP protocol
+1. With the execute policy, PUT /jobs/claim with instanceId, a fresh requestId and capability ExportBathymetricSurface. Retry the same claim with its original requestId. A 204 response means no work.
+2. PUT /jobs/{id}/verify with the returned lease and prepare set to true. Use bathymetricExport from the verified response. Honor the reserved datasetName, candidateId, edition, update zero and throughUtc. Renew before lease expiry using the same lease and renew set to true.
+3. PUT /jobs/{id}/receipt as multipart data. Include instanceId, operationId and leaseId from the lease. Successful validation requires validationPassed=true, exchangeSet (ZIP, up to 256 MiB) and validationReport (VLD, up to 32 MiB). For a completed negative validation send validationPassed=false and optionally the report. Report execution failures through PUT /jobs/{id}/fail with lease and code.
+4. A trusted IBathymetricValidationVerifier must verify the exact files and issue metadata. An unavailable verifier prevents successful admission. Retry a lost receipt with identical fields and bytes. Never reuse a lease for a different candidate.
 
-Use the API base URL over HTTPS. JSON property names are case-insensitive on input; use the
-shared `ProductCatalogue.Contracts` types for enum spellings and response parsing. Each process
-keeps its instance GUID stable; reuse a claim request GUID if its HTTP response is lost.
-
-| Request | Body / result |
-| --- | --- |
-| `PUT /jobs/claim` | `{"instanceId":"<guid>","requestId":"<guid>","capability":"ExportBathymetricSurface"}`. HTTP 200 `ClaimedJob` with `JobId`, `Lease`, `Attempt`, `LeaseLifetime`; 204 no eligible job; 503 catalogue unavailable. |
-| `PUT /jobs/{id}/verify` | `{"lease":<lease>,"prepare":true}`. 200 `JobLeaseStatus.BathymetricExport` includes `DatasetName`, `ProductSpecification`, `PublishedEdition`, `PublishedUpdate`, `Edition`, `Update`, `ThroughUtc`. S-102 uses new editions and update zero. A 409 means stop executing. |
-| `PUT /jobs/{id}/verify` | `{"lease":<lease>,"renew":true}`. 200 remaining `LeaseLifetime`; renew before expiry, and stop on rejection. Do not combine `prepare` and `renew`. |
-| `PUT /jobs/{id}/verify` | `{"lease":<lease>}`. Recheck exact reserved plan before submitting a result. |
-| `PUT /jobs/{id}/receipt` | Multipart fields described below; 200 `JobReceipt`, 400 malformed/unverified evidence, 409 stale/conflicting lease or reservation, 503 trusted verifier unavailable. |
-| `PUT /jobs/{id}/fail` | `{"lease":<lease>,"code":"BathymetricValidatorUnavailable"}` (or another permitted code). 200 `JobReceipt` with the next state; 409 stale/conflicting lease. |
-
-`<lease>` is the exact JSON object returned by claim, with `InstanceId`, `OperationId` and
-`LeaseId`; do not generate replacements. Keep all result bytes until the API confirms receipt.
-A lost HTTP response must be retried with the identical lease and identical file names and bytes.
-Do not treat a conflict as authorization to upload another result for that lease. A lease retry
-may reuse the reserved plan but has a new attempt identity.
-
-Multipart form (`PUT /jobs/{id}/receipt`):
-
-| Field | Requirement |
-| --- | --- |
-| `instanceId`, `operationId`, `leaseId` | Three exact lease GUID strings. |
-| `validationPassed` | `true` or `false`. A boolean alone is never technical validation. |
-| `exchangeSet` | One `.zip`, maximum 256 MiB, required for `true`, omitted for `false`. |
-| `validationReport` | One `.vld`, maximum 32 MiB, required for `true`; optional failure diagnostic for `false`. |
-
-The ZIP must contain `S100_ROOT/CATALOG.XML`, `S100_ROOT/CATALOG.SIGN`, exactly one named HDF5
-file under `S100_ROOT/S-102/DATASET_FILES/`, and any permitted catalogues under
-`S100_ROOT/S-102/CATALOGUES/`. Discovery metadata must name that file and declare the exact
-reserved edition. Expansion, path, count and size limits apply. Structural validation does not
-establish authentic signatures, HDF5 compliance or real technical validation.
-
-**Deployment blocker:** install a trusted implementation of the API's
-`IBathymetricValidationVerifier` via DI (`BackendRegistrations` composition root). It must
-validate the actual provider format, trustworthy report provenance, association with the exact
-ZIP and HDF5 bytes, S-102 specification/version/update, and derive the issue date and navigation
-suitability from the accepted metadata. The current source archive provides no validator API,
-report samples or complete producer metadata specification; the API deliberately has no default
-success adapter. A passing receipt returns 503 when no adapter is installed and 400 for evidence
-that the adapter rejects. The integration-test adapter is synthetic and must never be deployed.
-Review the provider's registration metadata against the actual S-128 catalogue and FC before
-installing the adapter. Existing AOI geometry and configured product metadata are preserved;
-the writer sets edition, update zero, issue date, clears the obsolete update date, HDF-5 format
-(code 7 in the supplied S-128 FC), and the verified not-for-navigation value.
-
-A successful producer receipt creates the exact revision and persists exchange and report hashes.
-A completed receipt with `validationPassed=false` records a domain Error (the receipt itself is
-Succeeded because it committed). For a failure without a result use the following classifications:
-
-- `BathymetricInvalidSource`, `BathymetricValidationFailed`, `ResultRejected`: terminal;
-- `BathymetricProductionFailed`, `BathymetricValidatorUnavailable`, `BathymetricArtifactUploadFailed`,
-  `ExecutionFailed`: bounded retry using the existing attempt budget;
-- `BathymetricCancelled`: terminal cancelled; `ExecutionNotImplemented`: terminal failed.
-- `LeaseExpired` is server-generated, never a worker-supplied result.
-
-The detector does not reset a terminal budget for the same observation. A newer observation can
-queue new work. A manager can explicitly start initial production for an edition-zero dataset
-once the historical baseline exists, or retry a retained failed/discarded observation using
-`POST /datasets/{datasetName}/exports?productSpecification=S-102`. Do not use the Development-only
-`/exports/dry-run` as a production recovery path. Holds defer production; release lets the detector
-process pending work on its next successful scan. Successful global scans retain per-dataset
-observations through production, handoff and registration. Only normal successful registration
-consumes observations through the original cutoff; later observations survive. Historical reads
-compare actual object IDs, grouping values and geometries, including overlapping rows. Upstream
-must guarantee that any production-relevant survey-content edit changes a detectable field or
-footprint; the supplied source contract exposes only `surveyid`, `depth`, OID and geometry.
-An in-place HDF5/depth-content change with unchanged source row evidence is not detectable here.
-
-#### Distribution and registration
-
-A distributor with the required Windows policy requests
-`POST /datasets/{datasetName}/publications?productSpecification=S-102`. Only an exact ready,
-verified candidate can be reserved. The shared transfer receipt and decision paths retain existing
-uncertain-transfer and rejection safeguards. Acceptance automatically queues standalone
-`CatalogueDataset`, with no ENC package. The Scheduler downloads the leased immutable bundle
-(`bathymetric-plan.json`, `exchange.zip`, `validation.vld`), checks exact hashes and edition,
-verifies the lease again and applies the accepted version with its dedicated writer connection.
-The S-128 update and exact revision/delivery marker are one geodatabase edit; the API independently
-reads that marker and product metadata before SQL finalization. A matching edition without the
-marker is a conflict, not a successful retry. SQL finalization retires the candidate and preserves
-artifacts, accepted delivery, history, and later observations. Geodatabase and SQL commits are
-separate consistency boundaries. A manager can use
-`POST /catalogue/{datasetName}?productSpecification=S-102` if the exact current
-acceptance is recoverable and no conflicting execution is active. The action does not export or
-redistribute. A lost receipt can be retried using the marker. A conflicting authoritative version
-requires manual reconciliation; never reset an edition to force the application.
-
-Configure `Scheduler:PublicationEnabled`, `Scheduler:CataloguePublicationEnabled` and
-`Connections:S128PublicationConnection`, and matching `BathymetricSurfaceDelivery:Mode` profiles.
-The API read-only S-128 account must be able to read the existing attachment table as well as
-surface; the Scheduler writer must be able to edit both. For live mode configure Scheduler `Host`, `Port`, `Username`, `Password`, `StagingRoot`, `IntakeRoot`.
-Simulation is Development-only. Set the applicable delivery profile to `Simulation` in both hosts. Simulated accepted jobs use the persisted mode and skip the S-128 write entirely; live accepted jobs still require the normal writer connection and authoritative verification.
-
-#### System schema deployment and old data
-
-`Create-All-Tables.sql` now permits an explicit standalone S-102 application target. Fresh
-isolated System databases must use that script. For an existing System database, an authorized
-DBA must replace `CK_Job_ApplicationTarget` before enabling the new application path; no data
-needs to be deleted. Apply the following in a transaction **only to the confirmed System database**:
-
-```sql
-BEGIN TRANSACTION;
-ALTER TABLE dbo.Job DROP CONSTRAINT CK_Job_ApplicationTarget;
-ALTER TABLE dbo.Job WITH CHECK ADD CONSTRAINT CK_Job_ApplicationTarget CHECK (
-    job_type <> 6 OR (revision_id IS NOT NULL AND
-        (package_id IS NOT NULL OR (related_revision_id IS NULL AND work_key IS NOT NULL
-            AND work_key LIKE 'S102/%' AND payload IS NOT NULL))));
-COMMIT;
-```
-
-Pre-Batch-2 ready candidates without verified evidence must not be sent; accepted legacy
-candidates without the exact evidence and authoritative marker require operator reconciliation,
-not automatic redistributing, fabricated evidence, or version-number-based finalization. Do not
-clear a live database or reset editions. Before enabling production, execute the isolated API SQL
-and Scheduler ArcGIS tests, verify stable historical OIDs, confirm the registration marker with
-actual ArcGIS enterprise transaction behavior and read permissions, and test the actual provider
-and report adapter end-to-end.
+The API owns reservations, receipts and delivery state. Scheduler handles publication and accepted S-128 registration using the package workflow. See ../ProductCatalogueAPI/README.md for operator recovery.

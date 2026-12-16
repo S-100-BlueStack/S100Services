@@ -151,6 +151,7 @@ export function createPackageActionSession({
       );
     return {
       packageId,
+      actionSnapshot: read(data, "ActionSnapshot"),
       owner: {
         packageId,
         packageName: canonicalSource,
@@ -323,7 +324,12 @@ export function createPackageActionSession({
       }[operation];
       const result = await request(command.path, {
         method: command.method ?? "PUT",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          ...(["send", "discard", "validate", "catalogueDataset"].includes(operation) && snapshot.actionSnapshot
+            ? { "X-Action-Snapshot": snapshot.actionSnapshot }
+            : {}),
+        },
         body: JSON.stringify(command.body),
         signal: abort.signal,
         timeoutMs: REQUEST_TIMEOUT,

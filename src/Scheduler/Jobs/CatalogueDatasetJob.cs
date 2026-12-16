@@ -8,7 +8,7 @@ using S100FC.ProductCatalogue;
 
 namespace ProductCatalogue.Scheduler.Jobs;
 
-/// <summary>Catalogues accepted ENC and bathymetric revisions; simulated plans never access the writer.</summary>
+/// <summary>Catalogues accepted ENC and bathymetric candidates; simulated plans never access the writer.</summary>
 internal sealed class CatalogueDatasetJob(ProductCatalogueClient client, IConfiguration configuration, ILogger<CatalogueDatasetJob> logger, IHostEnvironment environment) : IDisposable
 {
     private IProductManager? _manager;
@@ -28,7 +28,7 @@ internal sealed class CatalogueDatasetJob(ProductCatalogueClient client, IConfig
                 : new Geodatabase(new DatabaseConnectionFile(uri)), "Scheduler publication");
     }
 
-    /// <summary>Applies exactly the accepted revisions supplied by the leased job.</summary>
+    /// <summary>Applies exactly the accepted candidates supplied by the leased job.</summary>
     internal async Task<JobExecutionResult?> RunAsync(ClaimedJob job, CancellationToken token) {
         var path = Path.Combine(Path.GetTempPath(), $"catalogue-apply-{job.Lease.LeaseId:N}.zip");
         try {
@@ -52,8 +52,8 @@ internal sealed class CatalogueDatasetJob(ProductCatalogueClient client, IConfig
             if (plan.Mode == SendToIcEncMode.Simulation)
                 return Simulated(job);
             var writer = RequireWriter();
-            logger.LogInformation("Applying accepted revisions to S-128. JobId: {JobId}. PackageId: {PackageId}. S101DatasetName: {S101DatasetName}. Mode: {Mode}.", job.JobId, plan.PackageId, plan.S101DatasetName, plan.Mode);
-            await writer.PublishAcceptedEncPackageAsync(new(plan.PackageId, plan.S57DatasetName, plan.S57Edition, plan.S57Update,
+            logger.LogInformation("Applying accepted candidates to S-128. JobId: {JobId}. PackageId: {PackageId}. S101DatasetName: {S101DatasetName}. Mode: {Mode}.", job.JobId, plan.PackageId, plan.S101DatasetName, plan.Mode);
+            await writer.RegisterAcceptedEncAsync(new(plan.S101CandidateId, plan.S57DatasetName is null ? null : plan.S57CandidateId, plan.S57DatasetName, plan.S57Edition, plan.S57Update,
                 plan.S101DatasetName, plan.S101Edition, plan.S101Update, plan.DetectedAtUtc, datasetYaml, index, signature,
                 (plan.S57BaseEdition, plan.S57BaseUpdate, plan.S101BaseEdition, plan.S101BaseUpdate)) {
                 S57DetectedAtUtc = plan.S57DetectedAtUtc
@@ -80,7 +80,7 @@ internal sealed class CatalogueDatasetJob(ProductCatalogueClient client, IConfig
                 ?? throw new InvalidDataException("The S-102 application plan is missing.");
         if (plan.Evidence?.Metadata is not { } registration)
             throw new InvalidDataException("Verified S-102 registration metadata is missing.");
-        var identity = new BathymetricRegistrationIdentity(plan.RevisionId, plan.DeliveryId, plan.DatasetName, plan.PublishedEdition,
+        var identity = new BathymetricRegistrationIdentity(plan.CandidateId, plan.DeliveryId, plan.DatasetName, plan.PublishedEdition,
             plan.Edition, plan.ThroughUtc, (int)plan.Mode, registration.IssueDate, registration.NotForNavigation,
             plan.Evidence.ExchangeSha256, plan.Evidence.ReportSha256);
         if (!identity.IsValid()) throw new InvalidDataException("Invalid S-102 application identity.");
@@ -102,7 +102,7 @@ internal sealed class CatalogueDatasetJob(ProductCatalogueClient client, IConfig
         if (plan.Mode == SendToIcEncMode.Simulation)
             return Simulated(job);
         var writer = RequireWriter();
-        logger.LogInformation("Applying accepted S-102 revision. JobId: {JobId}. DatasetName: {DatasetName}. Edition: {Edition}.", job.JobId, plan.DatasetName, plan.Edition);
+        logger.LogInformation("Applying accepted S-102 candidate. JobId: {JobId}. DatasetName: {DatasetName}. Edition: {Edition}.", job.JobId, plan.DatasetName, plan.Edition);
         await writer.PublishAcceptedBathymetricAsync(identity, token);
         return new(Request: new(job.Lease));
     }

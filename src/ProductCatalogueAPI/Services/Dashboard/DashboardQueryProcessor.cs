@@ -343,7 +343,7 @@ public static class DashboardQueryProcessor
             " ",
             activity.Timestamp.ToString("O", CultureInfo.InvariantCulture),
             activity.DatasetName,
-            activity.ProductName,
+            activity.PackageName,
             activity.Type,
             activity.Status,
             activity.Severity,
@@ -377,9 +377,9 @@ public static class DashboardQueryProcessor
     private static bool MatchesReports(DashboardActivityResponse activity, string filter,
         IReadOnlyDictionary<string, DashboardReportAvailability>? reportAvailability)
     {
-        // A report belongs to a Product revision, not uniquely to a ProductStateHistory row.
+        // A report belongs to a Product candidate, not uniquely to a PackageHistory row.
         // Keep existing linked-report support for older clients and tests; augment availability
-        // by Product without fabricating a direct event-to-revision relationship.
+        // by Product without fabricating a direct event-to-candidate relationship.
         DashboardReportAvailability? available = null;
         if (reportAvailability is not null)
             reportAvailability.TryGetValue(activity.DatasetName, out available);

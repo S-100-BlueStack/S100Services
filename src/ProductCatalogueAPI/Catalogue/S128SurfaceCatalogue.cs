@@ -1,4 +1,3 @@
-using System.Collections;
 using System.Diagnostics;
 using ArcGIS.Core.Data;
 using ArcGIS.Core.Geometry;
@@ -45,40 +44,31 @@ internal sealed class S128SurfaceCatalogue : IS128Catalogue, IDisposable
     public bool IsAvailable => _cache.IsAvailable;
 
     /// <inheritdoc/>
-    public ElectronicProduct? ElectronicProduct(string name, string? specification = null) => _cache.Read().Product(name, specification);
+    public IReadOnlyList<CatalogueMember> Members => _cache.Read().Members;
 
     /// <inheritdoc/>
-    public ElectronicProduct? ResolveExportProduct(string name) => _cache.Read().ResolveExportProduct(name);
+    public async Task<IReadOnlyList<CatalogueMember>> ObserveAsync(CancellationToken token) => (await RefreshAsync(token)).Members;
 
     /// <inheritdoc/>
-    public IReadOnlyList<ElectronicProduct> GetMappedElectronicProducts(string name, string specification) => _cache.Read().Mapped(name, specification);
-
-    /// <inheritdoc/>
-    public Task<ElectronicProductVersion?> ReadElectronicProductVersionAsync(string datasetName, string specification, CancellationToken token) {
-        token.ThrowIfCancellationRequested();
-        return Task.FromResult(_cache.Read().Version(datasetName, specification));
-    }
-
-    /// <inheritdoc/>
-    public async Task<ElectronicProductVersion?> ReadFreshElectronicProductVersionAsync(string datasetName, string specification, CancellationToken token) =>
-        (await RefreshAsync(token)).Version(datasetName, specification);
-
-    /// <inheritdoc/>
-    public Task<(ElectronicProductVersion? S101, ElectronicProductVersion? S57)> ReadPublicationVersionsAsync(string source, string target, CancellationToken token) {
-        token.ThrowIfCancellationRequested();
-        var snapshot = _cache.Read();
-        return Task.FromResult((snapshot.Version(source, "S101"), snapshot.Version(target, "S57")));
-    }
-
-    /// <inheritdoc/>
-    public Task<(ElectronicProductVersion? S101, ElectronicProductVersion? S57)> ReadMappedEncVersionsAsync(string source, CancellationToken token) {
-        token.ThrowIfCancellationRequested();
-        return Task.FromResult(_cache.Read().EncVersions(source));
-    }
-
-    /// <inheritdoc/>
-    public async Task<(ElectronicProductVersion? S101, ElectronicProductVersion? S57)> ReadFreshMappedEncVersionsAsync(string source, CancellationToken token) =>
-        (await RefreshAsync(token)).EncVersions(source);
+    public Task<bool> HasEncRegistrationAsync(EncEvidence evidence, CancellationToken token) => Dispatch(() => {
+        using var database = _connect();
+        var surface = FindSurface(database);
+        using var table = database.OpenDataset<Table>(surface[..(surface.LastIndexOf('.') + 1)] + "attachment");
+        using var cursor = table.Search(new QueryFilter {
+            WhereClause = $"ps = 'S-128.NuvionPro' AND code = 'Dataset' AND json LIKE '%{evidence.S101CandidateId:D}%'",
+            SubFields = "json"
+        }, true);
+        var found = false;
+        while (cursor.MoveNext()) {
+            token.ThrowIfCancellationRequested();
+            using var row = cursor.Current;
+            var actual = System.Text.Json.JsonSerializer.Deserialize<EncEvidence>(Convert.ToString(row["json"])!);
+            if (actual?.S101CandidateId != evidence.S101CandidateId) continue;
+            if (found || actual != evidence) return false;
+            found = true;
+        }
+        return found;
+    }, token);
 
     /// <inheritdoc/>
     public Task<bool> HasBathymetricRegistrationAsync(BathymetricRegistrationIdentity identity, CancellationToken token) => Dispatch(() => {
@@ -105,11 +95,6 @@ internal sealed class S128SurfaceCatalogue : IS128Catalogue, IDisposable
         token.ThrowIfCancellationRequested();
         return Task.FromResult(_cache.Read().Boundary(datasetName, specification));
     }
-
-    /// <inheritdoc/>
-    public IEnumerator<string> GetEnumerator() => _cache.Read().Names.GetEnumerator();
-
-    IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
 
     /// <summary>Reads all surface identities, versions and geometry once; failed refreshes never replace the previous snapshot.</summary>
     /// <param name="token">Cancels queued or cooperative native work and prevents publishing a cancelled observation.</param>

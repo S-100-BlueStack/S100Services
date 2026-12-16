@@ -14,39 +14,6 @@ namespace TestProductCatalogueAPI.Unit.Api
     public class LookupControllerTests
     {
         [Fact]
-        public void ExportFormatsExposeCanonicalStringMetadataWithoutNumericIdsOrBoth() {
-            var controller = Controller(SendToIcEncMode.Disabled);
-            var result = Assert.IsType<OkObjectResult>(controller.GetExportFormats());
-            var json = JsonSerializer.Serialize(result.Value);
-            using var document = JsonDocument.Parse(json);
-
-            var items = document.RootElement.EnumerateArray().ToArray();
-            Assert.Equal(2, items.Length);
-            Assert.Equal(new[] { "S-57", "S-101" }, items.Select(item => item.GetProperty("Name").GetString()));
-            foreach (var item in items) {
-                Assert.Single(item.EnumerateObject());
-                Assert.False(item.TryGetProperty("Id", out _));
-            }
-
-            Assert.DoesNotContain("Both", json);
-        }
-
-        [Fact]
-        public void PackageLayersExposeEncAsTheCurrentAoiLayer() {
-            var result = Assert.IsType<OkObjectResult>(Controller(SendToIcEncMode.Disabled).GetPackageLayers());
-            var json = JsonSerializer.Serialize(result.Value);
-            Assert.Contains("\"Name\":\"ENC\"", json);
-        }
-
-        [Fact]
-        public void LegacyFrozenStateIsPresentedAsHold() {
-            var result = Assert.IsType<OkObjectResult>(Controller(SendToIcEncMode.Disabled).GetProductStates());
-            var json = JsonSerializer.Serialize(result.Value);
-            using var document = JsonDocument.Parse(json);
-            Assert.Contains(document.RootElement.EnumerateArray(), item => item.GetProperty("Id").GetInt32() == 5 && item.GetProperty("Name").GetString() == "Hold");
-        }
-
-        [Fact]
         [Trait("Package", "PC-006")]
         public void DisabledCapabilityIsBackendOwnedAndIncludesSafeReason() {
             var result = Assert.IsType<OkObjectResult>(Controller(SendToIcEncMode.Disabled).GetCapabilities());

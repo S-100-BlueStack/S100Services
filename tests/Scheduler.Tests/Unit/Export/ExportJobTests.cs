@@ -64,7 +64,7 @@ public sealed class ExportJobTests
     public async Task SnapshotPlanDoesNotDownloadCompilerInput() {
         var job = CreateJob(ProductSpecification.S101);
         var plan = new JobLeaseStatus(TimeSpan.FromMinutes(2)) {
-            Snapshot = new("101DK001", 2, false, [], null, new DateTime(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc))
+            Snapshot = new("101DK001", 2, false, [], new DateTime(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc))
         };
         var downloads = 0;
         using var http = new HttpClient(new InputHandler((_, _) => {
@@ -84,7 +84,7 @@ public sealed class ExportJobTests
     /// <summary>Creates a fixed, valid member reservation with an isolated lease identity.</summary>
     private static ClaimedJob CreateJob(ProductSpecification specification) =>
         new(Guid.NewGuid(), ScheduledJobType.ExportDataset, new(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid()), TimeSpan.FromMinutes(2), 1) {
-            EncMember = new(Guid.NewGuid(), "101DK001", specification == ProductSpecification.S101 ? "101DK001" : "DK001", specification.ToString(), Guid.NewGuid(), 1, 0, 2, 0, "version", new DateTimeOffset(2026, 12, 1, 0, 0, 0, TimeSpan.Zero), null)
+            EncMember = new(Guid.NewGuid(), "101DK001", specification == ProductSpecification.S101 ? "101DK001" : "DK001", specification.ToString(), Guid.NewGuid(), 1, 0, 2, 0, Guid.NewGuid(), new DateTimeOffset(2026, 12, 1, 0, 0, 0, TimeSpan.Zero), null)
         };
 
     /// <summary>Captures compiler inputs and returns a deterministic artifact instead of invoking external tools.</summary>

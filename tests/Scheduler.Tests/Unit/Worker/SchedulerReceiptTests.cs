@@ -141,7 +141,7 @@ public sealed class SchedulerReceiptTests
                 claimed = true;
                 var claim = (await message.Content!.ReadFromJsonAsync<ClaimJobRequest>(cancellationToken: token))!;
                 var job = new ClaimedJob(jobId, claim.Capability, new(claim.InstanceId, Guid.NewGuid(), leaseId), TimeSpan.FromMinutes(2), 1) {
-                    EncMember = new(Guid.NewGuid(), dataset, dataset, "S101", Guid.NewGuid(), 1, 0, 2, 0, "version", DateTimeOffset.UtcNow, Guid.NewGuid())
+                    EncMember = new(Guid.NewGuid(), dataset, dataset, "S101", Guid.NewGuid(), 1, 0, 2, 0, Guid.NewGuid(), DateTimeOffset.UtcNow, Guid.NewGuid())
                 };
                 return new(HttpStatusCode.OK) { Content = JsonContent.Create(job) };
             }

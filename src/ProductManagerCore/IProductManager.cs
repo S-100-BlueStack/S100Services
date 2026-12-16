@@ -13,9 +13,9 @@ namespace S100FC.ProductCatalogue
     }
 
     /// <summary>Contains the accepted versions and the immutable source snapshot to publish together in S-128.</summary>
-    public sealed record EncPackagePublication(Guid PackageId, string? S57DatasetName, int S57Edition, int S57Update, string S101DatasetName, int S101Edition, int S101Update, DateTime DetectedAtUtc, string DatasetYaml, byte[] CompilerIndex, byte[] CatalogueSignature, (int S57Edition, int S57Update, int S101Edition, int S101Update) ExpectedBase)
+    public sealed record EncRegistration(Guid S101CandidateId, Guid? S57CandidateId, string? S57DatasetName, int S57Edition, int S57Update, string S101DatasetName, int S101Edition, int S101Update, DateTime DetectedAtUtc, string DatasetYaml, byte[] CompilerIndex, byte[] CatalogueSignature, (int S57Edition, int S57Update, int S101Edition, int S101Update) ExpectedBase)
     {
-        /// <summary>Source observation for the accepted S-57 revision when it was built from a different snapshot.</summary>
+        /// <summary>Source observation for the accepted S-57 candidate when it was built from a different snapshot.</summary>
         public DateTime? S57DetectedAtUtc { get; init; }
     }
 
@@ -64,7 +64,7 @@ namespace S100FC.ProductCatalogue
         /// Builds an export candidate at an explicit version without changing the S-128 ElectronicProduct or attachment tables.
         /// </summary>
         /// <param name="name">The S-128 dataset name used to select the product coverage.</param>
-        /// <param name="exportType">The candidate revision type.</param>
+        /// <param name="exportType">The candidate type.</param>
         /// <param name="edition">The SQL-authoritative candidate edition.</param>
         /// <param name="update">The SQL-authoritative candidate update.</param>
         /// <param name="cancellationToken">Signals cancellation before dispatch and between substantial snapshot-processing phases. An ArcGIS call already in progress cannot be interrupted unless that API supports cancellation.</param>
@@ -108,10 +108,10 @@ namespace S100FC.ProductCatalogue
         Task CreateAttachmentAsync(string name, ExportTypes exportType, string yaml, string index, string sign);
         Task CreateS57AttachmentAsync(string name, ExportTypes exportType, string yaml);
         /// <summary>Atomically publishes both accepted ENC versions and their shared YAML attachment; repeating the same package is safe.</summary>
-        Task PublishAcceptedEncPackageAsync(EncPackagePublication publication, CancellationToken cancellationToken = default) =>
+        Task RegisterAcceptedEncAsync(EncRegistration publication, CancellationToken cancellationToken = default) =>
             throw new NotSupportedException("This product manager does not support publishing accepted ENC packages.");
-        /// <summary>Atomically registers the exact accepted standalone S-102 revision and its application evidence in S-128.</summary>
-        /// <param name="identity">Verified accepted revision, delivery, metadata and artifact hashes.</param>
+        /// <summary>Atomically registers the exact accepted S-102 candidate and its application evidence in S-128.</summary>
+        /// <param name="identity">Verified accepted candidate, delivery, metadata and artifact hashes.</param>
         /// <param name="cancellationToken">Cancels before dispatch or between ArcGIS operations.</param>
         Task PublishAcceptedBathymetricAsync(BathymetricRegistrationIdentity identity, CancellationToken cancellationToken = default) =>
             throw new NotSupportedException("This product manager does not support publishing accepted S-102 datasets.");

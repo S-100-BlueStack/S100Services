@@ -1,3 +1,5 @@
+using ProductCatalogueAPI.Models;
+using ProductCatalogue.Contracts;
 using ProductCatalogueAPI.Contracts;
 using ProductCatalogueAPI.Data.Models;
 using ProductCatalogueAPI.Services.Dashboard;
@@ -9,6 +11,18 @@ public class DashboardReportingProjectorTests
 {
     private static readonly DateTime FromUtc = new(2026, 11, 12, 23, 0, 0, DateTimeKind.Utc);
     private static readonly DateTime ToUtc = new(2026, 11, 14, 23, 0, 0, DateTimeKind.Utc);
+
+    [Fact]
+    public void HeldMembersAreCountedOncePerTrackAndAcceptanceIsSeparateFromTransit() {
+        var response = Response();
+        var primary = new DashboardProduct { ProductId = Guid.NewGuid(), State = LifecycleStatus.Idle, Held = true };
+        var peer = new DashboardProduct { ProductId = Guid.NewGuid(), State = LifecycleStatus.ReadyForDistribution, Held = true };
+        DashboardReportingProjector.Apply(response, new DashboardReportingSnapshot([], [primary, primary, peer,
+            Track("ACCEPTED", "S102", LifecycleStatus.AcceptedForDistribution), Track("BUILT", "S101", LifecycleStatus.Exported)], []),
+            Options(), [], _ => "/unused");
+        var health = response.OperationalHealth!;
+        Assert.Equal((4, 2, 1, 0, 1), (health.Products, health.Held, health.AwaitingCatalogue, health.AwaitingIcEnc, health.Processing));
+    }
 
     [Fact]
     public void CountsImmutableDecisionsWithoutTreatingTransfersAsAcceptance()
@@ -25,7 +39,7 @@ public class DashboardReportingProjectorTests
             Options(), [], _ => "/unused");
 
         Assert.NotNull(response.Distribution);
-        Assert.Equal(2, response.Distribution.Live.Sent); // Rejected and still-pending delivered revisions.
+        Assert.Equal(2, response.Distribution.Live.Sent); // Rejected and still-pending delivered candidates.
         Assert.Equal(1, response.Distribution.Live.Accepted); // Accepted after an earlier send.
         Assert.Equal(1, response.Distribution.Live.Rejected);
         Assert.Equal(1, response.Distribution.Live.Pending);
@@ -40,8 +54,8 @@ public class DashboardReportingProjectorTests
         var response = Response();
         DashboardReportingProjector.Apply(response,
             new DashboardReportingSnapshot([], [
-                Track("101DK001", "S101", ProductState.ReadyForDistribution),
-                Track("DK001", "S57", ProductState.Published)
+                Track("101DK001", "S101", LifecycleStatus.ReadyForDistribution),
+                Track("DK001", "S57", LifecycleStatus.Idle)
             ], []), Options(), [], _ => "/unused");
 
         Assert.Equal(0, response.Distribution!.Live.Accepted);
@@ -69,29 +83,29 @@ public class DashboardReportingProjectorTests
     }
 
     [Fact]
-    public void CurrentTrackHealthCountsIndependentMemberTracksNotHistoricalFailures()
+    public void CurrentTrackHealthCountsIndependentMemberProductsNotHistoricalFailures()
     {
         var s57Track = Guid.NewGuid();
         var response = Response();
         DashboardReportingProjector.Apply(response,
             new DashboardReportingSnapshot([], [
-                Track("101DK001", "S101", ProductState.Error),
-                Track("DK001", "S57", ProductState.Rejected),
-                new DashboardTrackRecord { TrackId = s57Track, DatasetName = "DK002", ProductSpecification = "S57", State = ProductState.Exporting, IsManuallyFrozen = true },
-                new DashboardTrackRecord { TrackId = s57Track, DatasetName = "DK002", ProductSpecification = "S57", State = ProductState.Exporting, IsManuallyFrozen = true },
-                Track("101DK002", "S101", ProductState.InTransit),
-                Track("101DK003", "S101", ProductState.Idle)
+                Track("101DK001", "S101", LifecycleStatus.Error),
+                Track("DK001", "S57", LifecycleStatus.Rejected),
+                new DashboardProduct { ProductId = s57Track, DatasetName = "DK002", ProductSpecification = "S57", State = LifecycleStatus.Exporting, Held = true },
+                new DashboardProduct { ProductId = s57Track, DatasetName = "DK002", ProductSpecification = "S57", State = LifecycleStatus.Exporting, Held = true },
+                Track("101DK002", "S101", LifecycleStatus.InTransit),
+                Track("101DK003", "S101", LifecycleStatus.Idle)
             ], []), Options(), [], _ => "/unused");
 
-        Assert.Equal(5, response.OperationalHealth!.Tracks);
+        Assert.Equal(5, response.OperationalHealth!.Products);
         Assert.Equal(2, response.OperationalHealth.OpenErrors);
         Assert.Equal(1, response.OperationalHealth.Processing);
         Assert.Equal(1, response.OperationalHealth.AwaitingIcEnc);
-        Assert.Equal(1, response.OperationalHealth.Paused);
+        Assert.Equal(1, response.OperationalHealth.Held);
     }
 
     [Fact]
-    public void ReportMetadataKeepsTrackSpecificationRevisionAndOriginalDownloadIdentity()
+    public void ReportMetadataKeepsProductSpecificationCandidateAndOriginalDownloadIdentity()
     {
         var s101 = Artifact("101DK001", "S101", "IcEncReport");
         var s57 = Artifact("DK001", "S57", "ValidationReport");
@@ -99,7 +113,7 @@ public class DashboardReportingProjectorTests
         var response = Response();
         DashboardReportingProjector.Apply(response,
             new DashboardReportingSnapshot([], [], [s101, s57, diagnostics]),
-            Options(), [], a => $"/electronicproducts/{a.DatasetName}/artifacts/{a.Id:D}");
+            Options(), [], a => $"/artifacts/{a.Id:D}/download");
 
         Assert.Equal(3, response.ReportSummary!.Total);
         Assert.Equal(1, response.ReportSummary.IcEnc);
@@ -108,8 +122,8 @@ public class DashboardReportingProjectorTests
         Assert.Equal(3, response.Summary.ReportsAvailable);
         Assert.Equal(3, response.ReportArtifacts.Count);
         Assert.Contains(response.ReportArtifacts, a => a.DatasetName == "DK001"
-            && a.ProductSpecification == "S57" && a.RevisionId == s57.RevisionId
-            && a.Url.EndsWith(s57.Id.ToString("D"), StringComparison.Ordinal));
+            && a.ProductSpecification == "S-57" && a.CandidateId == s57.CandidateId
+            && a.Url == $"/artifacts/{s57.Id:D}/download");
     }
 
     [Fact]
@@ -173,7 +187,7 @@ public class DashboardReportingProjectorTests
         DateTime? acknowledged = null, DateTime? reserved = null) => new()
     {
         Id = Guid.NewGuid(),
-        RevisionId = Guid.NewGuid(),
+        CandidateId = Guid.NewGuid(),
         DatasetName = specification == "S57" ? "DK001" : "101DK001",
         ProductSpecification = specification,
         Status = status,
@@ -182,16 +196,16 @@ public class DashboardReportingProjectorTests
         ReservedAtUtc = reserved ?? FromUtc
     };
 
-    private static DashboardTrackRecord Track(string dataset, string specification, ProductState state) => new()
+    private static DashboardProduct Track(string dataset, string specification, LifecycleStatus state) => new()
     {
-        TrackId = Guid.NewGuid(), DatasetName = dataset, ProductSpecification = specification, State = state
+        ProductId = Guid.NewGuid(), DatasetName = dataset, ProductSpecification = specification, State = state
     };
 
     private static DashboardArtifactRecord Artifact(string dataset, string specification, string kind) => new()
     {
         Id = Guid.NewGuid(),
-        TrackId = Guid.NewGuid(),
-        RevisionId = Guid.NewGuid(),
+        ProductId = Guid.NewGuid(),
+        CandidateId = Guid.NewGuid(),
         DatasetName = dataset,
         ProductSpecification = specification,
         Kind = kind,
@@ -204,7 +218,7 @@ public class DashboardReportingProjectorTests
     {
         Id = Guid.NewGuid().ToString("D"),
         DatasetName = dataset,
-        ProductName = dataset,
+        PackageName = dataset,
         ProductSpecification = specification,
         Status = status,
         Type = "export",
