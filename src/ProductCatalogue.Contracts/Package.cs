@@ -30,7 +30,7 @@ public enum LifecycleStatus
     Rejected
 }
 
-/// <summary>Commands offered on the exact package observation returned to the caller.</summary>
+/// <summary>Commands currently available on a package.</summary>
 [JsonConverter(typeof(JsonStringEnumConverter<PackageAction>))]
 public enum PackageAction
 {
@@ -42,13 +42,13 @@ public enum PackageAction
     Discard,
     /// <summary>Reserve eligible members from a common observation.</summary>
     Export,
-    /// <summary>Retry technical validation without recompiling.</summary>
+    /// <summary>Enqueue technical validation for an eligible candidate.</summary>
     Validate,
     /// <summary>Transfer only eligible members.</summary>
     Publish,
     /// <summary>Record a delivery decision or acknowledge rejection for repair.</summary>
     Acknowledge,
-    /// <summary>Recover an accepted registration without redistribution.</summary>
+    /// <summary>Enqueue registration for accepted candidates.</summary>
     CatalogueDataset
 }
 
@@ -95,9 +95,9 @@ public enum DeliveryDecision
 /// <summary>Provider approval must be an explicit named decision. Numeric enum values are unsafe at this boundary.</summary>
 public sealed class DeliveryDecisionConverter() : JsonStringEnumConverter<DeliveryDecision>(allowIntegerValues: false);
 
-/// <summary>Durable coordination identity with derived progress and a conditional command token.</summary>
+/// <summary>Durable coordination identity with derived progress and available actions.</summary>
 public sealed record Package(Guid PackageId, string PackageName, LifecycleStatus Status, bool Held, bool CatalogueConflict,
-    bool HasPendingObservation, string DistributionMode, string ActionSnapshot, PackageAction[] AvailableActions, Product[] Products);
+    bool HasPendingObservation, string DistributionMode, PackageAction[] AvailableActions, Product[] Products);
 
 /// <summary>Permanent nautical identity. Published versions advance only after authoritative observation.</summary>
 public sealed record Product(Guid ProductId, string DatasetName, string ProductSpecification, int PublishedEdition, int PublishedUpdate,

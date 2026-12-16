@@ -4,9 +4,17 @@
 
 A Package coordinates a permanent set of nautical Product identities observed in S-128. Its name is the S-101 dataset name for an ENC or the S-102 dataset name for a surface. The ENC may include one S-57 peer linked through ProductMapping. An unlinked S-57 cannot establish a package. A Product keeps its own published edition and update. Each export reservation gets a distinct CandidateId, even when two attempts request the same version.
 
-The API reads the S-128 Surface on a CoreHost STA lane at startup and refreshes the managed cache hourly. The age limit is 65 minutes. Catalogue/Membership.cs reconciles SQL membership on startup and periodic refresh. Conflicting changes to busy packages are deferred. An idle S-57 move preserves the same ProductId. Check catalogueConflict before diagnosing unexpected action restrictions.
+The API reads the S-128 Surface on a CoreHost STA lane at startup and refreshes the managed cache hourly. The age limit is 65 minutes. `Services/PackageManagement/MembershipService.cs` reconciles SQL membership on startup and periodic refresh. Conflicting changes to busy packages are deferred. An idle S-57 move preserves the same ProductId. Check catalogueConflict before diagnosing unexpected action restrictions.
 
-Production/PackageRules.cs computes status and availableActions from one observation. Registration, export, validation and transfer jobs take precedence over inactive progress. A rejected or failed member remains visible individually. An accepted member plus a ready peer can be ready for partial publication. Only unanimous acceptance in the same mode permits registration. A hold prevents new production and preserves outstanding observations.
+`Models/PackageSnapshot.cs` computes status and availableActions from one observation. Registration, export, validation and transfer jobs take precedence over inactive progress. A rejected or failed member remains visible individually. An accepted member plus a ready peer can be ready for partial publication. Only unanimous acceptance in the same mode permits registration. A hold prevents new production and preserves outstanding observations.
+
+## Where to make changes
+
+- Controllers own HTTP binding, authorization, status codes and response headers. PackageController groups all operator package commands; DashboardController handles reporting across packages. JobUpload reads bounded multipart data in a deterministic order.
+- Services/PackageManagement handles membership and commands. The package snapshot evaluates the same rules for AvailableActions and command admission. Services/Detection and Services/Export preserve pending observations, share ENC source snapshots and reserve candidates.
+- Services/Scheduling owns claim verification, receipt replay, follow-up work and recovery. Services/Distribution separates handoff and decision evidence from authoritative registration. Services/Artifacts handles worker inputs and operator files.
+- Data/Repositories owns System SQL. WorkflowDatabase opens one transaction per read or write. All participating repositories share it. Pass the transaction to nested service operations so that reservations, receipts and dependent jobs commit together.
+- Catalogue owns the native reader and cache. Keep native calls and external validation outside SQL transactions. After external work, verify the lease and exact identities again before recording the result.
 
 ## Installation
 
@@ -16,7 +24,7 @@ Follow Data/Migrations/README.md for the System database. Use the same build of 
 
 | Request | Scope |
 | --- | --- |
-| GET /packages or /packages/{packageName} | Current products, candidates, delivery evidence, hold, actions, profile and actionSnapshot |
+| GET /packages or /packages/{packageName} | Current products, candidates, delivery evidence, hold, actions, profile |
 | GET /products/{datasetName} | Individual product and current attempt |
 | GET /products/{datasetName}/history or /artifacts under the same product | Candidate history with transfer decisions and events, or artifact metadata |
 | GET /artifacts/{artifactId}/download | Exact stored file |
@@ -24,17 +32,17 @@ Follow Data/Migrations/README.md for the System database. Use the same build of 
 | GET /products/{datasetName}/aoi | Single boundary, using the mapped source for S-57 |
 | PUT or DELETE /packages/{packageName}/hold | Hold or release the whole package |
 | PUT /packages/{packageName}/discard | Retire unprotected work while retaining history and pending observations |
-| POST /export/{packageName} | Reserve eligible production |
-| POST /validation/{packageName} | Retry an interrupted S-101 validation against the existing exchange set |
-| POST /publication/{packageName} | Reserve transfers only for unaccepted eligible members |
-| PUT /publication/{packageName}/acknowledge | Submit one verified live notice, or acknowledge current rejection with an empty body |
-| POST /catalogue/{packageName} | Recover accepted work after automatic registration has stopped |
+| POST /packages/{packageName}/export | Reserve eligible production |
+| POST /packages/{packageName}/validate | Enqueue validation for an eligible S-101 candidate |
+| POST /packages/{packageName}/publish | Reserve transfers only for unaccepted eligible members |
+| PUT /packages/{packageName}/acknowledge | Submit one verified live notice, or acknowledge current rejection with an empty body |
+| POST /packages/{packageName}/catalogue | Enqueue catalogue registration for accepted candidates |
 | GET /jobs or /jobs/{id} | Inspect attempts and delivery identities |
 | GET /dashboard | Reporting and local-time filters |
 
-Read the package first. Send the reviewed actionSnapshot unchanged as X-Action-Snapshot for every package command. No specification, internal key or version argument is required for ordinary commands. A synchronous change returns 204. A queued operation returns 202 and its job location. After 409 fetch the package and review again. Never silently replace the precondition. The Development-only POST /export/{packageName}/dry-run bypasses normal detection eligibility and creates real work. Use an isolated environment.
+Package commands use the package name and evaluate current eligibility inside the System database write transaction. No specification, internal key or version argument is required for ordinary commands. AvailableActions is a UI hint; it is recomputed when admitting each command. A synchronous change returns 204. A queued operation returns 202 and its job location. An unavailable action returns 409. Commands apply to the currently eligible package, even when the caller last read an older state. The Development-only POST /packages/{packageName}/export/dry-run bypasses normal detection eligibility and creates real work. Use an isolated environment.
 
-An operator supporting file uses POST /products/{datasetName}/artifacts/supporting-file with multipart field file, X-Content-SHA256 and the package snapshot. DELETE /products/{datasetName}/artifacts/{artifactId} also requires the snapshot. Only supporting files can be removed, before any handoff.
+An operator supporting file uses POST /products/{datasetName}/artifacts/supporting-file with multipart field file and X-Content-SHA256. DELETE /products/{datasetName}/artifacts/{artifactId} removes only a supporting file of the current candidate. Only supporting files can be removed, before any handoff.
 
 ## Execution and recovery
 

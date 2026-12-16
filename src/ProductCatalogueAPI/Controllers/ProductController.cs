@@ -2,24 +2,25 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using ProductCatalogue.Contracts;
 using ProductCatalogueAPI.Catalogue;
+using ProductCatalogueAPI.Contracts;
 using ProductCatalogueAPI.OpenApi;
-using ProductCatalogueAPI.Production;
+using ProductCatalogueAPI.Services.PackageManagement;
 
 namespace ProductCatalogueAPI.Controllers;
 
 /// <summary>Individual nautical products and authoritative AOIs. Commands belong to packages.</summary>
 [ApiController, Authorize("productmanager:access"), Route("products")]
-public sealed class ProductController(PackageWorkflow workflow, IS128Catalogue catalogue) : ControllerBase
+public sealed class ProductController(PackageService packages, IS128Catalogue catalogue) : ControllerBase
 {
     /// <summary>Find a permanent product by its canonical dataset name.</summary>
     [HttpGet("{datasetName}")]
     public async Task<ActionResult<Product>> Get(string datasetName, CancellationToken token) =>
-        await workflow.Product(datasetName, token) is { } product ? Ok(product) : NotFound();
+        await packages.GetProductAsync(datasetName, token) is { } product ? Ok(product) : NotFound();
 
     /// <summary>Includes every candidate, delivery and operational event for the product.</summary>
     [HttpGet("{datasetName}/history")]
     public async Task<ActionResult<ProductHistory>> History(string datasetName, CancellationToken token) =>
-        await workflow.History(datasetName, token) is { } history ? Ok(history) : NotFound();
+        await packages.GetHistoryAsync(datasetName, token) is { } history ? Ok(history) : NotFound();
 
     /// <summary>Read the cached S-128 rectangles by specification.</summary>
     [HttpGet("aois")]

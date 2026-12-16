@@ -1,8 +1,7 @@
 using Microsoft.AspNetCore.Diagnostics;
 using Microsoft.AspNetCore.Mvc;
-using ProductCatalogueAPI.Production;
-using ProductCatalogueAPI.Services.BathymetricSurfaces;
 using ProductCatalogueAPI.Catalogue;
+using ProductCatalogueAPI.Services.BathymetricSurfaces;
 using S100FC.ProductCatalogue;
 
 namespace ProductCatalogueAPI

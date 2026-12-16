@@ -1,9 +1,8 @@
 using ProductCatalogue.Contracts;
-using ProductCatalogueAPI.Data.Models;
 
-namespace ProductCatalogueAPI.Services.Dashboard;
+namespace ProductCatalogueAPI.Models;
 
-/// <summary>Lightweight SQL projections; artifact content and email bodies are never loaded.</summary>
+/// <summary>Lightweight reporting projections exclude artifact bytes.</summary>
 public sealed record DashboardReportingSnapshot(
     IReadOnlyList<DashboardDeliveryRecord> Deliveries,
     IReadOnlyList<DashboardProduct> Products,

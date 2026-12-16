@@ -67,7 +67,7 @@ Configure the compiler and validator on Scheduler using the existing `S100Compil
 
 Set `SendToIcEnc:Mode` to `Simulation` in both hosts' `appsettings.Development.json` (or `BathymetricSurfaceDelivery:Mode` for S-102). Enable `Scheduler:PublicationEnabled` and `Scheduler:CataloguePublicationEnabled`. Keep the normal reader and System database connections. The normal writer connection can be omitted on a simulation-only host; live recovery requires a configured writer. Restart both hosts. Simulated cataloguing does not contact the S-128 writer and does not advance the authoritative published versions.
 
-Read GET /packages/{packageName} and wait for Publish in availableActions. Send POST /publication/{packageName} with the observed X-Action-Snapshot header. The worker verifies the reserved files and skips FTPS. The API records synthetic acceptance for successful simulated transfers and queues CatalogueDataset when all required candidates are accepted. Inspect GET /jobs and GET /products/{datasetName}/history for evidence. A failed or uncertain handoff requires reconciliation as described in the API README.
+Read GET /packages/{packageName} and wait for Publish in availableActions. Send POST /packages/{packageName}/publish. The worker verifies the reserved files and skips FTPS. The API records synthetic acceptance for successful simulated transfers and queues CatalogueDataset when all required candidates are accepted. Inspect GET /jobs and GET /products/{datasetName}/history for evidence. A failed or uncertain handoff requires reconciliation as described in the API README.
 
 ## Bathymetric work
 

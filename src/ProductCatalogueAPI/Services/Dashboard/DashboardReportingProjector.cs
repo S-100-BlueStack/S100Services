@@ -1,7 +1,8 @@
-using ProductCatalogue.Contracts;
 using System.Globalization;
+using ProductCatalogue.Contracts;
 using ProductCatalogueAPI.Contracts;
 using ProductCatalogueAPI.Data.Models;
+using ProductCatalogueAPI.Models;
 using static ProductCatalogueAPI.Contracts.ResponseTypes;
 
 namespace ProductCatalogueAPI.Services.Dashboard;

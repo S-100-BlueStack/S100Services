@@ -1,7 +1,7 @@
 using System.IO.Compression;
 using System.Security.Cryptography;
 
-namespace ProductCatalogueAPI.Services.Scheduling;
+namespace ProductCatalogueAPI.Services.Artifacts;
 
 /// <summary>Checks required exchange-set files and detached signature identity without interpreting nautical dataset contents.</summary>
 internal static class EncExchangeSetIntegrity

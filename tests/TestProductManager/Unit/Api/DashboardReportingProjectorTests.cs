@@ -1,3 +1,4 @@
+using ProductCatalogueAPI.Models;
 using ProductCatalogue.Contracts;
 using ProductCatalogueAPI.Contracts;
 using ProductCatalogueAPI.Data.Models;

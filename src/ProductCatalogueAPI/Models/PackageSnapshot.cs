@@ -1,41 +1,30 @@
-using System.Security.Cryptography;
-using System.Text.Json;
 using ProductCatalogue.Contracts;
 using static ProductCatalogue.Contracts.LifecycleStatus;
 using static ProductCatalogue.Contracts.PackageAction;
 using static ProductCatalogue.Contracts.ScheduledJobType;
 
-namespace ProductCatalogueAPI.Production;
-
-/// <summary>A conditional write lost its precondition. Roll back the entire operation.</summary>
-internal sealed class WorkflowConflict : Exception
-{
-    internal static void Require(bool condition) {
-        if (!condition) throw new WorkflowConflict();
-    }
-}
+namespace ProductCatalogueAPI.Models;
 
 /// <summary>One read of all facts used to project a package or admit a command.</summary>
-internal sealed class PackageRow
+internal sealed class PackageSnapshot
 {
     public Guid PackageId { get; set; }
     public string PackageName { get; set; } = "";
-    public byte[] VersionStamp { get; set; } = [];
     public bool Held { get; set; }
     public bool CatalogueConflict { get; set; }
     public bool ExportFailed { get; set; }
     public DateTimeOffset? ReplayFromUtc { get; set; }
     public DateTimeOffset? Pending { get; set; }
     public DateTimeOffset? Baseline { get; set; }
-    public List<ProductRow> Products { get; } = [];
+    public List<ProductSnapshot> Products { get; } = [];
     public List<ActiveJob> Jobs { get; } = [];
-    internal ProductRow Primary => Products.Single(x => x.DatasetName == PackageName);
+    internal ProductSnapshot Primary => Products.Single(x => x.DatasetName == PackageName);
     internal bool Bathymetric => Primary.ProductSpecification == "S-102";
     internal bool NeedsRepair => Products.Any(x => x.Repair || x.Current?.Status == Error);
     internal bool Protected => Products.Any(x => x.Protected);
     internal bool Accepted => Products.All(x => x.Accepted) && Products.Select(x => x.Transfer?.Mode).Distinct().Count() == 1;
     internal bool Initial => Bathymetric && Baseline.HasValue && Primary.PublishedEdition == 0 && Primary.Current is null;
-    internal IEnumerable<ProductRow> Targets => Products.Where(x => !x.Protected && (!NeedsRepair || x.Repair || x.Current?.Status == Error));
+    internal IEnumerable<ProductSnapshot> Targets => Products.Where(x => !x.Protected && (!NeedsRepair || x.Repair || x.Current?.Status == Error));
 
     /// <summary>Exact current identities, including missing members, fence asynchronous package work.</summary>
     internal Guid?[] Identities => Products.Select(p => p.Current?.CandidateId).ToArray();
@@ -45,25 +34,12 @@ internal sealed class PackageRow
         var products = Products.Select(p => new Product(p.ProductId, p.DatasetName, p.ProductSpecification, p.PublishedEdition,
             p.PublishedUpdate, StatusOf(p), p.Current)).ToArray();
         var actions = Actions(mode).ToArray();
-        var token = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new {
-            PackageId,
-            VersionStamp,
-            Held,
-            CatalogueConflict,
-            ExportFailed,
-            Pending,
-            Initial,
-            mode,
-            products,
-            Jobs,
-            actions
-        })));
         return new(PackageId, PackageName, Aggregate(products.Select(x => x.Status), Jobs, CatalogueConflict || ExportFailed),
-            Held, CatalogueConflict, Pending.HasValue, mode.ToString(), token, actions, products);
+            Held, CatalogueConflict, Pending.HasValue, mode.ToString(), actions, products);
     }
 
     /// <summary>Transfers take priority over new observations. Recovery cannot be inferred solely from package status.</summary>
-    internal LifecycleStatus StatusOf(ProductRow p) {
+    internal LifecycleStatus StatusOf(ProductSnapshot p) {
         if (p.Transfer is { } transfer)
             return transfer.Decision switch {
                 DeliveryDecision.Accepted => Jobs.Any(j => j.JobType == ScheduledJobType.CatalogueDataset) ? Cataloguing : AcceptedForDistribution,
@@ -92,7 +68,7 @@ internal sealed class PackageRow
     }
 
     /// <summary>Apply exact member protection before considering any candidate-changing command.</summary>
-    private IEnumerable<PackageAction> Actions(SendToIcEncMode mode) {
+    internal IEnumerable<PackageAction> Actions(SendToIcEncMode mode) {
         if (Jobs.Count != 0) yield break;
         if (Held) { yield return Release; yield break; }
         if (Products.Any(x => x.Transfer?.State == DeliveryState.Delivered && x.Transfer.Decision is null || x.Current?.Status == Rejected))
@@ -104,7 +80,7 @@ internal sealed class PackageRow
             if (Products.Any(x => x.Current != null || x.Repair) || ExportFailed) yield return Discard;
         }
         if (CatalogueConflict || Products.Any(x => x.Current?.Status == Rejected)) yield break;
-        if (Products.Any(p => p.RetryValidation)) yield return Validate;
+        if (Products.Any(p => p.CanValidate)) yield return Validate;
         if ((Pending.HasValue && !Products.Any(x => x.Repaired) || NeedsRepair || Initial || ExportFailed) && Targets.Any() &&
             Targets.All(p => p.CanReserveEdition) && Primary.CanReserveEdition && (!Protected || NeedsRepair))
             yield return Export;
@@ -116,7 +92,7 @@ internal sealed class PackageRow
 }
 
 /// <summary>Durable membership with at most one exact current attempt.</summary>
-internal sealed class ProductRow
+internal sealed class ProductSnapshot
 {
     public Guid ProductId { get; set; }
     public Guid PackageId { get; set; }
@@ -136,7 +112,7 @@ internal sealed class ProductRow
     internal CandidateDelivery? Transfer => Current?.Deliveries.SingleOrDefault(x => x.State != DeliveryState.Absent);
     internal bool Protected => Transfer != null;
     internal bool Accepted => Current?.Status == AcceptedForDistribution && Transfer?.Decision == DeliveryDecision.Accepted;
-    internal bool RetryValidation => ProductSpecification == "S-101" && Current is { Status: Error, ValidationPassed: null } && ExchangeId.HasValue;
+    internal bool CanValidate => ProductSpecification == "S-101" && Current is { Status: Exported or Error, ValidationPassed: null } && ExchangeId.HasValue;
 }
 
 /// <summary>Package reads do not expose lease secrets or payloads.</summary>

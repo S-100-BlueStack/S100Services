@@ -1,7 +1,9 @@
+using ProductCatalogueAPI.Services.PackageManagement;
+
 namespace ProductCatalogueAPI.Catalogue;
 
 /// <summary>Refreshes the shared catalogue independently of HTTP traffic and retains the last complete observation on failure.</summary>
-internal sealed class S128CatalogueRefreshService(S128SurfaceCatalogue catalogue, ProductCatalogueAPI.Production.PackageStore store, ILogger<S128CatalogueRefreshService> logger) : BackgroundService
+internal sealed class S128CatalogueRefreshService(S128SurfaceCatalogue catalogue, MembershipService membership, ILogger<S128CatalogueRefreshService> logger) : BackgroundService
 {
     internal static readonly TimeSpan RefreshInterval = TimeSpan.FromHours(1);
     /// <summary>Retry a failed scan promptly rather than waiting another full refresh interval.</summary>
@@ -13,7 +15,7 @@ internal sealed class S128CatalogueRefreshService(S128SurfaceCatalogue catalogue
     }
 
     private async Task SyncAsync(CancellationToken token) {
-        var conflicts = await Membership.Sync(store, catalogue.Members, token);
+        var conflicts = await membership.SyncAsync(catalogue.Members, token);
         if (conflicts > 0) logger.LogWarning("Deferred {ConflictCount} conflicting package mappings or versions.", conflicts);
     }
     /// <inheritdoc/>

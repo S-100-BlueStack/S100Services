@@ -1,6 +1,7 @@
 using System.IO.Compression;
 using System.Security.Cryptography;
 using ProductCatalogue.Contracts;
+using ProductCatalogueAPI.Services.Artifacts;
 using ProductCatalogueAPI.Services.Scheduling;
 
 namespace TestProductCatalogueAPI.Unit.Export;
@@ -80,7 +81,7 @@ public sealed class ScheduledEncArtifactIntegrityTests
     [InlineData(1, JobFailureCode.ExecutionFailed, ScheduledJobState.Pending)]
     [InlineData(3, JobFailureCode.ExecutionFailed, ScheduledJobState.Failed)]
     public void FailurePolicyPreservesTransientRetries(int attempt, JobFailureCode failure, ScheduledJobState expected) =>
-        Assert.Equal(expected, ProductCatalogueAPI.Production.PackageWorkflow.FailureState(ScheduledJobType.ExportDataset, attempt, 3, failure));
+        Assert.Equal(expected, RetryPolicy.FailureState(ScheduledJobType.ExportDataset, attempt, 3, failure));
 
     /// <summary>Builds a small in-memory archive with the specified file identities and bytes.</summary>
     /// <param name="files">Archive entry paths and contents.</param>

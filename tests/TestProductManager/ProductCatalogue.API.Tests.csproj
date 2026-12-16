@@ -17,20 +17,21 @@
     <PackageReference Include="xunit.runner.visualstudio" Version="4.0.1" PrivateAssets="all" />
     <Using Include="Xunit" />
     <ProjectReference Include="../../src/ProductCatalogue.Contracts/ProductCatalogue.Contracts.csproj" />
-    <Compile Include="MutationAuditLogFilterTests.cs;PackageRulesTests.cs" />
+    <Compile Include="MutationAuditLogFilterTests.cs;PackageRulesTests.cs;JobBoundaryTests.cs" />
     <Compile Include="../TestProductCatalogue/BathymetricExchangeSetTests.cs" />
   </ItemGroup>
 
   <ItemGroup Condition="'$(PortableTests)' == 'true'">
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
-    <Compile Include="../../src/ProductCatalogueAPI/Production/PackageRules.cs;../../src/ProductCatalogueAPI/Production/RetryPolicy.cs;../../src/ProductCatalogueAPI/Catalogue/MembershipRules.cs;../../src/ProductCatalogue.Shared/CatalogueIdentity.cs" Link="Production/%(Filename)%(Extension)" />
-    <Compile Include="../../src/ProductCatalogueAPI/Services/Dashboard/*.cs" Exclude="../../src/ProductCatalogueAPI/Services/Dashboard/DashboardReport.cs" Link="Production/%(Filename)%(Extension)" />
-    <Compile Include="../../src/ProductCatalogueAPI/Services/Detection/*.cs;../../src/ProductCatalogueAPI/Contracts/ProductSpecificationNames.cs;../../src/ProductCatalogueAPI/Contracts/ResponseTypes.cs;../../src/ProductCatalogueAPI/Services/Scheduling/EncExchangeSetVersion.cs" Link="Production/%(Filename)%(Extension)" />
+    <Compile Include="../../src/ProductCatalogueAPI/Models/*.cs;../../src/ProductCatalogueAPI/Contracts/JobUpload.cs" Link="Api/%(Filename)%(Extension)" />
+    <Compile Include="../../src/ProductCatalogueAPI/WorkflowConflict.cs;../../src/ProductCatalogueAPI/Services/Scheduling/RetryPolicy.cs;../../src/ProductCatalogueAPI/Catalogue/MembershipRules.cs;../../src/ProductCatalogue.Shared/CatalogueIdentity.cs" Link="Api/%(Filename)%(Extension)" />
+    <Compile Include="../../src/ProductCatalogueAPI/Services/Dashboard/*.cs" Exclude="../../src/ProductCatalogueAPI/Services/Dashboard/DashboardService.cs" Link="Api/%(Filename)%(Extension)" />
+    <Compile Include="../../src/ProductCatalogueAPI/Services/Detection/DpcArchiveBaseline.cs;../../src/ProductCatalogueAPI/Services/Detection/EncChangeSummary.cs;../../src/ProductCatalogueAPI/Contracts/ProductSpecificationNames.cs;../../src/ProductCatalogueAPI/Contracts/ResponseTypes.cs;../../src/ProductCatalogueAPI/Services/Artifacts/EncExchangeSetIntegrity.cs" Link="Api/%(Filename)%(Extension)" />
     <Compile Include="Unit/Api/Dashboard*Tests.cs;Unit/Detection/EncChangeSummaryArchiveClockTests.cs;Unit/Export/ScheduledEncVersionTests.cs" />
     <Using Include="Microsoft.Extensions.Logging" />
     <Using Include="Microsoft.AspNetCore.Http" />
     <Using Include="Microsoft.Extensions.Configuration" />
-    <Compile Include="../../src/ProductCatalogueAPI/Filters/MutationAuditLogFilter.cs" Link="Production/MutationAuditLogFilter.cs" />
+    <Compile Include="../../src/ProductCatalogueAPI/Filters/MutationAuditLogFilter.cs" Link="Api/MutationAuditLogFilter.cs" />
   </ItemGroup>
 
   <ItemGroup Condition="'$(PortableTests)' != 'true'">

@@ -1,7 +1,9 @@
 using System.Text.Json;
 using ProductCatalogue.Contracts;
 using ProductCatalogueAPI.Catalogue;
-using ProductCatalogueAPI.Production;
+using ProductCatalogueAPI;
+using ProductCatalogueAPI.Models;
+using ProductCatalogueAPI.Services.Scheduling;
 using S100FC.ProductCatalogue;
 using static ProductCatalogue.Contracts.LifecycleStatus;
 using static ProductCatalogue.Contracts.PackageAction;
@@ -46,22 +48,22 @@ public sealed class PackageRulesTests
     [InlineData(AcceptedForDistribution, Idle, Error)]
     [InlineData(Rejected, Error, Rejected)]
     public void AggregateIsOrderIndependent(LifecycleStatus a, LifecycleStatus b, LifecycleStatus expected) {
-        Assert.Equal(expected, PackageRow.Aggregate([a, b], []));
-        Assert.Equal(expected, PackageRow.Aggregate([b, a], []));
+        Assert.Equal(expected, PackageSnapshot.Aggregate([a, b], []));
+        Assert.Equal(expected, PackageSnapshot.Aggregate([b, a], []));
     }
 
     [Fact]
     public void EveryPairHasDeterministicProgressAndActiveJobsPreventIdle() {
         foreach (var a in Enum.GetValues<LifecycleStatus>()) {
-            Assert.Equal(a, PackageRow.Aggregate([a], []));
+            Assert.Equal(a, PackageSnapshot.Aggregate([a], []));
             foreach (var b in Enum.GetValues<LifecycleStatus>()) {
-                var status = PackageRow.Aggregate([a, b], []);
-                Assert.Equal(status, PackageRow.Aggregate([b, a], []));
+                var status = PackageSnapshot.Aggregate([a, b], []);
+                Assert.Equal(status, PackageSnapshot.Aggregate([b, a], []));
                 Assert.Equal(a == Idle && b == Idle, status == Idle);
             }
         }
-        Assert.Equal(Cataloguing, PackageRow.Aggregate([AcceptedForDistribution], [new(default, default, ScheduledJobType.CatalogueDataset)]));
-        Assert.Equal(Exporting, PackageRow.Aggregate([Idle], [new(default, default, ScheduledJobType.ExportDataset)]));
+        Assert.Equal(Cataloguing, PackageSnapshot.Aggregate([AcceptedForDistribution], [new(default, default, ScheduledJobType.CatalogueDataset)]));
+        Assert.Equal(Exporting, PackageSnapshot.Aggregate([Idle], [new(default, default, ScheduledJobType.ExportDataset)]));
     }
 
     [Fact]
@@ -77,7 +79,7 @@ public sealed class PackageRulesTests
         p.Held = true;
         Assert.Equal([Release], p.Project(Live).AvailableActions);
         Assert.Equal(ChangesDetected, p.Project(Live).Status);
-        Assert.NotEqual(view.ActionSnapshot, p.Project(Live).ActionSnapshot);
+        Assert.DoesNotContain(Export, p.Project(Live).AvailableActions);
     }
 
     [Fact]
@@ -91,16 +93,16 @@ public sealed class PackageRulesTests
     }
 
     [Fact]
-    public void SameEditionAndDifferentProfilesInvalidateCommands() {
+    public void CurrentProfileAndActiveJobsDetermineAvailableCommands() {
         var p = Create(Source);
         Set(p.Primary, ReadyForDistribution);
         var first = p.Project(Live);
         Assert.Contains(Publish, first.AvailableActions);
         Assert.DoesNotContain(Publish, p.Project(Disabled).AvailableActions);
-        Assert.NotEqual(first.ActionSnapshot, p.Project(Simulation).ActionSnapshot);
+        Assert.Equal("Simulation", p.Project(Simulation).DistributionMode);
         Set(p.Primary, ReadyForDistribution);
         Assert.Equal(first.Products[0].CurrentCandidate!.Edition, p.Primary.Current!.Edition);
-        Assert.NotEqual(first.ActionSnapshot, p.Project(Live).ActionSnapshot);
+        Assert.Contains(Publish, p.Project(Live).AvailableActions);
         p.Jobs.Add(new(p.PackageId, Guid.NewGuid(), ScheduledJobType.PublishDataset));
         Assert.Empty(p.Project(Live).AvailableActions);
     }
@@ -141,24 +143,29 @@ public sealed class PackageRulesTests
     }
 
     [Fact]
-    public void OnlyInterruptedTechnicalValidationCanReuseTheExchange() {
+    public void ExportedOrInterruptedValidationCanUseTheExchange() {
         var p = Create(Source, Peer);
         Set(p.Primary, Error);
         Set(p.Products[1], ReadyForDistribution);
         Assert.Equal(p.Primary, Assert.Single(p.Targets));
         Assert.Contains(Validate, p.Project(Live).AvailableActions);
+        p.Primary.Current = p.Primary.Current! with { Status = Exported };
+        Assert.Contains(Validate, p.Project(Live).AvailableActions);
+        p.Jobs.Add(new(p.PackageId, Guid.NewGuid(), ScheduledJobType.ValidateDataset));
+        Assert.DoesNotContain(Validate, p.Project(Live).AvailableActions);
+        p.Jobs.Clear();
         p.Primary.Current = p.Primary.Current! with { ValidationPassed = false };
         Assert.DoesNotContain(Validate, p.Project(Live).AvailableActions);
         Set(p.Products[1], Error);
-        Assert.False(p.Products[1].RetryValidation);
+        Assert.False(p.Products[1].CanValidate);
     }
 
     [Fact]
     public void PublicationIsNeverAutomaticallyRetriedAndRecoveryIsBounded() {
         foreach (var type in new[] { ScheduledJobType.PublishDataset, ScheduledJobType.PublishBathymetricSurface })
-            Assert.Equal(ScheduledJobState.Failed, PackageWorkflow.FailureState(type, 1, 3, JobFailureCode.LeaseExpired));
-        Assert.Equal(ScheduledJobState.Pending, PackageWorkflow.FailureState(ScheduledJobType.CatalogueDataset, 1, 3, JobFailureCode.LeaseExpired));
-        Assert.Equal(ScheduledJobState.Failed, PackageWorkflow.FailureState(ScheduledJobType.CatalogueDataset, 3, 3, JobFailureCode.LeaseExpired));
+            Assert.Equal(ScheduledJobState.Failed, RetryPolicy.FailureState(type, 1, 3, JobFailureCode.LeaseExpired));
+        Assert.Equal(ScheduledJobState.Pending, RetryPolicy.FailureState(ScheduledJobType.CatalogueDataset, 1, 3, JobFailureCode.LeaseExpired));
+        Assert.Equal(ScheduledJobState.Failed, RetryPolicy.FailureState(ScheduledJobType.CatalogueDataset, 3, 3, JobFailureCode.LeaseExpired));
     }
 
     [Fact]
@@ -167,6 +174,7 @@ public sealed class PackageRulesTests
         Set(p.Primary, ReadyForDistribution);
         var json = JsonSerializer.SerializeToElement(p.Project(Simulation), JsonSerializerOptions.Web);
         Assert.Equal("ReadyForDistribution", json.GetProperty("status").GetString());
+        Assert.False(json.TryGetProperty("actionSnapshot", out _));
         var candidate = json.GetProperty("products")[0].GetProperty("currentCandidate").GetProperty("candidateId").GetGuid();
         var plan = new JobLeaseStatus(TimeSpan.FromMinutes(2)) { BathymetricExport = new(candidate, Surface.DatasetName, 0, 1, Cutoff) };
         var bytes = JsonSerializer.SerializeToUtf8Bytes(plan, JsonSerializerOptions.Web);
@@ -198,8 +206,8 @@ public sealed class PackageRulesTests
         Assert.Throws<WorkflowConflict>(() => p.Primary.NextEdition);
     }
 
-    private static PackageRow Create(params CatalogueMember[] members) {
-        var p = new PackageRow { PackageId = Guid.NewGuid(), PackageName = members[0].PackageName };
+    private static PackageSnapshot Create(params CatalogueMember[] members) {
+        var p = new PackageSnapshot { PackageId = Guid.NewGuid(), PackageName = members[0].PackageName };
         foreach (var m in members) p.Products.Add(new() {
             PackageId = p.PackageId,
             ProductId = Guid.NewGuid(),
@@ -211,7 +219,7 @@ public sealed class PackageRulesTests
         return p;
     }
 
-    private static void Set(ProductRow x, LifecycleStatus status, DeliveryState? state = null, DeliveryDecision? decision = null) {
+    private static void Set(ProductSnapshot x, LifecycleStatus status, DeliveryState? state = null, DeliveryDecision? decision = null) {
         var id = Guid.NewGuid();
         x.CurrentCandidateId = id;
         x.ExchangeId = Guid.NewGuid();

@@ -1,10 +1,10 @@
-using ProductCatalogueAPI.Production;
+using ProductCatalogueAPI.Models;
 using S100FC.ProductCatalogue;
 
 namespace ProductCatalogueAPI.Catalogue;
 
 /// <summary>Rejects ambiguous mappings before a cache generation or SQL membership is published.</summary>
-internal static partial class Membership
+internal static class Membership
 {
     internal static CatalogueMember[] Validate(IEnumerable<CatalogueMember> source) {
         var entries = source.ToArray();
@@ -27,11 +27,11 @@ internal static partial class Membership
     internal static bool ValidName(string? name) =>
         name is { Length: > 0 and <= 64 } && name.All(c => char.IsAsciiLetterOrDigit(c) || c is '_' or '-');
 
-    internal static bool Busy(PackageRow p) => p.Held || p.Pending != null || p.Jobs.Count > 0 || p.ExportFailed ||
+    internal static bool Busy(PackageSnapshot p) => p.Held || p.Pending != null || p.Jobs.Count > 0 || p.ExportFailed ||
         p.Products.Any(x => x.Current != null || x.Repair);
 
     /// <summary>Only a registration retry may observe the entire target already applied.</summary>
-    internal static bool Matches(PackageRow p, IReadOnlyList<CatalogueMember> members, bool target = false) {
+    internal static bool Matches(PackageSnapshot p, IReadOnlyList<CatalogueMember> members, bool target = false) {
         var group = members.Where(x => x.PackageName == p.PackageName).ToArray();
         return group.Length == p.Products.Count && p.Products.All(x => group.Any(m =>
             m.DatasetName == x.DatasetName && m.Specification == x.ProductSpecification &&
