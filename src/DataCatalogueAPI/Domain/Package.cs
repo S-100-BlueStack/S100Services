@@ -41,9 +41,19 @@ namespace DataCatalague.Api.Domain
                     string GeometryRef,
                     ulong Severity,
                     PackageMetaData? MetaData,
-                    DisplayScale? DisplayScale, DetailedGeometry? DetailedGeometry = null, PackageDescription[]? Descriptions = null, PackageChart[]? Charts = null, string? actor = null) {
+                    DisplayScale? DisplayScale,
+                    DetailedGeometry? DetailedGeometry = null,
+                    PackageDescription[]? Descriptions = null,
+                    PackageChart[]? Charts = null,
+                    string? actor = null,
+                    IReadOnlyList<string>? referencedPackageIds = null) {
             this.EnsureDoesntExist();
-            this.Apply(new V1.PackageCreated(PackageId, Category, FileName, AbsoluteUri, GeometryRef, MetaData, DisplayScale, DateTime.UtcNow, Descriptions, Charts, actor));
+            if (referencedPackageIds?.Contains(PackageId, StringComparer.Ordinal) == true) {
+                throw new ArgumentException("A Package cannot reference itself.", nameof(referencedPackageIds));
+            }
+            this.Apply(new V1.PackageCreated(PackageId, Category, FileName, AbsoluteUri, GeometryRef, MetaData, DisplayScale, DateTime.UtcNow, Descriptions, Charts, actor) {
+                ReferencedPackageIds = referencedPackageIds ?? [],
+            });
             this.Apply(new V1.SeverityUpdated(Severity, DateTime.UtcNow, actor));
             if (DetailedGeometry is not null) {
                 this.Apply(new V1.DetailedGeometryAdded(DetailedGeometry.PointRef, DetailedGeometry.CurveRef, DetailedGeometry.SurfaceRef, DateTime.UtcNow, DetailedGeometry.PointRefs.ToArray(), actor));
@@ -113,6 +123,8 @@ namespace DataCatalague.Api.Domain
 
         public PackageMetaData? MetaData { get; set; } = null;
 
+        public IReadOnlyList<string> ReferencedPackageIds { get; private init; } = [];
+
         /// <summary>Current descriptions, preserving order and exact stored HTML.</summary>
         public PackageDescription[]? Descriptions { get; init; }
 
@@ -147,6 +159,7 @@ namespace DataCatalague.Api.Domain
                 AbsoluteUri = new(e.AbsoluteUri),
                 GeometryRef = e.GeometryRef,
                 MetaData = e.MetaData,
+                ReferencedPackageIds = e.ReferencedPackageIds,
                 Descriptions = e.Descriptions?.ToArray(),
                 Charts = e.Charts,
                 DisplayScale = e.DisplayScale,
@@ -160,7 +173,10 @@ namespace DataCatalague.Api.Domain.Commands
 
     public static class PackagesCommands
     {
-        public record CreatePackage(string PackageId, string Category, string FileName, string AbsoluteUri, string GeometryRef, ulong Severity, PackageMetaData? MetaData, DisplayScale? DisplayScale, DetailedGeometry? DetailedGeometry = null, PackageDescription[]? Descriptions = null, PackageChart[]? Charts = null, string? Actor = null);
+        public record CreatePackage(string PackageId, string Category, string FileName, string AbsoluteUri,
+            string GeometryRef, ulong Severity, PackageMetaData? MetaData, DisplayScale? DisplayScale,
+            DetailedGeometry? DetailedGeometry = null, PackageDescription[]? Descriptions = null,
+            PackageChart[]? Charts = null, string? Actor = null, IReadOnlyList<string>? ReferencedPackageIds = null);
 
         public record AddDetailedGeometry(string PackageId, string? PointRef, string? CurveRef, string? SurfaceRef, IReadOnlyList<string>? PointRefs = null, string? Actor = null);
 
@@ -190,7 +206,14 @@ namespace DataCatalague.Api.Domain.Events
                     DisplayScale? DisplayScale,
                     DateTimeOffset UTC,
                     PackageDescription[]? Descriptions = null, PackageChart[]? Charts = null, string? Actor = null
-                );
+                )
+            {
+                // In-memory replay and projection share the stored event. Freeze the input once.
+                public IReadOnlyList<string> ReferencedPackageIds {
+                    get;
+                    init => field = value is null or { Count: 0 } ? [] : Array.AsReadOnly(value.ToArray());
+                } = [];
+            }
 
             [EventType("V1.DetailedGeometryAdded")]
             public record DetailedGeometryAdded(string? PointRef, string? CurveRef, string? SurfaceRef, DateTimeOffset UTC, IReadOnlyList<string>? PointRefs = null, string? Actor = null);

@@ -651,6 +651,38 @@ of omitted and retained entries. An invalid or interrupted response
 triggers one read-only review attempt. Reapply can reuse description
 indices only when both raw preimages still match.
 
+## DC-PACKAGE-REFERENCES-01-BE - Package references
+
+`POST /v1/packages` accepts top-level `referencedPackageIds` on manual
+requests with simple or detailed geometry and on archive requests for
+`WorkZone`, `MarineAggregateExtraction`, `ENC`, `Landdata` and `CoastAndRock`.
+The caller supplies the IDs in JSON. ZIP contents, metadata derivation and
+upload rules are unchanged. The external identifier `metaData.refId` and
+the existing client mapping `references` retain their meaning.
+
+Omission, null and `[]` all produce an empty array. Supply at most 200
+distinct canonical IDs, each up to 200 decoded UTF-16 code units. Comparison
+is ordinal, with no normalization, trimming or Short ID resolution. Blank
+or padded IDs, control characters, invalid Unicode and `::` are invalid.
+Only previously created, retained Packages qualify, across categories and
+regardless of assignment, discard or contextual QC. The API reads each
+requested stream sequentially under the existing catalogue access policy.
+It never follows a target's own links. Invalid input, duplicates and missing
+targets return 400 before reservation, geometry storage or event append.
+Unexpected store errors and inconsistent identities return 500.
+
+The ordered IDs travel in `V1.PackageCreated`. Ordinary `PackageResponse`
+values always include the array, including creation, GET, list, metadata
+batch, edit and geometry PUT receipts, MCP `get_package` and `list_packages`.
+Old events yield `[]`. Reads use the source Package snapshot without loading
+targets. There is no reverse link, target mutation, search filter or extra
+History row. PATCH rejects reference edits. Other mutations preserve the
+IDs. Binding order, Workspace payloads, History v5 and revisions are unchanged.
+
+Deploy and verify the backend first. Confirm that a nonempty ordered list
+round-trips through both creation modes before enabling client input.
+An older server may ignore the new field.
+
 ## WorkZone archive creation
 
 Use the existing category catalogue and exact ID `WorkZone`. The client
@@ -661,7 +693,7 @@ authority with one nonzero GUID and optional root slash. Upload stores bytes.
 Creation validates the DataCatalogue archive with root `workzone.json`,
 `aoi.geojson` and optional declared `documents/` entries.
 
-Send only `category`, the issued `absoluteUri` and `importFromArchive: true`
+The current Creator sends only `category`, the issued `absoluteUri` and `importFromArchive: true`
 as JSON to `POST /v1/packages`. The server derives metadata, descriptions,
 identifiers, detailed surfaces, projected coverage and automatic bindings.
 Severity defaults to 18446744073709551615. Complete 201 metadata suffices.

@@ -39,18 +39,10 @@ public static class OpenApiConfiguration
                         schema.Required?.Remove("aoi");
                     }
                     if (context.JsonTypeInfo.Type == typeof(PackageMetadataBatchRequest) && schema.Properties is { } batch) {
-                        batch["packageIds"] = new OpenApiSchema {
-                            Type = JsonSchemaType.Array,
-                            MinItems = 1,
-                            MaxItems = PackageMetadataBatchRequest.MaximumIds,
-                            UniqueItems = true,
-                            Items = new OpenApiSchema {
-                                Type = JsonSchemaType.String,
-                                MinLength = 1,
-                                MaxLength = PackageMetadataBatchRequest.MaximumIdLength,
-                                Description = "A nonblank exact canonical ID of at most 200 decoded UTF-16 code units.",
-                            },
-                        };
+                        batch["packageIds"] = PackageIdsSchema(1, false);
+                    }
+                    if (context.JsonTypeInfo.Type == typeof(CreatePackageRequest) && schema.Properties is { } create) {
+                        create["referencedPackageIds"] = PackageIdsSchema(0, true);
                     }
                     if (context.JsonTypeInfo.Type == typeof(PackageDescriptionEditEntryRequest) && schema.Properties is { } entries) {
                         schema.AdditionalPropertiesAllowed = false;
@@ -84,6 +76,20 @@ public static class OpenApiConfiguration
 
         return services;
     }
+
+    private static OpenApiSchema PackageIdsSchema(int minimum, bool nullable) => new() {
+        Type = nullable ? JsonSchemaType.Array | JsonSchemaType.Null : JsonSchemaType.Array,
+        MinItems = minimum,
+        MaxItems = PackageIdList.MaximumIds,
+        UniqueItems = true,
+        Description = nullable ? "Ordered references to existing Packages, fixed at creation. Omit, send null or [] for none." : null,
+        Items = new OpenApiSchema {
+            Type = JsonSchemaType.String,
+            MinLength = 1,
+            MaxLength = PackageIdList.MaximumIdLength,
+            Description = "A nonblank exact canonical ID of at most 200 decoded UTF-16 code units.",
+        },
+    };
 
     private static OpenApiSchema IndexSchema(string description) => new() {
         Type = JsonSchemaType.Integer,

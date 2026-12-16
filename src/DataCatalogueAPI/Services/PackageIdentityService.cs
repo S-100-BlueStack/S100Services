@@ -15,8 +15,13 @@ public sealed class PackageIdentityService
     /// <param name="prefix">The existing category's identifier prefix.</param>
     /// <param name="sourceShortId">A validated published short ID, or null to allocate one.</param>
     /// <param name="utcNow">The UTC date used for generated short IDs.</param>
+    /// <param name="excludedIds">Existing reference targets that cannot also identify the new Package.</param>
     /// <returns>The reserved identity, or null when the source short ID is already reserved.</returns>
-    public (string Id, string ShortId)? Reserve(string prefix, string? sourceShortId, DateTimeOffset utcNow) {
+    public (string Id, string ShortId)? Reserve(string prefix, string? sourceShortId, DateTimeOffset utcNow, IReadOnlyList<string>? excludedIds = null) {
+        var id = Nanoid.Generate(Alphabet, 18);
+        while (excludedIds?.Contains(id, StringComparer.Ordinal) == true) {
+            id = Nanoid.Generate(Alphabet, 18);
+        }
         lock (this._gate) {
             var shortId = sourceShortId;
             if (shortId is null) {
@@ -29,7 +34,6 @@ public sealed class PackageIdentityService
                 } while (this._shortIds.Contains(shortId));
                 this._nextNumbers[scope] = number;
             }
-            var id = Nanoid.Generate(Alphabet, 18);
             if (!this._shortIds.Add(shortId)) { return null; }
             return (id, shortId);
         }

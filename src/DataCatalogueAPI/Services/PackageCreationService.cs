@@ -67,6 +67,7 @@ public sealed class PackageCreationService(IEventStore eventStore, StreamNameMap
                     Category = request.Category,
                     AbsoluteUri = request.AbsoluteUri,
                     Severity = request.Severity,
+                    ReferencedPackageIds = request.ReferencedPackageIds,
                     DisplayScale = request.DisplayScale,
                     CalculateSimplifiedAoiIfMissing = true,
                     DetailedGeometry = geometry,
@@ -77,6 +78,11 @@ public sealed class PackageCreationService(IEventStore eventStore, StreamNameMap
             catch (InvalidDataException exception) {
                 throw new PackageCreationException(PackageCreationError.Validation, request.Category == "MarineAggregateExtraction" ? "Invalid MA archive." : $"Invalid {request.Category} archive.", exception.Message);
             }
+        }
+
+        // Validate retained targets before reservation, outside the geometry error handler and write gate.
+        if (request.ReferencedPackageIds is { Count: > 0 } ids) {
+            await this.ValidateReferencesAsync(ids, cancellationToken);
         }
 
         await CreationGate.WaitAsync(cancellationToken);
@@ -103,7 +109,7 @@ public sealed class PackageCreationService(IEventStore eventStore, StreamNameMap
             if (sourceShortId is not null && !System.Text.RegularExpressions.Regex.IsMatch(sourceShortId, $@"\A{System.Text.RegularExpressions.Regex.Escape(category.State.Prefix)}-[0-9]{{3,}}-[0-9]{{2}}\z")) {
                 throw new PackageCreationException(PackageCreationError.Validation, "Metadata shortId must match PREFIX-NNN-YY (with at least three sequence digits).");
             }
-            identity = identities.Reserve(category.State.Prefix, sourceShortId, DateTimeOffset.UtcNow);
+            identity = identities.Reserve(category.State.Prefix, sourceShortId, DateTimeOffset.UtcNow, request.ReferencedPackageIds);
             if (identity is null) {
                 throw new PackageCreationException(PackageCreationError.Conflict, "Package short ID already exists.", $"Short ID '{sourceShortId}' is already reserved.");
             }
@@ -145,7 +151,9 @@ public sealed class PackageCreationService(IEventStore eventStore, StreamNameMap
             geometryCommitted = true;
 
             // Once geometry commits, finish recording its references even if the caller disconnects.
-            var command = new PackagesCommands.CreatePackage(streamId, category.State.Id, sourceFileName, request.AbsoluteUri, references.Aoi, request.Severity, metadata, request.DisplayScale, references.Details, request.Descriptions, request.Charts, actor);
+            var command = new PackagesCommands.CreatePackage(streamId, category.State.Id, sourceFileName, request.AbsoluteUri,
+                references.Aoi, request.Severity, metadata, request.DisplayScale, references.Details, request.Descriptions,
+                request.Charts, actor, request.ReferencedPackageIds);
             try {
                 if (category.State.AutomaticPipelineIds.Count > 0) {
                     return await CreateWithBindingsAsync(command, category.State.AutomaticPipelineIds);
@@ -168,9 +176,30 @@ public sealed class PackageCreationService(IEventStore eventStore, StreamNameMap
         }
     }
 
+    private async Task ValidateReferencesAsync(IReadOnlyList<string> ids, CancellationToken token) {
+        foreach (var id in ids) {
+            token.ThrowIfCancellationRequested();
+            PackageState? target;
+            try {
+                target = await PackageStateReader.ReadAsync(eventStore, streams, id, token);
+            }
+            catch (Exception exception) when (exception is not OperationCanceledException) {
+                token.ThrowIfCancellationRequested();
+                logger.LogError("Package reference lookup failed. ErrorType: {ErrorType}.", exception.GetType().Name);
+                throw new PackageCreationException(PackageCreationError.Persistence, "Could not verify Package references.");
+            }
+            token.ThrowIfCancellationRequested();
+            if (target is null) {
+                throw new PackageCreationException(PackageCreationError.Validation, "A referenced Package does not exist.");
+            }
+        }
+    }
+
     private async Task<PackageState> CreateWithBindingsAsync(PackagesCommands.CreatePackage command, IReadOnlyList<string> pipelineIds) {
         var package = new Package();
-        await package.CreatePackage(command.PackageId, command.Category, command.FileName, command.AbsoluteUri, command.GeometryRef, command.Severity, command.MetaData, command.DisplayScale, command.DetailedGeometry, command.Descriptions, command.Charts, command.Actor);
+        await package.CreatePackage(command.PackageId, command.Category, command.FileName, command.AbsoluteUri,
+            command.GeometryRef, command.Severity, command.MetaData, command.DisplayScale, command.DetailedGeometry,
+            command.Descriptions, command.Charts, command.Actor, command.ReferencedPackageIds);
         var appends = new List<NewStreamAppend>(pipelineIds.Count + 1);
         foreach (var pipelineId in pipelineIds) {
             var bindingId = new BindingId($"{command.PackageId}::{pipelineId}");

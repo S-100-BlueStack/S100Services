@@ -1,5 +1,3 @@
-using System.Buffers;
-using System.Text;
 using Asp.Versioning;
 using DataCatalague.Api.Configuration;
 using DataCatalague.Api.Domain;
@@ -40,7 +38,7 @@ namespace DataCatalague.Api.Controllers
 
 
         /// <summary>Creates a package with supplied simplified coverage, or calculates missing coverage only when explicitly enabled. Archive imports derive their own geometry.</summary>
-        /// <param name="request">A supplied EsriJSON polygon always takes precedence over optional detailed geometry. To calculate missing coverage, supply details and calculateSimplifiedAoiIfMissing=true. For archive import supply category, upload-issued absoluteUri and importFromArchive=true.</param>
+        /// <param name="request">A supplied EsriJSON polygon always takes precedence over optional detailed geometry. To calculate missing coverage, supply details and calculateSimplifiedAoiIfMissing=true. For archive import supply category, upload-issued absoluteUri and importFromArchive=true. Either mode accepts immutable referencedPackageIds.</param>
         /// <param name="cancellationToken">Cancels source reading and work before geometry commits.</param>
         /// <returns>The created package, including its stored source archive URI when imported.</returns>
         [HttpPost()]
@@ -215,7 +213,7 @@ namespace DataCatalague.Api.Controllers
             var ids = new List<string>(request.PackageIds.Length);
             foreach (var id in request.PackageIds) {
                 cancellationToken.ThrowIfCancellationRequested();
-                if (id is null || !IsValidMetadataBatchId(id) || !unique.Add(id)) {
+                if (id is null || !PackageIdList.IsValidId(id) || !unique.Add(id)) {
                     this.ModelState.AddModelError("packageIds",
                         "Supply distinct canonical IDs of at most 200 UTF-16 code units, without outer whitespace, control characters, invalid Unicode or '::'.");
                     return this.ValidationProblem(this.ModelState);
@@ -229,13 +227,10 @@ namespace DataCatalague.Api.Controllers
                 // Event reads copy in-memory snapshots under the store's lock. Read sequentially.
                 foreach (var id in ids) {
                     cancellationToken.ThrowIfCancellationRequested();
-                    var state = await this.ReadMetadataBatchStateAsync(new PackageId(id), cancellationToken);
+                    var state = await PackageStateReader.ReadAsync(this._eventStore, this._streamNameMap, id, cancellationToken);
                     if (state is null) {
                         missing.Add(id);
                         continue;
-                    }
-                    if (!string.Equals(state.Id?.Value, id, StringComparison.Ordinal)) {
-                        throw new InvalidDataException("Package event state does not match the requested identity.");
                     }
                     items.Add(this.Map(state));
                 }
@@ -258,36 +253,6 @@ namespace DataCatalague.Api.Controllers
 
         private async Task<PackageState> LoadPackageStateAsync(PackageId id, CancellationToken cancellationToken)
             => (await this._eventStore.LoadState<PackageState, PackageId>(this._streamNameMap, id, true, cancellationToken)).State;
-
-        private async Task<PackageState?> ReadMetadataBatchStateAsync(PackageId id, CancellationToken cancellationToken) {
-            if (!await this.PackageStreamExistsAsync(id, cancellationToken)) {
-                return null;
-            }
-
-            try {
-                return await this.LoadPackageStateAsync(id, cancellationToken);
-            }
-            catch (StreamNotFound) {
-                // The same Package stream can disappear after the existence check.
-                return null;
-            }
-        }
-
-        private static bool IsValidMetadataBatchId(string id) {
-            if (string.IsNullOrWhiteSpace(id) || id.Length > PackageMetadataBatchRequest.MaximumIdLength || id != id.Trim()
-                || id.Contains("::", StringComparison.Ordinal)) {
-                return false;
-            }
-
-            var remaining = id.AsSpan();
-            while (!remaining.IsEmpty) {
-                if (Rune.DecodeFromUtf16(remaining, out var rune, out var consumed) != OperationStatus.Done || Rune.IsControl(rune)) {
-                    return false;
-                }
-                remaining = remaining[consumed..];
-            }
-            return true;
-        }
 
         /// <summary>Conditionally edits current Package metadata, Severity and opt-in descriptions in one event-store append.</summary>
         /// <param name="id">Canonical package identifier.</param>
@@ -538,6 +503,7 @@ namespace DataCatalague.Api.Controllers
                 AbsoluteUri = PackageSourceReference.ForResponse(state.AbsoluteUri),
                 Severity = state.Severity,
                 MetaData = state.MetaData,
+                ReferencedPackageIds = state.ReferencedPackageIds,
                 EditContext = editContext,
                 Descriptions = state.Descriptions?.ToArray(),
                 Charts = state.Charts,

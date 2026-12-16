@@ -15,6 +15,20 @@ proposals.
 > this gap register. Workspace remains a distinct entity. No backend gap is
 > resolved by the display terminology change.
 
+## Package reference rollout (2026-12-15)
+
+Verify the [creation contract](BACKEND_CONTRACTS.md#dc-package-references-01-be---package-references)
+on Windows with retained targets, including manual and archive creation with
+automatic bindings. Before client adoption, confirm ordered ID readback from
+the deployed API. A successful POST alone cannot prove support. A client
+must not retry an uncertain create just to add missing links.
+
+Reference availability follows event retention. Independent target reads
+provide no cross-stream snapshot or durability across store resets.
+Source Data Management and production API readiness remain separate work.
+The Notice to Mariners viewer is parked pending source from the backend
+owner. Generic links require no Notice-specific interpretation.
+
 ## WorkZone ZIP operating limits (2026-12-14)
 
 The existing DataCatalogue import endpoints support local testing with

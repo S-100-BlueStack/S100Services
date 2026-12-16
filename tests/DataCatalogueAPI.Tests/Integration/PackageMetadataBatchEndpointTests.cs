@@ -455,7 +455,7 @@ public sealed class PackageMetadataBatchEndpointTests(CatalogueFixture runtime, 
                 "Synthetic request body limit failure.", StatusCodes.Status413PayloadTooLarge));
     }
 
-    private sealed class ReadProbe(InMemoryEventStore store) : IEventStore
+    internal sealed class ReadProbe(InMemoryEventStore store) : IEventStore
     {
         private int _activeReads;
         private int _peakReads;

@@ -17,6 +17,9 @@ namespace DataCatalague.Api.Models.V1
 
         public PackageMetaData? MetaData { get; init; }
 
+        /// <summary>Canonical Package IDs in creation order. Empty for Packages created without references.</summary>
+        public IReadOnlyList<string> ReferencedPackageIds { get; init; } = [];
+
         /// <summary>Current ordered description entries, with optional language and stored HTML.</summary>
         public PackageDescription[]? Descriptions { get; init; }
 

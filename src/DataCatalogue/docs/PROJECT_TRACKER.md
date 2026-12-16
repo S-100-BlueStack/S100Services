@@ -61,8 +61,7 @@ integration details.
   by the user. The baseline includes the local `{ cause: error }` fix. Local
   format/check acceptance follows the project convention for a user-reported
   frontend commit. Exact output and deployment completion are unconfirmed.
-  Creator sidebar and coordinate entry guidance are now in DC-CREATOR-UX-01,
-  pending local acceptance.
+  The user accepted the DC-CREATOR-UX-01 v3 sidebar and coordinate guidance.
 - PAGE-01-BE-01 was locally accepted and committed on 2026-12-01 at
   `968c7a95a9631659e095f522aec9b7c2bb954efb`, as reported by the user. Local
   checks reported 28/28 focused tests, 438/438 complete backend tests, 6/6
@@ -209,7 +208,7 @@ integration details.
 - Dated candidate and demo entries retain the state at delivery. Read newer
   acceptance records above those entries for current status.
 
-### Current functional priorities (2026-12-14)
+### Current functional priorities (2026-12-15)
 
 | Priority | Task                                 | Current planning status                                                                                                           |
 | -------- | ------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------- |
@@ -226,14 +225,30 @@ integration details.
 | 6b       | PAGE-02A                             | BE-01 and FE-01 accepted locally at `8faeebd0` and `a43331d4` respectively.                                                       |
 | 6c       | PAGE-02B                             | BE-01 and FE-01 accepted locally at `cbfae380` and `4b6873d1`. Deployment unverified. PAGE-02C parked.                            |
 | 7        | DC-ARCHIVE-IMPORT-FE-01              | Accepted including CORRECTION-01 at `760e6c8f` (user-reported). Deployment unverified.                                            |
-| 8        | DC-CREATOR-UX-01                     | Active Creator presentation candidate. Local acceptance and commit pending.                                                       |
+| 8        | DC-CREATOR-UX-01                     | Accepted v3 at `a2151a59`, merged at `9d23700e` (user-reported). Deployment unverified.                                             |
+| 9        | DC-PACKAGE-REFERENCES-01-BE          | Backend candidate pending local acceptance. Frontend adoption follows contract acceptance.                                          |
 
 Parallel backend work covers STORE-01, Source URI and BIND-02. Other archive
 categories and direct integrations remain deferred.
 
+### DC-PACKAGE-REFERENCES-01-BE (2026-12-15)
+
+The backend candidate adds [immutable outgoing Package references](BACKEND_CONTRACTS.md#dc-package-references-01-be---package-references)
+at manual and archive creation, including automatic Process bindings.
+Review and local Windows acceptance are pending. Deployment is unverified.
+Defer DC-PACKAGE-REFERENCES-01-FE selection in both Creator modes and
+read-only navigation in Package Assignment until backend contract acceptance.
+
+Lifecycle discovery closed without implementation. The demo retains
+Compilation **Done** / **No update** and QC **Approved**. No whole-Package
+completion state is planned for this slice. The Notice to Mariners viewer
+remains parked pending colleague source. PAGE-02C stays parked. Source
+Data Management and production API readiness remain future work.
+
 ### DC-CREATOR-UX-01 (2026-12-15)
 
-Candidate against `964012d4b470bf6fad877933c69e1b774a06f6e6`. The live
+The user reported acceptance of v3 at `a2151a59e33f3b3631e8a0e516a0bbbb299f183c`,
+merged at `9d23700ec94fd511f48076ef62d1cd4b4860dec2`. The live
 Creator clarifies manual and archive choices, Source link, priority,
 AOI (Simple), AOI (Detailed), coordinate input and read-only recovery.
 CORRECTION-01 (v2) keeps the reviewed layout, shortens routine hints,
@@ -241,13 +256,13 @@ enlarges Creator map tools and adds a fictional example under **Import
 archive**. The user confirmed the reduced text and enlarged buttons in v2.
 CORRECTION-02 (v3) boxes the fixed category, reserves 16/22 rem for Sketch
 and presents a neutral ZIP workflow with a synthetic survey template.
-The WorkZone compatibility contract remains the sole archive format.
+WorkZone remains the only archive format offered by the live Creator.
 
 The user plans to organise the future Process catalogue around operational
 processes independently of source systems and archive formats. Current names,
 IDs and automatic bindings remain authoritative installation data. Process
 configuration and sample initialization remain unchanged.
-Local browser acceptance and commit are pending. PAGE-02C remains parked.
+Deployment remains unverified. PAGE-02C remains parked.
 
 ### DC-ARCHIVE-IMPORT-FE-01 (2026-12-14)
 

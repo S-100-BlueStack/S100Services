@@ -22,6 +22,13 @@ namespace DataCatalague.Api.Models.V1
 
         public PackageMetaData? MetaData { get; init; } = null;
 
+        /// <summary>Up to 200 distinct existing canonical Package IDs in caller order. Omit, send null or [] for none. Fixed at creation in both modes.</summary>
+        public IReadOnlyList<string>? ReferencedPackageIds {
+            get;
+            // Direct service callers can retain the input across asynchronous archive and stream reads.
+            init => field = value is null ? null : Array.AsReadOnly(value.ToArray());
+        }
+
         /// <summary>Source description entries with optional part index/language and unchanged HTML.</summary>
         public PackageDescription[]? Descriptions { get; init; }
 
@@ -40,6 +47,15 @@ namespace DataCatalague.Api.Models.V1
         /// <param name="validationContext">The request validation context.</param>
         /// <returns>Contract violations for MVC and direct controller/service callers.</returns>
         public IEnumerable<ValidationResult> Validate(ValidationContext validationContext) {
+            if (this.ReferencedPackageIds is { Count: > 0 } ids) {
+                var unique = new HashSet<string>(StringComparer.Ordinal);
+                if (ids.Count > PackageIdList.MaximumIds || ids.Any(id => !PackageIdList.IsValidId(id) || !unique.Add(id))) {
+                    yield return new ValidationResult(
+                        "Supply up to 200 distinct canonical Package IDs of at most 200 UTF-16 code units without outer whitespace, controls, invalid Unicode or '::'.",
+                        [nameof(this.ReferencedPackageIds)]);
+                }
+            }
+
             if (!this.ImportFromArchive) {
                 if (ChartSubmissionArchive.Supports(this.Category)) {
                     yield return new ValidationResult("ENC, Landdata and CoastAndRock require archive import.", [nameof(this.ImportFromArchive)]);

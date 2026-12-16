@@ -119,6 +119,35 @@ A discarded Package must be reopened before bind/restore. List
 `assignmentStatus` composes with legacy `hasPipeline`.
 See the [wire contract](../DataCatalogue/docs/BACKEND_CONTRACTS.md#comment-03---package-discard-decisions-and-reasons).
 
+## Reference existing Packages at creation
+
+Add an optional top-level field to the existing JSON body of
+`POST /v1/packages` (`/api/v1/packages` under the IIS application base).
+For example, replace these placeholders with canonical IDs from Package reads.
+
+```json
+{"referencedPackageIds":["earlier-package-id","another-package-id"]}
+```
+
+Manual creation and all archive categories accept the same field. Keep the
+uploaded ZIP unchanged. Omitted, null and empty lists mean no links.
+Supply at most 200 distinct IDs in the desired order. Each must match a
+retained Package exactly, including case, and fit in 200 decoded UTF-16 code
+units. The same character rules as metadata batch apply. Short IDs and
+external `metaData.refId` values have no alias lookup. Discarded Packages,
+Packages with approved QC and other categories are eligible.
+
+Invalid, duplicate or absent targets return 400 before identity reservation,
+geometry writes or event appends. A failed replay or inconsistent stream
+identity returns 500. Each target is read independently with cancellation.
+An upload already stored by the separate repository request remains stored.
+
+The creation receipt and all ordinary REST and MCP Package metadata include
+`referencedPackageIds` in original order. Earlier events replay as `[]`.
+Links are immutable, outgoing only and carry no target data. They have no
+effect on assignment or membership. PATCH rejects the field. Deploy and
+verify the API before enabling selection in the client.
+
 ## Read authoritative Package metadata in a batch
 
 `POST /api/v1/packages/metadata/batch` reads current metadata for exact
