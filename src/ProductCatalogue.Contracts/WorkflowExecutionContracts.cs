@@ -1,14 +1,14 @@
 namespace ProductCatalogue.Contracts;
 
 /// <summary>Defines the source window and exact feature comparisons the Scheduler must read.</summary>
-public sealed record EncScanPlan(DateTime AfterUtc, DateTime ThroughUtc, EncSourceWindow[] Replay);
+public sealed record EncScanPlan(DateTime AfterUtc, DateTime ThroughUtc, EncSourceWindow[] Windows);
 
-/// <summary>Requests a source-specific comparison against a retained replay bound.</summary>
-public sealed record EncSourceWindow(string DatasetName, DateTime AfterUtc, DateTime? SnapshotUtc);
+/// <summary>An eligible source and its exact exclusive archive boundary.</summary>
+public sealed record EncSourceWindow(string DatasetName, DateTime AfterUtc, bool ReplayUnpublished);
 
 
 /// <summary>Identifies a source with net edits and the earliest inspected bound.</summary>
-public sealed record EncSourceChange(string DatasetName, DateTime AfterUtc, EncFeatureChange[] SinceSnapshot, EncFeatureChange[] Changes);
+public sealed record EncSourceChange(string DatasetName, DateTime AfterUtc, EncFeatureChange[] Changes);
 
 /// <summary>Identifies an affected feature and its stable archive comparison paths.</summary>
 public sealed record EncFeatureChange(string FeatureId, string Code, DateTime EditedAtUtc, bool Deleted, bool CurrentInProduct, string[] Paths);

@@ -31,10 +31,10 @@ internal sealed class PackageRepository(SqlSession db)
             SELECT p.*, (SELECT MAX(through_utc) FROM dbo.PendingObservation WHERE package_id=p.package_id) Pending,
                 (SELECT through_utc FROM dbo.JobRunState WHERE job_name='DetectBathymetricSurfaceChanges') Baseline
             FROM dbo.Package p JOIN @scope s ON s.id=p.package_id ORDER BY p.package_name;
-            SELECT p.*, a.artifact_id ExchangeId,c.repaired,
-                (SELECT MAX(edition) FROM dbo.Candidate WHERE product_id=p.product_id AND outcome=2) LastRejected
+            SELECT p.*, a.artifact_id ExchangeId,
+                COALESCE((SELECT MAX(c.edition) FROM dbo.Candidate c JOIN dbo.CandidateDelivery d ON d.candidate_id=c.candidate_id
+                    WHERE c.product_id=p.product_id AND d.mode=2 AND d.state=3 AND d.decision IS NOT NULL),0) LastDistributorEdition
             FROM dbo.Product p JOIN @scope s ON s.id=p.package_id
-            LEFT JOIN dbo.Candidate c ON c.candidate_id=p.current_candidate_id
             LEFT JOIN dbo.CandidateArtifact a ON a.candidate_id=p.current_candidate_id AND a.kind='ExchangeSet'
             ORDER BY p.product_specification;
             {Candidates}
@@ -75,13 +75,15 @@ internal sealed class PackageRepository(SqlSession db)
     }
 
     /// <summary>Retire before replacing, preserving delivery, artifact, source and validation evidence.</summary>
-    internal async Task Retire(ProductSnapshot p, CandidateOutcome outcome, bool repair = false) {
+    internal async Task Retire(ProductSnapshot p, CandidateOutcome outcome) {
         if (p.Protected && outcome is CandidateOutcome.Discarded or CandidateOutcome.Superseded) throw new WorkflowConflict();
+        if (outcome is CandidateOutcome.Rejected or CandidateOutcome.PackageRejected &&
+            p.Transfer is { Decision: null }) throw new WorkflowConflict();
         if (p.Current is { } candidate) {
             WorkflowConflict.Require(await db.Exec("UPDATE dbo.Candidate SET outcome=@outcome WHERE candidate_id=@CandidateId AND outcome IS NULL",
                 new { candidate.CandidateId, outcome }) == 1);
         }
-        await db.Exec("UPDATE dbo.Product SET current_candidate_id=NULL, repair=@repair WHERE product_id=@ProductId", new { p.ProductId, repair });
+        await db.Exec("UPDATE dbo.Product SET current_candidate_id=NULL WHERE product_id=@ProductId", new { p.ProductId });
     }
 
     internal Task<Guid?> PackageFor(string name) =>
@@ -126,11 +128,11 @@ internal sealed class PackageRepository(SqlSession db)
     /// <summary>Install the current pointer in the same transaction as the immutable reservation.</summary>
     internal Task Reserve(Guid candidate, PackageSnapshot package, ProductSnapshot product, Guid? snapshot, int edition, DateTimeOffset through) =>
         db.Exec("""
-            INSERT dbo.Candidate(candidate_id,product_id,package_id,snapshot_id,base_edition,base_update,edition,update_number,source_through_utc,status,repaired)
-            VALUES(@candidate,@ProductId,@PackageId,@snapshot,@PublishedEdition,@PublishedUpdate,@edition,0,@through,@status,@repair);
-            UPDATE dbo.Product SET current_candidate_id=@candidate,repair=0 WHERE product_id=@ProductId;
+            INSERT dbo.Candidate(candidate_id,product_id,package_id,snapshot_id,base_edition,base_update,edition,update_number,source_through_utc,status)
+            VALUES(@candidate,@ProductId,@PackageId,@snapshot,@PublishedEdition,@PublishedUpdate,@edition,0,@through,@status);
+            UPDATE dbo.Product SET current_candidate_id=@candidate WHERE product_id=@ProductId;
             """, new { candidate, product.ProductId, package.PackageId, snapshot, product.PublishedEdition, product.PublishedUpdate,
-                edition, through, status = LifecycleStatus.Exporting, repair = package.NeedsRepair });
+                edition, through, status = LifecycleStatus.Exporting });
 
     internal Task SetStatus(Guid id, LifecycleStatus status) =>
         db.Exec("UPDATE dbo.Candidate SET status=@status WHERE candidate_id=@id AND outcome IS NULL", new { id, status });
@@ -150,5 +152,5 @@ internal sealed class PackageRepository(SqlSession db)
             new { candidate.Edition, candidate.Update, candidate.CandidateId });
 
     internal Task CompleteRegistration(Guid packageId, DateTimeOffset? replay) =>
-        db.Exec("UPDATE dbo.Package SET replay_from_utc=@replay,catalogue_conflict=0 WHERE package_id=@packageId", new { replay, packageId });
+        db.Exec("UPDATE dbo.Package SET replay_from_utc=@replay,live_replay_from_utc=NULL,catalogue_conflict=0 WHERE package_id=@packageId", new { replay, packageId });
 }

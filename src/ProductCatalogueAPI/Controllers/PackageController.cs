@@ -52,7 +52,7 @@ public sealed class PackageController(PackageService packages) : ControllerBase
     public Task<IActionResult> CatalogueDataset(string packageName, CancellationToken token) =>
         Apply(packageName, PackageAction.CatalogueDataset, token);
 
-    /// <summary>Submit an independently verified live decision, or omit the body to acknowledge rejected members for repair.</summary>
+    /// <summary>Submit an independently verified live decision, or omit the body to close a rejected package after every transfer is resolved.</summary>
     [HttpPut("{packageName}/acknowledge"), Authorize("productmanager:distribute")]
     public Task<IActionResult> Acknowledge(string packageName, [FromBody(EmptyBodyBehavior = EmptyBodyBehavior.Allow)] DeliveryNotice? notice, CancellationToken token) =>
         Apply(packageName, PackageAction.Acknowledge, token, notice);

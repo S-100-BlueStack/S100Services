@@ -45,13 +45,13 @@ public sealed class RegistrationService(WorkflowDatabase database, IS128Catalogu
                 await Put("validation.vld", await tx.Artifacts.ReadVerified(candidate.CandidateId, "ValidationReport"));
             }
             else {
-                var peer = package.Products.SingleOrDefault(x => x.Spec == "S57");
-                var other = peer?.Current;
-                var plan = new AcceptedEncPublication(package.PackageId, peer?.DatasetName, other?.Edition ?? 0, other?.Update ?? 0,
-                    package.PackageName, candidate.Edition, candidate.Update, candidate.SourceThroughUtc.UtcDateTime, other?.BaseEdition ?? 0, other?.BaseUpdate ?? 0, candidate.BaseEdition, candidate.BaseUpdate) {
+                var peer = package.Products.Single(x => x.Spec == "S57");
+                var other = peer.Current!;
+                var plan = new AcceptedEncPublication(package.PackageId, peer.DatasetName, other.Edition, other.Update,
+                    package.PackageName, candidate.Edition, candidate.Update, candidate.SourceThroughUtc.UtcDateTime, other.BaseEdition, other.BaseUpdate, candidate.BaseEdition, candidate.BaseUpdate) {
                     S101CandidateId = candidate.CandidateId,
-                    S57CandidateId = other?.CandidateId ?? Guid.Empty,
-                    S57DetectedAtUtc = other?.SourceThroughUtc.UtcDateTime ?? candidate.SourceThroughUtc.UtcDateTime,
+                    S57CandidateId = other.CandidateId,
+                    S57DetectedAtUtc = other.SourceThroughUtc.UtcDateTime,
                     Mode = job.Plan.Mode
                 };
                 await Put("plan.json", JsonSerializer.SerializeToUtf8Bytes(plan));
@@ -78,7 +78,7 @@ public sealed class RegistrationService(WorkflowDatabase database, IS128Catalogu
             }
             var candidate = package.Primary.Current!;
             Task<string> Digest(string kind) => tx.Artifacts.Digest(candidate.CandidateId, kind);
-            return (null, new(candidate.CandidateId, package.Products.SingleOrDefault(x => x.Spec == "S57")?.CurrentCandidateId ?? Guid.Empty, package.PackageName,
+            return (null, new(candidate.CandidateId, package.Products.Single(x => x.Spec == "S57").CurrentCandidateId!.Value, package.PackageName,
                 Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(await tx.Observations.Yaml(candidate.SnapshotId)))), await Digest("CompilerIndex"), await Digest("CatalogueSignature")));
         });
         Require(proof.Bathy != null ? await catalogue.HasBathymetricRegistrationAsync(proof.Bathy, token) : await catalogue.HasEncRegistrationAsync(proof.Enc!, token));
@@ -95,12 +95,12 @@ public sealed class RegistrationService(WorkflowDatabase database, IS128Catalogu
         var through = package.Products.Min(x => x.Current!.SourceThroughUtc);
         await tx.Observations.ClearThrough(package.PackageId, through);
         if (live) {
-            var replay = package.Bathymetric || package.Products.All(x => x.Current!.SourceThroughUtc == through) ? (DateTimeOffset?)null : through;
-            await tx.Packages.CompleteRegistration(package.PackageId, replay);
+            await tx.Packages.CompleteRegistration(package.PackageId, null);
         }
         else if (package.Bathymetric) {
             // Preserve a replay boundary without looping simulated production on every scan.
             await tx.Observations.SetReplay(package.PackageId, through);
         }
+        else await tx.Observations.CompleteEncSimulation(package.PackageId);
     }
 }

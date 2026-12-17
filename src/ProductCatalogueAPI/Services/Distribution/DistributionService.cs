@@ -10,9 +10,10 @@ namespace ProductCatalogueAPI.Services.Distribution;
 /// <summary>Coordinates provider handoffs, verified decisions and reconciliation for the exact eligible members.</summary>
 public sealed class DistributionService(WorkflowDatabase database, JobService jobs, RegistrationService registration, IHostEnvironment environment)
 {
-    /// <summary>Reserve once for the unaccepted subset. A lost preparation response requires reconciliation.</summary>
+    /// <summary>Reserve each current member not yet delivered. Reconciliation may resume only an unchanged, confirmed-absent transfer.</summary>
     internal async Task<Guid> PublishAsync(WorkflowTransaction tx, PackageSnapshot package, SendToIcEncMode mode) {
         Require(mode == SendToIcEncMode.Live || mode == SendToIcEncMode.Simulation && environment.IsDevelopment());
+        Require(package.ConsistentCandidates && package.Products.All(x => x.Accepted || !x.Protected));
         var transfers = package.Products.Where(x => !x.Accepted).Select(x => new PublicationInput(Guid.NewGuid(), x.DatasetName, x.Spec,
             x.Current!.Edition, x.Current.Update, x.Current.CandidateId) { Mode = mode }).ToArray();
         var id = await jobs.EnqueueAsync(tx, package.Bathymetric ? PublishBathymetricSurface : PublishDataset, new(package.Identities, Publication: transfers, Mode: mode), package.PackageId);
@@ -38,14 +39,17 @@ public sealed class DistributionService(WorkflowDatabase database, JobService jo
     private static bool IsValidReference(string? text) => text is { Length: > 0 and <= 128 } &&
         !text.StartsWith("SIMULATION-", StringComparison.OrdinalIgnoreCase) && text.All(ch => char.IsAsciiLetterOrDigit(ch) || ch is '-' or '_' or '.' or '#' or '/');
 
-    /// <summary>An empty acknowledgement retires only rejected attempts. A notice records a verified provider decision.</summary>
+    /// <summary>An empty acknowledgement closes the entire rejected package only after all transfers are resolved.</summary>
     internal async Task<Guid?> AcknowledgeAsync(WorkflowTransaction tx, PackageSnapshot package, DeliveryNotice? notice, string actor) {
         if (notice is null) {
-            var rejected = package.Products.Where(x => x.Transfer?.Decision == DeliveryDecision.Rejected).ToArray();
-            Require(rejected.Length > 0);
-            foreach (var x in rejected) {
-                await tx.Packages.Record(package.PackageId, "RejectionAcknowledged", actor, x.ProductId);
-                await tx.Packages.Retire(x, CandidateOutcome.Rejected, true);
+            Require(package.CanCloseRejection);
+            await tx.Packages.Record(package.PackageId, "RejectionAcknowledged", actor);
+            foreach (var x in package.Products)
+                await tx.Packages.Retire(x, x.Transfer?.Decision == DeliveryDecision.Rejected
+                    ? CandidateOutcome.Rejected : CandidateOutcome.PackageRejected);
+            if (!package.Bathymetric) {
+                // Skipped edits were never consumed by a scan. The admission cutoff remains unchanged.
+                await tx.Observations.CloseEncRejection(package.PackageId);
             }
             return null;
         }

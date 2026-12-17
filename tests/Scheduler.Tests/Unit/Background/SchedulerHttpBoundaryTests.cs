@@ -33,7 +33,7 @@ public sealed class SchedulerHttpBoundaryTests
             new(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid()), TimeSpan.FromMinutes(2), 1);
         var at = new DateTime(2026, 12, 11, 10, 0, 0, DateTimeKind.Utc);
         var feature = new EncFeatureChange(Guid.NewGuid().ToString("D"), "DepthArea", at, false, true, ["depthRangeMinimumValue"]);
-        EncSourceChange[] changes = [new("101DK005ESBJG", at.AddMinutes(-1), [], [feature])];
+        EncSourceChange[] changes = [new("101DK005ESBJG", at.AddMinutes(-1), [feature])];
         using var http = CreateClient(async message => {
             Assert.Equal(HttpMethod.Put, message.Method);
             Assert.Equal($"/catalogue/jobs/{job.JobId:D}/receipt", message.RequestUri!.AbsolutePath);
