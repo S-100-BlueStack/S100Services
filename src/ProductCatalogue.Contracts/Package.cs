@@ -8,7 +8,7 @@ public enum LifecycleStatus
 {
     /// <summary>No outstanding production work.</summary>
     Idle,
-    /// <summary>An observation or required repair awaits export.</summary>
+    /// <summary>An observation awaits export.</summary>
     ChangesDetected,
     /// <summary>A source or compiler job is active.</summary>
     Exporting,
@@ -46,7 +46,7 @@ public enum PackageAction
     Validate,
     /// <summary>Transfer only eligible members.</summary>
     Publish,
-    /// <summary>Record a delivery decision or acknowledge rejection for repair.</summary>
+    /// <summary>Record a delivery decision or close a rejected package.</summary>
     Acknowledge,
     /// <summary>Enqueue registration for accepted candidates.</summary>
     CatalogueDataset
@@ -65,7 +65,9 @@ public enum CandidateOutcome
     /// <summary>Confirmed in the authoritative catalogue.</summary>
     Catalogued,
     /// <summary>Completed without advancing published versions.</summary>
-    Simulated
+    Simulated,
+    /// <summary>Closed because another product in the same package was rejected; the individual delivery decision is retained.</summary>
+    PackageRejected
 }
 
 /// <summary>Transfer progress, distinct from an operator's verified acceptance decision.</summary>

@@ -1,33 +1,33 @@
-# Production readiness after Batch 5.5
+# Production readiness after Batch 6
 
-Pending means that the implementation still needs integration evidence. The portable tests exercise policies. They cannot establish production readiness across SQL Server, the Scheduler and the authoritative stores.
+Implemented / verification pending means code and/or regression coverage exists, not that tests have passed. Batch 6 uses a new empty System database; never reset authoritative S-128 or source databases. The API and Scheduler must be deployed together because the ENC detection contract changed.
 
-| ID | Status | Evidence still needed or owner action |
+| ID | Status | Batch 6 evidence and remaining work |
 | --- | --- | --- |
-| PC-001 | Pending | Interrupt one ENC transfer and exercise reconciliation, partial repair and publication with the accepted peer protected. |
-| PC-002 | Partial | Deploy the external S-102 producer against the verified lease and candidate contract. Exercise positive and negative receipts. |
-| PC-003 | Pending | Read back issue date, navigation flag, edition and attachment digest from an actual S-102 test registration. |
-| PC-004 | Pending | Lose the HTTP response after each native commit and prove that retry verifies the same candidate identities without another delivery. |
-| PC-005 | Partially resolved | Authorized operators can record a verified live notice. Automatic external acceptance ingestion still requires provider infrastructure. |
-| PC-006 | Pending | Stop all workers. Verify independent lease expiry on two API hosts, cancellation and ownership during failover. |
-| PC-007 | Pending | Verify observations survive repair of just the rejected member, including edits after the retained peer's cutoff. |
-| PC-008 | Pending | Test idle membership moves, blocked remaps and authoritative version changes against concurrent real catalogue refreshes. |
-| PC-009 | Pending | Check bounded backoff and permanent failures against the actual compiler, validator and publication writer. |
-| PC-010 | Open, frontend | Check integrated Windows authentication and access-denied behavior with the updated consumers. |
-| PC-011 | Pending | Exercise simultaneous conditional commands and profile changes over HTTP. The package rules include the observed delivery mode and current identities in the precondition. |
-| PC-012 | Pending | Verify development simulations never contact the distributor or write S-128, including interrupted registrations. |
-| PC-013 | Partial | Confirm independent live and simulated profiles, especially configuration changes during handoff and recovery. |
-| PC-014 | Partial | A trusted S-102 verifier must bind the exchange set and report to the reservation. Missing verification blocks positive admission. |
-| PC-015 | Open, frontend | Use the new package lifecycle, hold and availableActions contract. |
-| PC-016 | Open, bathymetric detection owner | Assess historical object identity and source changes that the footprint comparison can detect. Detection implementation unchanged. |
-| PC-017 | Open | Large file inputs, receipts and registration bundles buffer bytes. Measure peak memory and lock times during concurrent operation. |
-| PC-018 | Open, frontend | Show worker completion, provider receipt, acceptance and registration as separate facts. |
-| PC-019 | Deferred | Scheduler uses authenticated HTTP. Contracts and native source still share the checkout. Plan versioned distribution when repository separation starts. |
-| PC-020 | Partial | Run the Windows x64 build, full test projects, opt-in SQL tests and isolated native and provider workflows. |
-| PC-021 | Pending | Superseded services, execution models, SQL and tests were removed. Verify solution builds and deployment discovery in a clean Windows checkout. |
-| PC-022 | Pending | Test new S-102 holds against a fresh catalogue, including edition zero, nonzero update, unavailable catalogue and release of an existing hold. |
-| PC-023 | Pending | Simulate loss of the one-time transfer preparation response. Verify expiry requires reconciliation before a second handoff. |
-| PC-024 | Build check pending | Removed the detached ValidationEmailReplay executable and obsolete project references. Confirm no deployment job still invokes it. |
-| PC-025 | Regression covered, HTTP check pending | A missing decision could default to acceptance in the new request model. Require an explicit named decision and exact edition and update. Confirm malformed requests fail binding over HTTP. |
+| PC-001 | Implemented, verification pending | Mixed or unanimous rejection closes the entire ENC pair only after outstanding transfers resolve; historical acceptance is protected. SQL regressions cover mixed decisions and uncertain transfers. Verify real distributor reconciliation. |
+| PC-002 | Partial | External S-102 producer integration and positive/negative receipts remain to be verified. |
+| PC-003 | Pending | Read back issue date, navigation flag, edition and attachment digest from an actual isolated S-102 registration. |
+| PC-004 | Implemented, verification pending | Exact candidate evidence and bounded/manual recovery retained; added accepted-ENC exhausted-registration regression. Verify lost native commit response, including consecutive package editions, against isolated S-128. |
+| PC-005 | Partial | Explicit authorized delivery notices retained. Automatic distributor ingestion and corrective task creation explicitly out of scope. |
+| PC-006 | Regression added, verification pending | SQL test expires registration leases across all attempts. Verify independent lease expiry on two API hosts, cancellation, and failover. |
+| PC-007 | Implemented, verification pending | Persist admitted ENC cutoff and eligible scan cursor; skip locked packages, replay skipped edits, replace both candidates only for newer relevant changes, preserve simulated Live replay. SQL regressions cover these paths and API restart. |
+| PC-008 | Regression added, verification pending | Incomplete ENC mappings are visible but unproducible; stale mappings do not consume unrelated windows. SQL regressions cover membership moves, blocked remaps and authoritative versions. Verify concurrent native catalogue refreshes. |
+| PC-009 | Regression added, verification pending | Compiler and validation failure tests, bounded registration retries, and manual recovery tests. Verify actual compiler, validator and publication writer behavior. |
+| PC-010 | Open, frontend | Verify integrated Windows authentication and access-denied behavior with the updated consumers. |
+| PC-011 | Regression added, verification pending | Shared SQL workflow lock, active-job and current-identity fences, concurrent export and duplicate receipt tests. Exercise simultaneous HTTP commands and profile changes. |
+| PC-012 | Implemented, verification pending | Simulation preserves admitted cutoff and does not advance published versions; Live mode replays unpublished archive history. SQL regression includes restart. Verify external side-effect isolation on Windows. |
+| PC-013 | Partial | Delivery mode remains pinned per handoff and registration. Verify independent profiles and configuration changes during handoff/recovery. |
+| PC-014 | Partial | Trusted S-102 verifier must bind exchange set and report to the reservation; missing verifier blocks positive admission. |
+| PC-015 | Open, frontend | Consume package status, catalogue conflict, hold and AvailableActions; handle PackageRejected historical outcome. GUI deliberately untouched. |
+| PC-016 | Open, bathymetric detection owner | Assess historical identity and footprint comparisons. Bathymetric change detection implementation and dedicated tests untouched. |
+| PC-017 | Open | Measure memory and lock times for concurrent large uploads, receipts, and registration bundles. |
+| PC-018 | Open, frontend | Present worker completion, provider receipt, acceptance and registration as separate facts. |
+| PC-019 | Deferred | Scheduler uses authenticated HTTP; plan versioned contracts for separate repositories. |
+| PC-020 | Blocked by test environment | Portable API/Scheduler tests, SQL integration tests and solution build were attempted but did not start: dotnet CLI unavailable. No authorized SQL test connection or Windows/ArcGIS runtime was available. No C# test result claimed. |
+| PC-021 | Implemented, verification pending | Removed selective member rebuild/repair flags, obsolete tests and unused rowversion; simplified ENC scan observations and paired registration. Verify clean solution build and deployment. |
+| PC-022 | Pending | Verify S-102 holds against fresh catalogue observations, including edition zero, nonzero update, unavailable catalogue and release. |
+| PC-023 | Regression covered, verification pending | Existing lost-handoff test and new mixed rejected/uncertain ENC transfer test require independent reconciliation before closure or another handoff. |
+| PC-024 | Build check pending | Detached ValidationEmailReplay executable previously removed. Confirm deployment does not invoke it. |
+| PC-025 | Regression covered, HTTP check pending | Explicit named delivery decision and exact edition/update remain required. Verify malformed requests fail binding over HTTP. |
 
-The persistent PackageId spans many attempts. ENC native evidence therefore keys an application by the S-101 and optional S-57 candidate identities and the source, index and signature digests. Include two consecutive editions of one package in the PC-004 test.
+The retained PackageId spans many attempts. ENC native evidence identifies the exact S-101 and S-57 candidates and source, index and signature digests. Source snapshots are current-source reads; the admitted timestamp is the DPC observation cutoff, not a guarantee of an archive-as-of compiler read. Edits after that cutoff remain eligible for a later scan even if they were incidentally present in the earlier current-source snapshot.

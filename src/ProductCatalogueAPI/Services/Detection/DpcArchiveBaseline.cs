@@ -10,6 +10,8 @@ internal static class DpcArchiveBaseline
     internal const string ConfigurationKey = "Dpc:ArchiveBaselineUtc";
     /// <summary>The durable baseline entry in the existing system-database job state table.</summary>
     internal const string StateKey = "DetectENCChanges.ImportBaseline";
+    /// <summary>First scan boundary retained for packages discovered after the global watermark advanced.</summary>
+    internal const string InitialScanKey = "DetectENCChanges.InitialScan";
 
     /// <summary>Reads an explicit offset timestamp; blank configuration retains the persisted baseline.</summary>
     /// <param name="configuration">The Worker's normal configuration providers.</param>

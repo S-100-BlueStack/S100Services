@@ -16,11 +16,21 @@ public sealed class PackageService(WorkflowDatabase database, IS128Catalogue cat
     ExportService exports, DistributionService distribution, RegistrationService registration)
 {
     internal Task<Package[]> ListAsync(string? name, CancellationToken token) => database.Read(token, async tx =>
-        (await tx.Packages.List(name)).Select(package => package.Project(profiles.ModeFor(package))).ToArray());
+        (await tx.Packages.List(name)).Select(Project).ToArray());
 
     internal Task<Product?> GetProductAsync(string name, CancellationToken token) => database.Read(token, async tx =>
         await tx.Packages.PackageFor(name) is Guid id && await tx.Packages.Load(id) is { } package
-            ? package.Project(profiles.ModeFor(package)).Products.Single(x => x.DatasetName.Equals(name, StringComparison.OrdinalIgnoreCase)) : null);
+            ? Project(package).Products.Single(x => x.DatasetName.Equals(name, StringComparison.OrdinalIgnoreCase)) : null);
+
+    /// <summary>Reflect known membership mismatches even before the next persisted catalogue synchronization.</summary>
+    private Package Project(PackageSnapshot package) {
+        if (catalogue.IsAvailable) {
+            var members = catalogue.Members;
+            if (!Membership.Matches(package, members) && !(package.Accepted && Membership.Matches(package, members, true)))
+                package.CatalogueConflict = true;
+        }
+        return package.Project(profiles.ModeFor(package));
+    }
 
     internal Task<ProductHistory?> GetHistoryAsync(string name, CancellationToken token) => database.Read(token, async tx =>
         await tx.Packages.FindProductId(name) is Guid id ? await tx.Packages.History(id) : null);
@@ -35,7 +45,7 @@ public sealed class PackageService(WorkflowDatabase database, IS128Catalogue cat
             var mode = profiles.ModeFor(package);
             if (fresh != null) Require(Membership.Matches(package, fresh));
             if (manual) Require(environment.IsDevelopment() && command == PackageAction.Export && !package.Held && !package.CatalogueConflict &&
-                package.Jobs.Count == 0 && !package.Pending.HasValue && package.Products.All(x => x.Current == null && !x.Repair));
+                package.CompleteMembership && package.Jobs.Count == 0 && !package.Pending.HasValue && package.Products.All(x => x.Current == null));
             else Require(package.Actions(mode).Contains(command));
             Guid? job = null;
             switch (command) {
@@ -57,7 +67,7 @@ public sealed class PackageService(WorkflowDatabase database, IS128Catalogue cat
                 default:
                     Require(Membership.Matches(package, catalogue.Members));
                     job = command switch {
-                        PackageAction.Export => await exports.EnqueueAsync(tx, package, manual),
+                        PackageAction.Export => await exports.EnqueueAsync(tx, package, manual, force: !package.Pending.HasValue && (package.ExportFailed || package.Products.Any(x => x.Current?.Status == LifecycleStatus.Error)), replayUnpublished: package.ReplayingSimulation(mode)),
                         PackageAction.Validate => await exports.EnqueueValidationAsync(tx, package, package.Products.Single(x => x.CanValidate)),
                         PackageAction.Publish => await distribution.PublishAsync(tx, package, mode),
                         _ => throw new WorkflowConflict()

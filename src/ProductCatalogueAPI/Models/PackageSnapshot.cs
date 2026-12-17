@@ -13,6 +13,12 @@ internal sealed class PackageSnapshot
     public bool Held { get; set; }
     public bool CatalogueConflict { get; set; }
     public bool ExportFailed { get; set; }
+    /// <summary>Source observation cutoff of the last admitted ENC snapshot, never the completion time.</summary>
+    public DateTimeOffset? SourceThroughUtc { get; set; }
+    /// <summary>Last eligible scan inspected, including scans that produced no relevant work.</summary>
+    public DateTimeOffset? ScanThroughUtc { get; set; }
+    /// <summary>Earliest source boundary of simulated production not yet processed in Live mode.</summary>
+    public DateTimeOffset? LiveReplayFromUtc { get; set; }
     public DateTimeOffset? ReplayFromUtc { get; set; }
     public DateTimeOffset? Pending { get; set; }
     public DateTimeOffset? Baseline { get; set; }
@@ -20,11 +26,26 @@ internal sealed class PackageSnapshot
     public List<ActiveJob> Jobs { get; } = [];
     internal ProductSnapshot Primary => Products.Single(x => x.DatasetName == PackageName);
     internal bool Bathymetric => Primary.ProductSpecification == "S-102";
-    internal bool NeedsRepair => Products.Any(x => x.Repair || x.Current?.Status == Error);
+    /// <summary>Incomplete ENC mappings remain visible but may not enter production.</summary>
+    internal bool CompleteMembership => Bathymetric || Products.Count == 2 && Products.Count(x => x.Spec == "S57") == 1;
+    internal bool UnresolvedDelivery => Products.Any(x => x.Transfer is { Decision: null });
+    internal bool CanCloseRejection => Jobs.Count == 0 && !UnresolvedDelivery &&
+        Products.Any(x => x.Transfer?.Decision == DeliveryDecision.Rejected);
+    /// <summary>Only terminal, unprotected work may be replaced by a newer ENC observation.</summary>
+    internal bool CanScanEnc => !Bathymetric && CompleteMembership && !Held && !CatalogueConflict &&
+        Jobs.Count == 0 && !Protected && Products.All(x => x.Current?.Status is null or ReadyForDistribution or Error);
+    /// <summary>Replay simulation only while no exact current candidate can be published or recovered.</summary>
+    internal bool ReplayingSimulation(SendToIcEncMode mode) =>
+        mode == SendToIcEncMode.Live && LiveReplayFromUtc.HasValue && Products.All(x => x.Current == null);
+    /// <summary>Choose the exclusive source window; never use the time of job completion.</summary>
+    internal DateTimeOffset ScanAfter(DateTimeOffset initial, SendToIcEncMode mode) =>
+        ReplayingSimulation(mode) ? LiveReplayFromUtc!.Value : ScanThroughUtc ?? SourceThroughUtc ?? initial;
+    /// <summary>A distributable ENC pair must originate from one admitted source snapshot and cutoff.</summary>
+    internal bool ConsistentCandidates => Bathymetric || CompleteMembership && Primary.Current is { SnapshotId: not null } primary &&
+        Products.All(x => x.Current is { } current && current.SnapshotId == primary.SnapshotId && current.SourceThroughUtc == primary.SourceThroughUtc);
     internal bool Protected => Products.Any(x => x.Protected);
-    internal bool Accepted => Products.All(x => x.Accepted) && Products.Select(x => x.Transfer?.Mode).Distinct().Count() == 1;
+    internal bool Accepted => ConsistentCandidates && Products.All(x => x.Accepted) && Products.Select(x => x.Transfer?.Mode).Distinct().Count() == 1;
     internal bool Initial => Bathymetric && Baseline.HasValue && Primary.PublishedEdition == 0 && Primary.Current is null;
-    internal IEnumerable<ProductSnapshot> Targets => Products.Where(x => !x.Protected && (!NeedsRepair || x.Repair || x.Current?.Status == Error));
 
     /// <summary>Exact current identities, including missing members, fence asynchronous package work.</summary>
     internal Guid?[] Identities => Products.Select(p => p.Current?.CandidateId).ToArray();
@@ -34,8 +55,8 @@ internal sealed class PackageSnapshot
         var products = Products.Select(p => new Product(p.ProductId, p.DatasetName, p.ProductSpecification, p.PublishedEdition,
             p.PublishedUpdate, StatusOf(p), p.Current)).ToArray();
         var actions = Actions(mode).ToArray();
-        return new(PackageId, PackageName, Aggregate(products.Select(x => x.Status), Jobs, CatalogueConflict || ExportFailed),
-            Held, CatalogueConflict, Pending.HasValue, mode.ToString(), actions, products);
+        return new(PackageId, PackageName, Aggregate(products.Select(x => x.Status), Jobs, ExportFailed || CatalogueConflict && Products.Any(x => x.Current != null)),
+            Held, CatalogueConflict || !CompleteMembership, Pending.HasValue, mode.ToString(), actions, products);
     }
 
     /// <summary>Transfers take priority over new observations. Recovery cannot be inferred solely from package status.</summary>
@@ -46,7 +67,7 @@ internal sealed class PackageSnapshot
                 DeliveryDecision.Rejected => Rejected,
                 _ => InTransit
             };
-        if (p.Repair || Pending.HasValue && !NeedsRepair && !Protected && !Products.Any(x => x.Repaired) && p.Current?.Status is null or ReadyForDistribution)
+        if (Pending.HasValue && !Protected && p.Current?.Status is null or ReadyForDistribution)
             return ChangesDetected;
         return p.Current?.Status ?? Idle;
     }
@@ -71,22 +92,23 @@ internal sealed class PackageSnapshot
     internal IEnumerable<PackageAction> Actions(SendToIcEncMode mode) {
         if (Jobs.Count != 0) yield break;
         if (Held) { yield return Release; yield break; }
-        if (Products.Any(x => x.Transfer?.State == DeliveryState.Delivered && x.Transfer.Decision is null || x.Current?.Status == Rejected))
+        if (Products.Any(x => x.Transfer is { State: DeliveryState.Delivered, Decision: null, Mode: "Live" }) || CanCloseRejection)
             yield return Acknowledge;
-        if (Products.Any(x => x.Transfer is { Decision: null })) yield break;
+        if (UnresolvedDelivery || CanCloseRejection) yield break;
         if (Accepted) { yield return PackageAction.CatalogueDataset; yield break; }
         if (!Protected) {
-            if (!CatalogueConflict) yield return Hold;
-            if (Products.Any(x => x.Current != null || x.Repair) || ExportFailed) yield return Discard;
+            if (!CatalogueConflict && CompleteMembership) yield return Hold;
+            if (Products.Any(x => x.Current != null) || ExportFailed) yield return Discard;
         }
-        if (CatalogueConflict || Products.Any(x => x.Current?.Status == Rejected)) yield break;
+        if (CatalogueConflict || !CompleteMembership || Products.Any(x => x.Current?.Status == Rejected)) yield break;
         if (Products.Any(p => p.CanValidate)) yield return Validate;
-        if ((Pending.HasValue && !Products.Any(x => x.Repaired) || NeedsRepair || Initial || ExportFailed) && Targets.Any() &&
-            Targets.All(p => p.CanReserveEdition) && Primary.CanReserveEdition && (!Protected || NeedsRepair))
+        if (!Protected && (Bathymetric || CanScanEnc) &&
+            (Pending.HasValue || Products.Any(x => x.Current?.Status == Error) || Initial || ExportFailed) &&
+            Products.All(p => p.CanReserveEdition))
             yield return Export;
-        if (mode is SendToIcEncMode.Live or SendToIcEncMode.Simulation &&
+        if (ConsistentCandidates && mode is SendToIcEncMode.Live or SendToIcEncMode.Simulation &&
             Products.All(p => p.Accepted ? p.Transfer!.Mode == mode.ToString() : p.Current?.Status == ReadyForDistribution && p.ExchangeId.HasValue)
-            && (!Pending.HasValue || Protected || Products.Any(p => p.Repaired)) && !ExportFailed)
+            && (!Pending.HasValue || Protected) && !ExportFailed)
             yield return Publish;
     }
 }
@@ -100,14 +122,12 @@ internal sealed class ProductSnapshot
     public string ProductSpecification { get; set; } = "";
     public int PublishedEdition { get; set; }
     public int PublishedUpdate { get; set; }
-    public int LastRejected { get; set; }
+    public int LastDistributorEdition { get; set; }
     public Guid? CurrentCandidateId { get; set; }
     public Guid? ExchangeId { get; set; }
-    public bool Repair { get; set; }
-    public bool Repaired { get; set; }
     public Candidate? Current { get; set; }
-    internal bool CanReserveEdition => Math.Max(LastRejected, PublishedEdition) < int.MaxValue;
-    internal int NextEdition => CanReserveEdition ? Math.Max(LastRejected, PublishedEdition) + 1 : throw new WorkflowConflict();
+    internal bool CanReserveEdition => Math.Max(LastDistributorEdition, PublishedEdition) < int.MaxValue;
+    internal int NextEdition => CanReserveEdition ? Math.Max(LastDistributorEdition, PublishedEdition) + 1 : throw new WorkflowConflict();
     internal string Spec => ProductSpecification.Replace("-", "");
     internal CandidateDelivery? Transfer => Current?.Deliveries.SingleOrDefault(x => x.State != DeliveryState.Absent);
     internal bool Protected => Transfer != null;

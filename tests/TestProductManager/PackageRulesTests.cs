@@ -72,7 +72,7 @@ public sealed class PackageRulesTests
         Assert.Equal(Idle, p.Project(Live).Status);
         Assert.False(Membership.Busy(p));
         p.Pending = Cutoff;
-        Assert.True(Membership.Busy(p));
+        Assert.False(Membership.Busy(p));
         var view = p.Project(Live);
         Assert.All(view.Products, x => { Assert.Null(x.CurrentCandidate); Assert.Equal(ChangesDetected, x.Status); });
         Assert.Contains(Export, view.AvailableActions);
@@ -94,8 +94,8 @@ public sealed class PackageRulesTests
 
     [Fact]
     public void CurrentProfileAndActiveJobsDetermineAvailableCommands() {
-        var p = Create(Source);
-        Set(p.Primary, ReadyForDistribution);
+        var p = Create(Source, Peer);
+        foreach (var member in p.Products) Set(member, ReadyForDistribution);
         var first = p.Project(Live);
         Assert.Contains(Publish, first.AvailableActions);
         Assert.DoesNotContain(Publish, p.Project(Disabled).AvailableActions);
@@ -107,28 +107,94 @@ public sealed class PackageRulesTests
         Assert.Empty(p.Project(Live).AvailableActions);
     }
 
+    /// <summary>A mixed decision is terminal for the entire pair, never a request to replace one member.</summary>
     [Fact]
-    public void RejectedPeerRepairProtectsAcceptedMemberAndItsVersion() {
+    public void MixedRejectionClosesOnlyAfterEveryDecision() {
         var p = Create(Source, Peer);
-        Set(p.Primary, AcceptedForDistribution, DeliveryState.Delivered, DeliveryDecision.Accepted);
+        Set(p.Primary, InTransit, DeliveryState.Delivered);
         var peer = p.Products[1];
         Set(peer, Rejected, DeliveryState.Delivered, DeliveryDecision.Rejected);
-        Assert.Equal([Acknowledge], p.Project(Live).AvailableActions);
-        peer.Repair = true;
-        peer.Current = null;
-        peer.LastRejected = 8;
+        Assert.Equal(InTransit, p.Project(Live).Status);
+        Assert.False(p.CanCloseRejection);
+        Assert.Equal([Acknowledge], p.Actions(Live).ToArray());
+        Set(p.Primary, AcceptedForDistribution, DeliveryState.Delivered, DeliveryDecision.Accepted);
+        Assert.True(p.CanCloseRejection);
+        Assert.Equal(Rejected, p.Project(Live).Status);
+        Assert.Equal([Acknowledge], p.Actions(Live).ToArray());
+        Assert.False(p.CanScanEnc);
+        foreach (var member in p.Products) {
+            member.LastDistributorEdition = member.Current!.Edition;
+            member.Current = null;
+            member.CurrentCandidateId = null;
+        }
+        p.SourceThroughUtc = Cutoff;
+        Assert.Equal(Idle, p.Project(Live).Status);
+        Assert.DoesNotContain(Export, p.Actions(Live));
+        Assert.Equal(5, p.Primary.NextEdition);
         Assert.Equal(9, peer.NextEdition);
-        Assert.Equal([Export], p.Project(Live).AvailableActions);
-        Assert.Equal(peer, Assert.Single(p.Targets));
-        peer.Repair = false;
-        Set(peer, ReadyForDistribution);
-        Assert.Equal([Publish], p.Project(Live).AvailableActions);
-        Assert.Empty(p.Project(Simulation).AvailableActions);
-        Set(peer, AcceptedForDistribution, DeliveryState.Delivered, DeliveryDecision.Accepted);
-        Assert.Equal([CatalogueDataset], p.Project(Disabled).AvailableActions);
-        Assert.True(Membership.Matches(p, [Source, Peer]));
-        Assert.False(Membership.Matches(p, [Source]));
-        Assert.True(Membership.Matches(p, [Source with { Edition = 4, Update = 0 }, Peer with { Edition = 9 }], true));
+        Assert.Equal(3, p.Primary.PublishedEdition);
+        Assert.Equal(7, peer.PublishedEdition);
+        Assert.True(p.CanScanEnc);
+    }
+
+    /// <summary>Missing mappings must be discoverable without allowing incomplete ENC production.</summary>
+    [Fact]
+    public void IncompleteEncCannotExportPublishOrRegister() {
+        var p = Create(Source);
+        p.Pending = Cutoff;
+        Assert.False(p.CompleteMembership);
+        Assert.False(p.CanScanEnc);
+        Assert.DoesNotContain(Export, p.Actions(Live));
+        Set(p.Primary, ReadyForDistribution);
+        Assert.DoesNotContain(Publish, p.Actions(Live));
+        Set(p.Primary, AcceptedForDistribution, DeliveryState.Delivered, DeliveryDecision.Accepted);
+        Assert.DoesNotContain(CatalogueDataset, p.Actions(Live));
+    }
+
+    /// <summary>Two ready products from different source snapshots cannot be distributed as a pair.</summary>
+    [Fact]
+    public void MismatchedSourceSnapshotsAreNotDistributable() {
+        var p = Create(Source, Peer);
+        foreach (var member in p.Products) Set(member, ReadyForDistribution);
+        Assert.Contains(Publish, p.Actions(Live));
+        p.Products[1].Current = p.Products[1].Current! with { SnapshotId = Guid.NewGuid() };
+        Assert.DoesNotContain(Publish, p.Actions(Live));
+    }
+
+    /// <summary>Scan admission is locked throughout export, validation, distribution and cataloguing.</summary>
+    [Theory]
+    [InlineData(ScheduledJobType.ExportDataset)]
+    [InlineData(ScheduledJobType.ValidateDataset)]
+    [InlineData(ScheduledJobType.PublishDataset)]
+    [InlineData(ScheduledJobType.CatalogueDataset)]
+    public void ActiveJobCannotConsumeArchiveWindow(ScheduledJobType job) {
+        var p = Create(Source, Peer);
+        p.SourceThroughUtc = Cutoff;
+        p.Jobs.Add(new(p.PackageId, Guid.NewGuid(), job));
+        Assert.False(p.CanScanEnc);
+        Assert.NotEqual(Idle, p.Project(Simulation).Status);
+        Assert.Equal(Cutoff, p.ScanAfter(Cutoff.AddDays(-1), Simulation));
+        Assert.Empty(p.Actions(Simulation));
+        p.Jobs.Clear();
+        p.Held = true;
+        Assert.False(p.CanScanEnc);
+        p.Held = false;
+        Assert.True(p.CanScanEnc);
+    }
+
+    /// <summary>Simulated completion does not rewind ordinary detection, but Live mode replays unpublished history.</summary>
+    [Fact]
+    public void SimulationReplayDoesNotAdvancePublishedVersionOrRepeatNormalScan() {
+        var p = Create(Source, Peer);
+        p.SourceThroughUtc = Cutoff;
+        p.ScanThroughUtc = Cutoff.AddMinutes(2);
+        p.LiveReplayFromUtc = Cutoff.AddHours(-1);
+        Assert.Equal(Cutoff.AddMinutes(2), p.ScanAfter(Cutoff.AddDays(-1), Simulation));
+        Assert.Equal(Cutoff.AddHours(-1), p.ScanAfter(Cutoff.AddDays(-1), Live));
+        Assert.Equal(3, p.Primary.PublishedEdition);
+        Set(p.Primary, ReadyForDistribution);
+        Set(p.Products[1], ReadyForDistribution);
+        Assert.Equal(Cutoff.AddMinutes(2), p.ScanAfter(Cutoff.AddDays(-1), Live));
     }
 
     [Theory]
@@ -147,7 +213,8 @@ public sealed class PackageRulesTests
         var p = Create(Source, Peer);
         Set(p.Primary, Error);
         Set(p.Products[1], ReadyForDistribution);
-        Assert.Equal(p.Primary, Assert.Single(p.Targets));
+        Assert.True(p.CanScanEnc);
+        Assert.Contains(Export, p.Actions(Live));
         Assert.Contains(Validate, p.Project(Live).AvailableActions);
         p.Primary.Current = p.Primary.Current! with { Status = Exported };
         Assert.Contains(Validate, p.Project(Live).AvailableActions);
@@ -200,7 +267,7 @@ public sealed class PackageRulesTests
     /// <summary>A version that cannot be incremented must not break an entire detector receipt.</summary>
     [Fact]
     public void ExhaustedEditionBlocksExportWithoutWrapping() {
-        var p = Create(Source with { Edition = int.MaxValue });
+        var p = Create(Source with { Edition = int.MaxValue }, Peer);
         p.Pending = Cutoff;
         Assert.DoesNotContain(Export, p.Project(Live).AvailableActions);
         Assert.Throws<WorkflowConflict>(() => p.Primary.NextEdition);
@@ -223,7 +290,7 @@ public sealed class PackageRulesTests
         var id = Guid.NewGuid();
         x.CurrentCandidateId = id;
         x.ExchangeId = Guid.NewGuid();
-        x.Current = new(id, x.ProductId, x.PackageId, null, x.PublishedEdition, x.PublishedUpdate, x.NextEdition, 0, Cutoff, status, null, null,
+        x.Current = new(id, x.ProductId, x.PackageId, x.Spec == "S102" ? null : x.PackageId, x.PublishedEdition, x.PublishedUpdate, x.NextEdition, 0, Cutoff, status, null, null,
             state == null ? [] : [new(Guid.NewGuid(), id, Guid.NewGuid(), "Live", state.Value, decision, Cutoff, null, null, null, null, null)]);
     }
 }

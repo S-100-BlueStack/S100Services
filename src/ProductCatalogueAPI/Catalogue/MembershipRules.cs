@@ -27,8 +27,8 @@ internal static class Membership
     internal static bool ValidName(string? name) =>
         name is { Length: > 0 and <= 64 } && name.All(c => char.IsAsciiLetterOrDigit(c) || c is '_' or '-');
 
-    internal static bool Busy(PackageSnapshot p) => p.Held || p.Pending != null || p.Jobs.Count > 0 || p.ExportFailed ||
-        p.Products.Any(x => x.Current != null || x.Repair);
+    internal static bool Busy(PackageSnapshot p) => p.Held || p.Jobs.Count > 0 || p.Products.Any(x => x.Current != null) ||
+        p.Bathymetric && (p.Pending != null || p.ExportFailed);
 
     /// <summary>Only a registration retry may observe the entire target already applied.</summary>
     internal static bool Matches(PackageSnapshot p, IReadOnlyList<CatalogueMember> members, bool target = false) {

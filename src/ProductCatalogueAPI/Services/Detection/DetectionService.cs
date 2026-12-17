@@ -31,61 +31,95 @@ public sealed class DetectionService(WorkflowDatabase database, IS128Catalogue c
         var baseline = DpcArchiveBaseline.Resolve(DpcArchiveBaseline.ReadConfigured(configuration, through.UtcDateTime),
             (await tx.Observations.Checkpoint(DpcArchiveBaseline.StateKey))?.UtcDateTime);
         if (baseline.HasValue) await tx.Observations.Advance(DpcArchiveBaseline.StateKey, baseline.Value);
-        var after = DpcArchiveBaseline.Clamp(last?.UtcDateTime ?? baseline ?? EncChangeSummary.GetCopenhagenDayStartUtc(through.UtcDateTime), baseline);
-        var replay = (await tx.Packages.List()).Where(package => !package.Bathymetric && package.ReplayFromUtc.HasValue)
-            .Select(package => new EncSourceWindow(package.PackageName, DpcArchiveBaseline.Clamp(package.ReplayFromUtc!.Value.UtcDateTime, baseline),
-                package.Products.Min(x => x.Current?.SourceThroughUtc)?.UtcDateTime))
-            .Where(w => w.AfterUtc < through.UtcDateTime).Select(w => w.SnapshotUtc <= w.AfterUtc ? w with { SnapshotUtc = null } : w).ToArray();
-        return await jobs.EnqueueAsync(tx, type, new(Scan: new(after, through.UtcDateTime, replay)), operation: request.RequestId);
+        // A newly discovered or temporarily unsynchronized package must not inherit the global scan watermark.
+        var initial = (await tx.Observations.Checkpoint(DpcArchiveBaseline.InitialScanKey))?.UtcDateTime ??
+            baseline ?? EncChangeSummary.GetCopenhagenDayStartUtc(through.UtcDateTime);
+        await tx.Observations.Advance(DpcArchiveBaseline.InitialScanKey, initial);
+        var after = DpcArchiveBaseline.Clamp(last?.UtcDateTime ?? initial, baseline);
+        var members = catalogue.Members;
+        var windows = (await tx.Packages.List()).Where(p => p.CanScanEnc && Membership.Matches(p, members))
+            .Select(p => {
+                var mode = profiles.ModeFor(p);
+                return new EncSourceWindow(p.PackageName, DpcArchiveBaseline.Clamp(p.ScanAfter(initial, mode).UtcDateTime, baseline),
+                    p.ReplayingSimulation(mode));
+            })
+            .Where(w => w.AfterUtc < through.UtcDateTime).ToArray();
+        return await jobs.EnqueueAsync(tx, type, new(Scan: new(after, through.UtcDateTime, windows)), operation: request.RequestId);
     });
 
-    /// <summary>Persist every observation, including held and busy packages, before moving the detector watermark.</summary>
+    /// <summary>Commit each eligible observation and its follow-up work together. Locked ENC packages keep their original scan cursor.</summary>
     internal async Task ApplyScanAsync(WorkflowTransaction tx, Job job, CompleteJobRequest request) {
-        var enc = job.Plan.Scan;
-        var through = enc == null ? job.Plan.BathyScan!.ThroughUtc : new DateTimeOffset(enc.ThroughUtc);
-        var changes = new Dictionary<string, EncSourceChange?>(StringComparer.OrdinalIgnoreCase);
-        if (enc != null) {
-            Require(request.Changes is { Length: <= 10000 } && request.BathymetricChanges == null);
-            foreach (var item in request.Changes!)
-                Require(item != null && ValidSource(item, enc) && item.Changes.Length + item.SinceSnapshot.Length > 0 && changes.TryAdd(item.DatasetName, item));
+        if (job.Plan.Scan is { } enc) {
+            await ApplyEncScanAsync(tx, job, request, enc);
+            return;
         }
-        else {
-            Require(request.BathymetricChanges is { Length: <= 10000 } && request.Changes == null &&
-                (job.Plan.BathyScan!.AfterUtc.HasValue || request.BathymetricChanges.Length == 0));
-            foreach (var name in request.BathymetricChanges!) {
-                Require(Membership.ValidName(name));
-                changes.TryAdd(name, null);
-            }
-        }
-        foreach (var (name, change) in changes) {
+
+        // Bathymetric detection retains its independent checkpoint and pending-observation rules.
+        var through = job.Plan.BathyScan!.ThroughUtc;
+        Require(request.BathymetricChanges is { Length: <= 10000 } && request.Changes == null &&
+            (job.Plan.BathyScan.AfterUtc.HasValue || request.BathymetricChanges.Length == 0));
+        foreach (var name in request.BathymetricChanges!.Distinct(StringComparer.OrdinalIgnoreCase)) {
+            Require(Membership.ValidName(name));
             var package = await tx.Packages.LoadOne(name);
-            Require(package.Bathymetric == (enc == null));
-            if (change != null) {
-                var latest = change.Changes.Concat(change.SinceSnapshot).Max(x => x.EditedAtUtc);
-                if (latest <= package.Products.Min(x => x.Current?.SourceThroughUtc)?.UtcDateTime) continue;
-            }
-            await tx.Observations.Append(package.PackageId, through, change);
+            Require(package.Bathymetric);
+            await tx.Observations.Append(package.PackageId, through, null);
             await tx.Packages.Record(package.PackageId, "ChangesDetected", job.WorkerSid!);
         }
         await tx.Observations.Advance(job.JobType.ToString(), through);
-        foreach (var package in (await tx.Packages.List()).Where(package => package.Bathymetric == (enc == null) && !package.ExportFailed)) {
-            if (package.Bathymetric && package.Pending == null && package.ReplayFromUtc is { } replay && profiles.ModeFor(package) == SendToIcEncMode.Live) {
+        foreach (var package in (await tx.Packages.List()).Where(p => p.Bathymetric && !p.ExportFailed)) {
+            if (package.Pending == null && package.ReplayFromUtc is { } replay && profiles.ModeFor(package) == SendToIcEncMode.Live) {
                 await tx.Observations.ReplaySurface(package.PackageId, replay);
                 package.Pending = replay;
             }
             if (!package.Pending.HasValue) continue;
-            if (!package.Project(profiles.ModeFor(package)).AvailableActions.Contains(PackageAction.Export) || !Membership.Matches(package, catalogue.Members)) continue;
+            if (!package.Actions(profiles.ModeFor(package)).Contains(PackageAction.Export) || !Membership.Matches(package, catalogue.Members)) continue;
             if (package.Products.Any(x => x.Current?.Status == LifecycleStatus.Error && x.Current.SourceThroughUtc >= package.Pending)) continue;
             await exports.EnqueueAsync(tx, package, false);
         }
     }
 
-    private static bool ValidSource(EncSourceChange source, EncScanPlan plan) {
-        var replay = plan.Replay.SingleOrDefault(r => string.Equals(r.DatasetName, source.DatasetName, StringComparison.OrdinalIgnoreCase));
-        return Membership.ValidName(source.DatasetName) && source.AfterUtc == (replay?.AfterUtc ?? plan.AfterUtc) &&
-            ValidChanges(source.Changes, source.AfterUtc, plan.ThroughUtc) &&
-            (replay?.SnapshotUtc is { } snapshot
-                ? ValidChanges(source.SinceSnapshot, snapshot, plan.ThroughUtc) : source.SinceSnapshot is { Length: 0 });
+    /// <summary>Ignore packages that became locked or changed their observation boundary after the scan was queued.</summary>
+    private async Task ApplyEncScanAsync(WorkflowTransaction tx, Job job, CompleteJobRequest request, EncScanPlan plan) {
+        Require(request.Changes is { Length: <= 10000 } && request.BathymetricChanges == null);
+        var windows = plan.Windows.ToDictionary(w => w.DatasetName, StringComparer.OrdinalIgnoreCase);
+        var changes = new Dictionary<string, EncSourceChange>(StringComparer.OrdinalIgnoreCase);
+        foreach (var item in request.Changes!) {
+            Require(item != null && Membership.ValidName(item.DatasetName) && windows.TryGetValue(item.DatasetName, out var window) &&
+                item.AfterUtc == window.AfterUtc && ValidChanges(item.Changes, window.AfterUtc, plan.ThroughUtc) &&
+                item.Changes.Length > 0 && changes.TryAdd(item.DatasetName, item));
+        }
+        var initial = (await tx.Observations.Checkpoint(DpcArchiveBaseline.InitialScanKey))!.Value;
+        var baseline = (await tx.Observations.Checkpoint(DpcArchiveBaseline.StateKey))?.UtcDateTime;
+        var through = new DateTimeOffset(plan.ThroughUtc);
+        var members = catalogue.Members;
+        foreach (var package in await tx.Packages.List()) {
+            if (!package.CanScanEnc || !windows.TryGetValue(package.PackageName, out var window) || !Membership.Matches(package, members)) continue;
+            var mode = profiles.ModeFor(package);
+            if (window.ReplayUnpublished != package.ReplayingSimulation(mode) ||
+                window.AfterUtc != DpcArchiveBaseline.Clamp(package.ScanAfter(initial, mode).UtcDateTime, baseline)) continue;
+
+            if (!changes.TryGetValue(package.PackageName, out var change)) {
+                if (package.Pending.HasValue) {
+                    // Net edits may have been reverted while a failed snapshot waited for recovery.
+                    await tx.Observations.ClearThrough(package.PackageId, through);
+                    await tx.Packages.SetExportFailure(package.PackageId, false);
+                    if (package.Products.All(x => x.Current == null)) await tx.Observations.SetReplay(package.PackageId, null);
+                }
+                await tx.Observations.InspectEnc(package.PackageId, through, window.ReplayUnpublished);
+                continue;
+            }
+
+            // A failed snapshot is not retried on the same archive edits. Keep its exact evidence for manual recovery.
+            if (package.Pending is { } pending && change.Changes.All(c => c.EditedAtUtc <= pending.UtcDateTime)) continue;
+            if (!package.Products.All(p => p.CanReserveEdition)) continue;
+            await tx.Observations.ReplaceEncObservation(package.PackageId, through, change);
+            package.Pending = through;
+            package.ReplayFromUtc ??= change.AfterUtc;
+            package.ExportFailed = false;
+            await tx.Packages.Record(package.PackageId, "ChangesDetected", job.WorkerSid!);
+            await exports.EnqueueAsync(tx, package, false, replayUnpublished: window.ReplayUnpublished);
+        }
+        await tx.Observations.Advance(job.JobType.ToString(), through);
     }
 
     private static bool ValidChanges(EncFeatureChange[]? changes, DateTime after, DateTime through) =>

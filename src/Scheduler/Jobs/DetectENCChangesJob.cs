@@ -23,23 +23,19 @@ internal sealed class DetectENCChangesJob(EncSourceReader source, ILogger<Detect
             throw new InvalidOperationException("The catalogue does not implement exact UTC archive comparisons.");
 
         logger.LogInformation("Reading ENC archive changes. JobId: {JobId}. AfterUtc: {AfterUtc}. ThroughUtc: {ThroughUtc}.", job.JobId, scan.AfterUtc, scan.ThroughUtc);
-        var initial = scan.AfterUtc < scan.ThroughUtc
+        var initial = scan.Windows.Any(w => w.AfterUtc == scan.AfterUtc) && scan.AfterUtc < scan.ThroughUtc
             ? await archive.ReadPendingEditsAsync(scan.AfterUtc, scan.ThroughUtc, token) : [];
-        var replay = scan.Replay.ToDictionary(w => w.DatasetName, StringComparer.OrdinalIgnoreCase);
-        var bounds = replay.Values.SelectMany(w => w.SnapshotUtc.HasValue ? new[] { w.AfterUtc, w.SnapshotUtc.Value } : [w.AfterUtc])
-            .Where(bound => bound < scan.ThroughUtc).Distinct().ToArray();
+        var bounds = scan.Windows.Select(w => w.AfterUtc).Where(bound => bound != scan.AfterUtc && bound < scan.ThroughUtc).Distinct().ToArray();
         var changes = new List<EncSourceChange>();
         await using (var history = bounds.Length == 0 ? null : archive.OpenArchiveScan(bounds.Min(), scan.ThroughUtc, bounds)) {
-            foreach (var name in initial.Keys.Concat(replay.Keys).Distinct(StringComparer.OrdinalIgnoreCase)) {
+            foreach (var window in scan.Windows) {
                 token.ThrowIfCancellationRequested();
-                var replayWindow = replay.GetValueOrDefault(name);
-                var lower = replayWindow?.AfterUtc ?? scan.AfterUtc;
-                var rows = replayWindow is null ? initial[name] : await history!.ReadAsync(lower, name, token);
+                var name = window.DatasetName;
+                var lower = window.AfterUtc;
+                var rows = lower == scan.AfterUtc ? initial.GetValueOrDefault(name) : await history!.ReadAsync(lower, name, token);
+                if (rows == null) continue;
                 var observed = ReadChanges(rows);
-                var changesSinceSnapshot = replayWindow?.SnapshotUtc is { } previous && previous < scan.ThroughUtc
-                    ? ReadChanges(await history!.ReadAsync(previous, name, token)) : [];
-                if (replayWindow?.SnapshotUtc is not null ? changesSinceSnapshot.Length > 0 : observed.Length > 0)
-                    changes.Add(new(name, lower, changesSinceSnapshot, observed));
+                if (observed.Length > 0) changes.Add(new(name, lower, observed));
             }
         }
         logger.LogInformation("ENC archive scan completed. JobId: {JobId}. DatasetCount: {DatasetCount}.", job.JobId, changes.Count);

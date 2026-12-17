@@ -43,14 +43,14 @@ public sealed class JobService(WorkflowDatabase database, IS128Catalogue catalog
     /// <summary>Bind the job to its current candidates, authoritative mapping and published base.</summary>
     internal async Task<PackageSnapshot> LoadVerifiedPackageAsync(WorkflowTransaction tx, Job job, IReadOnlyList<CatalogueMember> members) {
         var package = await tx.Packages.Load(job.PackageId!.Value);
-        Require(!package.Held && (Membership.Matches(package, members) || job.JobType == CatalogueDataset && Membership.Matches(package, members, true)));
+        Require(package.CompleteMembership && !package.Held && (Membership.Matches(package, members) || job.JobType == CatalogueDataset && Membership.Matches(package, members, true)));
         if (job.Plan.Candidates != null) Require(package.Identities.SequenceEqual(job.Plan.Candidates));
         if (job.CandidateId is Guid id) {
             var candidate = package.Products.SingleOrDefault(x => x.CurrentCandidateId == id)?.Current;
             Require(candidate != null && (job.JobType == ValidateDataset ? candidate.Status == LifecycleStatus.Validating : candidate.Status == LifecycleStatus.Exporting));
         }
         if (job.JobType == CatalogueDataset) Require(package.Accepted && package.Primary.Transfer!.Mode == job.Plan.Mode.ToString());
-        if (job.IsPublication) Require(profiles.ModeFor(package) == job.Plan.Mode && (job.Plan.Mode == SendToIcEncMode.Live ||
+        if (job.IsPublication) Require(package.ConsistentCandidates && profiles.ModeFor(package) == job.Plan.Mode && (job.Plan.Mode == SendToIcEncMode.Live ||
             job.Plan.Mode == SendToIcEncMode.Simulation && environment.IsDevelopment()));
         return package;
     }

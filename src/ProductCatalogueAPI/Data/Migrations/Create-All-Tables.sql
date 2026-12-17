@@ -21,7 +21,9 @@ BEGIN TRY
         [package_name] NVARCHAR(64) COLLATE Latin1_General_100_CI_AS NOT NULL,
         [held] BIT NOT NULL DEFAULT (0),
         [catalogue_conflict] BIT NOT NULL DEFAULT (0),
-        [version_stamp] ROWVERSION NOT NULL,
+        [source_through_utc] DATETIMEOFFSET(7) NULL,
+        [scan_through_utc] DATETIMEOFFSET(7) NULL,
+        [live_replay_from_utc] DATETIMEOFFSET(7) NULL,
         [replay_from_utc] DATETIMEOFFSET(7) NULL,
         [export_failed] BIT NOT NULL DEFAULT (0),
 
@@ -45,7 +47,6 @@ BEGIN TRY
         [published_edition] INT NOT NULL,
         [published_update] INT NOT NULL,
         [current_candidate_id] UNIQUEIDENTIFIER NULL,
-        [repair] BIT NOT NULL DEFAULT (0),
 
         CONSTRAINT [PK_Product]
             PRIMARY KEY ([product_id]),
@@ -87,10 +88,11 @@ BEGIN TRY
         [snapshot_id] UNIQUEIDENTIFIER NOT NULL,
         [package_id] UNIQUEIDENTIFIER NOT NULL,
         [source_through_utc] DATETIMEOFFSET(7) NOT NULL,
+        [admission_order] BIGINT IDENTITY(1,1) NOT NULL,
         [dataset_yaml] NVARCHAR(MAX) NOT NULL,
         [summary_yaml] NVARCHAR(MAX) NOT NULL,
         [s101_product_id] UNIQUEIDENTIFIER NOT NULL,
-        [s57_product_id] UNIQUEIDENTIFIER NULL,
+        [s57_product_id] UNIQUEIDENTIFIER NOT NULL,
 
         CONSTRAINT [PK_EncSnapshot]
             PRIMARY KEY ([snapshot_id]),
@@ -111,6 +113,9 @@ BEGIN TRY
             REFERENCES [dbo].[Product] ([product_id])
     );
 
+    CREATE INDEX [IX_EncSnapshot_PackageAdmission]
+        ON [dbo].[EncSnapshot] ([package_id], [admission_order] DESC);
+
     ------------------------------------------------------------
     -- Candidate
     ------------------------------------------------------------
@@ -128,7 +133,6 @@ BEGIN TRY
         [source_through_utc] DATETIMEOFFSET(7) NOT NULL,
         [status] INT NOT NULL,
         [validation_passed] BIT NULL,
-        [repaired] BIT NOT NULL DEFAULT (0),
         [registration_evidence] NVARCHAR(MAX) NULL,
         [outcome] INT NULL,
 
@@ -163,7 +167,7 @@ BEGIN TRY
             CHECK (ISJSON([registration_evidence]) = 1),
 
         CONSTRAINT [CK_Candidate_Outcome]
-            CHECK ([outcome] BETWEEN 0 AND 4)
+            CHECK ([outcome] BETWEEN 0 AND 5)
     );
 
     CREATE INDEX [IX_Candidate_History]

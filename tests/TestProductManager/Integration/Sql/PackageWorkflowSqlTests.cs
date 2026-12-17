@@ -168,9 +168,9 @@ public sealed class PackageWorkflowSqlTests
         Assert.Contains(PackageAction.Publish, (await c.Get(Dataset)).AvailableActions);
     }
 
-    /// <summary>Drive the shared compiler admission, exact validation and rejected-peer repair through real SQL.</summary>
+    /// <summary>Drive shared compiler admission, exact validation and whole-package rejection through real SQL.</summary>
     [DpcSqlFact]
-    public async Task SharedSnapshotAndPartialRepairDoNotRedistributeTheAcceptedSource() {
+    public async Task SharedSnapshotAndMixedRejectionRequireNewSourceEdits() {
         await using var db = await DpcSqlDatabase.CreateAsync();
         var c = new Fixture(db);
         c.CurrentValue.Mode = SendToIcEncMode.Live;
@@ -203,28 +203,266 @@ public sealed class PackageWorkflowSqlTests
         var transfers = (await c.Jobs.VerifyAsync(send.JobId, new(send.Lease, Prepare: true), Sid, default)).Publication!;
         Assert.Equal(2, transfers.Length);
         await c.Receipts.CompleteAsync(send.JobId, new(send.Lease, Transfers: transfers.Select(x => new PublicationOutcome(x.DeliveryId, true)).ToArray()), Sid, default);
-        foreach (var t in transfers)
-            await c.Apply(await c.Get(Source), PackageAction.Acknowledge, new(t.DeliveryId, t.Edition, t.Update,
-                t.DatasetName == Source ? DeliveryDecision.Accepted : DeliveryDecision.Rejected, "ref-" + t.DatasetName, null));
+        var rejected = transfers.Single(t => t.DatasetName == Peer);
+        var accepted = transfers.Single(t => t.DatasetName == Source);
+        await c.Apply(await c.Get(Source), PackageAction.Acknowledge, new(rejected.DeliveryId, rejected.Edition, rejected.Update, DeliveryDecision.Rejected, "ref-peer", null));
+        var unresolved = await c.Get(Source);
+        await Assert.ThrowsAsync<WorkflowConflict>(() => c.Apply(unresolved, PackageAction.Acknowledge));
+        Assert.Equal(LifecycleStatus.InTransit, (await c.Get(Source)).Status);
+        await c.ScanEnc(addEdit: true); // The edit during distribution must remain visible after closure.
+        await c.Apply(await c.Get(Source), PackageAction.Acknowledge, new(accepted.DeliveryId, accepted.Edition, accepted.Update, DeliveryDecision.Accepted, "ref-source", null));
+        Assert.Equal(LifecycleStatus.Rejected, (await c.Get(Source)).Status);
         await c.Apply(await c.Get(Source), PackageAction.Acknowledge);
-        await c.Apply(await c.Get(Source), PackageAction.Export);
+        var closed = await c.Get(Source);
+        Assert.Equal(LifecycleStatus.Idle, closed.Status);
+        Assert.All(closed.Products, member => Assert.Null(member.CurrentCandidate));
+        Assert.DoesNotContain(PackageAction.Export, closed.AvailableActions);
+        Assert.Null(await c.Jobs.ClaimAsync(new(Guid.NewGuid(), Guid.NewGuid(), CatalogueDataset), Sid, default));
+        var old = Assert.Single((await c.Packages.GetHistoryAsync(Source, default))!.Candidates);
+        Assert.Equal(CandidateOutcome.PackageRejected, old.Outcome);
+        Assert.Equal(DeliveryDecision.Accepted, Assert.Single(old.Deliveries).Decision);
+        Assert.Equal(CandidateOutcome.Rejected, Assert.Single((await c.Packages.GetHistoryAsync(Peer, default))!.Candidates).Outcome);
+        Assert.True(await db.QueryAsync<int>("SELECT COUNT(*) FROM dbo.CandidateArtifact") >= 4);
+        await c.ScanEnc();
         await BuildSnapshot(c);
-        var repair = await c.Claim(ExportDataset);
-        Assert.Equal(Peer, repair.EncMember!.DatasetName);
-        Assert.Equal(9, repair.EncMember.Edition);
-        await Compile(c, repair);
-        await c.Apply(await c.Get(Source), PackageAction.Publish);
-        var resend = await c.Claim(PublishDataset);
-        var only = Assert.Single((await c.Jobs.VerifyAsync(resend.JobId, new(resend.Lease, Prepare: true), Sid, default)).Publication!);
-        Assert.Equal(Peer, only.DatasetName);
-        Assert.Equal(repair.EncMember.CandidateId, only.CandidateId);
-        Assert.Single((await c.Packages.GetHistoryAsync(Source, default))!.Candidates);
+        var candidates = (await c.Get(Source)).Products.Select(x => x.CurrentCandidate!).ToArray();
+        Assert.All(candidates, x => Assert.NotEqual(old.CandidateId, x.CandidateId));
+        Assert.Equal(5, candidates.Single(x => x.ProductId == old.ProductId).Edition);
+        Assert.Equal(9, candidates.Single(x => x.ProductId != old.ProductId).Edition);
+        Assert.Single(candidates.Select(x => x.SnapshotId).Distinct());
+        Assert.Equal(3, (await c.Get(Source)).Products.Single(x => x.DatasetName == Source).PublishedEdition);
     }
+
+    /// <summary>Repeated scans, hold, export, validation, simulation, and recovery after a new API instance.</summary>
+    [DpcSqlFact]
+    public async Task ScanCutoffSurvivesLocksSimulationAndRestart() {
+        await using var db = await DpcSqlDatabase.CreateAsync();
+        var c = new Fixture(db);
+        await c.Initialize(Source);
+        var observation = await c.ScanEnc(addEdit: true);
+        await BuildSnapshot(c);
+        var first = await c.Get(Source);
+        Assert.All(first.Products, p => Assert.Equal(observation.ThroughUtc, p.CurrentCandidate!.SourceThroughUtc.UtcDateTime));
+        Assert.Equal(observation.ThroughUtc, (await Cutoff(db)).UtcDateTime);
+        Assert.DoesNotContain((await c.ScanEnc(addEdit: true)).Windows, w => w.DatasetName == Source);
+        foreach (var i in Enumerable.Range(0, 2)) await Compile(c, await c.Claim(ExportDataset));
+        Assert.DoesNotContain((await c.ScanEnc(addEdit: true)).Windows, w => w.DatasetName == Source);
+        await Validate(c);
+        await c.Apply(await c.Get(Source), PackageAction.Hold);
+        Assert.DoesNotContain((await c.ScanEnc(addEdit: true)).Windows, w => w.DatasetName == Source);
+        await c.Apply(await c.Get(Source), PackageAction.Release);
+        var replay = await c.ScanEnc();
+        Assert.Equal(observation.ThroughUtc, Assert.Single(replay.Windows, w => w.DatasetName == Source).AfterUtc);
+        await BuildSnapshot(c);
+        var replacement = await c.Get(Source);
+        foreach (var product in replacement.Products) {
+            Assert.NotEqual(first.Products.Single(x => x.ProductId == product.ProductId).CurrentCandidate!.CandidateId, product.CurrentCandidate!.CandidateId);
+            Assert.Equal(replay.ThroughUtc, product.CurrentCandidate.SourceThroughUtc.UtcDateTime);
+        }
+        await ProduceEnc(c);
+        await c.ScanEnc();
+        Assert.Equal(LifecycleStatus.ReadyForDistribution, (await c.Get(Source)).Status);
+        await SendEnc(c);
+        var registration = await c.Claim(CatalogueDataset);
+        var receipt = await c.Receipts.CompleteAsync(registration.JobId, new(registration.Lease), Sid, default);
+        Assert.Equal(receipt, await c.Receipts.CompleteAsync(registration.JobId, new(registration.Lease), Sid, default));
+        Assert.Equal(LifecycleStatus.Idle, (await c.Get(Source)).Status);
+        Assert.Equal(replay.ThroughUtc, (await Cutoff(db)).UtcDateTime);
+        c = new Fixture(db, c.EncArchive);
+        await c.ScanEnc();
+        Assert.Equal(LifecycleStatus.Idle, (await c.Get(Source)).Status);
+        Assert.Equal(0, c.MarkerReads);
+        Assert.Equal(3, (await c.Get(Source)).Products.Single(x => x.DatasetName == Source).PublishedEdition);
+        c.CurrentValue.Mode = SendToIcEncMode.Live;
+        var liveReplay = await c.ScanEnc();
+        Assert.True(Assert.Single(liveReplay.Windows, w => w.DatasetName == Source).ReplayUnpublished);
+        await BuildSnapshot(c);
+        Assert.Equal(LifecycleStatus.Exporting, (await c.Get(Source)).Status);
+    }
+
+    /// <summary>Both rejected candidates close; an unchanged source does not initiate another export.</summary>
+    [DpcSqlFact]
+    public async Task BothRejectedRemainIdleUntilNewObservation() {
+        await using var db = await DpcSqlDatabase.CreateAsync();
+        var c = new Fixture(db);
+        c.CurrentValue.Mode = SendToIcEncMode.Live;
+        await c.Initialize(Source);
+        await c.ScanEnc(addEdit: true);
+        await BuildSnapshot(c);
+        await ProduceEnc(c);
+        foreach (var transfer in await SendEnc(c))
+            await c.Apply(await c.Get(Source), PackageAction.Acknowledge, new(transfer.DeliveryId, transfer.Edition, transfer.Update, DeliveryDecision.Rejected, "reject-" + transfer.DatasetName, null));
+        await c.Apply(await c.Get(Source), PackageAction.Acknowledge);
+        await c.ScanEnc();
+        Assert.Equal(LifecycleStatus.Idle, (await c.Get(Source)).Status);
+        Assert.Null(await c.Jobs.ClaimAsync(new(Guid.NewGuid(), Guid.NewGuid(), ExportDataset), Sid, default));
+        await c.ScanEnc(addEdit: true);
+        await BuildSnapshot(c);
+        Assert.All((await c.Get(Source)).Products, p => Assert.NotNull(p.CurrentCandidate));
+    }
+
+    /// <summary>A newer relevant edit rebuilds both products after compiler or technical validation failure.</summary>
+    [DpcSqlFact]
+    public async Task FailedMembersAreRebuiltTogetherOnlyForNewEdits() {
+        await using var db = await DpcSqlDatabase.CreateAsync();
+        var c = new Fixture(db);
+        await c.Initialize(Source);
+        await c.ScanEnc(addEdit: true);
+        await BuildSnapshot(c);
+        var first = await c.Get(Source);
+        var failed = await c.Claim(ExportDataset);
+        await c.Completion.FailAsync(failed.JobId, new(failed.Lease, JobFailureCode.ProductionFailed), Sid, default);
+        var peer = await c.Claim(ExportDataset);
+        await Compile(c, peer);
+        if (peer.EncMember!.Specification == "S101") await Validate(c);
+        Assert.Equal(LifecycleStatus.Error, (await c.Get(Source)).Status);
+        await c.ScanEnc();
+        Assert.Null(await c.Jobs.ClaimAsync(new(Guid.NewGuid(), Guid.NewGuid(), ExportDataset), Sid, default));
+        await c.ScanEnc(addEdit: true);
+        await BuildSnapshot(c);
+        foreach (var p in (await c.Get(Source)).Products)
+            Assert.NotEqual(first.Products.Single(x => x.ProductId == p.ProductId).CurrentCandidate!.CandidateId, p.CurrentCandidate!.CandidateId);
+        await ProduceEnc(c, passed: false);
+        Assert.Equal(LifecycleStatus.Error, (await c.Get(Source)).Status);
+        await c.ScanEnc(addEdit: true);
+        await BuildSnapshot(c);
+        Assert.Equal(LifecycleStatus.Exporting, (await c.Get(Source)).Status);
+    }
+
+    /// <summary>Uncertain transfers never permit closure or source replacement until reconciliation.</summary>
+    [DpcSqlFact]
+    public async Task EncUncertainTransferBlocksRejectedPackageClosure() {
+        await using var db = await DpcSqlDatabase.CreateAsync();
+        var c = new Fixture(db);
+        c.CurrentValue.Mode = SendToIcEncMode.Live;
+        await c.Initialize(Source);
+        await c.ScanEnc(addEdit: true);
+        await BuildSnapshot(c);
+        await ProduceEnc(c);
+        await c.Apply(await c.Get(Source), PackageAction.Publish);
+        var send = await c.Claim(PublishDataset);
+        var inputs = (await c.Jobs.VerifyAsync(send.JobId, new(send.Lease, Prepare: true), Sid, default)).Publication!;
+        await c.Receipts.CompleteAsync(send.JobId, new(send.Lease, Transfers: inputs.Select(x => new PublicationOutcome(x.DeliveryId, x.DatasetName == Peer)).ToArray()), Sid, default);
+        var rejected = inputs.Single(x => x.DatasetName == Peer);
+        var uncertain = inputs.Single(x => x.DatasetName == Source);
+        await c.Apply(await c.Get(Source), PackageAction.Acknowledge, new(rejected.DeliveryId, rejected.Edition, rejected.Update, DeliveryDecision.Rejected, "rejected-peer", null));
+        var locked = await c.Get(Source);
+        Assert.Equal(LifecycleStatus.InTransit, locked.Status);
+        Assert.Empty(locked.AvailableActions);
+        await Assert.ThrowsAsync<WorkflowConflict>(() => c.Apply(locked, PackageAction.Acknowledge));
+        Assert.DoesNotContain((await c.ScanEnc(addEdit: true)).Windows, x => x.DatasetName == Source);
+        await c.Distribution.ReconcileAsync(send.JobId, uncertain.DeliveryId, new(false, true, "confirmed-absent"), Sid, default);
+        await c.Apply(await c.Get(Source), PackageAction.Acknowledge);
+        Assert.Equal(LifecycleStatus.Idle, (await c.Get(Source)).Status);
+        await c.ScanEnc();
+        await BuildSnapshot(c);
+        Assert.Equal(LifecycleStatus.Exporting, (await c.Get(Source)).Status);
+    }
+
+    /// <summary>Unanimous live acceptance preserves the exact candidates through exhausted registration and manual recovery.</summary>
+    [DpcSqlFact]
+    public async Task AcceptedEncRegistrationRecoversWithoutAnotherDelivery() {
+        await using var db = await DpcSqlDatabase.CreateAsync();
+        var c = new Fixture(db);
+        c.CurrentValue.Mode = SendToIcEncMode.Live;
+        await c.Initialize(Source);
+        await c.ScanEnc(addEdit: true);
+        await BuildSnapshot(c);
+        await ProduceEnc(c);
+        var transfers = await SendEnc(c);
+        foreach (var t in transfers)
+            await c.Apply(await c.Get(Source), PackageAction.Acknowledge, new(t.DeliveryId, t.Edition, t.Update, DeliveryDecision.Accepted, "accepted-" + t.DatasetName, null));
+        var registration = await c.Claim(CatalogueDataset);
+        for (var attempt = 1; attempt <= 3; attempt++) {
+            await db.ExecuteAsync("UPDATE dbo.JobReceipt SET expires_at_utc=DATEADD(minute,-1,SYSUTCDATETIME()) WHERE lease_id=@LeaseId", registration.Lease);
+            Assert.True(await c.Completion.RecoverExpiredAsync(default));
+            if (attempt < 3) {
+                await db.ExecuteAsync("UPDATE dbo.Job SET available_at_utc=SYSUTCDATETIME() WHERE job_id=@JobId", new { registration.JobId });
+                registration = await c.Claim(CatalogueDataset);
+                Assert.Equal(attempt + 1, registration.Attempt);
+            }
+        }
+        var accepted = await c.Get(Source);
+        Assert.Equal([PackageAction.CatalogueDataset], accepted.AvailableActions);
+        await c.Apply(accepted, PackageAction.CatalogueDataset);
+        registration = await c.Claim(CatalogueDataset);
+        c.EncPublished = true;
+        c.Marker = transfers.Single(t => t.DatasetName == Source).CandidateId;
+        await c.Receipts.CompleteAsync(registration.JobId, new(registration.Lease), Sid, default);
+        Assert.Equal(LifecycleStatus.Idle, (await c.Get(Source)).Status);
+        Assert.Equal(2, await db.QueryAsync<int>("SELECT COUNT(*) FROM dbo.CandidateDelivery"));
+        Assert.Equal(4, (await c.Get(Source)).Products.Single(x => x.DatasetName == Source).PublishedEdition);
+    }
+
+    /// <summary>A stale or incomplete mapping cannot consume its source window or prevent unrelated production.</summary>
+    [DpcSqlFact]
+    public async Task UnsynchronizedMembershipDoesNotBlockAnotherEnc() {
+        await using var db = await DpcSqlDatabase.CreateAsync();
+        var c = new Fixture(db) { ExtraPair = true };
+        await c.Initialize(Source);
+        c.Moved = true; // Authoritative mapping changed before the SQL membership sync.
+        var plan = await c.ScanEnc(addEdit: true, dataset: "101DKOTHER");
+        Assert.DoesNotContain(plan.Windows, w => w.DatasetName == Source);
+        Assert.Contains(plan.Windows, w => w.DatasetName == "101DKOTHER");
+        Assert.Equal(LifecycleStatus.Exporting, (await c.Get("101DKOTHER")).Status);
+        Assert.Equal(0, await c.Sync());
+        var incomplete = await c.Get(Source);
+        Assert.True(incomplete.CatalogueConflict);
+        Assert.DoesNotContain(PackageAction.Export, incomplete.AvailableActions);
+        Assert.DoesNotContain(PackageAction.Publish, incomplete.AvailableActions);
+        c.Moved = false;
+        Assert.Equal(0, await c.Sync());
+        Assert.False((await c.Get(Source)).CatalogueConflict);
+        Assert.Contains((await c.ScanEnc()).Windows, w => w.DatasetName == Source);
+    }
+
+    /// <summary>Idle authoritative edition changes are observed; active candidates cannot be silently rebased.</summary>
+    [DpcSqlFact]
+    public async Task CatalogueVersionsCannotRebaseActiveEnc() {
+        await using var db = await DpcSqlDatabase.CreateAsync();
+        var c = new Fixture(db);
+        await c.Initialize(Source);
+        c.EncPublished = true;
+        Assert.Equal(0, await c.Sync());
+        Assert.Equal(4, (await c.Get(Source)).Products.Single(x => x.DatasetName == Source).PublishedEdition);
+        await c.ScanEnc(addEdit: true);
+        await BuildSnapshot(c);
+        c.EncPublished = false;
+        Assert.True(await c.Sync() > 0);
+        Assert.True((await c.Get(Source)).CatalogueConflict);
+        Assert.Equal(4, (await c.Get(Source)).Products.Single(x => x.DatasetName == Source).PublishedEdition);
+        Assert.DoesNotContain((await c.ScanEnc()).Windows, x => x.DatasetName == Source);
+    }
+
+    private static Task<DateTimeOffset> Cutoff(DpcSqlDatabase db) =>
+        db.QueryAsync<DateTimeOffset>("SELECT source_through_utc FROM dbo.Package WHERE package_name=@name", new { name = Source });
 
     private static async Task BuildSnapshot(Fixture fixture) {
         var job = await fixture.Claim(ExportDataset);
         Assert.Null(job.EncMember);
-        await fixture.Receipts.CompleteAsync(job.JobId, new(job.Lease, Snapshot: new(job.Lease, $"CellName: {Source}.000", [])), Sid, default);
+        var plan = (await fixture.Jobs.VerifyAsync(job.JobId, new(job.Lease), Sid, default)).Snapshot!;
+        await fixture.Receipts.CompleteAsync(job.JobId, new(job.Lease, Snapshot: new(job.Lease, $"CellName: {Source}.000", plan.RequiredFeatures) { PriorPublishedMembers = [] }), Sid, default);
+    }
+
+    private static async Task Validate(Fixture c, bool passed = true) {
+        var validation = await c.Claim(ValidateDataset);
+        await c.Upload(validation.JobId, validation.Lease, Sid, passed, new FormFileCollection {
+            Part("ValidationDiagnostic", $"{Source}-validation-summary.json", System.Text.Encoding.UTF8.GetBytes(passed ? "{\"numCritical\":0}" : "{\"numCritical\":1}"))
+        }, default);
+    }
+
+    private static async Task ProduceEnc(Fixture c, bool passed = true) {
+        for (var i = 0; i < 2; i++) await Compile(c, await c.Claim(ExportDataset));
+        await Validate(c, passed);
+    }
+
+    private static async Task<PublicationInput[]> SendEnc(Fixture c) {
+        await c.Apply(await c.Get(Source), PackageAction.Publish);
+        var send = await c.Claim(PublishDataset);
+        var inputs = (await c.Jobs.VerifyAsync(send.JobId, new(send.Lease, Prepare: true), Sid, default)).Publication!;
+        Assert.Equal(2, inputs.Length);
+        await c.Receipts.CompleteAsync(send.JobId, new(send.Lease, Transfers: inputs.Select(t => new PublicationOutcome(t.DeliveryId, true)).ToArray()), Sid, default);
+        return inputs;
     }
 
     private static FormFile Part(string kind, string fileName, byte[] content) => new(new MemoryStream(content, false), 0, content.Length, kind, fileName);
@@ -261,7 +499,9 @@ public sealed class PackageWorkflowSqlTests
         internal readonly DistributionService Distribution;
         internal readonly ArtifactService Artifacts;
 
-        public Fixture(DpcSqlDatabase db) {
+        internal readonly List<(string Dataset, EncFeatureChange Feature)> EncArchive;
+        public Fixture(DpcSqlDatabase db, List<(string Dataset, EncFeatureChange Feature)>? archive = null) {
+            EncArchive = archive ?? [];
             var database = new WorkflowDatabase(db.ConnectionFactory);
             var options = Options.Create(new ScheduledJobOptions());
             membership = new(database);
@@ -281,19 +521,22 @@ public sealed class PackageWorkflowSqlTests
 
         internal bool Moved;
         internal int Edition;
+        internal bool EncPublished;
+        internal bool ExtraPair;
         internal int MarkerReads;
         internal Guid Marker;
         public bool IsAvailable => true;
         public IReadOnlyList<CatalogueMember> Members => [
-            new(Source,Source,"S-101",3,0), new("101DKNEW","101DKNEW","S-101",0,0),
-            new(Moved ? "101DKNEW" : Source,Peer,"S-57",7,1),new(Dataset,Dataset,"S-102",Edition,0)
+            new(Source,Source,"S-101",EncPublished ? 4 : 3,0), new("101DKNEW","101DKNEW","S-101",0,0),
+            new(Moved ? "101DKNEW" : Source,Peer,"S-57",EncPublished ? 8 : 7,EncPublished ? 0 : 1),new(Dataset,Dataset,"S-102",Edition,0),
+            ..(ExtraPair ? new CatalogueMember[] { new("101DKOTHER", "101DKOTHER", "S-101", 1, 0), new("101DKOTHER", "DKOTHER", "S-57", 1, 0) } : [])
         ];
         public Task<IReadOnlyList<CatalogueMember>> ObserveAsync(CancellationToken token) => Task.FromResult(Members);
         public Task<bool> HasBathymetricRegistrationAsync(BathymetricRegistrationIdentity identity, CancellationToken token) {
             MarkerReads++;
             return Task.FromResult(identity.CandidateId == Marker);
         }
-        public Task<bool> HasEncRegistrationAsync(EncEvidence evidence, CancellationToken token) => throw new NotSupportedException();
+        public Task<bool> HasEncRegistrationAsync(EncEvidence evidence, CancellationToken token) => Task.FromResult(evidence.S101CandidateId == Marker);
         public Task<Dictionary<string, string>> GetDatasetAOIs(string specification, CancellationToken token) => throw new NotSupportedException();
         public Task<string?> GetDatasetBoundary(string datasetName, string specification, CancellationToken token) => throw new NotSupportedException();
         public string EnvironmentName { get; set; } = "Development";
@@ -313,6 +556,19 @@ public sealed class PackageWorkflowSqlTests
             var claim = Assert.IsType<ClaimedJob>(await Jobs.ClaimAsync(request, Sid, default));
             Assert.Equal(claim.Lease, (await Jobs.ClaimAsync(request, Sid, default))!.Lease);
             return claim;
+        }
+        /// <summary>Fake the archive using exact API-issued boundaries; the fixture survives API restarts.</summary>
+        internal async Task<EncScanPlan> ScanEnc(bool addEdit = false, string dataset = Source) {
+            await Detection.EnqueueAsync(new(Guid.NewGuid(), DetectENCChanges), default);
+            var claim = await Claim(DetectENCChanges);
+            var plan = (await Jobs.VerifyAsync(claim.JobId, new(claim.Lease), Sid, default)).Scan!;
+            if (addEdit) EncArchive.Add((dataset, new(Guid.NewGuid().ToString("D"), "DepthArea", plan.ThroughUtc, false, true, ["depthRangeMinimumValue"])));
+            var changes = plan.Windows.Where(w => w.DatasetName == dataset)
+                .Select(w => new EncSourceChange(w.DatasetName, w.AfterUtc, EncArchive.Where(f => f.Dataset == w.DatasetName).Select(f => f.Feature).Where(f => f.EditedAtUtc > w.AfterUtc && f.EditedAtUtc <= plan.ThroughUtc).ToArray()))
+                .Where(x => x.Changes.Length > 0).ToArray();
+            var receipt = await Receipts.CompleteAsync(claim.JobId, new(claim.Lease, Changes: changes), Sid, default);
+            Assert.Equal(receipt, await Receipts.CompleteAsync(claim.JobId, new(claim.Lease, Changes: changes), Sid, default));
+            return plan;
         }
         internal Task<ClaimedJob> Baseline() => Scan(true);
         internal async Task<ClaimedJob> Scan(bool baseline = false) {

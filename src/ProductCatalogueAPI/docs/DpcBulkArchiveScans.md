@@ -1,9 +1,14 @@
 # DPC bulk archive scans
 
-DPC first performs the existing bounded all-product detection. If package,
-replay or failed-attempt comparisons need other lower boundaries, it lazily
-loads one reusable archive history from the oldest required boundary through
-the same invocation cutoff. There are at most two archive detection passes per
+The API freezes a window for every eligible, synchronized ENC package. The
+Scheduler uses one bounded all-product scan for windows matching the global
+checkpoint and one reusable history for distinct package-specific bounds.
+Locked packages have no window, and their inspected cursor remains unchanged.
+A subsequent scan replays the skipped range. Newly discovered packages use the
+persisted initial scan baseline rather than inheriting the global checkpoint.
+The source cutoff is advanced only when both candidates are admitted from a
+relevant shared snapshot. Simulation retains an independent unpublished replay
+boundary for Live mode. There are at most two archive detection passes per
 connection per invocation, rather than one per distinct package timestamp.
 Incoming binding resolution still performs its own bounded owner queries.
 
