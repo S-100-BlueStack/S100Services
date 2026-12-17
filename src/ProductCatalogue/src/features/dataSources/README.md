@@ -8,7 +8,7 @@ records the normalized backend evidence and remaining limitations.
 
 | Source               | Production transport                          | Capability boundary                                      |
 | -------------------- | --------------------------------------------- | -------------------------------------------------------- |
-| ENC-package (`s101`) | `GET packages/map?productSpecification=S-101` | Main Map package projection, read-only workflow controls |
+| ENC-package (`s101`) | `GET packages/map?productSpecification=S-101` | Main Map package projection, canonical workflow controls |
 | S-57 (`s57`)         | Workspace compatibility only                  | No independent Main Map layer                            |
 | Paper Charts         | None                                          | Synthetic registry fixture for explicit tests            |
 | S-102 (`s102`)       | `GET packages/map?productSpecification=S-102` | Deployment opt-in; default off; read-only                |
@@ -27,8 +27,7 @@ The package popup uses the existing targeted refresh coordinator to read `GET pa
 on open and 30 seconds after each completed read while the popup remains current and the
 document is visible. It listens to committed source publications and does not start legacy action,
 job or workspace freshness sessions. A changed package ID or member identity cannot publish a targeted
-status patch; a full source refresh is required. Existing workflow mutations remain disabled
-until the corresponding contract reconciliation. Analyze, Review, History, Jobs and Dashboard
+status patch; a full source refresh is required. PC-CONTRACT-WORKFLOW-01 enables canonical ENC workflow mutations from the same detail response. S-102 remains read-only. Analyze, Review, History, Jobs and Dashboard
 remain separate tasks; legacy workspace APIs are not made compatible by this change.
 
 ## Registry and identity

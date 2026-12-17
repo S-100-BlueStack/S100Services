@@ -29,6 +29,28 @@ public sealed class PackageWorkflowSqlTests
     private const string Sid = "S-1-5-21-1-2-3-1001";
 
     [DpcSqlFact]
+    public async Task EmptyDatabaseBootstrapsAllMembershipsAndRecordsObservationOnce() {
+        await using var db = await DpcSqlDatabase.CreateAsync();
+        var context = new Fixture(db);
+        Assert.Equal(0, await db.QueryAsync<int>("SELECT COUNT(*) FROM dbo.Package"));
+        Assert.Equal(0, await context.Sync());
+        var enc = await context.Get(Source);
+        var incomplete = await context.Get("101DKNEW");
+        var surface = await context.Get(Dataset);
+        Assert.Equal(2, enc.Products.Length);
+        Assert.Single(incomplete.Products);
+        Assert.Single(surface.Products);
+        Assert.Equal(LifecycleStatus.Idle, enc.Status);
+        Assert.Equal(LifecycleStatus.Idle, surface.Status);
+        Assert.Equal(3, await db.QueryAsync<int>("SELECT COUNT(*) FROM dbo.Package"));
+        Assert.Equal(4, await db.QueryAsync<int>("SELECT COUNT(*) FROM dbo.Product"));
+        Assert.Equal(4, await db.QueryAsync<int>("SELECT COUNT(*) FROM dbo.PackageHistory WHERE operation='CatalogueObserved'"));
+        Assert.Equal(0, await context.Sync());
+        Assert.Equal(enc.PackageId, (await context.Get(Source)).PackageId);
+        Assert.Equal(4, await db.QueryAsync<int>("SELECT COUNT(*) FROM dbo.PackageHistory WHERE operation='CatalogueObserved'"));
+    }
+
+    [DpcSqlFact]
     public async Task IdleMembershipPersistsAndHeldPackageCannotMoveAnActivePeer() {
         await using var db = await DpcSqlDatabase.CreateAsync();
         var context = new Fixture(db);

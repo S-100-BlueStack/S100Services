@@ -19,7 +19,8 @@ export function createPackagePopupPresentation({
   if (!isCurrentPackagePopupContext(productContext, attributes, graphic)) return null;
 
   const projection =
-    attributes.workUnitStatus?.lifecycleStatus !== undefined
+    attributes.workUnitStatus?.lifecycleStatus !== undefined &&
+    workflowPresentation?.canonical !== true
       ? null
       : validateWorkflowPresentation(workflowPresentation, productContext, attributes);
   const paused = projection?.paused;
@@ -44,12 +45,19 @@ export function createPackagePopupPresentation({
       eligibleMembers: projection?.eligibleMembers,
       actionEligibility: projection?.actionEligibility,
       subject: "package",
+      canonical: attributes.workUnitStatus?.lifecycleStatus !== undefined,
+      availableOperations: projection?.availableOperations,
     }),
     explanation: projection ? null : PACKAGE_ACTION_UNAVAILABLE,
     summary: {
       workflowText,
       unavailableText: null,
-      pausedText: projection?.liveVerified !== false && paused === true ? "Delivery paused." : null,
+      pausedText:
+        projection?.liveVerified !== false && paused === true
+          ? projection?.canonical
+            ? "Production held."
+            : "Delivery paused."
+          : null,
       scheduledSendAt: projection?.scheduledSendAt ?? null,
       outcomeText: projection?.outcomeText ?? null,
     },
@@ -152,6 +160,8 @@ function validateWorkflowPresentation(projection, context, attributes) {
   const timestamp = projection.scheduledSendAt;
   const scheduledSendAt = isValidSendTimestamp(timestamp) ? timestamp : null;
   return {
+    canonical: projection.canonical === true,
+    availableOperations: projection.availableOperations,
     paused: projection.paused,
     liveVerified: projection.liveVerified !== false,
     primaryAction: projection.primaryAction,

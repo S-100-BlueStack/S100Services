@@ -1,3 +1,4 @@
+import { createCanonicalPackageActionSession } from "./canonicalPackageActionSession.js";
 import { startPackageMapPopupRefresh } from "./packageMapPopupRefresh.js";
 import {
   lifecycleLabel,
@@ -173,9 +174,26 @@ export function createPopup({ readOnly = false, readOnlyActions = null } = {}) {
         return refreshAndRender({ showFailureNotice: false, syncSourceOnDrift: false });
       }
 
-      const packageMapReadOnly = currentAttributes.workUnitStatus?.lifecycleStatus !== undefined;
+      const canonicalPackageMap = currentAttributes.workUnitStatus?.lifecycleStatus !== undefined;
+      const canonicalActions =
+        canonicalPackageMap &&
+        productContext?.workUnit?.kind === "package" &&
+        graphic.layer?.appSourceDefinition?.layerDefinitions?.some(
+          (layer) => layer.capabilities?.supportsPopupActions === true
+        )
+          ? createCanonicalPackageActionSession({
+              sourceId: productContext.sourceId,
+              datasetName: popupDatasetName,
+              identityKey: productContext.identityKey,
+              packageId: currentAttributes.packageId,
+              getMembers: () => Object.values(graphic.attributes.workUnitMetadata?.members ?? {}),
+              isCurrent: () => !disposed && packageSnapshot?.isCurrent() === true,
+              onChange: () => render(),
+            })
+          : null;
       const packageActions =
-        !packageMapReadOnly && productContext?.workUnit?.kind === "package"
+        canonicalActions ??
+        (!canonicalPackageMap && productContext?.workUnit?.kind === "package"
           ? createPackageActionSession({
               observe: true,
               sourceName: productContext.datasetName,
@@ -195,7 +213,7 @@ export function createPopup({ readOnly = false, readOnlyActions = null } = {}) {
               onDiscardSucceeded: refreshAfterPackageRetirement,
               onAcknowledgeSucceeded: refreshAfterPackageRetirement,
             })
-          : null;
+          : null);
       const packageSnapshot =
         productContext?.workUnit?.kind === "package"
           ? createPackagePopupSnapshotSynchronization({
@@ -205,7 +223,8 @@ export function createPopup({ readOnly = false, readOnlyActions = null } = {}) {
               getAttributes: () => currentAttributes,
               onSourcePublication: () => {
                 latestRefreshId += 1;
-                void packageActions?.refresh();
+                if (canonicalActions) canonicalActions.invalidate();
+                else void packageActions?.refresh();
               },
               publish: (attributes) => {
                 currentAttributes = attributes;
@@ -345,8 +364,8 @@ export function createPopup({ readOnly = false, readOnlyActions = null } = {}) {
         ),
         () => {
           if (disposed) return;
-          void packageActions?.start();
-          if (packageMapReadOnly) {
+          void packageActions?.start?.();
+          if (canonicalPackageMap) {
             const unregister = registerPopupRefreshHandler({
               datasetName: popupDatasetName,
               refresh: packageSnapshot?.synchronize,
@@ -355,6 +374,7 @@ export function createPopup({ readOnly = false, readOnlyActions = null } = {}) {
               sourceId: productContext.sourceId,
               datasetName: popupDatasetName,
               isCurrent: () => packageSnapshot?.isCurrent() === true,
+              ...(canonicalActions ? { request: () => canonicalActions.refresh() } : {}),
             });
             backendSync.stopRefreshingPopup = combineCleanups(unregister, stopPolling);
             return;

@@ -277,3 +277,19 @@ test("queued request is retired if a source reload completes before its microtas
   assert.equal(h.calls.length, 1);
   h.coordinator.destroy();
 });
+
+test("forced action read waits for an existing read and bypasses cooldown", async () => {
+  const h = harness();
+  const pending = deferred();
+  h.respond(() => pending.promise);
+  const first = h.coordinator.request({ sourceId: "s101", datasetName: "PRIMARY" });
+  const second = h.coordinator.request({ sourceId: "s101", datasetName: "PRIMARY", force: true });
+  await Promise.resolve();
+  assert.equal(h.calls.length, 1);
+  h.respond(() => ({ success: true, changed: true }));
+  pending.resolve({ success: true });
+  await first;
+  assert.deepEqual(await second, { success: true, changed: true });
+  assert.equal(h.calls.length, 2);
+  h.coordinator.destroy();
+});

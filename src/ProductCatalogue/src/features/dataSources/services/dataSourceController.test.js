@@ -883,8 +883,8 @@ for (const completionOrder of [
         await (name === "A" ? a : b);
       }
       assert.deepEqual(await Promise.all([a, b]), [
-        { sourceId, success: true, changed: true },
-        { sourceId, success: true, changed: true },
+        { sourceId, success: true, changed: true, packageDetail: { status: "A" } },
+        { sourceId, success: true, changed: true, packageDetail: { status: "B" } },
       ]);
       assert.deepEqual(
         h.mapAdapter.targetedPublications.map(({ datasetName }) => datasetName),

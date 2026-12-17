@@ -106,3 +106,25 @@ test("Accept reuses the Send slot without exposing an extra acknowledge control"
     false
   );
 });
+
+test("Catalogue uses a distinct icon in the primary slot and additional actions", () => {
+  const primary = createPopupWorkflowActions({
+    canonical: true,
+    primaryAction: "catalogueDataset",
+    availableOperations: ["catalogueDataset", "send"],
+  });
+  const additional = createPopupWorkflowActions({
+    canonical: true,
+    primaryAction: "send",
+    availableOperations: ["catalogueDataset", "send"],
+  });
+  const catalogue = primary.find((action) => action.operation === "catalogueDataset");
+  assert.equal(catalogue.id, "package-send-accept");
+  assert.equal(catalogue.icon, "data");
+  assert.equal(catalogue.helpText, "Catalogue the accepted package in S-128.");
+  assert.equal(
+    additional.find((action) => action.operation === "catalogueDataset").icon,
+    catalogue.icon
+  );
+  assert.equal(additional.find((action) => action.operation === "send").icon, "send");
+});

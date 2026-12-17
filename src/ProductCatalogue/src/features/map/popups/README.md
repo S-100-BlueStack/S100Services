@@ -1,6 +1,6 @@
 # Popup actions
 
-PC-CONTRACT-MAP-01 and its correction: ENC and live S-102 Main Map use the package map projection and read canonical package detail through targeted source reconciliation. Open, current popups repeat the read after the 30-second source cooldown; closed, superseded or hidden sessions do not initiate further reads. Workflow actions are disabled until contract reconciliation; the older session described below remains for its legacy tests and deferred workspace paths. The current Main Map contract is documented in [data sources](../../dataSources/README.md).
+PC-CONTRACT-MAP-01 and its correction: ENC and live S-102 Main Map use the package map projection and read canonical package detail through targeted source reconciliation. Open, current popups repeat the read after the 30-second source cooldown; closed, superseded or hidden sessions do not initiate further reads. PC-CONTRACT-WORKFLOW-01 restores canonical ENC package commands using the same detail read; S-102 remains read-only. The older session described below remains for its legacy tests and deferred workspace paths. The current Main Map contract is documented in [data sources](../../dataSources/README.md).
 
 The current shared popup-action presentation is FI-029, committed at
 `dbc1466400d18b92d5589d8d7392bd27ae6be86c`. Historical package foundation
@@ -821,9 +821,27 @@ published edition and published update, plus the current candidate edition when 
 contains it. The body updates from committed targeted and bulk
 refreshes. The header Collection action revalidates the current Graphic and exact source-qualified
 identity. The live popup does not start the retired standalone action or job session; all mutations
-remain deferred to workflow reconciliation.
+remain disabled by the source capability boundary.
 
-### Scheduler-backed package actions
+### Canonical Main Map package actions
+
+The canonical session consumes `AvailableActions` from the successful targeted Package detail
+read, validates package and member identity, and keeps eligibility local to the open popup.
+It reuses the 30-second source coordinator and requests a fresh detail before and after a
+command, bypassing cooldown only for these explicit reads (or a new popup without a snapshot).
+A changed action snapshot cancels dispatch. Backend admission still evaluates the current
+package transactionally; there is no server-side expected-version precondition. The UI does
+not retry a mutation automatically. A 202 receipt means queued work, not completed production;
+204 confirms a synchronous command. Job observation is deferred to PC-CONTRACT-JOBS-01.
+
+The existing toolbar slots retain their identities. Hold/Release replace Pause/Resume for
+canonical packages; Acknowledge rejection closes the rejected package and retires all current
+candidates. The shared `Acknowledge` enum also covers manual delivery decisions, which are not
+implemented here. The bodyless command is offered only with explicit rejection evidence and
+resolved transfers. Additional eligible primary operations are shown when needed, without
+replacing the existing primary slot. S-102 remains read-only by registry capability.
+
+### Scheduler-backed package actions (legacy)
 
 The selected S-101 product status includes the exact package identity, authorized controls,
 pause version and rejected delivery IDs. The package Pause/Resume control uses

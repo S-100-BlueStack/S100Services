@@ -1779,3 +1779,63 @@ test("Main Map shows the unbound export issue without active Package actions", a
     h.destroy();
   }
 });
+
+test("canonical ENC popup dispatches Hold through the existing detail refresh owner", async () => {
+  const h = createHarness();
+  const packageId = "11111111-1111-1111-1111-111111111111";
+  const products = Object.values(h.graphic.attributes.workUnitMetadata.members).map(
+    (member, index) => {
+      member.productId =
+        index === 0
+          ? "22222222-2222-2222-2222-222222222222"
+          : "33333333-3333-3333-3333-333333333333";
+      return {
+        productId: member.productId,
+        datasetName: member.datasetName,
+        currentCandidate: null,
+      };
+    }
+  );
+  const detail = {
+    packageId,
+    packageName: "PRIMARY",
+    status: "Idle",
+    held: false,
+    products,
+    availableActions: ["Hold"],
+  };
+  const observations = [];
+  const unregister = registerPopupSourceStatusRefreshHandler((observation) => {
+    observations.push(observation);
+    return { success: true, packageDetail: detail };
+  });
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (url, options) => {
+    if (url !== "/packages/PRIMARY/hold") return originalFetch(url, options);
+    h.requests.push({ url, method: options.method });
+    detail.held = true;
+    detail.availableActions = ["Release"];
+    return new Response(null, { status: 204 });
+  };
+  try {
+    h.graphic.attributes.packageId = packageId;
+    h.graphic.attributes.workUnitStatus.lifecycleStatus = "Idle";
+    const popup = h.open();
+    await h.settle();
+    const hold = popup
+      .querySelectorAll(".popup-action-bar__action")
+      .find((button) => button.dataset.popupActionId === "package-pause-resume");
+    assert.equal(hold.getAttribute("aria-label"), "Hold");
+    assert.equal(hold.getAttribute("aria-disabled"), "false");
+    hold.click();
+    await h.settle();
+    assert.deepEqual(h.requests, [{ url: "/packages/PRIMARY/hold", method: "PUT" }]);
+    assert.equal(hold.getAttribute("aria-label"), "Release");
+    assert.equal(observations.length, 3);
+    assert.equal(observations[1].force, true);
+    assert.equal(observations[2].force, true);
+  } finally {
+    unregister();
+    h.destroy();
+  }
+});

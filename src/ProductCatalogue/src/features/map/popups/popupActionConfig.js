@@ -56,7 +56,8 @@ export function createPopupActionGroups({
     action.isCurrent = isCurrent;
     const enabled =
       isPackage &&
-      resolvedAttributes.workUnitStatus?.lifecycleStatus === undefined &&
+      (resolvedAttributes.workUnitStatus?.lifecycleStatus === undefined ||
+        actionState?.canonical === true) &&
       action.availability.backendAuthorized === true &&
       typeof packageActions?.invoke === "function";
     if (isPackage && actionState && !enabled) {
@@ -70,12 +71,23 @@ export function createPopupActionGroups({
       action.onClick = async ({ anchorElement } = {}) => {
         if (action.operation === "discard" || action.operation === "accept") {
           const acceptingResults = action.operation === "accept";
+          const canonical = actionState?.canonical === true;
           const confirmed = await (acceptingResults ? confirmAcknowledge : confirmDiscard)({
-            title: acceptingResults ? "Accept IC-ENC results?" : "Discard package?",
+            title: acceptingResults
+              ? canonical
+                ? "Acknowledge rejection?"
+                : "Accept IC-ENC results?"
+              : "Discard package?",
             message: acceptingResults
-              ? "Acknowledge the IC-ENC rejection? Rejected candidates will be retired; accepted and delivered peers remain protected. This cannot be undone."
+              ? canonical
+                ? "Close the rejected package and retire all current candidates? This cannot be undone."
+                : "Acknowledge the IC-ENC rejection? Rejected candidates will be retired; accepted and delivered peers remain protected. This cannot be undone."
               : "Discard the package candidates? This cannot be undone.",
-            confirmText: acceptingResults ? "Accept" : "Discard",
+            confirmText: acceptingResults
+              ? canonical
+                ? "Acknowledge rejection"
+                : "Accept"
+              : "Discard",
             anchorElement,
           });
           if (!confirmed) return false;
@@ -86,7 +98,9 @@ export function createPopupActionGroups({
           packageActions.projection()?.actionEligibility?.[action.operation] !== true
         )
           return false;
-        return packageActions.invoke(action.operation);
+        return actionState?.canonical
+          ? packageActions.invoke(action.operation, actionState.snapshotKey)
+          : packageActions.invoke(action.operation);
       };
     }
   }
@@ -111,12 +125,17 @@ function getUnavailableActionReason(operation, state) {
       : `Unable to ${operation} this package right now.`;
   }
   if (state.primaryAction === "accept" && operation !== "accept") {
-    return "Accept the results before continuing.";
+    return state.canonical
+      ? "Acknowledge the rejection before continuing."
+      : "Accept the results before continuing.";
   }
   if (["MEMBER_TRACK_MISSING", "MEMBERS_NOT_READY"].includes(state.restrictionCode)) {
     return `This package is not ready to ${operation}.`;
   }
-  if (operation === "send" && state.paused) return "Resume the package before sending.";
+  if (operation === "send" && state.paused)
+    return state.canonical
+      ? "Release the package before sending."
+      : "Resume the package before sending.";
   return `Unable to ${operation} this package right now.`;
 }
 

@@ -19,6 +19,19 @@ When scope wording conflicts, the committed BE-101 addendum takes precedence ove
 
 The contracts below are implementation targets. Exact controller, service, repository, DTO, and route placement must be aligned with the current backend structure before code is changed.
 
+## Canonical Package workflow (PC-CONTRACT-WORKFLOW-01)
+
+Reviewed source baseline: `fa8529dfe80bdeb7a89f8e4c6d53c18f51d21a16`.
+The Main Map ENC popup reads `GET /packages/{packageName}` and uses its `AvailableActions`.
+Commands are bodyless: POST `export`, `validate`, `publish`, `catalogue`; PUT `hold`,
+`discard`, `acknowledge`; DELETE `hold`, all under `/packages/{packageName}/`.
+202 with `jobId` is admission only; 204 is synchronous completion. Backend rechecks eligibility
+inside its transaction and does not expose a version precondition. Frontend rechecks detail
+before dispatch and refreshes after it, without automatic mutation retries. Acknowledge without
+a body closes a rejected package and retires all current candidates; manual delivery notices
+are not exposed. Legacy Product action endpoints below are historical for Main Map.
+S-102 remains read-only; active job observation and workspace migration remain separate.
+
 ## Scheduler Product jobs (PC-SCHEDULER-JOBS-01 candidate, 2026-12-14)
 
 This section supersedes earlier Hangfire, legacy active-job, CanSend and simulation-only

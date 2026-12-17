@@ -46,22 +46,26 @@ public sealed class MembershipService(WorkflowDatabase database)
             } while (previous != blocked.Count);
             foreach (var package in prior.Where(x => x.CatalogueConflict != blocked.Contains(x.PackageName)))
                 await tx.Packages.SetConflict(package.PackageId, blocked.Contains(package.PackageName));
+            var newPackages = new HashSet<Guid>();
             foreach (var group in members.GroupBy(m => m.PackageName).Where(g => !blocked.Contains(g.Key))) {
                 if (!byName.TryGetValue(group.Key, out var package)) {
                     package = new() { PackageName = group.Key, PackageId = Guid.NewGuid() };
                     await tx.Packages.InsertPackage(package.PackageId, package.PackageName);
                     byName.Add(group.Key, package);
+                    newPackages.Add(package.PackageId);
                 }
             }
             // Move all peers in a single transaction, including swaps of two idle memberships.
             foreach (var m in members.Where(m => !blocked.Contains(m.PackageName))) {
                 var package = byName[m.PackageName];
-                if (Busy(package)) continue;
+                // New snapshots have no members yet; Busy requires a persisted primary product.
+                if (!newPackages.Contains(package.PackageId) && Busy(package)) continue;
                 bool create = !existing.TryGetValue(m.DatasetName, out var old);
                 if (old == null || old.PackageId != package.PackageId || old.PublishedEdition != m.Edition || old.PublishedUpdate != m.Update)
                     await tx.Packages.SaveMember(package.PackageId, m, create);
             }
-            foreach (var package in byName.Values.Where(package => !blocked.Contains(package.PackageName) && !Busy(package) && !Matches(package, groups[package.PackageName].ToArray())))
+            foreach (var package in byName.Values.Where(package => !blocked.Contains(package.PackageName) &&
+                (newPackages.Contains(package.PackageId) || !Busy(package) && !Matches(package, groups[package.PackageName].ToArray()))))
                 await tx.Packages.Record(package.PackageId, "CatalogueObserved", "S-128");
             return blocked.Count;
         });

@@ -28,7 +28,7 @@ export function createSourceStatusRefreshCoordinator({
     }
   });
 
-  function request({ sourceId, datasetName } = {}) {
+  function request({ sourceId, datasetName, force = false } = {}) {
     if (destroyed) return Promise.resolve({ success: false, reason: "destroyed" });
     const id = String(sourceId ?? "").trim();
     const name = String(datasetName ?? "").trim();
@@ -43,11 +43,14 @@ export function createSourceStatusRefreshCoordinator({
     if (state.loading || isGlobalRefreshInProgress()) {
       return Promise.resolve({ success: false, reason: "refresh-in-progress" });
     }
-    if (inFlight.has(key)) return inFlight.get(key);
+    if (inFlight.has(key)) {
+      const active = inFlight.get(key);
+      return force ? active.then(() => request({ sourceId, datasetName, force })) : active;
+    }
 
     const timestamp = now();
     const previous = lastRequestedAt.get(key);
-    if (previous !== undefined && timestamp - previous < cooldownMs) {
+    if (!force && previous !== undefined && timestamp - previous < cooldownMs) {
       return Promise.resolve({ success: false, reason: "cooldown" });
     }
 

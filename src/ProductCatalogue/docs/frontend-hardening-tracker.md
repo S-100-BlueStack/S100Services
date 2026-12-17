@@ -15,6 +15,13 @@ This compact tracker replaces the accumulated implementation diary. For historic
 - [UI/UX backlog](ui-ux-design-backlog.md) records **accepted interaction behavior** and remaining design decisions. It is not a second implementation tracker.
 - Runtime assertions, backend responses and current tests take precedence over historical assumptions. Report verification results only when actually run or explicitly reported by the developer.
 
+## Package contract reconciliation
+
+PC-CONTRACT-MAP-01 is developer-accepted (commits `340ead87080218f18cae8745ee5ef72af538cdca`
+and `fa8529dfe80bdeb7a89f8e4c6d53c18f51d21a16`). PC-CONTRACT-WORKFLOW-01 restores canonical
+ENC popup commands; local acceptance is required. S-102 remains read-only. JOBS-01, HISTORY-01,
+WORKSPACES-01 and Dashboard functional acceptance remain outstanding; cleanup stays parked.
+
 ## Demo stabilization snapshot
 
 | Area                               | Accepted/current position                                                                                                                                                          | Demo acceptance or limitation                                                                                                                                                                                                             |

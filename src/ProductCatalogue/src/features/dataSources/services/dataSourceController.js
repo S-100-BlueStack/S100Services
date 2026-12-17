@@ -353,7 +353,12 @@ export function createDataSourceController({
           layers: publication.layers,
         });
       }
-      return { sourceId, success: true, changed: publication.changed };
+      return {
+        sourceId,
+        success: true,
+        changed: publication.changed,
+        ...(source.targetedStatus.type === "package-detail" ? { packageDetail: response } : {}),
+      };
     } catch (error) {
       if (!isCurrent()) return createStaleResult(sourceId, generation);
       // The last complete AOI remains authoritative when a targeted read fails.
