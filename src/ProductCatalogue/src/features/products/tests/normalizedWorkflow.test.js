@@ -69,7 +69,10 @@ for (const id of ["s57", "s101"]) {
   test(`${id} normalizes source identity independently of Main-map transport`, () => {
     const source = registry.byId.get(id);
     const result = normalizeDataSourcePayload([aoi("NAME-WITHOUT-STANDARD")], source);
-    assert.equal(source.loader?.path ?? null, id === "s101" ? "products/aoi?layer=ENC" : null);
+    assert.equal(
+      source.loader?.path ?? null,
+      id === "s101" ? "packages/map?productSpecification=S-101" : null
+    );
     assert.equal(result.products[0].sourceId, id);
     assert.equal(result.products[0].productSpecification, id.toUpperCase());
     assert.equal(result.products[0].datasetName, "NAME-WITHOUT-STANDARD");

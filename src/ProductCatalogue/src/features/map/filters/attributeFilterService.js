@@ -590,8 +590,10 @@ export function createAttributeFilterService({
 
     // Pending and already active snapshots converge here after provider alias resolution.
     // Let the owning definition translate legacy values before unsupported fields are removed.
-    for (const { fieldName, legacyField, migrateValues } of provider.definitions) {
-      const legacy = providerFilters.get(legacyField);
+    for (const { fieldName, legacyField, legacyFields, migrateValues } of provider.definitions) {
+      const legacy = (legacyFields ?? [legacyField])
+        .map((field) => providerFilters.get(field))
+        .find((filter) => filter !== undefined);
       if (legacy?.mode === FILTER_MODE.VALUES && !providerFilters.has(fieldName) && migrateValues) {
         providerFilters.set(fieldName, {
           mode: FILTER_MODE.VALUES,

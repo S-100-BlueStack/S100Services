@@ -200,6 +200,14 @@ export function createDataSourceMapAdapter({
     ) {
       return { published: false, reason: "graphic-identity-changed" };
     }
+    if (
+      attributes.packageId &&
+      (attributes.packageId !== graphic.attributes.packageId ||
+        JSON.stringify(memberIdentities(attributes)) !==
+          JSON.stringify(memberIdentities(graphic.attributes)))
+    ) {
+      return { published: false, reason: "package-membership-changed" };
+    }
     const changed = Object.entries(attributes).some(
       ([key, value]) => JSON.stringify(graphic.attributes[key]) !== JSON.stringify(value)
     );
@@ -352,4 +360,10 @@ function destroyLayers(layers) {
       console.debug("[Data sources] Layer cleanup failed.", error);
     }
   }
+}
+
+function memberIdentities(attributes) {
+  return Object.entries(attributes.workUnitMetadata?.members ?? {})
+    .map(([key, member]) => [key, member.productId, member.datasetName])
+    .sort(([a], [b]) => a.localeCompare(b));
 }

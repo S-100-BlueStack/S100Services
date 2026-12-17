@@ -3,6 +3,8 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.ModelBinding;
 using ProductCatalogue.Contracts;
+using ProductCatalogueAPI.Contracts;
+using ProductCatalogueAPI.OpenApi;
 using ProductCatalogueAPI.Services.PackageManagement;
 
 namespace ProductCatalogueAPI.Controllers;
@@ -14,6 +16,11 @@ public sealed class PackageController(PackageService packages) : ControllerBase
     /// <summary>Includes idle packages that have never been exported.</summary>
     [HttpGet, Authorize("productmanager:access")]
     public Task<Package[]> List(CancellationToken token) => packages.ListAsync(null, token);
+
+    /// <summary>Read compact packages and cached WGS84 map footprints by primary specification.</summary>
+    [HttpGet("map"), Authorize("productmanager:access")]
+    public async Task<ActionResult<PackageMap[]>> Map([FromQuery, SwaggerAllowedValues("S-101", "S-102")] string productSpecification, CancellationToken token) =>
+        productSpecification is "S-101" or "S-102" ? Ok(await packages.MapAsync(productSpecification, token)) : BadRequest();
 
     /// <summary>Read current products, candidates and available actions for the package.</summary>
     [HttpGet("{packageName}"), Authorize("productmanager:access")]

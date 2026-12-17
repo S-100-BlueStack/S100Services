@@ -2,7 +2,7 @@ import {
   packageStatusColorConfig,
   statusColorConfig,
 } from "../../../shared/config/colorsConfig.js";
-import { normalizeEncPackageStatus } from "../../dataSources/domain/encPackageStatus.js";
+import { normalizePackageDisplayStatus } from "../../dataSources/domain/encPackageStatus.js";
 
 const DEFAULT_FILL_ALPHA = 0.15;
 const DEFAULT_OUTLINE_ALPHA = 0.7;
@@ -36,7 +36,7 @@ export function getCorrectionSymbol(status, { fillAlpha = DEFAULT_FILL_ALPHA } =
 }
 
 export function getPackageCorrectionSymbol(status) {
-  const value = normalizeEncPackageStatus(status);
+  const value = normalizePackageDisplayStatus(status);
   const cfg = packageStatusColorConfig[value];
 
   // Do not show missing/unsupported backend status as Idle. A dashed neutral

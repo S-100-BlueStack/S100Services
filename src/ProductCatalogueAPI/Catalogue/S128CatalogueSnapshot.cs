@@ -84,6 +84,17 @@ internal sealed class S128CatalogueSnapshot
     /// <summary>Looks up the independently published ENC members from the same observation.</summary>
     internal (ElectronicProductVersion? S101, ElectronicProductVersion? S57) EncVersions(string source) => _encPairs.GetValueOrDefault(NormalizeName(source));
 
+    /// <summary>Read metadata without another native scan or mixing cache generations.</summary>
+    internal CatalogueMapMember[] MapMembers() => Members.Select(member => {
+        var product = Product(member.DatasetName, member.Specification)!;
+        var aoi = member.DatasetName == member.PackageName
+            && _aois.TryGetValue(NormalizeSpecification(member.Specification), out var rectangles)
+            ? rectangles.GetValueOrDefault(member.DatasetName) : null;
+        return new CatalogueMapMember(member, aoi,
+            product.specificUsage is { } usage ? Convert.ToInt32(usage) : null,
+            product.optimumDisplayScale is { } scale ? Convert.ToInt64(scale) : null);
+    }).ToArray();
+
     /// <summary>Returns a copy so callers cannot mutate the shared geometry index.</summary>
     internal Dictionary<string, string> Aois(string specification) => _aois.TryGetValue(NormalizeSpecification(specification), out var rectangles)
         ? new(rectangles, StringComparer.OrdinalIgnoreCase) : new(StringComparer.OrdinalIgnoreCase);

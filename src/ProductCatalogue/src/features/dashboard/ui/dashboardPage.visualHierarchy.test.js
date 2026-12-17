@@ -1,3 +1,4 @@
+import { formatDashboardStatus, getDashboardStatusTone } from "../domain/dashboardStatus.js";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
@@ -68,6 +69,8 @@ async function createHarness() {
       createActivityPagination = () => document.createElement("footer");
       ({ createSummaryCards, createActivityList, createDashboardGrid, activityFilterBar, createStatusPill, events });`,
     {
+      formatDashboardStatus,
+      getDashboardStatusTone,
       document,
       events,
       CustomEvent: class {

@@ -10,7 +10,7 @@ import { createDataSourceLifecycle } from "../services/dataSourceLifecycle.js";
 import { createDataSourceLoader } from "../services/dataSourceLoader.js";
 import { createTargetedProductStatusLoader } from "../services/targetedProductStatusLoader.js";
 import {
-  normalizeDataSourcePayload,
+  normalizeMapSourcePayload,
   normalizeTargetedElectronicStatus,
 } from "../services/dataSourceNormalizer.js";
 import { createDataSourceProductStateCoordinator } from "../services/dataSourceProductStateCoordinator.js";
@@ -39,7 +39,7 @@ export function createDataSourceRuntime({
     registry,
     persistence,
     loadSource: createDataSourceLoader(),
-    normalizeSource: normalizeDataSourcePayload,
+    normalizeSource: normalizeMapSourcePayload,
     loadTargetedStatus: createTargetedProductStatusLoader(),
     normalizeTargetedStatus: normalizeTargetedElectronicStatus,
     mapAdapter,

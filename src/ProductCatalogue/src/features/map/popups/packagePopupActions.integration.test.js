@@ -1628,51 +1628,104 @@ test("SevenCs failure stays visible after successful validation job reconciliati
   }
 });
 
-test("live S-102 popup reuses one clock, stops on disable and ignores the development fixture", async () => {
-  const h = createHarness({ readJobs: () => [] });
-  const requests = [];
-  globalThis.fetch = async (url) => {
-    requests.push(url);
-    const data = url.startsWith("/jobs")
-      ? []
-      : { Data: { DatasetName: "CELL", AvailableActions: ["Hold"] } };
-    return new Response(JSON.stringify(data), { headers: { "content-type": "application/json" } });
-  };
+test("live S-102 popup requests canonical detail only while connected, excluding fixtures", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const h = createHarness();
+  const observations = [];
+  const unregister = registerPopupSourceStatusRefreshHandler((observation) => {
+    observations.push(observation);
+    return { success: true };
+  });
   try {
     for (const isDevelopment of [true, false]) {
       const source = createDataSourceRegistry({
         isDevelopment,
         env: { VITE_ENABLE_S102: "true" },
       }).byId.get("s102");
-      const layer = { appSourceDefinition: source, visible: true };
+      const layer = {
+        appSourceDefinition: source,
+        appSourceId: source.id,
+        appProductType: source.productType,
+        customId: source.layerDefinitions[0].id,
+        visible: true,
+      };
       const graphic = {
         layer,
         attributes: {
           sourceId: source.id,
+          productType: source.productType,
+          productKey: "CELL",
           productIdentityKey: JSON.stringify([source.id, "CELL"]),
           datasetName: "CELL",
+          packageId: "11111111-1111-1111-1111-111111111111",
+          packageLifecycleLabel: "Idle",
         },
       };
       layer.graphics = [graphic];
       const element = createDataSourcePopupTemplate(source).content({ graphic });
+      assert.equal(observations.length, 0);
       h.doc.body.appendChild(element);
       h.notify();
       await h.settle();
       if (isDevelopment) {
-        assert.equal(element.querySelector(".popup-action-bar"), null);
-        assert.equal(requests.filter((url) => url.includes("S-102")).length, 0);
+        assert.equal(observations.length, 0);
       } else {
-        const clocks = [...h.intervals.values()].filter(({ ms }) => ms === 15000);
-        assert.equal(clocks.length, 1);
-        assert.equal(requests.filter((url) => url.includes("S-102")).length, 2);
+        assert.equal(element.querySelector(".popup-action-bar"), null);
+        assert.deepEqual(observations, [{ sourceId: "s102", datasetName: "CELL" }]);
+        t.mock.timers.tick(30_000);
+        await h.settle();
+        assert.equal(observations.length, 2);
         layer.visible = false;
-        clocks[0].callback();
-        assert.equal([...h.intervals.values()].filter(({ ms }) => ms === 15000).length, 0);
+        t.mock.timers.tick(60_000);
+        await h.settle();
+        assert.equal(observations.length, 2);
       }
       element.remove();
       h.notify();
     }
+    assert.deepEqual(h.requests, []);
   } finally {
+    unregister();
+    h.destroy();
+  }
+});
+
+test("canonical ENC popup polls only its package and stops on close", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const h = createHarness();
+  const observations = [];
+  let pending;
+  const unregister = registerPopupSourceStatusRefreshHandler((observation) => {
+    observations.push(observation);
+    pending = Promise.withResolvers();
+    return pending.promise;
+  });
+  try {
+    const attributes = h.graphic.attributes;
+    attributes.packageId = "11111111-1111-1111-1111-111111111111";
+    attributes.workUnitStatus.lifecycleStatus = "Validating";
+    attributes.workUnitStatus.packageStatus = 9;
+    h.open();
+    await h.settle();
+    assert.deepEqual(observations, [{ sourceId: "s101", datasetName: "PRIMARY" }]);
+    t.mock.timers.tick(90_000);
+    await h.settle();
+    assert.equal(observations.length, 1);
+    pending.resolve({ success: false });
+    await h.settle();
+    t.mock.timers.tick(30_000);
+    await h.settle();
+    assert.equal(observations.length, 2);
+    // Closing during an outstanding read cannot restart its timer.
+    h.close();
+    pending.resolve({ success: true });
+    await h.settle();
+    t.mock.timers.tick(90_000);
+    await h.settle();
+    assert.equal(observations.length, 2);
+    assert.deepEqual(h.requests, []);
+  } finally {
+    unregister();
     h.destroy();
   }
 });

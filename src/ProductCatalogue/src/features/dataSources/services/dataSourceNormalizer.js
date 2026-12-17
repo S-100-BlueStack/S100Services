@@ -1,3 +1,4 @@
+import { normalizePackageMapEntry, readPackageMapFeatures } from "./packageMapNormalizer.js";
 import { readBathymetricSurfaceAoiFeatures } from "./bathymetricSurfaceAoi.js";
 import { normalizeWorkUnitMetadata } from "../../data/normalizers/workUnitMetadata.js";
 import { normalizeElectronicProductStatus } from "../domain/electronicProductStatus.js";
@@ -9,6 +10,13 @@ import {
   resolveStableProductKey,
   serializeProductIdentity,
 } from "../domain/productIdentity.js";
+
+// Main Map uses its own transport; targeted workspace AOIs retain their existing contract.
+export function normalizeMapSourcePayload(rawPayload, source) {
+  return source?.loader?.contract === "package-map"
+    ? normalizeEsriFeatures(readPackageMapFeatures(rawPayload, source), source)
+    : normalizeDataSourcePayload(rawPayload, source);
+}
 
 export function normalizeDataSourcePayload(rawPayload, source) {
   if (source?.normalizer?.type === "electronic-aoi") {
@@ -351,6 +359,9 @@ function readPackageStatusMessage(payload) {
 // The targeted endpoint returns the same AOI status attributes without geometry.
 // Require a complete, coherent package projection before publishing any member state.
 export function normalizeTargetedElectronicStatus(payload, source, requestedDatasetName) {
+  if (source?.targetedStatus?.type === "package-detail") {
+    return normalizePackageMapEntry(payload, source, requestedDatasetName).attributes;
+  }
   if (source?.normalizer?.type !== "electronic-aoi" || source?.workUnit?.kind !== "package") {
     throw new Error("The source does not support targeted package status.");
   }

@@ -18,7 +18,10 @@ export function createPackagePopupPresentation({
 } = {}) {
   if (!isCurrentPackagePopupContext(productContext, attributes, graphic)) return null;
 
-  const projection = validateWorkflowPresentation(workflowPresentation, productContext, attributes);
+  const projection =
+    attributes.workUnitStatus?.lifecycleStatus !== undefined
+      ? null
+      : validateWorkflowPresentation(workflowPresentation, productContext, attributes);
   const paused = projection?.paused;
   const workflowStatus = normalizeElectronicProductStatus(
     attributes.workUnitStatus?.workflowStatus

@@ -2,10 +2,10 @@ import { appendIcEncReportViewerAction } from "../../icEncReportViewer/ui/icEncR
 import { appendValidationViewerAction } from "../../validationViewer/ui/validationViewerAction.js";
 import { buildAnalyzeUrl } from "../../analyze/routing/analyzeRoute.js";
 import { fetchDashboardValidationReports } from "../services/dashboardValidationReports.js";
-import { loadStatuses } from "../../data/stores/statusStore.js";
 import { noticeError } from "../../notices/services/noticeService.js";
 import { buildReviewUrl } from "../../review/routing/reviewRoute.js";
-import { fetchProductHistory } from "../../timeline/api/productHistoryApi.js";
+import { fetchDashboardProductHistory } from "../services/dashboardHistory.js";
+import { formatDashboardStatus, getDashboardStatusTone } from "../domain/dashboardStatus.js";
 import {
   createProductHistoryBanner,
   createProductHistoryEventList,
@@ -54,7 +54,7 @@ const DASHBOARD_METRIC_HELP = {
   specification:
     "Events and unique Products by specification in the filtered range. Package members are counted separately.",
   workflow:
-    "Current Product tracks, independent of the date range. Export / validate: exporting or validating. At IC-ENC: in transit. Paused: frozen tracks.",
+    "Current Products, independent of the date range. Export / validate includes changes detected, exporting, exported and validating, not a count of active jobs. At IC-ENC: in transit. Paused: held Products.",
   reports:
     "Stored files in the date and Product scope. Validation files include reports and diagnostics, not validation runs.",
 };
@@ -79,7 +79,6 @@ let dashboardHistoryState = createDashboardHistoryState();
 let dashboardReportPanelState = createDashboardReportPanelState();
 let dashboardReportPanelPage = null;
 let dashboardHistoryKeyboardHandlersRegistered = false;
-let dashboardHistoryLookupLoadPromise = null;
 let dashboardTrendsExpanded = false;
 let lastRenderArgs = null;
 
@@ -1547,10 +1546,15 @@ function createActivityDetails(activity) {
 
 function createStatusPill(status, severity) {
   const pill = document.createElement("span");
-  pill.className = status
-    ? `pc-dashboard-status-pill is-${status} is-${severity}`
-    : "pc-dashboard-status-pill";
-  pill.textContent = status ? toTitleCase(status) : "Unknown";
+  const tone = getDashboardStatusTone(status);
+  const classes = ["pc-dashboard-status-pill"];
+  if (status) {
+    classes.push(`is-${status}`, `is-${severity}`);
+    if (tone === "active" && status !== "active") classes.push("is-active");
+    if (tone === "positive" && status !== "completed") classes.push("is-completed");
+  }
+  pill.className = classes.join(" ");
+  pill.textContent = formatDashboardStatus(status);
   return pill;
 }
 
@@ -1736,21 +1740,6 @@ function ensureDashboardHistoryKeyboardHandlers() {
   });
 }
 
-function ensureDashboardHistoryLookupsLoaded() {
-  if (dashboardHistoryLookupLoadPromise) {
-    return dashboardHistoryLookupLoadPromise;
-  }
-
-  const request = loadStatuses();
-  dashboardHistoryLookupLoadPromise = request;
-  void request.catch(() => {
-    if (dashboardHistoryLookupLoadPromise === request) {
-      dashboardHistoryLookupLoadPromise = null;
-    }
-  });
-  return request;
-}
-
 function createDashboardHistoryState() {
   return {
     isOpen: false,
@@ -1811,12 +1800,7 @@ async function openDashboardHistory(activityOrDatasetName) {
   rerenderDashboardPage();
 
   try {
-    await ensureDashboardHistoryLookupsLoaded();
-    if (dashboardHistoryState.requestId !== requestId) {
-      return;
-    }
-
-    const history = await fetchProductHistory(normalizedDatasetName);
+    const history = await fetchDashboardProductHistory(normalizedDatasetName);
 
     if (dashboardHistoryState.requestId !== requestId) {
       return;
@@ -2126,7 +2110,7 @@ async function openDashboardReports(activity, reportType) {
   // them and avoid an additional request; otherwise resolve Product-scoped files.
   if (linkedReports.length > 0) return;
   try {
-    const result = await fetchDashboardValidationReports(datasetName, { reportType });
+    const result = await fetchDashboardValidationReports(datasetName, { reportType, activity });
     if (dashboardReportPanelState.requestId !== requestId || !page.isConnected) return;
     dashboardReportPanelState = {
       ...dashboardReportPanelState,
@@ -2678,7 +2662,7 @@ function createDashboardStatusChart(rows) {
   chart.setAttribute("role", "img");
   chart.setAttribute(
     "aria-label",
-    `Status distribution: ${rows.map((row) => `${toTitleCase(row.label)} ${row.count}`).join(", ")}`
+    `Status distribution: ${rows.map((row) => `${formatDashboardStatus(row.label)} ${row.count}`).join(", ")}`
   );
 
   const total = sumSummaryRowCounts(rows);
@@ -2712,10 +2696,7 @@ function getDashboardChartTone(value, filterKey) {
   const normalized = String(value).trim().toLowerCase();
   if (filterKey === "type") return getDashboardOperationTone(normalized);
   if (filterKey !== "status") return "neutral";
-  if (["failed", "error", "rejected"].includes(normalized)) return "danger";
-  if (normalized === "active") return "active";
-  if (normalized === "completed") return "positive";
-  return "neutral";
+  return getDashboardStatusTone(normalized);
 }
 
 function getDashboardOperationTone(value) {
@@ -2754,9 +2735,8 @@ function createSummaryRow({ row, filterKey, filters, maxCount }) {
   item.className = `pc-dashboard-breakdown-row is-actionable is-${tone}`;
   item.classList.toggle("is-active", isActive);
   item.setAttribute("aria-pressed", String(isActive));
-  item.title = isActive
-    ? `Clear ${toTitleCase(row.label)} filter`
-    : `Filter activity by ${toTitleCase(row.label)}`;
+  const displayLabel = isStatus ? formatDashboardStatus(row.label) : toTitleCase(row.label);
+  item.title = isActive ? `Clear ${displayLabel} filter` : `Filter activity by ${displayLabel}`;
   item.addEventListener("click", () => {
     updateDashboardFilters(
       createDashboardSummaryRowFilterPatch(dashboardFilters, {
@@ -2768,7 +2748,7 @@ function createSummaryRow({ row, filterKey, filters, maxCount }) {
 
   const label = document.createElement("span");
   label.className = "pc-dashboard-breakdown-row__label";
-  label.textContent = toTitleCase(row.label);
+  label.textContent = displayLabel;
 
   const values = document.createElement("span");
   values.className = "pc-dashboard-breakdown-row__value";

@@ -516,10 +516,10 @@ exercise the projection of nonempty rows. See the [source contract](src/features
 
 BE-107 is implemented and manually verified against baseline `7eb0fe25e2a8d44b9e4da29cba280c8091a6f8cd` without a database or geodatabase schema change.
 
-The existing endpoint remains:
+The current PackageHistory-based endpoint is:
 
 ```http
-GET /electronicproducts/dashboard
+GET /dashboard
 ```
 
 The original `from` and optional `to` parameters remain unchanged. The following additive query parameters are supported:
@@ -546,7 +546,7 @@ Allowed filter values:
 
 Omitting `pageSize` preserves the previous complete filtered activity-list behavior for existing consumers. The Product Catalogue Dashboard sends `pageSize=50`.
 
-The response envelope remains additive. Existing summary and activity properties remain, while the response now also exposes:
+The current controller returns a DashboardResponse directly (camelCase JSON). The adapter also accepts the historical envelope. Persisted ENC Activity exposes Product History; Analyze and Review links remain false until their targeted AOI and package-detail contracts are aligned. The response exposes:
 
 ```json
 {
@@ -574,8 +574,7 @@ The following values always represent the complete filtered result, not only the
 - `Summary`;
 - `StatusSummary`;
 - `OperationSummary`;
-- `Paging.Total`;
-- `TotalHits`.
+- `Paging.Total`.
 
 `Paging.Returned` and `Activities` represent only the current page.
 
@@ -590,13 +589,13 @@ Timestamp DESC
 Id DESC
 ```
 
-The persisted `ProductRecord.Id` GUID is used as the activity ID when available. The cursor encodes the final timestamp/ID sort key and must be treated as opaque by consumers.
+The persisted PackageHistory event ID is serialized as the activity ID. The cursor encodes the final timestamp/ID sort key and must be treated as opaque by consumers.
 
 Normal next-page navigation must not duplicate an activity already returned on the previous page. Filter or range changes require the consumer to discard existing cursors and restart at the first page.
 
 ### Current execution boundary
 
-The first release continues to load the complete date-bounded JobTable history through `IProductRepository.GetHistoryAsync`. Mapping, filtering, complete-result summaries, and cursor page selection run in the API process.
+The current service reads date-bounded PackageHistory, CandidateDelivery and CandidateArtifact rows together with Package snapshots. It does not read the bounded Scheduler job list. Mapping, filtering, complete-result summaries, and cursor page selection run in the API process.
 
 This deliberately provides:
 

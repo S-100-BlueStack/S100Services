@@ -5,7 +5,12 @@ import { findPackageStatusMember } from "../../dataSources/domain/encPackageStat
 export function createPopupProductMetadataColumns(attributes, productContext) {
   const workUnit = productContext?.workUnit;
   if (workUnit?.kind === "package") {
-    return workUnit.members.map((member) => {
+    const members = workUnit.members.filter(
+      (member) =>
+        attributes?.workUnitStatus?.lifecycleStatus === undefined ||
+        attributes.workUnitMetadata?.members?.[member.key]
+    );
+    return members.map((member) => {
       const current = attributes?.workUnitMetadata?.members?.[member.key];
       const state = findPackageStatusMember(
         attributes?.workUnitStatus?.members,
@@ -17,7 +22,11 @@ export function createPopupProductMetadataColumns(attributes, productContext) {
         edition: current?.edition,
         update: current?.update,
         date: current?.issueDate,
-        status: normalizeElectronicProductStatus(state?.status),
+        status:
+          state?.lifecycleStatus !== undefined
+            ? state.status
+            : normalizeElectronicProductStatus(state?.status),
+        ...(state?.lifecycleStatus !== undefined ? { lifecycleStatus: state.lifecycleStatus } : {}),
         errorMessage: state?.errorMessage,
         validationArtifacts: [],
       };

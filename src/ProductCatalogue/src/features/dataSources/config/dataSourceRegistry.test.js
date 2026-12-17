@@ -23,7 +23,7 @@ test("registry preserves technical source IDs for package and workspace compatib
 
 test("electronic workspace resolution is targeted and only ENC has a Main-map loader", () => {
   const registry = createDataSourceRegistry();
-  assert.equal(registry.byId.get("s101").loader.path, "products/aoi?layer=ENC");
+  assert.equal(registry.byId.get("s101").loader.path, "packages/map?productSpecification=S-101");
   assert.equal(registry.byId.get("s57").loader, null);
   assert.equal(registry.byId.get("s57").persistence.persistSelection, false);
   for (const sourceId of ["s57", "s101"]) {
@@ -32,7 +32,8 @@ test("electronic workspace resolution is targeted and only ENC has a Main-map lo
     assert.equal(isWorkspaceAvailableDataSource(source), true);
   }
   assert.ok(
-    registry.definitions.every((source) => !source.loader?.path.includes("productSpecification="))
+    registry.definitions.filter((source) => source.loader?.path.includes("productSpecification="))
+      .length === 1
   );
 });
 

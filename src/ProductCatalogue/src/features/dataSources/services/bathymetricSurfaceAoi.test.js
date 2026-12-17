@@ -5,7 +5,7 @@ import { createDataSourceRegistry } from "../config/dataSourceRegistry.js";
 import { normalizeDataSourcePayload } from "./dataSourceNormalizer.js";
 
 const registry = createDataSourceRegistry({ env: { VITE_ENABLE_S102: "true" } });
-const source = registry.byId.get("s102");
+const source = { ...registry.byId.get("s102"), normalizer: { type: "bathymetric-surface-aoi" } };
 const rectangle = {
   rings: [
     [

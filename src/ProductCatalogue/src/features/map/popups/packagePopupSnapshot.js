@@ -10,6 +10,7 @@ export function createPackagePopupSnapshotSynchronization({
   const layer = graphic?.layer;
   const source = layer?.appSourceDefinition;
   const identityKey = graphic?.attributes?.productIdentityKey;
+  const packageId = graphic?.attributes?.packageId;
   const isCurrent = () => {
     const attributes = graphic?.attributes;
     const graphics = layer?.graphics?.toArray?.() ?? layer?.graphics;
@@ -23,6 +24,7 @@ export function createPackagePopupSnapshotSynchronization({
       attributes?.sourceId === productContext?.sourceId &&
       attributes?.productKey === productContext?.productKey &&
       attributes?.productIdentityKey === identityKey &&
+      attributes?.packageId === packageId &&
       sameDataset(attributes?.datasetName, productContext?.datasetName)
     );
   };

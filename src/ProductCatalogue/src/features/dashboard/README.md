@@ -12,7 +12,7 @@ Implemented scope:
 
 - Dedicated `/dashboard` route.
 - Navbar link for Dashboard.
-- Backend endpoint integration through `GET electronicproducts/dashboard`.
+- Backend endpoint integration through `GET dashboard`.
 - Danish operational time handling through backend-provided `Europe/Copenhagen` range metadata.
 - Always-visible Danish local `From` and optional `To` date/time controls.
 - Compact Dashboard-owned date picker for date selection so month/year navigation stays predictable.
@@ -22,8 +22,8 @@ Implemented scope:
 - Compact icon-only `Refresh` reloads the currently applied range and retains an accessible name and hover help.
 - An adjacent `HH:MM` value represents only the most recent accepted successful Dashboard load.
 - Grouped overview of six operational metrics, with independent help and a Failed events filter.
-- Compact activity list with product links. Activity status labels fit on one line at the shared
-  typography scale; the status column reserves additional space without reducing text size.
+- Compact activity list with product links. Activity status labels use the shared
+  typography scale and can wrap within their existing column.
   Narrow layouts retain horizontal scrolling in the existing Activity table wrapper.
 - Debounced server-side search.
 - Server-side filters for type, status, importance, reports and product.
@@ -43,9 +43,9 @@ Implemented scope:
   are unchanged.
 - Dashboard History panel shows selected activity context above the product timeline.
 - Dashboard highlights the activity row whose `History` action opened the panel.
-- Dashboard History panel loads product state lookups before normalizing backend history so numeric status IDs render as status names.
+- Dashboard History uses the current Product-scoped PackageHistory response without the retired Product-state lookup.
 - Dashboard History panel uses the shared collapsed Product History event renderer.
-- Backend activity classification maps raw product states into dashboard-oriented activity type, status, severity and title values.
+- Backend activity projection retains recorded operations and LifecycleStatus names.
 - Direct report URLs when supplied and on-demand artifact-history downloads for electronic Product report links.
 
 ## PC-UX-POLISH-01D presentation (accepted)
@@ -67,12 +67,12 @@ their existing contracts. The accepted commit includes the local Activity table 
 The frontend calls:
 
 ```http
-GET electronicproducts/dashboard?from=2026-07-07
-GET electronicproducts/dashboard?from=2026-07-01
-GET electronicproducts/dashboard?from=2026-07-01T08:15:00
-GET electronicproducts/dashboard?from=2026-07-01T08:15:00&to=2026-07-07T16:45:00
-GET electronicproducts/dashboard?from=2026-07-01&search=failed&type=export&pageSize=50
-GET electronicproducts/dashboard?from=2026-07-01&pageSize=50&cursor={continuationToken}
+GET dashboard?from=2026-07-07
+GET dashboard?from=2026-07-01
+GET dashboard?from=2026-07-01T08:15:00
+GET dashboard?from=2026-07-01T08:15:00&to=2026-07-07T16:45:00
+GET dashboard?from=2026-07-01&search=failed&type=export&pageSize=50
+GET dashboard?from=2026-07-01&pageSize=50&cursor={continuationToken}
 ```
 
 Range query values are sent in Danish operational time. The Dashboard header always shows `From` and optional `To` date/time fields.
@@ -96,71 +96,29 @@ Supported additive query parameters:
 
 The frontend sends the selected Dashboard page size as `pageSize`, using 50 when no valid browser preference exists. Supported UI values are 25, 50, 100, and 200. Page size is intentionally not encoded in the Dashboard route URL. Omitting `pageSize` preserves the legacy full-list response behavior for existing consumers. A cursor is valid only together with `pageSize`.
 
-Default ordering is deterministic: `Timestamp DESC`, then immutable activity `Id DESC`. FI-010 adds the alternate orderings and sort-aware cursor contract documented below. The current activity ID uses the persisted `ProductRecord.Id` GUID when available. The cursor is opaque to consumers and represents the final sort key on the returned page.
+Default ordering is deterministic: `Timestamp DESC`, then immutable activity `Id DESC`. FI-010 adds the alternate orderings and sort-aware cursor contract documented below. The current activity ID is the persisted PackageHistory event ID serialized as a string. The cursor is opaque to consumers and represents the final sort key on the returned page.
 
-Expected payload shape:
+Current payload excerpt (shown with accepted PascalCase property spelling; the API emits camelCase):
 
 ```json
 {
-  "Success": true,
-  "Data": {
-    "GeneratedAt": "2026-07-08T12:15:00+02:00",
-    "Range": {
-      "From": "2026-07-07T00:00:00+02:00",
-      "To": "2026-07-08T12:15:00+02:00",
-      "TimeZone": "Europe/Copenhagen"
-    },
-    "Summary": {
-      "TotalActivities": 42,
-      "ProductsTouched": 18,
-      "ImportantChanges": 6,
-      "FailedOperations": 2,
-      "ReportsAvailable": 9
-    },
-    "StatusSummary": [
-      { "Status": "active", "Count": 12 },
-      { "Status": "completed", "Count": 8 },
-      { "Status": "failed", "Count": 2 }
-    ],
-    "OperationSummary": [
-      { "Type": "export", "Count": 12, "Failed": 1 },
-      { "Type": "freeze", "Count": 4, "Failed": 0 }
-    ],
-    "Paging": {
-      "PageSize": 50,
-      "Returned": 50,
-      "Total": 142,
-      "HasMore": true,
-      "NextCursor": "opaque-token"
-    },
-    "FilterOptions": {
-      "Types": [{ "Value": "export", "Label": "Export" }],
-      "Statuses": [{ "Value": "failed", "Label": "Failed" }],
-      "Products": [{ "Value": "101DK0040943E", "Label": "101DK0040943E" }]
-    },
-    "Activities": [
-      {
-        "Id": "activity-123",
-        "Timestamp": "2026-07-08T07:45:00+02:00",
-        "DatasetName": "101DK0040943E",
-        "ProductName": "101DK0040943E",
-        "Type": "validation",
-        "Severity": "critical",
-        "Title": "Product rejected",
-        "Description": "The product was rejected by validation.",
-        "Status": "failed",
-        "Actor": "DOMAIN\\user",
-        "Links": {
-          "Review": true,
-          "Analyze": true,
-          "History": true,
-          "IcEncReports": [],
-          "InternalValidationReports": []
-        },
-        "Details": [{ "Label": "Source state", "Value": "Rejected" }]
-      }
-    ]
-  }
+  "Activities": [
+    {
+      "Id": "123",
+      "Timestamp": "2026-07-08T07:45:00+02:00",
+      "DatasetName": "101DK0040943E",
+      "PackageName": "101DK0040943E",
+      "ProductSpecification": "S-101",
+      "Type": "Export",
+      "Title": "Export",
+      "Status": "Exported",
+      "Severity": "info",
+      "Links": { "Review": true, "Analyze": true, "History": true }
+    }
+  ],
+  "Summary": { "TotalActivities": 42, "FailedOperations": 2 },
+  "OperationalHealth": { "Products": 18, "Held": 1, "Processing": 4 },
+  "Paging": { "PageSize": 50, "Returned": 42, "Total": 42, "HasMore": false }
 }
 ```
 
@@ -174,22 +132,9 @@ last-successful-load timestamp and displays the existing error state.
 
 ## Activity classification
 
-Dashboard activity classification is owned by the backend endpoint. The backend owns Dashboard classification, filtering, sorting and paging. The frontend normalizes and renders the supplied activity order without duplicating source-state mapping rules.
+The API reads persisted PackageHistory events, not Scheduler job observations. Type and title are the recorded operation. Status is the exact LifecycleStatus name: Idle, ChangesDetected, Exporting, Exported, Validating, ReadyForDistribution, InTransit, AcceptedForDistribution, Cataloguing, Error or Rejected. Dashboard renders readable labels and uses case-insensitive server tokens for filtering. Unknown states remain neutral; legacy Active/Completed/Failed presentation is retained for existing synthetic/compatibility data. Status does not assert a job or delivery outcome.
 
-Current intended classification examples:
-
-```txt
-ProductState.Exported  -> Type: export,     Status: completed, Severity: normal
-ProductState.Frozen    -> Type: freeze,     Status: active,    Severity: important
-ProductState.InTransit -> Type: send,       Status: active,    Severity: normal
-ProductState.Rejected  -> Type: validation, Status: failed,    Severity: critical
-ProductState.Idle      -> Type: lifecycle,  Status: idle,      Severity: normal
-```
-
-The source backend state can still appear in activity details as `Source state` for traceability.
-Missing or unsupported Activity status displays as neutral `Unknown` in the Activity table
-and History context. Such rows contribute no fallback status option. Server-supplied options,
-counts and the reported status of valid rows remain authoritative.
+Summary counts are calculated before cursor paging. Operational health counts Products rather than jobs or aggregate Packages; Held counts Products held through their Package. Processing includes ChangesDetected, Exporting, Exported and Validating. Live distribution counts are based on persisted delivery decisions, not lifecycle names.
 
 ## Range builder
 
@@ -354,7 +299,7 @@ The activity-row `History` action opens a route-local panel in the Dashboard rig
 The panel reuses the existing product history API and renderers:
 
 ```js
-fetchProductHistory(datasetName);
+fetchDashboardProductHistory(datasetName);
 createProductHistorySummary(history);
 createProductHistoryEventList(history.events);
 ```
@@ -369,13 +314,13 @@ Behavior:
 - A compact selected-activity context card is shown above the product history timeline.
 - The panel header/close area is sticky within the panel.
 - Loading, empty and error states stay inside the panel content area and keep the panel header available.
-- Product state lookups are loaded before history normalization so backend status IDs render as status names.
+- History renders recorded event status, timestamp, actor and exact candidate revision when present.
 - Product history events are collapsed by default.
 - Collapsed event rows show only the title, timestamp and short description.
 - Details such as previous status, new status and source state are revealed only when the user expands a row.
 - The Dashboard panel does not pin, auto-close on popup state, or interact with Product Collection.
-- A failed product-state lookup is not cached permanently. A later explicit History open retries the lookup; concurrent opens share the pending request, and a successful lookup remains cached.
-- Closing History or selecting another activity invalidates older lookup and History results. An obsolete lookup must not initiate a new History request or show a stale error notice.
+- A failed History request can be retried on a later explicit open.
+- Closing History or selecting another activity invalidates older History results and notices.
 
 History panel guidance:
 
@@ -803,3 +748,21 @@ direction. Calendar navigation icons, exact chart values, breakdown filter effec
 unavailable report reasons and explicit metric help retain their existing purpose.
 The report tile heading carries the file identity, and its Download link includes
 the identity in its accessible name.
+
+## PC-SCHEDULER-DASHBOARD-01 (candidate)
+
+The current route is GET /dashboard. Persisted ENC member activity rows expose History.
+Review and Analyze remain disabled: the targeted AOI returns raw Esri geometry, and
+Product detail returns an individual Product rather than the package-member projection
+required by the workspace resolver. Do not infer identity or relax membership validation.
+Other specifications remain disabled. Target workspace resolution and authorization
+remain with their existing owners. No new Scheduler polling, global job totals, actions,
+or endpoints are introduced. Long lifecycle labels wrap within the existing status column.
+
+The Dashboard report fallback for current ENC activity rows reads GET /products/{datasetName}/artifacts
+on demand and uses the exact /artifacts/{artifactId}/download route. These are Product-scoped
+files, not proof of activity-specific ownership. Existing report viewers retain exact URL/ID
+validation and accept the current plural route alongside the legacy spelling. Other consumers'
+history and artifact retrieval remain unchanged. The artifact service and repository query
+were verified from committed source to filter by the exact persisted Product dataset name.
+Confirm actual downloads and viewer behavior with real test data during local acceptance.

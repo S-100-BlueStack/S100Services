@@ -846,10 +846,10 @@ body.pc-dashboard-route #header .header-action-group--refresh {
   overflow-wrap: anywhere;
 }
 
-/* The table owns enough column width for its normalized, single-word statuses. */
+/* Lifecycle labels can contain several words; keep them within the existing column. */
 .pc-dashboard-activity-table .pc-dashboard-status-pill {
-  white-space: nowrap;
-  overflow-wrap: normal;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .pc-dashboard-status-pill.is-failed,

@@ -85,6 +85,12 @@ internal sealed class S128SurfaceCatalogue : IS128Catalogue, IDisposable
     }, token);
 
     /// <inheritdoc/>
+    public IReadOnlyList<CatalogueMapMember> MapMembers(CancellationToken token) {
+        token.ThrowIfCancellationRequested();
+        return _cache.Read().MapMembers();
+    }
+
+    /// <inheritdoc/>
     public Task<Dictionary<string, string>> GetDatasetAOIs(string specification, CancellationToken token = default) {
         token.ThrowIfCancellationRequested();
         return Task.FromResult(_cache.Read().Aois(specification));

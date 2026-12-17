@@ -65,11 +65,11 @@ function normalizeOperationalHealth(value) {
     return null;
   }
   return {
-    tracks: readCount(value, "tracks"),
+    tracks: readCount(value, "products") ?? readCount(value, "tracks"),
     openErrors: readCount(value, "openErrors"),
     processing: readCount(value, "processing"),
     awaitingIcEnc: readCount(value, "awaitingIcEnc"),
-    paused: readCount(value, "paused"),
+    paused: readCount(value, "held") ?? readCount(value, "paused"),
     asOfUtc: readDate(value, "asOfUtc"),
   };
 }

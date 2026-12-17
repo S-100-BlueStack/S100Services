@@ -4,8 +4,9 @@ import {
 } from "../../../shared/config/colorsConfig.js";
 import {
   getEncPackageStatusLabel,
-  normalizeEncPackageStatus,
+  normalizePackageDisplayStatus,
 } from "../../dataSources/domain/encPackageStatus.js";
+import { packageLifecycleLabel } from "../../dataSources/domain/packageLifecycle.js";
 import {
   resolveGraphicSymbolization,
   WORK_UNIT_PACKAGE_STATUS_SYMBOLIZATION,
@@ -18,11 +19,15 @@ export function resolveGraphicStatusPresentation(graphic) {
     resolveGraphicSymbolization(graphic)?.type === WORK_UNIT_PACKAGE_STATUS_SYMBOLIZATION.type;
 
   if (isPackage) {
-    const status = normalizeEncPackageStatus(graphic?.attributes?.workUnitStatus?.packageStatus);
+    const observation = graphic?.attributes?.workUnitStatus;
+    const status = normalizePackageDisplayStatus(observation?.packageStatus);
     return {
       isPackage: true,
       status,
-      label: getEncPackageStatusLabel(status),
+      label:
+        observation?.lifecycleStatus !== undefined
+          ? packageLifecycleLabel(observation)
+          : getEncPackageStatusLabel(status),
       colors: packageStatusColorConfig[status] ?? null,
     };
   }

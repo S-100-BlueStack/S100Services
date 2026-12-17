@@ -12,6 +12,9 @@ const options = Object.freeze([
 // describe reserved work, so this projection says nothing about worker execution.
 export function projectEncPackageMapState(attributes, workUnit) {
   const observation = attributes?.workUnitStatus;
+  if (observation?.lifecycleStatus !== undefined) {
+    return { value: String(observation.packageStatus ?? "unknown"), activity: null };
+  }
   const status = normalizeEncPackageStatus(observation?.packageStatus);
   if (status !== 0) {
     return { value: status === undefined ? "unknown" : String(status), activity: null };

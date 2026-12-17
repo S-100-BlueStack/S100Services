@@ -15,6 +15,8 @@ public interface IS128Catalogue
     Task<bool> HasBathymetricRegistrationAsync(BathymetricRegistrationIdentity identity, CancellationToken token);
     /// <summary>Requires the exact accepted ENC identities and hashes in the native attachment.</summary>
     Task<bool> HasEncRegistrationAsync(EncEvidence evidence, CancellationToken token);
+    /// <summary>Reads map metadata and membership from one cached observation.</summary>
+    IReadOnlyList<CatalogueMapMember> MapMembers(CancellationToken token);
     /// <summary>WGS84 rectangles for the requested electronic product specification.</summary>
     Task<Dictionary<string, string>> GetDatasetAOIs(string specification, CancellationToken token = default);
     /// <summary>Stored boundary in its original spatial reference.</summary>
@@ -23,3 +25,6 @@ public interface IS128Catalogue
 
 /// <summary>Read-back evidence for an accepted ENC edit, independent of the persistent package identifier.</summary>
 public sealed record EncEvidence(Guid S101CandidateId, Guid S57CandidateId, string DatasetName, string SourceSha256, string IndexSha256, string SignatureSha256);
+
+/// <summary>Metadata and geometry belonging to an exact member of one catalogue observation.</summary>
+public sealed record CatalogueMapMember(CatalogueMember Member, string? Aoi, int? SpecificUsage, long? OptimumDisplayScale);

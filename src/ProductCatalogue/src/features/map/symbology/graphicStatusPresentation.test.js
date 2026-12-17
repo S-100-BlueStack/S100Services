@@ -6,7 +6,10 @@ import {
   statusColorConfig,
 } from "../../../shared/config/colorsConfig.js";
 import { createDataSourceRegistry } from "../../dataSources/config/dataSourceRegistry.js";
-import { readBathymetricSurfaceStatus } from "../../dataSources/domain/bathymetricSurfaceStatus.js";
+import {
+  lifecyclePackageStatus,
+  packageLifecycleLabel,
+} from "../../dataSources/domain/packageLifecycle.js";
 import { WORK_UNIT_PACKAGE_STATUS_SYMBOLIZATION } from "./correctionSymbolResolver.js";
 import { resolveGraphicStatusPresentation } from "./graphicStatusPresentation.js";
 
@@ -51,14 +54,15 @@ test("Ordinary Product presentation continues to use ProductState and its color"
 function bathymetricSurfaceGraphic(value) {
   const registry = createDataSourceRegistry({ env: { VITE_ENABLE_S102: "true" } });
   const source = registry.byId.get("s102");
-  const { status, label } = readBathymetricSurfaceStatus(value);
+  const observation = {
+    lifecycleStatus: value,
+    packageStatus: lifecyclePackageStatus(value, false),
+  };
   return {
     layer: { appSourceDefinition: source },
     attributes: {
-      bathymetricSurfaceStatus: status,
-      bathymetricSurfaceStatusLabel: label,
-      status: 15,
-      workUnitStatus: { packageStatus: 4 },
+      packageLifecycleLabel: packageLifecycleLabel(observation),
+      workUnitStatus: observation,
     },
   };
 }
@@ -73,25 +77,22 @@ test("S-102 Idle uses the ENC Idle header tone without supplying an outline colo
   });
 });
 
-test("S-102 header tones follow external state changes and keep their original labels", () => {
-  const graphic = bathymetricSurfaceGraphic("Idle");
-  for (const [status, header] of [
-    ["Idle", statusColorConfig[1].header],
-    ["Exporting", statusColorConfig[9].header],
-    ["Error", statusColorConfig[15].header],
-    ["ReadyForDistribution", statusColorConfig[11].header],
-    ["Sending", statusColorConfig[6].header],
-    ["Submitted", statusColorConfig[6].header],
-    ["DeliveryNeedsReview", packageStatusColorConfig[5].header],
-    ["Unknown", null],
+test("S-102 header tones follow canonical package lifecycle and remain header-only", () => {
+  for (const [status, group] of [
+    ["Idle", 0],
+    ["Exporting", 9],
+    ["Error", 4],
+    ["ReadyForDistribution", 2],
+    ["InTransit", 3],
+    ["Rejected", 7],
+    ["Future", undefined],
   ]) {
-    const state = readBathymetricSurfaceStatus(status);
-    graphic.attributes.bathymetricSurfaceStatus = state.status;
-    graphic.attributes.bathymetricSurfaceStatusLabel = state.label;
+    const graphic = bathymetricSurfaceGraphic(status);
+    const header = packageStatusColorConfig[group]?.header;
     assert.deepEqual(resolveGraphicStatusPresentation(graphic), {
       isPackage: false,
       status: null,
-      label: state.label,
+      label: packageLifecycleLabel(graphic.attributes.workUnitStatus),
       colors: header ? { header } : null,
     });
   }

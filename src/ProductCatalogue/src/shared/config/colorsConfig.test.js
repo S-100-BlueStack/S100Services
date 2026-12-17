@@ -17,9 +17,10 @@ const EXPECTED_STATUS_RGB = Object.freeze({
   13: "95,125,105",
   14: "130,130,130",
   15: "220,45,45",
+  16: "125,95,190",
 });
 
-test("status palette covers the current ProductStatus IDs without retired gaps", () => {
+test("status palette covers the legacy ProductStatus IDs and the local Cataloguing display ID", () => {
   assert.deepEqual(
     Object.keys(statusColorConfig).map(Number),
     Object.keys(EXPECTED_STATUS_RGB).map(Number)

@@ -56,6 +56,7 @@ export function createPopupActionGroups({
     action.isCurrent = isCurrent;
     const enabled =
       isPackage &&
+      resolvedAttributes.workUnitStatus?.lifecycleStatus === undefined &&
       action.availability.backendAuthorized === true &&
       typeof packageActions?.invoke === "function";
     if (isPackage && actionState && !enabled) {

@@ -13,6 +13,15 @@ namespace ProductCatalogueAPI.Services.Dashboard;
 /// </summary>
 public static class DashboardReportingProjector
 {
+    /// <summary>Advertises only the supported Product History navigation for persisted ENC activity.</summary>
+    public static DashboardActivityLinksResponse CreateActivityLinks(DashboardActivityResponse activity)
+    {
+        if (string.IsNullOrWhiteSpace(activity.DatasetName)) return new();
+        var enc = activity.ProductSpecification is ProductSpecificationNames.S57 or ProductSpecificationNames.S101;
+        // Workspace resolution still requires the legacy identity-bearing AOI and package detail contracts.
+        return new() { History = enc };
+    }
+
     private static readonly HashSet<string> ReportKinds = new(StringComparer.Ordinal)
     {
         nameof(ProductArtifactKind.IcEncReport),

@@ -114,3 +114,37 @@ test("Dashboard IC-ENC lookup rejects missing capability and does not fetch arti
   );
   assert.equal(h.calls.filter(([type]) => type === "artifacts").length, 0);
 });
+
+test("package activity reports use the actual Product-scoped artifact endpoint and exact download route", async () => {
+  const id = "11111111-1111-4111-8111-111111111111";
+  const activity = {
+    datasetName: name,
+    packageName: name,
+    productSpecification: "S-101",
+    links: { history: true },
+  };
+  const calls = [];
+  const result = await fetchDashboardValidationReports(name, {
+    activity,
+    reportType: "ic-enc",
+    get: async (path) => {
+      calls.push(path);
+      return [
+        { artifactId: id, candidateId: "candidate", kind: "IcEncReport", fileName: "report.zip" },
+      ];
+    },
+    resolveProduct: () => assert.fail("Unnecessary AOI resolution"),
+  });
+  assert.deepEqual(calls, ["products/Harbour%20primary/artifacts"]);
+  assert.equal(result.reports[0].artifact.datasetName, name);
+  assert.equal(result.reports[0].artifact.candidateId, "candidate");
+  assert.ok(result.reports[0].url.endsWith(`/artifacts/${id}/download`));
+  assert.equal(result.reports[0].artifact.originalReportUrl, `/artifacts/${id}/download`);
+  await assert.rejects(
+    fetchDashboardValidationReports(name, {
+      activity: { ...activity, productSpecification: "S-102" },
+      get: () => assert.fail("Unsupported source"),
+    }),
+    /not available/
+  );
+});

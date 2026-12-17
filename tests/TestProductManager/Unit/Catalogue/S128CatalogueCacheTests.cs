@@ -179,6 +179,22 @@ public sealed class S128CatalogueCacheTests
         Assert.Null(snapshot.Boundary("UNKNOWN", "S-102"));
     }
 
+    [Fact]
+    public void MapMembersKeepMetadataAndPrimaryGeometryInTheSameObservation() {
+        var source = Entry("F101", Source, "S-101", 3, 5);
+        source.Product.specificUsage = 4;
+        source.Product.optimumDisplayScale = 90000;
+        var snapshot = new S128CatalogueSnapshot([
+            source, Entry("F057", Target, "S-57", 6, 2, Mapping)
+        ], [new(Source, "S-101", "rectangle", "footprint"), new(Target, "S-57", "peer rectangle", null)]);
+        var rows = snapshot.MapMembers();
+        var primary = Assert.Single(rows, row => row.Member.DatasetName == Source);
+        Assert.Equal("rectangle", primary.Aoi);
+        Assert.Equal(4, primary.SpecificUsage);
+        Assert.Equal(90000L, primary.OptimumDisplayScale);
+        Assert.Null(Assert.Single(rows, row => row.Member.DatasetName == Target).Aoi);
+    }
+
     private static S128CatalogueSnapshot Snapshot(int sourceEdition, string target, int targetEdition) => new([
         Entry("F101", Source, "S-101", sourceEdition, 5), Entry("F057", target, "S-57", targetEdition, 2, Mapping)
     ], [new(Source, "S-101", "rectangle", "footprint")]);

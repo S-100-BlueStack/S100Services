@@ -1,5 +1,7 @@
 # Popup actions
 
+PC-CONTRACT-MAP-01 and its correction: ENC and live S-102 Main Map use the package map projection and read canonical package detail through targeted source reconciliation. Open, current popups repeat the read after the 30-second source cooldown; closed, superseded or hidden sessions do not initiate further reads. Workflow actions are disabled until contract reconciliation; the older session described below remains for its legacy tests and deferred workspace paths. The current Main Map contract is documented in [data sources](../../dataSources/README.md).
+
 The current shared popup-action presentation is FI-029, committed at
 `dbc1466400d18b92d5589d8d7392bd27ae6be86c`. Historical package foundation
 and normalized workflow notes describe earlier integration stages; where those notes
@@ -814,11 +816,12 @@ identity during normalization, so the existing viewer can verify the exact owner
 
 ## S-102 Main Map popup
 
-The registry declares the read-only S-102 popup and its displayed fields. The source adapter
-provides the canonical Product name, external export status label and optional candidate edition.
-The rendered body updates from a committed bulk refresh in the existing popup. The header
-Collection action revalidates the current Graphic and exact source-qualified identity. S-102
-uses standalone actions below and opens no ENC compatibility session.
+The registry declares the read-only S-102 popup and fields: dataset, package lifecycle status,
+published edition and published update, plus the current candidate edition when verified detail
+contains it. The body updates from committed targeted and bulk
+refreshes. The header Collection action revalidates the current Graphic and exact source-qualified
+identity. The live popup does not start the retired standalone action or job session; all mutations
+remain deferred to workflow reconciliation.
 
 ### Scheduler-backed package actions
 
@@ -827,8 +830,8 @@ pause version and rejected delivery IDs. The package Pause/Resume control uses
 `PUT/DELETE /products/{packageName}/hold?productSpecification=S-101`. Individual ENC member holds are not supported. Discard and Accept use `PUT /products/{packageName}/discard?productSpecification=S-101`; Accept supplies exact rejected delivery IDs only. Validate uses `POST /datasets/{packageName}/validations?productSpecification=S-101` when advertised.
 Send enqueues publication for the exact package and polls the shared job.
 The UI refreshes authoritative status after a command and keeps the selected
-popup session and focus. S-102 uses its independent action session and retains
-`PUT/DELETE /products/{datasetName}/hold?productSpecification=S-102`.
+popup session and focus. These older action contracts describe the retained legacy implementation,
+not the canonical Main Map popup. Neither current source dispatches them.
 
 ### Scheduler job observation and popup presentation
 

@@ -29,36 +29,22 @@ service does not depend on layer titles or visible DOM state.
 
 ## Supported dimensions
 
-The active fields across the shared and source-specific registries include the following.
+The ENC source uses `packageLifecycleMapState` (Package status), displayScale and usageBand.
+Named backend lifecycle values map explicitly to Idle, Changes detected, In production
+(Exporting/Exported/Validating), Ready, In transit, Accepted for distribution, Cataloguing,
+Error, Rejected, Hold and Unknown. Held overrides the map presentation, not the underlying
+lifecycle. Defaults exclude only Idle. The numeric presentation IDs are local, not wire values.
 
-- `status` as the ProductState value filter for single-product sources;
-- `packageMapState` as the ENC-only **Package status / activity** filter;
-- `displayScale` as a numeric range filter;
-- `usageBand` as a value filter.
+Storage remains `pc.attributeFilters.v3`, schema 2. A new field migrates `packageMapState` first,
+then older `packageStatus`. Recognizable historical default selections expand to the current
+default. Other selections map by meaning: Ready includes Accepted and Cataloguing, Error includes
+Rejected, and In production retains its own group. Empty selections stay empty; unrelated
+providers, scale and usage selections are preserved. Legacy member status is not converted.
 
-A value-mode field definition may supply `readValues(graphic, readScalar)`. Its normalized
-values feed both matching and contextual facet counts. The ENC source declares one option per
-aggregate (Idle 0, Ready 2, InTransit 3, Error 4, Hold 5, Changes detected 8), plus
-`in-production` and `unknown`, including at zero count. Only aggregate Idle with a current
-identity-matched Exporting or Validating member contributes to In production. Missing or
-unsupported aggregate values stay Unknown. Defaults exclude only the remaining Idle option.
-Single Products keep their scalar ProductState domain and existing defaults.
-
-Storage remains `pc.attributeFilters.v3`, schema 2. After provider aliases resolve, the ENC
-definition migrates legacy `packageStatus` selections when saved fields meet their provider,
-including pending activation. Existing `packageMapState` wins. The exact sets {2,3,4,5} and
-{2,3,4,5,8}, with or without `unknown`, become the current default. This heuristic also
-expands identical manual selections because snapshots do not record their origin. Other
-selections keep their values and gain In production only if they included Idle. An empty
-selection still matches nothing. An empty field list stays unfiltered. Retired member
-`status` is discarded without conversion. Other fields and providers migrate independently.
-
-A source declares only the dimensions supported by its current data contract. Facets are built from
-normalized attributes. Missing optional attributes omit the unsupported field for that provider
-without affecting other fields or sources.
-
-Electronic providers use authoritative lookup lists for status and usage labels. Runtime
-mock sources derive values from their loaded graphics and do not invent absent attributes.
+Usage options use S-128 navigation purpose codes and observed values; unknown codes are visible
+as raw values. No retired lookup request is required by the Main Map. S-102 also uses the
+canonical package lifecycle groups, without the ENC Idle exclusion or conversion of old
+external status filters. Other source filter contracts remain unchanged.
 
 ## Context-aware facet counts (F3)
 

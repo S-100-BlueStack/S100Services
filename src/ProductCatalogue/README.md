@@ -278,12 +278,11 @@ Dashboard documentation:
 src/features/dashboard/README.md
 ```
 
-Dashboard is a compatibility/backend activity surface. It loads bounded activity pages from
-`/electronicproducts/dashboard`, sends search and filters to the backend, opens a route-local Product
-History panel from activity rows, and links users onward to Review or Analyze. Dashboard intentionally
-keeps the established one-argument `fetchProductHistory(datasetName)` compatibility adapter and is not
-migrated to the generic workspace provider architecture in FI-011D. Paper Charts and S-102 Dashboard
-behavior is not introduced here.
+Dashboard is a backend activity surface. It loads bounded activity pages from
+`/dashboard`, sends search and filters to the backend, opens a route-local Product History
+panel from persisted PackageHistory events for supported ENC members. Review and Analyze
+links remain unavailable until their targeted AOI and package-detail contracts are aligned.
+Dashboard does not introduce Scheduler monitoring or new source activation.
 
 Dashboard must stay isolated from Main map popup state, Product Collection state, Analyze state and
 Review state.

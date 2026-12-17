@@ -1,3 +1,4 @@
+import { formatDashboardStatus, getDashboardStatusTone } from "../domain/dashboardStatus.js";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
@@ -88,6 +89,8 @@ async function createHarness() {
         ({ renderDashboardPage, openDashboardHistory, closeDashboardHistory,
            openDashboardReports, closeDashboardReports });`,
     {
+      formatDashboardStatus,
+      getDashboardStatusTone,
       Error,
       createDefaultDashboardFilters,
       normalizeDashboardFilters,
@@ -110,8 +113,7 @@ async function createHarness() {
         reports.push({ datasetName, reportType, ...request });
         return request.promise;
       },
-      loadStatuses: async () => {},
-      fetchProductHistory(datasetName) {
+      fetchDashboardProductHistory(datasetName) {
         const request = deferred();
         histories.push({ datasetName, ...request });
         return request.promise;

@@ -294,6 +294,7 @@ public sealed class PackageWorkflowSqlTests
             return Task.FromResult(identity.CandidateId == Marker);
         }
         public Task<bool> HasEncRegistrationAsync(EncEvidence evidence, CancellationToken token) => throw new NotSupportedException();
+        public IReadOnlyList<CatalogueMapMember> MapMembers(CancellationToken token) => throw new NotSupportedException();
         public Task<Dictionary<string, string>> GetDatasetAOIs(string specification, CancellationToken token) => throw new NotSupportedException();
         public Task<string?> GetDatasetBoundary(string datasetName, string specification, CancellationToken token) => throw new NotSupportedException();
         public string EnvironmentName { get; set; } = "Development";

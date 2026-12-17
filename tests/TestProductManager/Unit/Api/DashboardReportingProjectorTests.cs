@@ -12,6 +12,32 @@ public class DashboardReportingProjectorTests
     private static readonly DateTime FromUtc = new(2026, 11, 12, 23, 0, 0, DateTimeKind.Utc);
     private static readonly DateTime ToUtc = new(2026, 11, 14, 23, 0, 0, DateTimeKind.Utc);
 
+    [Theory]
+    [InlineData("S-101", true)]
+    [InlineData("S-57", true)]
+    [InlineData("S-102", false)]
+    [InlineData("Unknown", false)]
+    public void ActivityLinksAdvertiseHistoryWithoutUnsupportedWorkspaceNavigation(string specification, bool history)
+    {
+        var activity = new DashboardActivityResponse
+        {
+            Id = "123", DatasetName = "Member", PackageName = "Package",
+            ProductSpecification = specification, Type = "export", Title = "Export",
+            Severity = "info", Status = "Exported"
+        };
+        var links = DashboardReportingProjector.CreateActivityLinks(activity);
+        Assert.Equal(history, links.History);
+        Assert.False(links.Analyze);
+        Assert.False(links.Review);
+        Assert.Empty(links.IcEncReports);
+        Assert.Empty(links.InternalValidationReports);
+        activity.DatasetName = "";
+        links = DashboardReportingProjector.CreateActivityLinks(activity);
+        Assert.False(links.History);
+        Assert.False(links.Analyze);
+        Assert.False(links.Review);
+    }
+
     [Fact]
     public void HeldMembersAreCountedOncePerTrackAndAcceptanceIsSeparateFromTransit() {
         var response = Response();

@@ -28,7 +28,7 @@ import { resolveProductContext } from "../../products/domain/productContext.js";
 import { createWorkspaceProductService } from "../../products/services/workspaceProductService.js";
 import { createWorkspaceWorkUnitService } from "../../products/services/workspaceWorkUnitService.js";
 import { loadReviewHistories } from "../../review/services/reviewHistoryLoader.js";
-import { statusColorConfig } from "../../../shared/config/colorsConfig.js";
+import { packageStatusColorConfig } from "../../../shared/config/colorsConfig.js";
 import { fetchProductHistory } from "../../timeline/api/productHistoryApi.js";
 import {
   createDataSourceRegistry,
@@ -45,14 +45,18 @@ import { reconcileSourceInteractions } from "../map/reconcileSourceInteractions.
 import { createDataSourceController } from "../services/dataSourceController.js";
 import { createDataSourceDerivedStateCoordinator } from "../services/dataSourceDerivedStateCoordinator.js";
 import { createDataSourceLifecycle } from "../services/dataSourceLifecycle.js";
+import { createTargetedProductStatusLoader } from "../services/targetedProductStatusLoader.js";
 import { createDataSourceLoader } from "../services/dataSourceLoader.js";
-import { normalizeDataSourcePayload } from "../services/dataSourceNormalizer.js";
+import {
+  normalizeMapSourcePayload,
+  normalizeTargetedElectronicStatus,
+} from "../services/dataSourceNormalizer.js";
 import { createDataSourceProductStateCoordinator } from "../services/dataSourceProductStateCoordinator.js";
 import { createDataSourceRefreshCoordinator } from "../services/dataSourceRefreshCoordinator.js";
 
 const env = { VITE_ENABLE_S102: "true" };
-const s102Path = "products/aoi?layer=BathymetricSurface";
-const encPath = "products/aoi?layer=ENC";
+const s102Path = "packages/map?productSpecification=S-102";
+const encPath = "packages/map?productSpecification=S-101";
 const sharedName = "SameName.h5";
 const geometry = JSON.stringify({
   rings: [
@@ -67,22 +71,39 @@ const geometry = JSON.stringify({
   spatialReference: { wkid: 4326 },
 });
 
-function s102Aoi(DatasetName = sharedName, Status = "Idle", Edition = null) {
+function mapPackage(name, status, edition, specification) {
+  // Stable synthetic identities survive case-only spelling changes.
+  const key = Buffer.from(name.toUpperCase()).toString("hex").padEnd(24, "0").slice(0, 24);
+  const guid = (prefix) =>
+    `${prefix}-${key.slice(0, 4)}-${key.slice(4, 8)}-${key.slice(8, 12)}-${key.slice(12, 24)}`;
   return {
-    Geometry: geometry,
-    Attributes: {
-      DatasetName,
-      ProductSpecification: "S-102",
-      BathymetricSurface: { DatasetName, Status, Edition, DeliveryMode: 1, ExportId: "raw-id" },
-    },
+    packageId: guid("11111111"),
+    packageName: name,
+    status,
+    held: false,
+    catalogueConflict: false,
+    products: [
+      {
+        productId: guid("22222222"),
+        datasetName: name,
+        productSpecification: specification,
+        status,
+        publishedEdition: edition ?? 0,
+        publishedUpdate: 0,
+        aoi: geometry,
+        specificUsage: 4,
+        optimumDisplayScale: 22000,
+      },
+    ],
   };
 }
 
+function s102Aoi(name = sharedName, status = "Idle", edition = 0) {
+  return mapPackage(name, status, edition, "S-102");
+}
+
 function encAoi() {
-  return {
-    Geometry: geometry,
-    Attributes: { DatasetName: sharedName, Status: 3, Package: { Status: 2 } },
-  };
+  return mapPackage(sharedName, "ReadyForDistribution", 0, "S-101");
 }
 
 function createStorage(enabledSourceIds, schemaVersion = 2) {
@@ -196,6 +217,40 @@ test("only an explicitly saved production selection restores S-102, with existin
   );
 });
 
+test("canonical S-102 projection rejects foreign members, duplicate owners and invalid footprints", () => {
+  const source = createDataSourceRegistry({ env }).byId.get("s102");
+  const valid = s102Aoi();
+  const invalid = [
+    { ...valid, products: [] },
+    { ...valid, products: [{ ...valid.products[0], productSpecification: "S-101" }] },
+    { ...valid, products: [{ ...valid.products[0], aoi: "{}" }] },
+    { ...valid, products: [valid.products[0], valid.products[0]] },
+    { ...valid, packageName: "WRONG" },
+  ];
+  for (const payload of invalid) {
+    assert.throws(() => normalizeMapSourcePayload([payload], source));
+  }
+  assert.throws(() => normalizeMapSourcePayload([valid, valid], source));
+  assert.throws(() => normalizeTargetedElectronicStatus(valid, source, "WRONG"));
+  const [held] = normalizeMapSourcePayload([{ ...valid, held: true }], source).products;
+  assert.equal(held.packageLifecycleLabel, "Hold · Idle");
+  assert.equal(held.workUnitStatus.packageStatus, 5);
+  assert.equal(held.workUnitStatus.lifecycleStatus, "Idle");
+  assert.equal(held.candidateEdition, null);
+  const candidate = {
+    candidateId: "33333333-3333-3333-3333-333333333333",
+    productId: valid.products[0].productId,
+    packageId: valid.packageId,
+    edition: 5,
+  };
+  valid.products[0].currentCandidate = candidate;
+  assert.equal(normalizeTargetedElectronicStatus(valid, source, sharedName).candidateEdition, 5);
+  valid.products[0].currentCandidate = null;
+  assert.equal(normalizeTargetedElectronicStatus(valid, source, sharedName).candidateEdition, null);
+  valid.products[0].currentCandidate = { ...candidate, packageId: "wrong" };
+  assert.throws(() => normalizeTargetedElectronicStatus(valid, source, sharedName), /candidate/);
+});
+
 test("S-102 uses the shared credentialed API GET for empty success and HTTP failure", async (t) => {
   const requests = [];
   let response = Response.json([]);
@@ -222,7 +277,7 @@ test("S-102 uses the shared credentialed API GET for empty success and HTTP fail
 });
 
 test("committed map, overlap, search, popup and Collection preserve same-name source ownership", async (t) => {
-  let rows = [s102Aoi(sharedName, "ReadyForDistribution", 4), s102Aoi("Unknown", null)];
+  let rows = [s102Aoi(sharedName, "ReadyForDistribution", 4), s102Aoi("Unknown", "Future")];
   const runtime = createHarness(t, {
     async get(path) {
       return path === s102Path ? rows : [encAoi()];
@@ -245,7 +300,7 @@ test("committed map, overlap, search, popup and Collection preserve same-name so
     isPackage: false,
     status: null,
     label: "Ready for distribution",
-    colors: { header: statusColorConfig[11].header },
+    colors: { header: packageStatusColorConfig[2].header },
   });
   const layer = s102.graphic.layer;
   const otherLayer = enc.graphic.layer;
@@ -287,8 +342,9 @@ test("committed map, overlap, search, popup and Collection preserve same-name so
   assert.equal(layer.popupTemplate.title, "S-102");
   assert.deepEqual(readPopupRows(content), [
     ["Product", sharedName],
-    ["Status", "Ready for distribution"],
-    ["Candidate edition", "4"],
+    ["Package status", "Ready for distribution"],
+    ["Published edition", "4"],
+    ["Published update", "0"],
   ]);
   const context = resolveProductContext({ graphic: selected });
   const encContext = resolveProductContext({ graphic: enc.graphic });
@@ -323,16 +379,16 @@ test("committed map, overlap, search, popup and Collection preserve same-name so
   assert.equal(filterService.getLayerMetadata("s101").visibleCount, 1);
   assert.equal(
     filterService
-      .getValuesForField("s102", "bathymetricSurfaceStatus")
-      .find(({ value }) => value === "Unknown").count,
+      .getValuesForField("s102", "packageLifecycleMapState")
+      .find(({ value }) => value === "unknown").count,
     1
   );
-  filterService.setFilter("s102", "bathymetricSurfaceStatus", ["Unknown"], 8);
+  filterService.setFilter("s102", "packageLifecycleMapState", ["unknown"], 8);
   assert.equal(filterService.matchesGraphic(s102.graphic, layer), false);
   assert.equal(filterService.getLayerMetadata("s101").visibleCount, 1);
   filterService.resetToDefaults();
 
-  rows = [s102Aoi("SAMENAME.h5", "Submitted")];
+  rows = [s102Aoi("SAMENAME.h5", "InTransit")];
   await controller.refreshActive();
   reconcileSourceInteractions({
     sourceId: "s102",
@@ -342,7 +398,9 @@ test("committed map, overlap, search, popup and Collection preserve same-name so
   });
   assert.deepEqual(readPopupRows(content), [
     ["Product", "SAMENAME.h5"],
-    ["Status", "Submitted"],
+    ["Package status", "In transit"],
+    ["Published edition", "0"],
+    ["Published update", "0"],
   ]);
   assert.deepEqual(popupCalls, []);
   assert.equal(search.resolve(s102.id).graphic, selected);
@@ -396,11 +454,14 @@ test("retired mock filters cannot select production status facets", async (t) =>
     true
   );
   await runtime.controller.setSourceEnabled("s102", true);
-  assert.equal(runtime.filterService.getSelectedValues("s102", "bathymetricSurfaceStatus"), null);
+  assert.equal(runtime.filterService.getSelectedValues("s102", "packageLifecycleMapState"), null);
   assert.equal(runtime.filterService.getLayerMetadata("s102").visibleCount, 2);
-  assert.equal(runtime.filterService.getSelectedValues("s101", "packageMapState"), null);
+  assert.equal(runtime.filterService.getSelectedValues("s101", "packageLifecycleMapState"), null);
   runtime.filterService.resetToDefaults();
-  assert.equal(runtime.filterService.getSelectedValues("s101", "packageMapState").has("0"), false);
+  assert.equal(
+    runtime.filterService.getSelectedValues("s101", "packageLifecycleMapState").has("0"),
+    false
+  );
 });
 
 test("active bulk refresh isolates failures and clears the committed source on empty success", async (t) => {
@@ -421,7 +482,7 @@ test("active bulk refresh isolates failures and clears the committed source on e
   await runtime.controller.setSourceEnabled("s102", true);
   const entry = runtime.search.getEntries().find(({ sourceId }) => sourceId === "s102");
   addProductCollectionProduct(resolveProductContext({ graphic: entry.graphic }));
-  runtime.filterService.setFilter("s102", "bathymetricSurfaceStatus", ["Idle"], 8);
+  runtime.filterService.setFilter("s102", "packageLifecycleMapState", ["0"], 8);
   for (const failure of [
     new Error("Endpoint unavailable"),
     { Data: [] },
@@ -434,8 +495,8 @@ test("active bulk refresh isolates failures and clears the committed source on e
     assert.equal(runtime.search.resolve(entry.id).graphic, entry.graphic);
     assert.equal(runtime.filterService.getLayerMetadata("s102").visibleCount, 1);
     assert.deepEqual(
-      [...runtime.filterService.getSelectedValues("s102", "bathymetricSurfaceStatus")],
-      ["Idle"]
+      [...runtime.filterService.getSelectedValues("s102", "packageLifecycleMapState")],
+      ["0"]
     );
     assert.equal(getProductCollectionSnapshot().count, 1);
     assert.equal(runtime.controller.getState("s102").enabled, true);
@@ -448,8 +509,8 @@ test("active bulk refresh isolates failures and clears the committed source on e
   assert.equal(runtime.search.resolve(entry.id), null);
   assert.equal(runtime.filterService.getLayerMetadata("s102").visibleCount, 0);
   assert.deepEqual(
-    [...runtime.filterService.getSelectedValues("s102", "bathymetricSurfaceStatus")],
-    ["Idle"]
+    [...runtime.filterService.getSelectedValues("s102", "packageLifecycleMapState")],
+    ["0"]
   );
   assert.equal(getProductCollectionSnapshot().count, 0);
   assert.deepEqual(
@@ -510,10 +571,14 @@ test("disable, re-enable and teardown supersede outstanding S-102 success and er
   assert.equal(runtime.requests.filter(({ path }) => path === s102Path).length, 5);
 });
 
-test("S-102 contexts and crafted resolutions cannot dispatch targeted, workflow or report reads", async (t) => {
+test("S-102 contexts permit only canonical targeted reads; workflow and report reads remain disabled", async (t) => {
   const runtime = createHarness(t, {
     async get(path) {
-      return path === s102Path ? [s102Aoi()] : [];
+      return path === s102Path
+        ? [s102Aoi()]
+        : path === `packages/${sharedName}`
+          ? s102Aoi(sharedName, "Validating")
+          : [];
     },
   });
   await runtime.controller.initialize();
@@ -529,7 +594,10 @@ test("S-102 contexts and crafted resolutions cannot dispatch targeted, workflow 
   const actions = createPopupActionGroups({
     graphic,
     productContext: product,
-    packageActions: { invoke: () => assert.fail("Unexpected package mutation") },
+    packageActions: {
+      projection: () => null,
+      invoke: () => assert.fail("Unexpected package mutation"),
+    },
   }).flat();
   assert.ok(actions.every((action) => action.disabled && !action.onClick && !action.items?.length));
   const mustNotDispatch = t.mock.fn(async () => {
@@ -543,11 +611,13 @@ test("S-102 contexts and crafted resolutions cannot dispatch targeted, workflow 
     }),
     { dispatched: false, result: null }
   );
-  assert.deepEqual(await runtime.controller.refreshProductStatus("s102", sharedName), {
-    success: false,
-    skipped: true,
-    reason: "unsupported",
-  });
+  const originalGeometry = graphic.geometry;
+  const result = await runtime.controller.refreshProductStatus("s102", sharedName);
+  assert.equal(result.success, true);
+  assert.equal(graphic.attributes.workUnitStatus.lifecycleStatus, "Validating");
+  assert.equal(graphic.attributes.packageLifecycleLabel, "Validating");
+  assert.equal(graphic.geometry, originalGeometry);
+  assert.deepEqual(graphic.symbol, getCorrectionSymbol(undefined));
   const history = await fetchProductHistory(sharedName, {
     productContext: product,
     get: mustNotDispatch,
@@ -596,7 +666,7 @@ test("S-102 contexts and crafted resolutions cannot dispatch targeted, workflow 
   assert.equal(mustNotDispatch.mock.callCount(), 0);
   assert.deepEqual(
     runtime.requests.map(({ path }) => path),
-    [encPath, s102Path]
+    [encPath, s102Path, `packages/${sharedName}`]
   );
 });
 
@@ -651,9 +721,15 @@ function createHarness(
         return get(path);
       },
     }),
-    normalizeSource: normalizeDataSourcePayload,
-    loadTargetedStatus: () => assert.fail("Unexpected targeted status request"),
-    normalizeTargetedStatus: () => assert.fail("Unexpected targeted status payload"),
+    normalizeSource: normalizeMapSourcePayload,
+    loadTargetedStatus: createTargetedProductStatusLoader({
+      request: async (path, { signal, method }) => {
+        assert.equal(method, "GET");
+        requests.push({ path, signal });
+        return { success: true, data: await get(path) };
+      },
+    }),
+    normalizeTargetedStatus: normalizeTargetedElectronicStatus,
     mapAdapter: adapter,
     lifecycle,
     noticeError: (...args) => notices.push(args),

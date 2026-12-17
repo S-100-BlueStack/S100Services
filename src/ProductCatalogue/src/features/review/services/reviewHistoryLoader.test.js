@@ -17,10 +17,15 @@ test("compatibility History remains loaded while mock History is unavailable", a
     ["S102-1", context("s102", "S102-1")],
   ]);
   const historyCalls = [];
+  const workspaceProductService = {
+    resolveProduct: async (name) => ({ status: "resolved", product: contexts.get(name) }),
+  };
   const results = await loadReviewHistories([...contexts.keys()], {
-    workspaceProductService: {
-      resolveProduct: async (name) => ({ status: "resolved", product: contexts.get(name) }),
-    },
+    workspaceProductService,
+    workspaceWorkUnitService: createWorkspaceWorkUnitService({
+      registry: createDataSourceRegistry({ isDevelopment: true }),
+      productService: workspaceProductService,
+    }),
     fetchHistory: async (name, options) => {
       historyCalls.push([name, options.productContext.sourceId]);
       return {

@@ -23,6 +23,10 @@ export function normalizeEncPackageStatus(value) {
   return byName.get(normalizeName(token))?.id;
 }
 
+export function normalizePackageDisplayStatus(value) {
+  return [9, 12, 16, 7].includes(value) ? value : normalizeEncPackageStatus(value);
+}
+
 export function getEncPackageStatusLabel(value) {
   return byId.get(normalizeEncPackageStatus(value))?.label ?? "Unknown";
 }

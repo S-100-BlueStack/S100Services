@@ -1,5 +1,7 @@
 import { showSessionJob } from "../../map/popups/sessionJobs.js";
-import { createPopup } from "../../map/popups/createPopup.js";
+import { startPackageMapPopupRefresh } from "../../map/popups/packageMapPopupRefresh.js";
+import { createPackagePopupSnapshotSynchronization } from "../../map/popups/packagePopupSnapshot.js";
+import { cleanupWhenDisconnected, createPopup } from "../../map/popups/createPopup.js";
 import { resolveProductContext } from "../../products/domain/productContext.js";
 import { createDatasetActionSession } from "../../map/popups/datasetActionSession.js";
 import { confirmAction } from "../../../shared/ui/confirm/services/confirmService.js";
@@ -71,6 +73,27 @@ function createDataSourcePopupContent({ source, graphic }) {
     if (graphic && typeof graphic === "object") {
       // A closed popup's content must not be held for the lifetime of a map Graphic.
       readOnlyPopupSections.set(graphic, new WeakRef(section));
+    }
+    if (source.targetedStatus?.type === "package-detail" && document.body) {
+      const context = resolveProductContext({ graphic });
+      const snapshot = createPackagePopupSnapshotSynchronization({
+        graphic,
+        productContext: context,
+        isConnected: () => container.isConnected,
+      });
+      let stopPolling;
+      cleanupWhenDisconnected(
+        container,
+        () => stopPolling?.(),
+        () => {
+          if (!context || !snapshot.isCurrent()) return;
+          stopPolling = startPackageMapPopupRefresh({
+            sourceId: context.sourceId,
+            datasetName: context.datasetName,
+            isCurrent: snapshot.isCurrent,
+          });
+        }
+      );
     }
     return container;
   }

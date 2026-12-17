@@ -23,7 +23,7 @@ export function readBathymetricSurfaceAoiFeatures(payload) {
     const edition = externalExport?.Edition;
     return {
       type: "Feature",
-      geometry: readFootprint(row.Geometry),
+      geometry: readBathymetricSurfaceFootprint(row.Geometry),
       properties: {
         datasetName,
         productKey,
@@ -40,7 +40,7 @@ function readDatasetName(value) {
   return typeof value === "string" ? value.trim() : "";
 }
 
-function readFootprint(value) {
+export function readBathymetricSurfaceFootprint(value) {
   const errorMessage = "S-102 returned an invalid WGS84 AOI rectangle.";
   let geometry;
   if (typeof value !== "string") throw new Error(errorMessage);

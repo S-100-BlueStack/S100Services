@@ -12,6 +12,7 @@ const PRODUCT_STATUS_RGB = Object.freeze({
   13: "95,125,105", // Published
   14: "130,130,130", // Cancelled
   15: "220,45,45", // Error
+  16: "125,95,190", // Cataloguing
 });
 
 // EncPackageStatus IDs are distinct from ProductState, even when the numbers overlap.
@@ -22,6 +23,10 @@ const PACKAGE_STATUS_RGB = Object.freeze({
   4: "220,45,45", // Error
   5: "215,135,25", // Hold
   8: "165,103,30", // Changes detected
+  9: "55,135,210", // In production
+  12: "45,145,80", // Accepted for distribution
+  16: "125,95,190", // Cataloguing
+  7: "205,55,55", // Rejected
 });
 
 // Popup headers should keep the pre-existing, theme-friendly translucency.

@@ -99,7 +99,7 @@ async function loadPopupWithReadOnlyDependencies(graphicContext, actionCapture =
       destroy() {},
     }),
     getEncPackageStatusLabel: (status) => `Package ${status}`,
-    normalizeEncPackageStatus: (status) => status,
+    normalizePackageDisplayStatus: (status) => status,
     packageStatusColorConfig: {},
     statusColorConfig: {},
     applyPopupProductStatusCell() {},

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { createEncPackageMapFilter } from "../domain/encPackageMapState.js";
 import { createDataSourceLifecycle } from "../services/dataSourceLifecycle.js";
 import {
   createDataSourceRegistry,
@@ -26,8 +27,23 @@ import { reconcileSourceInteractions } from "../map/reconcileSourceInteractions.
 import { createDataSourceController } from "../services/dataSourceController.js";
 import { createLiveEncAoi } from "./fixtures/liveEncAoi.js";
 
-const registry = createDataSourceRegistry();
-const source = registry.byId.get("s101");
+const currentRegistry = createDataSourceRegistry();
+const currentSource = currentRegistry.byId.get("s101");
+const source = {
+  ...currentSource,
+  targetedStatus: { type: "electronic-package-status", path: "products" },
+  filtering: {
+    ...currentSource.filtering,
+    definitions: [createEncPackageMapFilter(currentSource.workUnit), "displayScale", "usageBand"],
+    defaultExcludedValues: [{ fieldName: "packageMapState", values: ["0"] }],
+    useLookupOptions: true,
+  },
+};
+const registry = {
+  ...currentRegistry,
+  definitions: currentRegistry.definitions.map((item) => (item.id === source.id ? source : item)),
+  byId: new Map([...currentRegistry.byId, [source.id, source]]),
+};
 const symbolization = source.layerDefinitions[0].symbolization;
 const normalize = (payload) => normalizeDataSourcePayload(payload, source);
 const attributesOf = (aoi) => normalize([aoi]).products[0];
@@ -75,7 +91,7 @@ test("one selectable Main-map provider makes exactly one live ENC AOI request", 
   for (const provider of getRuntimeSelectableDataSources(registry)) await load(provider);
   assert.deepEqual(
     calls.map(([path]) => path),
-    ["products/aoi?layer=ENC"]
+    ["packages/map?productSpecification=S-101"]
   );
   await assert.rejects(load(registry.byId.get("s57")), /no loader/);
 });

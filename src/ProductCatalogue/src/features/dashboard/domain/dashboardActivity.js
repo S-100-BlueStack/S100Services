@@ -1,11 +1,11 @@
 import { createDashboardRangeDisplayLabel, DASHBOARD_TIME_ZONE } from "./dashboardRange.js";
 import { createDashboardSummary } from "./dashboardSummary.js";
 import { normalizeDashboardReporting } from "./dashboardReporting.js";
+import { formatDashboardStatus, normalizeDashboardStatus } from "./dashboardStatus.js";
 
 const DEFAULT_SEVERITY = "normal";
 const DEFAULT_TYPE = "activity";
 const FAILED_STATUSES = new Set(["failed", "error", "rejected"]);
-const ACTIVITY_STATUSES = new Set(["active", "completed", "idle", ...FAILED_STATUSES]);
 const IMPORTANT_SEVERITIES = new Set(["important", "critical", "warning"]);
 const IMPORTANT_TYPES = new Set(["export", "validation", "status", "send", "rollback"]);
 
@@ -82,9 +82,8 @@ function normalizeActivity(value, index) {
   );
   const type = normalizeToken(readFirstDefined(source, ["type", "Type"]), DEFAULT_TYPE);
   const rawStatus = readFirstDefined(source, ["status", "Status"]);
-  const statusToken = typeof rawStatus === "string" ? rawStatus.trim().toLowerCase() : "";
-  // Null has no server filter token; it is displayed locally as Unknown.
-  const status = ACTIVITY_STATUSES.has(statusToken) ? statusToken : null;
+  // Null has no known lifecycle presentation.
+  const status = normalizeDashboardStatus(rawStatus);
   const severity = normalizeToken(
     readFirstDefined(source, ["severity", "Severity"]),
     DEFAULT_SEVERITY
@@ -99,6 +98,7 @@ function normalizeActivity(value, index) {
       createFallbackActivityId(index, timestamp, datasetName, type),
     timestamp,
     datasetName,
+    packageName: normalizeText(readFirstDefined(source, ["packageName", "PackageName"])),
     productName:
       normalizeText(readFirstDefined(source, ["productName", "ProductName", "name", "Name"])) ||
       datasetName,
@@ -162,9 +162,9 @@ function normalizeLinks(value) {
   );
 
   return {
-    review: Boolean(source.review ?? source.Review),
-    analyze: Boolean(source.analyze ?? source.Analyze),
-    history: Boolean(source.history ?? source.History),
+    review: (source.review ?? source.Review) === true,
+    analyze: (source.analyze ?? source.Analyze) === true,
+    history: (source.history ?? source.History) === true,
     icEncReports,
     internalValidationReports,
     // Keep singular aliases during the frontend/backend contract transition.
@@ -416,8 +416,18 @@ function normalizeFilterOptionList(value, activities, fallbackKey, { preserveCas
     ? value.map(normalizeFilterOption).filter(Boolean)
     : [];
 
-  if (suppliedOptions.length > 0) {
-    return suppliedOptions;
+  if (Array.isArray(value)) {
+    return fallbackKey === "status"
+      ? suppliedOptions.map((option) => ({
+          ...option,
+          value: option.value.toLowerCase(),
+          label:
+            normalizeDashboardStatus(option.value) &&
+            !["active", "completed", "failed"].includes(option.value.toLowerCase())
+              ? formatDashboardStatus(option.value)
+              : option.label,
+        }))
+      : suppliedOptions;
   }
 
   return [
@@ -428,7 +438,11 @@ function normalizeFilterOptionList(value, activities, fallbackKey, { preserveCas
     .sort((left, right) => left.localeCompare(right))
     .map((optionValue) => ({
       value: preserveCase ? optionValue : optionValue.toLowerCase(),
-      label: preserveCase ? optionValue : toTitleCase(optionValue),
+      label: preserveCase
+        ? optionValue
+        : fallbackKey === "status"
+          ? formatDashboardStatus(optionValue)
+          : toTitleCase(optionValue),
     }));
 }
 

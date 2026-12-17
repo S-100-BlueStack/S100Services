@@ -17,6 +17,7 @@ public sealed class DashboardService(WorkflowDatabase database)
         });
         foreach (var e in events) {
             e.Status = Enum.Parse<LifecycleStatus>(e.Status).ToString();
+            e.Links = DashboardReportingProjector.CreateActivityLinks(e);
             e.Timestamp = DashboardTime.ConvertDatabaseTimeToDashboardTime(e.Timestamp.UtcDateTime);
         }
         var products = packages.SelectMany(package => package.Products.Where(x => dataset == null ||

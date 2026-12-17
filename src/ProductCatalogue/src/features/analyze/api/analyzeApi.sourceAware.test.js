@@ -1,3 +1,4 @@
+import { createWorkspaceWorkUnitService } from "../../products/services/workspaceWorkUnitService.js";
 import assert from "node:assert/strict";
 import test from "node:test";
 
@@ -146,8 +147,13 @@ test("Paper Charts and S-102 use source-owned geometry without compatibility req
     ["S102-1", mockContext("s102", "S-102", "S102-1", "s102-product")],
   ]);
   let getCalls = 0;
+  const workspaceProductService = { resolveProduct: async (name) => resolved(contexts.get(name)) };
   const results = await fetchAnalyzeProducts([...contexts.keys()], {
-    workspaceProductService: { resolveProduct: async (name) => resolved(contexts.get(name)) },
+    workspaceProductService,
+    workspaceWorkUnitService: createWorkspaceWorkUnitService({
+      registry: createDataSourceRegistry({ isDevelopment: true }),
+      productService: workspaceProductService,
+    }),
     get: async () => {
       getCalls += 1;
       throw new Error("must not be called");

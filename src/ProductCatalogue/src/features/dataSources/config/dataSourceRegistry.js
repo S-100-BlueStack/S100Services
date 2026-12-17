@@ -1,8 +1,8 @@
+import { packageStatusColorConfig } from "../../../shared/config/colorsConfig.js";
 import {
-  BATHYMETRIC_SURFACE_STATUS_OPTIONS,
-  readBathymetricSurfaceStatusHeaderColor,
-} from "../domain/bathymetricSurfaceStatus.js";
-import { createEncPackageMapFilter } from "../domain/encPackageMapState.js";
+  createPackageLifecycleFilter,
+  SPECIFIC_USAGE_OPTIONS,
+} from "../domain/packageLifecycle.js";
 import { ATTRIBUTE_FILTER_CONFIG } from "../../map/filters/attributeFilterConfig.js";
 import { WORK_UNIT_PACKAGE_STATUS_SYMBOLIZATION } from "../../map/symbology/correctionSymbolResolver.js";
 import { createElectronicExportConfiguration } from "../../products/domain/electronicProductContract.js";
@@ -224,11 +224,12 @@ function createElectronicSource({
     defaultEnabled: mainMapSelectable,
     workUnit,
     targetedStatus:
-      workUnit?.kind === "package" ? { type: "electronic-package-status", path: "products" } : null,
+      workUnit?.kind === "package" ? { type: "package-detail", path: "packages" } : null,
     loader: workUnit
       ? {
           type: "http-json",
-          path: "products/aoi?layer=ENC",
+          path: "packages/map?productSpecification=S-101",
+          contract: "package-map",
           errorMessage: `${label} AOI request failed`,
         }
       : null,
@@ -238,8 +239,8 @@ function createElectronicSource({
       ...(workUnit
         ? {
             packageMembers: {
-              s101: { field: "S101", specification: 1 },
-              s57: { field: "S57", specification: 0 },
+              s101: { field: "S101", specification: 1, wireSpecification: "S-101" },
+              s57: { field: "S57", specification: 0, wireSpecification: "S-57" },
             },
           }
         : {}),
@@ -314,12 +315,16 @@ function createElectronicSource({
     filtering: {
       supported: true,
       definitions: workUnit
-        ? [createEncPackageMapFilter(workUnit), "displayScale", "usageBand"]
+        ? [
+            createPackageLifecycleFilter(),
+            "displayScale",
+            { fieldName: "usageBand", options: SPECIFIC_USAGE_OPTIONS },
+          ]
         : ["status", "displayScale", "usageBand"],
       defaultExcludedValues: workUnit
-        ? [{ fieldName: "packageMapState", values: ["0"] }]
+        ? [{ fieldName: "packageLifecycleMapState", values: ["0"] }]
         : ATTRIBUTE_FILTER_CONFIG.global.defaultExcludedValues,
-      useLookupOptions: true,
+      useLookupOptions: !workUnit,
     },
     search: DEFAULT_PRODUCT_SEARCH,
     refreshStrategy: ACTIVE_ONLY_REFRESH,
@@ -345,11 +350,26 @@ function createBathymetricSurfaceSource(optedIn, configuredIds) {
     loader: enabledByConfiguration
       ? {
           type: "http-json",
-          path: "products/aoi?layer=BathymetricSurface",
+          path: "packages/map?productSpecification=S-102",
+          contract: "package-map",
           errorMessage: "S-102 AOI request failed",
         }
       : null,
-    normalizer: { type: "bathymetric-surface-aoi" },
+    workUnit: {
+      kind: "package",
+      primaryMemberKey: "s102",
+      navigationCapabilities: { analyze: false, review: false, history: false },
+      members: [{ key: "s102", label: "S-102", sourceId: id, exportStandard: "S100" }],
+    },
+    targetedStatus: { type: "package-detail", path: "packages" },
+    normalizer: {
+      type: "package-map",
+      specification: "S-102",
+      packageMembers: { s102: { wireSpecification: "S-102" } },
+      packageStatusOnly: true,
+      uppercaseProductKey: true,
+      geometry: "wgs84-rectangle",
+    },
     // Stored selections from the retired mock must never enable the live AOI.
     persistence: {
       persistSelection: enabledByConfiguration,
@@ -387,18 +407,18 @@ function createBathymetricSurfaceSource(optedIn, configuredIds) {
       readOnly: true,
       fields: [
         { fieldName: "datasetName", label: "Product" },
-        { fieldName: "bathymetricSurfaceStatusLabel", label: "Status" },
+        { fieldName: "packageLifecycleLabel", label: "Package status" },
+        { fieldName: "edition", label: "Published edition" },
+        { fieldName: "update", label: "Published update" },
         { fieldName: "candidateEdition", label: "Candidate edition" },
       ],
     },
-    statusLabelField: "bathymetricSurfaceStatusLabel",
+    statusLabelField: "packageLifecycleLabel",
     readStatusHeaderColor: (attributes) =>
-      readBathymetricSurfaceStatusHeaderColor(attributes?.bathymetricSurfaceStatus),
+      packageStatusColorConfig[attributes?.workUnitStatus?.packageStatus]?.header,
     filtering: {
       supported: true,
-      definitions: [
-        { fieldName: "bathymetricSurfaceStatus", options: BATHYMETRIC_SURFACE_STATUS_OPTIONS },
-      ],
+      definitions: [createPackageLifecycleFilter()],
       defaultExcludedValues: [],
       useLookupOptions: false,
     },

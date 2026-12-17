@@ -113,14 +113,17 @@ and Job issue follow the Package status summary layout with refined typography
 and public failure-code context. Manual refresh retains a fixed timestamp slot
 with CSS-only progress dots.
 
-PC-SCHEDULER-CAPABILITIES-01-CORRECTION-01 (v2) is a candidate awaiting local acceptance.
+PC-SCHEDULER-CAPABILITIES-01-CORRECTION-01 (v2) was developer-accepted and merged at
+`40c0f135d4d467ea3349d855add4c2067d335a3e` (developer-reported).
 ENC source snapshot jobs with a null PackageId are observed by canonical PackageName
 in the selected Main Map or Analyze popup, including before Package receipt.
 Package action authority and bound job ownership remain unchanged. The existing
 Job issue row shows server-reported overdue Pending jobs and expired Running leases.
 Claim observations never determine Scheduler availability or gate admission.
-Polling, action authority and backend contracts are unchanged. DASHBOARD-01 and
-CLEANUP-01 remain deferred.
+Polling, action authority and backend contracts are unchanged. DASHBOARD-01 is a
+candidate for local verification. Dashboard History and Product-scoped report retrieval are
+aligned with the persisted contracts; Analyze/Review Activity links remain disabled because
+their workspace AOI and package-detail contracts are not aligned. CLEANUP-01 remains deferred.
 
 **PC-TOOLTIP-REVIEW-01** was developer-tested, accepted and committed at
 `56b883895f1b78254de5db40ef8623df377819d1`. See the [tooltip contract](../src/shared/ui/tooltips/README.md).

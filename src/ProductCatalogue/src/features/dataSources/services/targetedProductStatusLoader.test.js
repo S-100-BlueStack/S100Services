@@ -3,7 +3,10 @@ import test from "node:test";
 import { createDataSourceRegistry } from "../config/dataSourceRegistry.js";
 import { createTargetedProductStatusLoader } from "./targetedProductStatusLoader.js";
 
-const source = createDataSourceRegistry().byId.get("s101");
+const source = {
+  ...createDataSourceRegistry().byId.get("s101"),
+  targetedStatus: { type: "electronic-package-status", path: "products" },
+};
 const attributes = {
   DatasetName: "101DK001OSTSO",
   Status: 1,

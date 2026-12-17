@@ -47,3 +47,11 @@ test("artifact history retains existing URL security and API-relative rebasing",
     []
   );
 });
+
+test("plural artifact downloads preserve exact ID and configured API origin", () => {
+  const url = `/artifacts/${id}/download`;
+  assert.ok(normalizeArtifactHistory([{ ...artifact, Url: url }])[0].url.endsWith(url));
+  for (const invalid of [`https://evil.example${url}`, `//evil.example${url}`, `${url}?other=1`]) {
+    assert.deepEqual(normalizeArtifactHistory([{ ...artifact, Url: invalid }]), []);
+  }
+});

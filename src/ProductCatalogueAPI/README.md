@@ -25,6 +25,7 @@ Follow Data/Migrations/README.md for the System database. Use the same build of 
 | Request | Scope |
 | --- | --- |
 | GET /packages or /packages/{packageName} | Current products, candidates, delivery evidence, hold, actions, profile |
+| GET /packages/map?productSpecification=S-101 or S-102 | Compact package map projection with cached primary AOI and published member metadata |
 | GET /products/{datasetName} | Individual product and current attempt |
 | GET /products/{datasetName}/history or /artifacts under the same product | Candidate history with transfer decisions and events, or artifact metadata |
 | GET /artifacts/{artifactId}/download | Exact stored file |
@@ -39,6 +40,8 @@ Follow Data/Migrations/README.md for the System database. Use the same build of 
 | POST /packages/{packageName}/catalogue | Enqueue catalogue registration for accepted candidates |
 | GET /jobs or /jobs/{id} | Inspect attempts and delivery identities |
 | GET /dashboard | Reporting and local-time filters |
+
+The map projection reuses the current package status rules and one cached S-128 observation. It reads System snapshots in one repository round trip, without candidate history, file contents or native geometry scans. Membership that has not yet reconciled fails the read (503); a recorded catalogue conflict retains persisted members, with metadata only for exact cached members. Packages without a matching primary AOI are not mappable. The existing detail endpoint supplies targeted status reads.
 
 Package commands use the package name and evaluate current eligibility inside the System database write transaction. No specification, internal key or version argument is required for ordinary commands. AvailableActions is a UI hint; it is recomputed when admitting each command. A synchronous change returns 204. A queued operation returns 202 and its job location. An unavailable action returns 409. Commands apply to the currently eligible package, even when the caller last read an older state. The Development-only POST /packages/{packageName}/export/dry-run bypasses normal detection eligibility and creates real work. Use an isolated environment.
 

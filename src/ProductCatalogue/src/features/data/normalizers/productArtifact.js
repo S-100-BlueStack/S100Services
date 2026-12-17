@@ -53,8 +53,12 @@ export function getArtifactDownloadUrl(value, id) {
     id === "00000000-0000-0000-0000-000000000000"
   )
     return null;
-  const route = `artifact/${id}/download`;
-  const url = buildUrl(route);
-  const apiPath = new URL(url, "https://product-catalogue.invalid/").pathname;
-  return [route, `/${route}`, url, apiPath].includes(value) ? url : null;
+  // The refactored API uses the plural route; retain the exact legacy route for existing consumers.
+  for (const resource of ["artifacts", "artifact"]) {
+    const route = `${resource}/${id}/download`;
+    const url = buildUrl(route);
+    const apiPath = new URL(url, "https://product-catalogue.invalid/").pathname;
+    if ([route, `/${route}`, url, apiPath].includes(value)) return url;
+  }
+  return null;
 }

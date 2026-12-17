@@ -14,7 +14,7 @@ export function formatAttributeDisplayValue(fieldName, value, fallbackValue = va
   }
 
   if (isUsageBandField(fieldName)) {
-    return formatUsageBandDisplayValue(value);
+    return formatUsageBandDisplayValue(value, fallbackValue);
   }
 
   return String(fallbackValue ?? value);
@@ -46,7 +46,7 @@ export function formatElectronicProductStatus(value) {
   return id === undefined ? "Unknown" : String(getStatusName(id));
 }
 
-export function formatUsageBandDisplayValue(usageBand) {
+export function formatUsageBandDisplayValue(usageBand, fallbackValue = usageBand) {
   if (isEmptyValue(usageBand)) {
     return EMPTY_LABEL;
   }
@@ -54,7 +54,7 @@ export function formatUsageBandDisplayValue(usageBand) {
   const lookupValue = normalizeLookupValue(usageBand);
   const usageName = getUsageName(lookupValue);
 
-  return String(usageName ?? usageBand);
+  return String(fallbackValue !== usageBand ? fallbackValue : (usageName ?? usageBand));
 }
 
 function isStatusField(fieldName) {

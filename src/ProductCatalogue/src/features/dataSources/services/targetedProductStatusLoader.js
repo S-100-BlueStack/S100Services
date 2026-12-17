@@ -3,11 +3,12 @@ import { getApiResultErrorMessage } from "../../../shared/api/apiResult.js";
 
 export function createTargetedProductStatusLoader({ request = apiRequest } = {}) {
   return async function loadTargetedProductStatus(source, datasetName, { signal } = {}) {
-    if (source?.targetedStatus?.type !== "electronic-package-status") {
+    const type = source?.targetedStatus?.type;
+    if (type !== "electronic-package-status" && type !== "package-detail") {
       throw new Error("The source does not have a targeted status endpoint.");
     }
     const result = await request(
-      `${source.targetedStatus.path}/${encodeURIComponent(datasetName)}/status`,
+      `${source.targetedStatus.path}/${encodeURIComponent(datasetName)}${type === "package-detail" ? "" : "/status"}`,
       { method: "GET", signal, cache: "no-store", timeoutMs: 15000 }
     );
     if (!result?.success) {
@@ -15,6 +16,7 @@ export function createTargetedProductStatusLoader({ request = apiRequest } = {})
         getApiResultErrorMessage(result, "Targeted Product status could not be read.")
       );
     }
+    if (type === "package-detail") return result.data;
     // apiRequest returns the HTTP JSON body; this endpoint wraps its attributes
     // in ApiResponse<Attributes>. The full AOI endpoint does not use this envelope.
     const envelope = result.data;

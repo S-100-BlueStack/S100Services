@@ -1,3 +1,4 @@
+import { formatDashboardStatus, getDashboardStatusTone } from "../domain/dashboardStatus.js";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
@@ -54,6 +55,8 @@ async function createHarness() {
       .replace("export function", "function") +
       `\n({ createSummaryRows, createDashboardStatusChart, getDashboardChartTone });`,
     {
+      formatDashboardStatus,
+      getDashboardStatusTone,
       document: {
         createElement: (tagName) => new Element(tagName),
         dispatchEvent: (event) => events.push(event),
@@ -141,4 +144,13 @@ test("status tones are limited to verified semantic statuses and other values re
   assert.equal(h.getDashboardChartTone("export", "type"), "export");
   assert.equal(h.getDashboardChartTone("validation", "type"), "validation");
   assert.equal(h.getDashboardChartTone("unknown", "type"), "neutral");
+});
+
+test("lifecycle status chart and filter retain the backend token with readable labels", async () => {
+  const h = await createHarness();
+  const rows = [{ label: "ReadyForDistribution", count: 2, failed: 0 }];
+  const chart = h.createDashboardStatusChart(rows);
+  assert.match(chart.attributes.get("aria-label"), /Ready for distribution 2/);
+  assert.equal(h.getDashboardChartTone("Exporting", "status"), "active");
+  assert.equal(h.getDashboardChartTone("AcceptedForDistribution", "status"), "neutral");
 });

@@ -1,3 +1,8 @@
+import { startPackageMapPopupRefresh } from "./packageMapPopupRefresh.js";
+import {
+  lifecycleLabel,
+  packageLifecycleLabel,
+} from "../../dataSources/domain/packageLifecycle.js";
 import { showSessionJob } from "./sessionJobs.js";
 import { createValidationViewerAction } from "../../validationViewer/ui/validationViewerAction.js";
 import {
@@ -11,7 +16,7 @@ import { projectEncPackageMapState } from "../../dataSources/domain/encPackageMa
 import { createPopupErrorDetails } from "./popupErrorDetails.js";
 import {
   getEncPackageStatusLabel,
-  normalizeEncPackageStatus,
+  normalizePackageDisplayStatus,
 } from "../../dataSources/domain/encPackageStatus.js";
 import {
   packageStatusColorConfig,
@@ -168,8 +173,9 @@ export function createPopup({ readOnly = false, readOnlyActions = null } = {}) {
         return refreshAndRender({ showFailureNotice: false, syncSourceOnDrift: false });
       }
 
+      const packageMapReadOnly = currentAttributes.workUnitStatus?.lifecycleStatus !== undefined;
       const packageActions =
-        productContext?.workUnit?.kind === "package"
+        !packageMapReadOnly && productContext?.workUnit?.kind === "package"
           ? createPackageActionSession({
               observe: true,
               sourceName: productContext.datasetName,
@@ -340,6 +346,19 @@ export function createPopup({ readOnly = false, readOnlyActions = null } = {}) {
         () => {
           if (disposed) return;
           void packageActions?.start();
+          if (packageMapReadOnly) {
+            const unregister = registerPopupRefreshHandler({
+              datasetName: popupDatasetName,
+              refresh: packageSnapshot?.synchronize,
+            });
+            const stopPolling = startPackageMapPopupRefresh({
+              sourceId: productContext.sourceId,
+              datasetName: popupDatasetName,
+              isCurrent: () => packageSnapshot?.isCurrent() === true,
+            });
+            backendSync.stopRefreshingPopup = combineCleanups(unregister, stopPolling);
+            return;
+          }
           backendSync = initializePopupBackendSynchronization({
             productContext,
             datasetName: popupDatasetName,
@@ -458,6 +477,8 @@ function renderPopupContent(
       formatColumnProductStatus(column.item, column, productContext)
     ),
     packageStatus: attributes?.workUnitStatus?.packageStatus,
+    lifecycleStatus: attributes?.workUnitStatus?.lifecycleStatus,
+    held: attributes?.workUnitStatus?.held,
     packageError: productContext?.workUnit?.kind === "package" ? attributes?.errorMessage : null,
   });
   if (!shouldRenderProductContent(attributes) || section.metadataSignature !== signature) {
@@ -532,8 +553,12 @@ function createPackageStatusRow(attributes, errorDetails) {
   const value = document.createElement("span");
   value.className = "popup-value popup-package-status__value";
 
-  const status = normalizeEncPackageStatus(attributes?.workUnitStatus?.packageStatus);
-  const text = getEncPackageStatusLabel(status);
+  const observation = attributes?.workUnitStatus;
+  const status = normalizePackageDisplayStatus(observation?.packageStatus);
+  const text =
+    observation?.lifecycleStatus !== undefined
+      ? packageLifecycleLabel(observation)
+      : getEncPackageStatusLabel(status);
   const palette = packageStatusColorConfig[status];
   if (palette) value.style.setProperty("--pc-popup-status-background", palette.badge);
   const trigger = errorDetails.createTrigger(attributes?.errorMessage, {
@@ -636,7 +661,7 @@ function isComplexValue(value) {
   return typeof value === "object" && value !== null;
 }
 
-function cleanupWhenDisconnected(element, cleanup, onConnected) {
+export function cleanupWhenDisconnected(element, cleanup, onConnected) {
   let hasBeenConnected = false;
   const handleConnection = () => {
     if (!hasBeenConnected && element.isConnected) {
@@ -921,6 +946,7 @@ function hasElectronicProductStatus(column, productContext) {
 
 function formatColumnProductStatus(item, column, productContext) {
   const status = item?.status;
+  if (item?.lifecycleStatus !== undefined) return lifecycleLabel(item.lifecycleStatus);
   if (hasElectronicProductStatus(column, productContext)) {
     return formatElectronicProductStatus(status);
   }

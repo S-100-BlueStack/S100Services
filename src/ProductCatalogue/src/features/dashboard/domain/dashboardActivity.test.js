@@ -190,3 +190,40 @@ it("keeps invalid Activity status local and preserves authoritative statuses, fa
   assert.equal(authoritative.paging.total, 33);
   assert.equal(authoritative.paging.nextCursor, "server-cursor");
 });
+
+it("retains every current LifecycleStatus and sends exact server filter tokens", () => {
+  const names = [
+    "Idle",
+    "ChangesDetected",
+    "Exporting",
+    "Exported",
+    "Validating",
+    "ReadyForDistribution",
+    "InTransit",
+    "AcceptedForDistribution",
+    "Cataloguing",
+    "Error",
+    "Rejected",
+  ];
+  const result = normalizeDashboardPayload(
+    {
+      Activities: names.map((Status) => ({ Status })),
+      FilterOptions: { Statuses: names.map((Value) => ({ Value, Label: Value })) },
+      StatusSummary: names.map((Status) => ({ Status, Count: 9 })),
+      Summary: { TotalActivities: 99, FailedOperations: 18 },
+    },
+    TEST_RANGE
+  );
+  assert.deepEqual(
+    result.activities.map(({ status }) => status),
+    names.map((name) => name.toLowerCase())
+  );
+  assert.deepEqual(
+    result.filterOptions.statuses.map(({ value }) => value),
+    names.map((name) => name.toLowerCase())
+  );
+  assert.equal(result.filterOptions.statuses[5].label, "Ready for distribution");
+  assert.equal(result.statusSummary[5].label, "ReadyForDistribution");
+  assert.equal(result.summary.totalActivities, 99);
+  assert.equal(result.summary.failedOperations, 18);
+});

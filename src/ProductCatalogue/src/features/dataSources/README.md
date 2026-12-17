@@ -6,49 +6,30 @@ records the normalized backend evidence and remaining limitations.
 
 ## Sources
 
-| Source               | Production transport                                  | Capability boundary                                                                             |
-| -------------------- | ----------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
-| ENC-package (`s101`) | `GET electronicproducts/aoi?layer=ENC`                | One Main-map work unit with capability-gated workspace navigation and package workflow actions. |
-| S-57 (`s57`)         | `GET electronicproducts/{datasetName}/aoi`            | Workspace compatibility only.                                                                   |
-| Paper Charts         | None                                                  | Synthetic registry fixture for explicit tests.                                                  |
-| S-102 (`s102`)       | `GET electronicproducts/aoi?layer=BathymetricSurface` | Deployment opt-in. API-authorized popup actions, Product search and Product Collection.         |
+| Source               | Production transport                          | Capability boundary                                      |
+| -------------------- | --------------------------------------------- | -------------------------------------------------------- |
+| ENC-package (`s101`) | `GET packages/map?productSpecification=S-101` | Main Map package projection, read-only workflow controls |
+| S-57 (`s57`)         | Workspace compatibility only                  | No independent Main Map layer                            |
+| Paper Charts         | None                                          | Synthetic registry fixture for explicit tests            |
+| S-102 (`s102`)       | `GET packages/map?productSpecification=S-102` | Deployment opt-in; default off; read-only                |
 
-The [package foundation](../../../docs/enc-package-frontend-foundation.md) retains the technical
-`s101` provider, S-101 dataset key, geometry and DisplayScale. Its declarative `workUnit` describes
-the primary member and ordered metadata columns. No second Graphic or Collection store is created.
-The package source has no popup Export leaves. A separate, verified package action session
-owns live Pause/Resume and Discard when the backend authorizes them. Its `workUnit`
-navigation capabilities allow package-aware Analyze, Review and floating History;
-source-level capabilities for direct product-based workspace resolution are retained. Other simple sources
-retain their existing contracts. Analyze, Review and Dashboard remain product-based surfaces.
+PC-CONTRACT-MAP-01 keeps the technical `s101` provider, representative dataset key, geometry,
+search, Collection and scale lifecycle. The API returns camel-case named package lifecycle, Held,
+CatalogueConflict, package and product identifiers, actual members, published editions/updates
+and S-128 primary AOI, specificUsage and optimumDisplayScale. No candidate/delivery history is
+included in the bulk response. Package lifecycle owns the map group and outline; member lifecycle
+owns the member row. Hold is a separate flag and takes precedence only for map presentation.
+Unknown lifecycle values stay Unknown and never collide with legacy wire enum IDs.
 
-Both popup sessions use `POST catalogue/{datasetName}?productSpecification=...`
-only when the API offers `CatalogueDataset`. Both requests have empty bodies. The API resolves
-the current accepted package from the S-101 source name. The S-102 popup replaces Send with
-Catalogue dataset when eligible. S-57 is registered with its S-101 package.
-
-The package layer uses the backend aggregate `Package.Status` (the `EncPackageStatus` enum)
-through `workUnitStatus.packageStatus` to determine its AOI color. Its polygon symbol has a thicker
-outline, low-opacity fill and **no member-status stripes**. The Main Map filter refines only Idle,
-using [the shared map projection](domain/encPackageMapState.js).
-Unknown or absent Package status renders a dashed neutral symbol rather than assuming Idle.
-Electronic single-Product sources retain their ProductState-based scalar symbols and Status
-filter. S-102 uses a neutral footprint and its own external export status.
-The previous [F2 mixed-status rendering foundation](../../../docs/package-mixed-status-rendering.md)
-is historical and no longer represents runtime behavior.
-
-The live `electronicproducts/aoi?layer=ENC` and targeted status endpoints provide the authoritative
-aggregate and member states in `Attributes.Package`. The generic `electronic-aoi` normalizer projects
-`workUnitStatus: { packageStatus, workflowStatus, members }` into application-owned attributes.
-The aggregate and members also carry their own observed public diagnostic when supplied. An
-explicit clear is distinct from omission for comparisons with corresponding Product detail.
-`packageStatus` comes only from `Package.Status`; `workflowStatus` comes from top-level
-`Attributes.Status`, and `members[].status` comes from each Export Candidate ProductState.
-Member keys/order and transport mapping remain registry-owned. Both candidate status and candidate
-error messages remain available to the popup, without changing map colors.
-Contradictory package/member identity rejects the payload before publication. Geometry, source
-identity and GraphicsLayer/MapView remain unchanged; no duplicate package layer is created.
-The isolated compatibility layer adapter is not registered, persisted or used as a failed-source fallback.
+Main Map bootstrap no longer requires the retired productstates/specificusages routes. The
+registry declares the map transport separately from legacy targeted workspace AOI normalization.
+The package popup uses the existing targeted refresh coordinator to read `GET packages/{packageName}`
+on open and 30 seconds after each completed read while the popup remains current and the
+document is visible. It listens to committed source publications and does not start legacy action,
+job or workspace freshness sessions. A changed package ID or member identity cannot publish a targeted
+status patch; a full source refresh is required. Existing workflow mutations remain disabled
+until the corresponding contract reconciliation. Analyze, Review, History, Jobs and Dashboard
+remain separate tasks; legacy workspace APIs are not made compatible by this change.
 
 ## Registry and identity
 
@@ -144,8 +125,9 @@ with no eligible source remain empty. No schema or filter-provider identity chan
 Filter state remains separate at `pc.attributeFilters.v3`, schema 2. The old fixed S101 provider's
 filter state migrates to s101, never s57, with explicit new state taking precedence. Pending state
 survives temporary activation failure. Authoritative source removal clears its filter intent.
-Production S-102 uses the dedicated `bathymetricSurfaceStatus` dimension. Old mock `status`
-filters cannot match this dimension.
+Production S-102 uses the canonical `packageLifecycleMapState` dimension, with no default
+exclusions. Retired mock `status` and external `bathymetricSurfaceStatus` filters do not migrate
+to the new lifecycle domain; their meanings are not equivalent.
 
 ## FI-031 manual acceptance
 
@@ -155,40 +137,26 @@ FI-031 was manually accepted in the browser on 2026-09-17 at `c1ed794374e56383a7
 
 The default build exposes ENC-package as the default Main Map source. To test live S-102 locally,
 set `VITE_ENABLE_S102=true` and `VITE_API_BASE_URL` to the test API URL, then run `npm run build`
-without enabling mock data sources. Vite development mode serves the S-102 fixture. For a deployed
+without enabling mock data sources. Explicit test registry construction serves the S-102 fixture. For a deployed
 build, use the existing API base URL and Windows access policy. Open Data sources and enable
 **S-102**. Reset to defaults returns to the configured ENC-package default. Remove the opt-in and
 rebuild to remove the live source from deployment.
 
-Each initial selection, reactivation or existing active-source refresh uses one bulk
-`BathymetricSurface` AOI GET. The geometry is the backend's WGS84 rectangular footprint for
-display, navigation and overlap. The normalizer requires authoritative dataset ownership,
-specification and valid geometry. It preserves dataset spelling and extension and compares
-trimmed, uppercased names within this source. A malformed or failed refresh retains the committed
-rows. An empty successful response removes them. Other active sources publish independently.
+Each initial selection, reactivation or active-source refresh uses one canonical package-map GET
+for S-102. The source requires a single S-102 member matching the package name and the backend's
+WGS84 rectangular footprint. It preserves dataset spelling and extension and compares uppercased
+names within this source. A malformed or failed refresh retains the committed rows; an empty
+successful response removes them. Other active sources publish independently.
 
-The popup shows the Product name, external status and a positive candidate edition when supplied.
-The same eight status labels drive the source's filter facets with no default exclusions. Absent
-or unsupported status is **Unknown**. **Submitted** describes the backend export projection.
-Candidate edition is the export revision's edition. Product Collection is session-only and uses
-the exact source-qualified identity. S-102 has no ENC workspace or report dispatch.
-The configured live popup uses standalone AvailableActions and shares its existing 15-second
-clock with dataset-scoped job reads. Routine job progress and success do not add a separate row;
-exceptional job feedback remains visible. The development fixture opens no live session. A change
-of dataset, source or export owner retires prior tracking. No Package fallback is supported.
-
-The popup header uses shared status tones through the registry's optional `readStatusHeaderColor`
-projection. Idle, Exporting, Error and Ready for distribution reuse their ProductStatus header
-colors. Sending and Submitted reuse the InTransit tone, while Delivery needs review uses the
-amber Hold tone. These are visual references only: the external status, label, filters and
-permissions remain unchanged, and Submitted does not imply acceptance or publication. Unknown
-keeps the existing neutral header fallback. The neutral footprint, overlap marker and sorting
-are unaffected.
-
-Keep the production build disabled until owners verify a sanitized nonempty AOI response,
-canonical identities and geometry, and effective isolation of delivery mode provenance. The
-current API selects the latest delivery without an active-mode filter. If environment isolation
-cannot be proven, production activation requires a separate backend projection decision.
+The read-only popup displays the dataset, authoritative package status (including Hold and
+catalogue conflict), and published edition/update. Published versions are not candidate versions. The current candidate edition is shown only when
+returned by verified package detail.
+It initially requests canonical package detail and repeats while current; the source controller
+reconciles status without replacing geometry. The filter uses the same canonical lifecycle groups
+as ENC, but all groups are visible by default. S-102 retains its neutral map footprint and uses the
+shared package header tone without an outline color. Unknown remains neutral. Product Collection
+uses exact source-qualified identity; S-102 does not dispatch workspace, report, job or mutation
+requests. Workflow action reconciliation is deferred.
 
 ## Synthetic fixture boundary
 

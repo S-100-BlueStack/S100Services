@@ -1,3 +1,4 @@
+import { formatDashboardStatus, getDashboardStatusTone } from "../domain/dashboardStatus.js";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
@@ -82,13 +83,14 @@ async function createHarness({ fetchReports = async () => ({ reports: [] }), fet
           historyState: () => dashboardHistoryState
         });`,
     {
+      formatDashboardStatus,
+      getDashboardStatusTone,
       Error,
       Promise,
       document: fakeDocument,
       renderCalls,
       fetchDashboardValidationReports: fetchReports,
-      fetchProductHistory: fetchHistory ?? (async () => ({ events: [] })),
-      loadStatuses: async () => {},
+      fetchDashboardProductHistory: fetchHistory ?? (async () => ({ events: [] })),
       noticeError: () => {},
       createDefaultDashboardFilters: () => ({}),
       createProductHistoryStateMessage: ({ title, message }) => {
@@ -518,6 +520,25 @@ test("Direct panel toggles retain one-click close while Links contains only navi
   assert.ok(unavailable.children.slice(0, 3).every((button) => button.disabled));
   assert.ok(unavailable.children[3].children[1].children.every((entry) => entry.disabled));
   assert.equal(unavailable.children[3].children[0].disabled, true);
+
+  const historyOnly = h.createActivityLinks(
+    activity({
+      links: {
+        review: false,
+        analyze: false,
+        history: true,
+        icEncReports: [],
+        internalValidationReports: [],
+      },
+    })
+  );
+  assert.equal(historyOnly.children[0].disabled, false);
+  assert.equal(historyOnly.children[3].children[0].disabled, true);
+  assert.ok(
+    historyOnly.children[3].children[1].children.every(
+      (entry) => entry.disabled && entry.href === undefined
+    )
+  );
 
   const analyzeOnly = h.createActivityLinks(
     activity({

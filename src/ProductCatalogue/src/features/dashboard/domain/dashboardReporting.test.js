@@ -134,3 +134,12 @@ describe("Dashboard reporting contract", () => {
     assert.deepEqual(reporting.activityTrend, []);
   });
 });
+
+it("reads current Products and Held counters instead of interpreting them as missing", () => {
+  const { operationalHealth } = normalizeDashboardReporting({
+    OperationalHealth: { Products: 12, Held: 4, Tracks: 99, Paused: 99, Processing: 3 },
+  });
+  assert.equal(operationalHealth.tracks, 12);
+  assert.equal(operationalHealth.paused, 4);
+  assert.equal(operationalHealth.processing, 3);
+});

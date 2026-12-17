@@ -18,6 +18,13 @@ public sealed class PackageService(WorkflowDatabase database, IS128Catalogue cat
     internal Task<Package[]> ListAsync(string? name, CancellationToken token) => database.Read(token, async tx =>
         (await tx.Packages.List(name)).Select(package => package.Project(profiles.ModeFor(package))).ToArray());
 
+    internal async Task<PackageMap[]> MapAsync(string specification, CancellationToken token) {
+        var observation = catalogue.MapMembers(token);
+        var snapshots = await database.Read(token, tx => tx.Packages.List());
+        token.ThrowIfCancellationRequested();
+        return PackageMapProjector.Project(snapshots, observation, specification);
+    }
+
     internal Task<Product?> GetProductAsync(string name, CancellationToken token) => database.Read(token, async tx =>
         await tx.Packages.PackageFor(name) is Guid id && await tx.Packages.Load(id) is { } package
             ? package.Project(profiles.ModeFor(package)).Products.Single(x => x.DatasetName.Equals(name, StringComparison.OrdinalIgnoreCase)) : null);
