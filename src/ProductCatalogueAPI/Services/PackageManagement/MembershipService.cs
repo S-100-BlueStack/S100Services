@@ -58,7 +58,7 @@ public sealed class MembershipService(WorkflowDatabase database)
             // Move all peers in a single transaction, including swaps of two idle memberships.
             foreach (var m in members.Where(m => !blocked.Contains(m.PackageName))) {
                 var package = byName[m.PackageName];
-                // New snapshots have no members yet; Busy requires a persisted primary product.
+                // New snapshots have no persisted workflow state to protect.
                 if (!newPackages.Contains(package.PackageId) && Busy(package)) continue;
                 bool create = !existing.TryGetValue(m.DatasetName, out var old);
                 if (old == null || old.PackageId != package.PackageId || old.PublishedEdition != m.Edition || old.PublishedUpdate != m.Update)
