@@ -115,8 +115,28 @@ function ambiguous(value) {
   });
 }
 
+function validCanonicalTarget(job) {
+  const { jobType, datasetName, productSpecification, candidateId, packageId, packageName } = job;
+  const named = (value) => typeof value === "string" && value.trim() === value && value !== "";
+  if (!validId(packageId) || !named(packageName) || !named(datasetName)) return false;
+  if (candidateId == null) {
+    return (
+      productSpecification == null &&
+      sameName(datasetName, packageName) &&
+      ["ExportDataset", "PublishDataset", "CatalogueDataset"].includes(jobType)
+    );
+  }
+  return (
+    validId(candidateId) &&
+    ["ExportDataset", "ValidateDataset"].includes(jobType) &&
+    ["S-101", "S-57"].includes(productSpecification) &&
+    (productSpecification !== "S-101" || sameName(datasetName, packageName)) &&
+    (jobType !== "ValidateDataset" || productSpecification === "S-101")
+  );
+}
+
 // Whitelist public status fields for both the wire DTO and its persisted representation.
-export function schedulerRecord(value) {
+function readSchedulerRecord(value, canonical) {
   if (ambiguous(value)) return null;
   const read = (key) => field(value, key);
   const jobType = read("jobType");
@@ -125,6 +145,7 @@ export function schedulerRecord(value) {
   if (
     !operationType ||
     !states.has(status) ||
+    (canonical && (status === "Superseded" || read("revisionId") != null)) ||
     (read("operationType") != null && read("operationType") !== operationType) ||
     (read("status") != null && read("status") !== status)
   )
@@ -137,7 +158,7 @@ export function schedulerRecord(value) {
     "productSpecification",
     "packageName",
     "packageId",
-    "revisionId",
+    canonical ? "candidateId" : "revisionId",
     "createdAtUtc",
     "availableAtUtc",
     "finishedAtUtc",
@@ -150,14 +171,40 @@ export function schedulerRecord(value) {
     job[key] = read(key);
     if (job[key] != null && !["string", "boolean", "number"].includes(typeof job[key])) return null;
   }
-  if (!validId(job.jobId) || !validId(job.operationId) || !validTarget(job)) return null;
+  if (
+    !validId(job.jobId) ||
+    !validId(job.operationId) ||
+    !(canonical ? validCanonicalTarget(job) : validTarget(job))
+  )
+    return null;
   for (const key of ["longPending", "leaseExpired"]) {
     const flag = read(key);
     job[key] = typeof flag === "boolean" ? flag : null;
   }
   const observation = read("capabilityObservation");
-  job.capabilityObservation = observations.has(observation) ? observation : null;
+  job.capabilityObservation = !canonical && observations.has(observation) ? observation : null;
   return { ...job, createdAt: job.createdAtUtc, code: job.lastFailure, label: jobMessage(job) };
+}
+
+export function schedulerRecord(value) {
+  return readSchedulerRecord(value, false);
+}
+
+// Persistent Packages do not use revisionId or the legacy unbound snapshot identity.
+export function canonicalSchedulerRecord(value) {
+  return readSchedulerRecord(value, true);
+}
+
+export function matchesCanonicalMember(job, members) {
+  return (
+    job.candidateId == null ||
+    members.some(
+      (member) =>
+        member.candidateId === job.candidateId &&
+        member.productSpecification === job.productSpecification &&
+        sameName(member.datasetName, job.datasetName)
+    )
+  );
 }
 
 export function sameJob(previous, next) {
@@ -168,6 +215,7 @@ export function sameJob(previous, next) {
     next?.revisionId === previous.jobId;
   return (
     (bindsExport || previous.revisionId === next?.revisionId) &&
+    previous.candidateId === next?.candidateId &&
     [
       "jobId",
       "operationId",

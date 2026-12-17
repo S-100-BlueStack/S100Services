@@ -828,11 +828,12 @@ remain disabled by the source capability boundary.
 The canonical session consumes `AvailableActions` from the successful targeted Package detail
 read, validates package and member identity, and keeps eligibility local to the open popup.
 It reuses the 30-second source coordinator and requests a fresh detail before and after a
-command, bypassing cooldown only for these explicit reads (or a new popup without a snapshot).
+command, bypassing cooldown for these explicit reads, changed job authority, or a new popup
+without a snapshot.
 A changed action snapshot cancels dispatch. Backend admission still evaluates the current
 package transactionally; there is no server-side expected-version precondition. The UI does
 not retry a mutation automatically. A 202 receipt means queued work, not completed production;
-204 confirms a synchronous command. Job observation is deferred to PC-CONTRACT-JOBS-01.
+204 confirms a synchronous command. Job observation follows the canonical contract below.
 
 The existing toolbar slots retain their identities. Hold/Release replace Pause/Resume for
 canonical packages; Acknowledge rejection closes the rejected package and retires all current
@@ -853,8 +854,27 @@ not the canonical Main Map popup. Neither current source dispatches them.
 
 ### Scheduler job observation and popup presentation
 
+**PC-CONTRACT-JOBS-01:** canonical ENC Main Map uses the persistent Package job
+contract described in [Backend contracts](../../../../BACKEND_CONTRACTS.md#canonical-main-map-job-observation-pc-contract-jobs-01).
+The canonical action session owns detail and admission; the existing scheduler observer
+tracks exact admitted IDs and discovers subsequent Package/member jobs. Job reads
+verify PackageId, PackageName, CandidateId and member identity, then reconcile
+authoritative detail on changed or terminal evidence. A failed detail reconciliation
+retains newly discovered and previously reconciled job identities for retry without
+publishing stale progress or granting authority. The ordinary 30-second detail clock remains; the independent
+15-second job clock stops on teardown and suspends reads in hidden tabs. The first
+Pending observation of an admitted ID reuses the post-command detail read. Unchanged
+job observations do not force detail. Job issues never grant an action or override
+aggregate/member statuses. No global map refresh or Scheduler availability claim.
+S-102 remains read-only. The legacy session behavior described below is preserved
+for compatibility consumers, not the current canonical contract.
+
 Package and member statuses (or standalone Status) are the primary workflow display.
-Routine Pending, retry, Running and Succeeded jobs add no row in Main Map or Analyze.
+The canonical ENC Main Map popup shows current Pending and Running jobs in a separate
+blue **Job status** summary row using the operation and member standard, where applicable.
+This row updates in place, clears on completion, unavailable observations or teardown,
+and does not replace Package status, Activity or member statuses. Legacy and Analyze
+popups retain their issue-only presentation.
 A compact **Job issue** row is shown only for exceptional observation feedback:
 failed, cancelled or superseded jobs, unavailable job status, or a current server
 warning. Pending jobs with `LongPending` show “waiting 5+ min” and add “no recent

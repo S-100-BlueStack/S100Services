@@ -31,6 +31,18 @@ defaults. The role scale respects the user's default font size across both break
 wrapping and scrolling. Keep Calcite controls at native scales and use their public style
 properties for presentation. Check settings, pointer and keyboard states together in both themes.
 
+## Canonical ENC Main Map job observation
+
+`canonicalPackageActionSession.js` owns the verified Package detail and mutation
+preflight. `sessionJobs.js` connects it to `schedulerObservation.js` using the
+explicit persistent-Package job contract in `schedulerJob.js`. Admission and
+active discovery share one job lifecycle per current popup. Newly discovered identity
+survives failed detail reconciliation; only verified current job state feeds the
+separate Job status and Job issue rows. Terminal evidence
+serializes targeted detail refresh through the existing source coordinator;
+the ordinary popup refresh and source/layer ownership remain unchanged.
+Legacy workspace sessions retain their own contract and are not migrated here.
+
 ## ENC read-side status
 
 `src/features/data/normalizers/productResponse.js` projects each exact nested member status and

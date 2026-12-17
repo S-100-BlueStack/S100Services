@@ -1,5 +1,5 @@
 import { observeScheduler } from "../../products/services/schedulerObservation.js";
-import { publicationId } from "../../products/domain/schedulerJob.js";
+import { publicationId, validId } from "../../products/domain/schedulerJob.js";
 import { statusColorConfig } from "../../../shared/config/colorsConfig.js";
 
 // A session supplies the validated owner and keeps its own action snapshot and mutation guards.
@@ -14,7 +14,8 @@ export function createSessionJobs({ request, current, publish, reconcile, onTerm
 
   function attach(next) {
     if (!next || !current(next)) return;
-    if (JSON.stringify(owner) === JSON.stringify(next)) return;
+    if (owner === next || (!next.canonical && JSON.stringify(owner) === JSON.stringify(next)))
+      return;
     stop();
     owner = next;
     observation = observeScheduler({
@@ -23,10 +24,10 @@ export function createSessionJobs({ request, current, publish, reconcile, onTerm
       current: () => current(next),
       onUpdate(state, refresh, first) {
         if (!current(next) || owner !== next) return;
-        if (refresh) reconcile();
+        if (refresh) reconcile?.();
         publish();
         if (state.terminal && current(next) && owner === next) {
-          if (first)
+          if (first && !next.canonical)
             globalThis.window?.dispatchEvent?.(new CustomEvent("pc-package-action-refresh"));
           if (current(next) && owner === next) onTerminal?.(state.terminal);
         }
@@ -34,10 +35,15 @@ export function createSessionJobs({ request, current, publish, reconcile, onTerm
     });
   }
 
-  function follow(result) {
+  function follow(result, admission) {
     if (!observation || !current(owner)) return false;
-    const id = publicationId(result, owner);
-    void observation.follow(id);
+    const id = owner.canonical
+      ? result?.success && result.status === 202 && validId(result.data?.jobId) && admission
+        ? result.data.jobId
+        : null
+      : publicationId(result, owner);
+    if (owner.canonical && !id) return false;
+    void observation.follow(id, admission);
     return Boolean(id);
   }
 
@@ -53,37 +59,43 @@ export function createSessionJobs({ request, current, publish, reconcile, onTerm
   };
 }
 
-// Routine job progress and success are represented by the authoritative Product statuses.
-export function showSessionJob(section, issue) {
+// Keep job feedback independent of the authoritative Product status and metadata.
+export function showSessionJob(section, issue, progress) {
+  showJobRow(section, progress, "popup-job-progress-row", "Job status", "popup-job-progress", 9);
+  showJobRow(section, issue, "popup-job-row", "Job issue", "popup-job-status", 8);
+}
+
+function showJobRow(section, message, rowClass, caption, valueClass, color) {
   const children = Array.from(section.children);
-  let row = children.find((child) => child.classList.contains("popup-job-row"));
-  if (!issue) {
+  let row = children.find((child) => child.classList.contains(rowClass));
+  if (!message) {
     row?.remove();
     return;
   }
   if (!row) {
     row = document.createElement("div");
-    row.className = "popup-row popup-status-summary popup-job-row";
+    row.className = `popup-row popup-status-summary ${rowClass}`;
     const label = document.createElement("span");
     label.className = "popup-label";
-    label.textContent = "Job issue";
+    label.textContent = caption;
     const value = document.createElement("span");
-    value.className = "popup-value popup-job-status";
-    // An observed job issue calls for attention without changing the authoritative Product status.
-    value.style.setProperty("--pc-popup-status-background", statusColorConfig[8].header);
+    value.className = `popup-value ${valueClass}`;
+    value.style.setProperty("--pc-popup-status-background", statusColorConfig[color].header);
     value.setAttribute("role", "status");
     row.append(label, value);
-    // Keep exceptional feedback next to status without replacing focused metadata.
     const statusIndex = children.findIndex((child) =>
       child.classList.contains("popup-dataset-status")
     );
     const before =
+      (rowClass === "popup-job-progress-row"
+        ? children.find((child) => child.classList.contains("popup-job-row"))
+        : null) ??
       children.find((child) => child.classList.contains("popup-product-table-wrapper")) ??
       (statusIndex >= 0 ? children[statusIndex + 1] : null) ??
       null;
     section.insertBefore(row, before);
   }
   const value = row.children[1];
-  const text = issue.replaceAll(" · ", "\n");
+  const text = message.replaceAll(" · ", "\n");
   if (value.textContent !== text) value.textContent = text;
 }

@@ -27,8 +27,14 @@ The package popup uses the existing targeted refresh coordinator to read `GET pa
 on open and 30 seconds after each completed read while the popup remains current and the
 document is visible. It listens to committed source publications and does not start legacy action,
 job or workspace freshness sessions. A changed package ID or member identity cannot publish a targeted
-status patch; a full source refresh is required. PC-CONTRACT-WORKFLOW-01 enables canonical ENC workflow mutations from the same detail response. S-102 remains read-only. Analyze, Review, History, Jobs and Dashboard
-remain separate tasks; legacy workspace APIs are not made compatible by this change.
+status patch; a full source refresh is required. PC-CONTRACT-WORKFLOW-01 enables canonical
+ENC workflow mutations from the same detail response. PC-CONTRACT-JOBS-01 adds canonical
+job observation through the existing popup session and targeted refresh owner, without
+changing the ordinary detail clock. CORRECTION-01 retains discovered job identity
+through failed detail reconciliation and restores current job progress feedback.
+S-102 remains read-only. Analyze, Review, History
+(including popup artifacts) and Dashboard remain separate tasks; legacy workspace APIs
+are not made compatible by this change.
 
 ## Registry and identity
 

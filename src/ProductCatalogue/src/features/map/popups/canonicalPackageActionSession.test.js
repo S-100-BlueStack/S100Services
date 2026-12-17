@@ -5,7 +5,7 @@ import { createCanonicalPackageActionSession } from "./canonicalPackageActionSes
 const packageId = "11111111-1111-1111-1111-111111111111";
 const productId = "22222222-2222-2222-2222-222222222222";
 const candidateId = "33333333-3333-3333-3333-333333333333";
-function harness(actions = ["Export", "Hold"], status = 202) {
+function harness(t, actions = ["Export", "Hold"], status = 202) {
   const detail = {
     packageId,
     packageName: "CELL",
@@ -30,11 +30,13 @@ function harness(actions = ["Export", "Hold"], status = 202) {
       return [{ status: "fulfilled", value: { success: true, packageDetail: detail } }];
     },
     request: async (path, options) => {
+      if (options.method === "GET") return { success: true, status: 200, data: [] };
       calls.push([path, options.method, options.body]);
       return { success: true, status, data: { jobId: candidateId } };
     },
     notify: {},
   });
+  t.after(() => session.destroy());
   return {
     session,
     detail,
@@ -44,8 +46,8 @@ function harness(actions = ["Export", "Hold"], status = 202) {
     },
   };
 }
-test("canonical package actions use backend eligibility and bodyless package routes", async () => {
-  const h = harness();
+test("canonical package actions use backend eligibility and bodyless package routes", async (t) => {
+  const h = harness(t);
   assert.equal(h.session.projection(), null);
   await h.session.refresh();
   assert.equal(h.session.projection().actionEligibility.export, true);
@@ -54,8 +56,8 @@ test("canonical package actions use backend eligibility and bodyless package rou
   assert.deepEqual(h.calls.filter(Array.isArray), [["packages/CELL/export", "POST", undefined]]);
   assert.equal(h.calls.at(-1).force, true);
 });
-test("Acknowledge does not authorize manual delivery decisions", async () => {
-  const h = harness(["Acknowledge"]);
+test("Acknowledge does not authorize manual delivery decisions", async (t) => {
+  const h = harness(t, ["Acknowledge"]);
   h.detail.products[0].currentCandidate = {
     candidateId,
     packageId,
@@ -87,8 +89,8 @@ for (const [action, operation, method, route, status] of [
   ["CatalogueDataset", "catalogueDataset", "POST", "catalogue", 202],
   ["Acknowledge", "accept", "PUT", "acknowledge", 204],
 ]) {
-  test(`${action} dispatches exactly one bodyless package command`, async () => {
-    const h = harness([action], status);
+  test(`${action} dispatches exactly one bodyless package command`, async (t) => {
+    const h = harness(t, [action], status);
     if (action === "Release") h.detail.held = true;
     if (action === "Acknowledge")
       h.detail.products[0].currentCandidate = {
@@ -114,8 +116,8 @@ for (const [action, operation, method, route, status] of [
   });
 }
 
-test("changed backend eligibility or identity prevents dispatch", async () => {
-  const h = harness();
+test("changed backend eligibility or identity prevents dispatch", async (t) => {
+  const h = harness(t);
   await h.session.refresh();
   h.detail.availableActions = [];
   assert.equal(await h.session.invoke("export"), false);

@@ -1792,6 +1792,7 @@ test("canonical ENC popup dispatches Hold through the existing detail refresh ow
       return {
         productId: member.productId,
         datasetName: member.datasetName,
+        productSpecification: index === 0 ? "S-101" : "S-57",
         currentCandidate: null,
       };
     }
@@ -1829,11 +1830,119 @@ test("canonical ENC popup dispatches Hold through the existing detail refresh ow
     assert.equal(hold.getAttribute("aria-disabled"), "false");
     hold.click();
     await h.settle();
-    assert.deepEqual(h.requests, [{ url: "/packages/PRIMARY/hold", method: "PUT" }]);
+    assert.deepEqual(
+      h.requests.filter(({ method }) => method !== "GET"),
+      [{ url: "/packages/PRIMARY/hold", method: "PUT" }]
+    );
+    assert.equal(
+      h.requests.filter(({ url }) => url === "/jobs?active=true&packageName=PRIMARY").length,
+      1
+    );
     assert.equal(hold.getAttribute("aria-label"), "Release");
     assert.equal(observations.length, 3);
     assert.equal(observations[1].force, true);
     assert.equal(observations[2].force, true);
+  } finally {
+    unregister();
+    h.destroy();
+  }
+});
+
+test("canonical ENC job warnings update in place without refreshing unchanged detail", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const packageId = "11111111-1111-1111-1111-111111111111";
+  const candidateId = "33333333-3333-3333-3333-333333333333";
+  const job = {
+    jobId: "71ccb411-30f7-4b58-bb85-4af5f6c9872a",
+    operationId: "110c365f-6320-4465-92a1-7051c9aeb104",
+    packageId,
+    packageName: "PRIMARY",
+    datasetName: "SECONDARY",
+    productSpecification: "S-57",
+    candidateId,
+    jobType: "ExportDataset",
+    state: "Pending",
+    longPending: true,
+  };
+  let finished = false;
+  const h = createHarness({
+    readJobs: (url) =>
+      url.startsWith("/jobs?") ? (finished ? [] : [job]) : { ...job, state: "Succeeded" },
+  });
+  const products = Object.values(h.graphic.attributes.workUnitMetadata.members).map(
+    (member, index) => {
+      member.productId =
+        index === 0
+          ? "22222222-2222-2222-2222-222222222222"
+          : "44444444-4444-4444-4444-444444444444";
+      return {
+        productId: member.productId,
+        datasetName: member.datasetName,
+        productSpecification: index === 0 ? "S-101" : "S-57",
+        currentCandidate:
+          index === 0
+            ? null
+            : {
+                candidateId,
+                packageId,
+                productId: member.productId,
+                status: "Exporting",
+                deliveries: [],
+              },
+      };
+    }
+  );
+  const detail = {
+    packageId,
+    packageName: "PRIMARY",
+    status: "Exporting",
+    held: false,
+    products,
+    availableActions: [],
+  };
+  const observations = [];
+  const unregister = registerPopupSourceStatusRefreshHandler((observation) => {
+    observations.push(observation);
+    return { success: true, packageDetail: detail };
+  });
+  try {
+    h.graphic.attributes.packageId = packageId;
+    h.graphic.attributes.workUnitStatus.lifecycleStatus = "Exporting";
+    const popup = h.open();
+    await h.settle();
+    const issue = popup.querySelector(".popup-job-status");
+    assert.equal(issue?.textContent, "S-57 Export waiting 5+ min");
+    const progress = popup.querySelector(".popup-job-progress-row");
+    assert.equal(progress?.children[0].textContent, "Job status");
+    assert.equal(progress?.children[1].textContent, "S-57 Export queued");
+    const table = popup.querySelector(".popup-product-table-wrapper");
+    const count = observations.length;
+    job.longPending = false;
+    t.mock.timers.tick(15000);
+    await h.settle();
+    assert.equal(popup.querySelector(".popup-job-row"), null);
+    assert.equal(observations.length, count);
+    assert.equal(popup.querySelector(".popup-job-progress-row"), progress);
+    assert.equal(progress.children[1].textContent, "S-57 Export queued");
+    const forcedCount = observations.filter(({ force }) => force).length;
+    job.state = "Running";
+    t.mock.timers.tick(15000);
+    await h.settle();
+    assert.equal(popup.querySelector(".popup-job-progress-row"), progress);
+    assert.equal(progress.children[1].textContent, "S-57 Export in progress");
+    assert.equal(observations.filter(({ force }) => force).length, forcedCount + 1);
+    assert.equal(popup.querySelector(".popup-product-table-wrapper"), table);
+    finished = true;
+    t.mock.timers.tick(15000);
+    await h.settle();
+    assert.ok(observations.some(({ force }) => force));
+    assert.equal(popup.querySelector(".popup-job-row"), null);
+    assert.equal(popup.querySelector(".popup-job-progress-row"), null);
+    h.close();
+    const requests = h.requests.length;
+    t.mock.timers.tick(90000);
+    await h.settle();
+    assert.equal(h.requests.length, requests);
   } finally {
     unregister();
     h.destroy();

@@ -1,3 +1,5 @@
+import { createSessionJobs } from "./sessionJobs.js";
+import { validId } from "../../products/domain/schedulerJob.js";
 import { apiRequest } from "../../../shared/api/apiClient.js";
 import { getApiResultErrorMessage } from "../../../shared/api/apiResult.js";
 import { noticeError, noticeInfo, noticeSuccess } from "../../notices/services/noticeService.js";
@@ -13,13 +15,18 @@ const commands = Object.freeze({
   catalogueDataset: ["CatalogueDataset", "POST", "catalogue", 202],
   accept: ["Acknowledge", "PUT", "acknowledge", 204],
 });
-const guid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 const activeMutations = new Set();
+const jobTypes = {
+  export: "ExportDataset",
+  validate: "ValidateDataset",
+  send: "PublishDataset",
+  catalogueDataset: "CatalogueDataset",
+};
 const primaryOperations = ["accept", "export", "validate", "catalogueDataset", "send"];
 
 function readSnapshot(detail, packageId, datasetName, members) {
   if (
-    !guid.test(packageId) ||
+    !validId(packageId) ||
     detail?.packageId !== packageId ||
     detail.packageName !== datasetName ||
     typeof detail.held !== "boolean" ||
@@ -31,31 +38,40 @@ function readSnapshot(detail, packageId, datasetName, members) {
     return null;
   const transfers = [];
   const identities = [];
+  const jobMembers = [];
+  const seenCandidates = new Set();
+  const seenSpecifications = new Set();
   for (const member of members) {
     const matches = detail.products.filter(
       (p) => p.productId === member.productId && p.datasetName === member.datasetName
     );
     if (
-      !guid.test(member.productId) ||
+      !validId(member.productId) ||
       matches.length !== 1 ||
+      !["S-101", "S-57"].includes(matches[0].productSpecification) ||
+      seenSpecifications.has(matches[0].productSpecification) ||
+      (matches[0].productSpecification === "S-101") !== (member.datasetName === datasetName) ||
       !Object.hasOwn(matches[0], "currentCandidate")
     )
       return null;
+    seenSpecifications.add(matches[0].productSpecification);
     const candidate = matches[0].currentCandidate;
     if (candidate != null) {
       if (
-        !guid.test(candidate.candidateId) ||
+        !validId(candidate.candidateId) ||
+        seenCandidates.has(candidate.candidateId) ||
         candidate.packageId !== packageId ||
         candidate.productId !== member.productId ||
         !Array.isArray(candidate.deliveries)
       )
         return null;
+      seenCandidates.add(candidate.candidateId);
       const active = candidate.deliveries.filter((d) => d.state !== "Absent");
       if (
         active.length > 1 ||
         active.some(
           (d) =>
-            !guid.test(d.deliveryId) ||
+            !validId(d.deliveryId) ||
             d.candidateId !== candidate.candidateId ||
             !["Reserved", "Uncertain", "Delivered"].includes(d.state) ||
             ![null, "Accepted", "Rejected"].includes(d.decision)
@@ -65,6 +81,11 @@ function readSnapshot(detail, packageId, datasetName, members) {
       transfers.push(...active);
     }
     identities.push([member.productId, candidate?.candidateId ?? null, candidate?.status ?? null]);
+    jobMembers.push({
+      datasetName: member.datasetName,
+      productSpecification: matches[0].productSpecification,
+      candidateId: candidate?.candidateId ?? null,
+    });
   }
   const eligibility = Object.fromEntries(
     Object.entries(commands).map(([operation, [action]]) => [
@@ -77,6 +98,7 @@ function readSnapshot(detail, packageId, datasetName, members) {
     transfers.some((d) => d.state === "Delivered" && d.decision === "Rejected") &&
     transfers.every((d) => d.state === "Delivered" && d.decision !== null);
   return {
+    jobMembers,
     held: detail.held,
     eligibility,
     key: JSON.stringify([
@@ -90,7 +112,7 @@ function readSnapshot(detail, packageId, datasetName, members) {
   };
 }
 
-/** Owns mutation eligibility for one open canonical package popup, not job observation. */
+/** Owns mutation eligibility and detail reconciliation for one open canonical package popup. */
 export function createCanonicalPackageActionSession({
   sourceId,
   datasetName,
@@ -107,9 +129,26 @@ export function createCanonicalPackageActionSession({
   let disposed = false;
   let busy = false;
   let pending = null;
+  let queued = null;
   const current = () => !disposed && isCurrent();
   const publish = () => {
     if (current()) onChange?.();
+  };
+  const jobs = createSessionJobs({ request, current, publish });
+  const owner = {
+    canonical: true,
+    sourceId,
+    packageId,
+    packageName: datasetName,
+    members: () => snapshot?.jobMembers,
+    async reconcile({ admissionOnly }) {
+      if (admissionOnly) {
+        const admittedDetail = queued ?? pending;
+        if (admittedDetail) await admittedDetail;
+        if (snapshot) return snapshot.jobMembers;
+      }
+      return (await refresh({ force: true })) ? snapshot?.jobMembers : null;
+    },
   };
   function invalidate() {
     snapshot = null;
@@ -117,7 +156,16 @@ export function createCanonicalPackageActionSession({
   }
   async function refresh({ force = false } = {}) {
     if (!current() || (busy && !force)) return false;
-    if (pending) return pending;
+    if (queued) return queued;
+    if (pending) {
+      if (!force) return pending;
+      // A force signal belongs after the already-started read, never to its preimage.
+      queued = pending.then(() => {
+        queued = null;
+        return refresh({ force: true });
+      });
+      return queued;
+    }
     const operation = (async () => {
       try {
         let results = await refreshDetail({
@@ -138,6 +186,7 @@ export function createCanonicalPackageActionSession({
         snapshot = result?.success
           ? readSnapshot(result.packageDetail, packageId, datasetName, getMembers())
           : null;
+        if (snapshot) jobs.attach(owner);
         publish();
         return Boolean(snapshot);
       } catch {
@@ -186,6 +235,7 @@ export function createCanonicalPackageActionSession({
     busy = true;
     activeMutations.add(packageId);
     let dispatched = false;
+
     publish();
     try {
       // A read already in flight must settle before the command's fresh eligibility check.
@@ -201,6 +251,7 @@ export function createCanonicalPackageActionSession({
         return false;
       }
       const [, method, route, expectedStatus] = commands[operation];
+      const members = snapshot.jobMembers;
       dispatched = true;
       const result = await request(`packages/${encodeURIComponent(datasetName)}/${route}`, {
         method,
@@ -210,7 +261,7 @@ export function createCanonicalPackageActionSession({
       if (
         !result.success ||
         result.status !== expectedStatus ||
-        (expectedStatus === 202 && !guid.test(result.data?.jobId))
+        (expectedStatus === 202 && !validId(result.data?.jobId))
       ) {
         notify.error?.(
           "Package action not confirmed",
@@ -218,8 +269,10 @@ export function createCanonicalPackageActionSession({
         );
         return false;
       }
-      if (expectedStatus === 202) notify.info?.("Package job accepted", datasetName);
-      else notify.success?.("Package action completed", datasetName);
+      if (expectedStatus === 202) {
+        jobs.follow(result, { type: jobTypes[operation], members });
+        notify.info?.("Package job accepted", datasetName);
+      } else notify.success?.("Package action completed", datasetName);
       return true;
     } catch {
       if (current())
@@ -228,7 +281,9 @@ export function createCanonicalPackageActionSession({
     } finally {
       if (dispatched) {
         snapshot = null;
-        if (current()) await refresh({ force: true });
+        if (current()) {
+          await refresh({ force: true });
+        }
       }
       activeMutations.delete(packageId);
       busy = false;
@@ -242,8 +297,10 @@ export function createCanonicalPackageActionSession({
     invalidate,
     destroy() {
       disposed = true;
+      jobs.stop();
       snapshot = null;
     },
-    jobIssue: () => null,
+    jobIssue: jobs.issue,
+    jobProgress: jobs.message,
   };
 }

@@ -30,7 +30,31 @@ inside its transaction and does not expose a version precondition. Frontend rech
 before dispatch and refreshes after it, without automatic mutation retries. Acknowledge without
 a body closes a rejected package and retires all current candidates; manual delivery notices
 are not exposed. Legacy Product action endpoints below are historical for Main Map.
-S-102 remains read-only; active job observation and workspace migration remain separate.
+S-102 remains read-only; workspace migration remains separate.
+
+### Canonical Main Map job observation (PC-CONTRACT-JOBS-01)
+
+Source baseline: `9d06628cebc96d4b89326ca198c1f43a44dadda6`.
+The open ENC Package popup uses `GET /jobs?active=true&packageName=...` (up to 250
+rows) and `GET /jobs/{jobId}` for exact admissions and tracked jobs missing from discovery.
+The persistent Package ID and canonical name must match; member jobs additionally
+match the current Product dataset, specification and CandidateId from validated Package
+detail. Package-level Export, Publish and Catalogue jobs return DatasetName equal to
+PackageName and have no member specification or CandidateId. Validate targets an
+S-101 candidate. State is Pending, Running, Succeeded, Failed or Cancelled. LongPending
+and LeaseExpired are backend observations; CapabilityObservation and RevisionId
+are not part of this contract. The 202 response contains only jobId and does not
+prove execution or delivery success.
+
+Observe immediately on admission, continue active discovery every 15 seconds while
+the popup is current and visible, and reconcile changed job authority through targeted
+Package detail. Terminal evidence requires a read started after that evidence, even
+if an older read is in flight. Failed reads retain tracked IDs, including newly discovered
+identities pending detail reconciliation, for recovery. Current verified Pending and Running
+jobs appear separately from Job issue and authoritative workflow statuses. No global
+refresh, automatic command retry, Scheduler availability inference or extra unchanged
+detail polling. The 30-second ordinary detail refresh remains. Legacy workspace and
+standalone action contracts below are historical for the canonical Main Map.
 
 ## Scheduler Product jobs (PC-SCHEDULER-JOBS-01 candidate, 2026-12-14)
 

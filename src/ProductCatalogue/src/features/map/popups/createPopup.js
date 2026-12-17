@@ -513,7 +513,7 @@ function renderPopupContent(
     }
     errorDetails.afterRender(focusedErrorKey, section);
   }
-  showSessionJob(section, packageActions?.jobIssue());
+  showSessionJob(section, packageActions?.jobIssue(), packageActions?.jobProgress?.());
 }
 
 function getOrCreatePopupSection(container) {
