@@ -27,8 +27,9 @@ internal static class Membership
     internal static bool ValidName(string? name) =>
         name is { Length: > 0 and <= 64 } && name.All(c => char.IsAsciiLetterOrDigit(c) || c is '_' or '-');
 
+    /// <summary>Protect active work, including pending bathymetric production. New package snapshots may not yet have a primary product.</summary>
     internal static bool Busy(PackageSnapshot p) => p.Held || p.Jobs.Count > 0 || p.Products.Any(x => x.Current != null) ||
-        p.Bathymetric && (p.Pending != null || p.ExportFailed);
+        (p.Pending != null || p.ExportFailed) && p.Products.Any(x => x.DatasetName == p.PackageName && x.ProductSpecification == "S-102");
 
     /// <summary>Only a registration retry may observe the entire target already applied.</summary>
     internal static bool Matches(PackageSnapshot p, IReadOnlyList<CatalogueMember> members, bool target = false) {

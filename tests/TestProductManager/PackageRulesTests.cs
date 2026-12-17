@@ -66,6 +66,26 @@ public sealed class PackageRulesTests
         Assert.Equal(Exporting, PackageSnapshot.Aggregate([Idle], [new(default, default, ScheduledJobType.ExportDataset)]));
     }
 
+    /// <summary>Membership synchronization must admit a new package before it has any members.</summary>
+    [Fact]
+    public void NewPackageIsNotBusyBeforeItsPrimaryIsAdded() {
+        var p = new PackageSnapshot { PackageId = Guid.NewGuid(), PackageName = Source.PackageName };
+        Assert.Empty(p.Products);
+        Assert.False(Membership.Busy(p));
+    }
+
+    /// <summary>Pending bathymetric work remains protected after removing the dependency on a populated primary product.</summary>
+    [Fact]
+    public void BathymetricPendingAndFailedWorkPreventsMembershipChanges() {
+        var p = Create(Surface);
+        Assert.False(Membership.Busy(p));
+        p.Pending = Cutoff;
+        Assert.True(Membership.Busy(p));
+        p.Pending = null;
+        p.ExportFailed = true;
+        Assert.True(Membership.Busy(p));
+    }
+
     [Fact]
     public void HoldPreservesObservationWithoutInventingACandidate() {
         var p = Create(Source, Peer);

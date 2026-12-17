@@ -34,6 +34,16 @@ namespace TestProductCatalogueAPI.Unit.Api
             Assert.Null(response.SendToIcEnc.Reason);
         }
 
+        /// <summary>The product lookup excludes S-128 because it describes catalogue metadata, not a production workflow.</summary>
+        [Fact]
+        public void ProductSpecificationsExcludeCatalogueSpecification() {
+            var result = Assert.IsType<OkObjectResult>(Controller(SendToIcEncMode.Simulation).GetProductSpecifications());
+            var specifications = JsonSerializer.SerializeToElement(result.Value);
+            var names = specifications.EnumerateArray().Select(specification => specification.GetProperty("Name").GetString()).ToArray();
+
+            Assert.Equal(new[] { "S-57", "S-101", "S-102", "S-122" }, names);
+        }
+
         /// <summary>Only the development host can enable synthetic distributor decisions in the development deployment.</summary>
         [Theory]
         [InlineData("Development", true)]
