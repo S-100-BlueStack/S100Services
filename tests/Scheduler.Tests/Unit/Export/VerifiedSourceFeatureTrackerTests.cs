@@ -90,9 +90,9 @@ public sealed class VerifiedSourceFeatureTrackerTests
                 [$"{source}:0"] = source,
                 [$"{source}:1"] = source
             },
-            new Dictionary<string, string> {
-                [$"{source}:0"] = "C100",
-                [$"{source}:1"] = "C101"
+            new Dictionary<string, string[]> {
+                [$"{source}:0"] = ["C100"],
+                [$"{source}:1"] = ["C101"]
             },
             []);
 
@@ -115,7 +115,7 @@ public sealed class VerifiedSourceFeatureTrackerTests
 
         var mappings = TopologyFeatureMapping.Resolve(
             Guid.Parse(SourceUid).ToString("D"), Primitive.Curve,
-            [], new Dictionary<string, string>(), []);
+            [], new Dictionary<string, string[]>(), []);
 
         Assert.Empty(mappings);
         Assert.Throws<InvalidOperationException>(() => { tracker.Complete(); });

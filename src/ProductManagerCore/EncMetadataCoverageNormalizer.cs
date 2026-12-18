@@ -19,7 +19,7 @@ internal static class EncMetadataCoverageNormalizer
     };
 
     internal sealed record Region(string Foid, string FeatureType, string Attributes,
-        string Masks, Polygon Footprint);
+        string Masks, NetTopologySuite.Geometries.Geometry Footprint);
 
     internal sealed record Result(int RemovedDataCoverage, int RemovedSoundingDatum,
         int RemovedVerticalDatumOfData, bool SkippedPartialOverlap = false, string? SkipReason = null)
@@ -56,8 +56,22 @@ internal static class EncMetadataCoverageNormalizer
             sourceAttributes is not null && sourceAttributes.TryGetValue(feature, out var flattened)
                 ? CanonicalizeAttributes(flattened) : string.Empty,
             feature.Masks ?? string.Empty,
-            parser.Read(feature.Geometry))).ToArray();
+            parser.ReadFootprint(feature.Geometry))).ToArray();
         return Apply(dataset, metadata, regions, protectedFeatures);
+    }
+
+    /// <summary>Splits the YAML surface list into exact topology identities without discarding malformed entries.</summary>
+    /// <param name="references">The comma-separated names of the emitted surfaces.</param>
+    /// <returns>The individual surface names.</returns>
+    /// <exception cref="InvalidDataException">A surface reference is missing or empty.</exception>
+    private static string[] ReadSurfaceReferences(string? references)
+    {
+        if (string.IsNullOrWhiteSpace(references))
+            throw new InvalidDataException("An ENC metadata feature has no surface reference.");
+        var names = references.Split(',', StringSplitOptions.TrimEntries);
+        if (names.Any(string.IsNullOrWhiteSpace))
+            throw new InvalidDataException($"ENC metadata surface references '{references}' contain an empty identity.");
+        return names;
     }
 
     internal static Polygon ReadSurfaceGeometry(YamlDataset dataset, string reference)
@@ -120,7 +134,7 @@ internal static class EncMetadataCoverageNormalizer
         // topology. Validate every suppressed identity before committing metadata.
         if (removed.Any(feature => string.IsNullOrWhiteSpace(feature.Geometry)))
             throw new InvalidDataException("A suppressed S-101 metadata feature has no surface reference.");
-        var suppressedSurfaces = removed.Select(feature => feature.Geometry!).ToArray();
+        var suppressedSurfaces = removed.SelectMany(feature => ReadSurfaceReferences(feature.Geometry)).Distinct(StringComparer.Ordinal).ToArray();
 
         // Preserve framework-owned topology primitives and commit only retained metadata using
         // the public mutation API. Dataset.Features itself is not a mutable backing collection.
@@ -246,6 +260,19 @@ internal static class EncMetadataCoverageNormalizer
             _surfaces = (dataset.Surfaces ?? []).ToDictionary(surface => surface.Name, StringComparer.Ordinal);
             _curves = (dataset.Curves ?? []).ToDictionary(curve => curve.Name, StringComparer.Ordinal);
             _composites = (dataset.CompositeCurves ?? []).ToDictionary(curve => curve.Name, StringComparer.Ordinal);
+        }
+
+        /// <summary>Builds a complete metadata footprint from every emitted surface before evaluating coverage redundancy.</summary>
+        /// <param name="references">The feature's comma-separated topology surface names.</param>
+        /// <returns>The full polygonal footprint, including disjoint surface parts.</returns>
+        internal NetTopologySuite.Geometries.Geometry ReadFootprint(string? references)
+        {
+            var surfaces = ReadSurfaceReferences(references).Select(Read).ToArray();
+            if (surfaces.Length == 1)
+                return surfaces[0];
+
+            // A feature is redundant only when its entire footprint is covered, not just its first surface.
+            return NetTopologySuite.Operation.Union.UnaryUnionOp.Union(surfaces);
         }
 
         internal Polygon Read(string reference)

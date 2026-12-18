@@ -325,6 +325,40 @@ public sealed class EncMetadataCoverageNormalizerTests
         Assert.Equal(new[] { "S1" }, dataset.Features!.Select(feature => feature.Geometry));
     }
 
+    /// <summary>Every referenced surface must be covered before suppressing a multipart metadata feature.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void NormalizeEvaluatesAllSurfaceReferences(bool secondPartIsContained)
+    {
+        var (dataset, outer, inner) = MetadataWithTopology();
+        var offset = secondPartIsContained ? 9.5 : 10.5;
+        dataset.AddCurve(new S100FC.YAML.Curve([
+            new S100FC.YAML.Coordinate(offset, 1.5), new S100FC.YAML.Coordinate(offset + 0.25, 1.5),
+            new S100FC.YAML.Coordinate(offset + 0.25, 1.75), new S100FC.YAML.Coordinate(offset, 1.75),
+            new S100FC.YAML.Coordinate(offset, 1.5)
+        ]) { Name = "C3" });
+        dataset.AddSurface(new S100FC.YAML.Surface("C3") { Name = "S3" });
+        inner.Geometry = "S2,S3";
+        var bindings = new Dictionary<Feature, string>(ReferenceEqualityComparer.Instance) {
+            [outer] = "{\"verticalDatum\":44}", [inner] = "{\"verticalDatum\":44}"
+        };
+
+        var result = EncMetadataCoverageNormalizer.Normalize(dataset, [outer, inner], bindings);
+
+        if (secondPartIsContained) {
+            Assert.Equal(1, result.RemovedSoundingDatum);
+            Assert.Equal(new[] { "S2", "S3" }, result.SuppressedSurfaceNames);
+            Assert.Same(outer, Assert.Single(dataset.Features!));
+        }
+        else {
+            Assert.True(result.SkippedPartialOverlap);
+            Assert.Empty(result.SuppressedSurfaceNames);
+            Assert.Contains(inner, dataset.Features!);
+            Assert.Equal("S2,S3", inner.Geometry);
+        }
+    }
+
     [Fact]
     public void NormalizeRetainsPartiallyOverlappingEmittedCoverageSurfaces()
     {

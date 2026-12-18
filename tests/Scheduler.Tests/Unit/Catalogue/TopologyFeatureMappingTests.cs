@@ -20,7 +20,7 @@ namespace TestProductCatalogueAPI.Unit.Catalogue
                 SourceUid,
                 Primitive.Curve,
                 [],
-                new Dictionary<string, string> { [SourceUid] = "C200" },
+                new Dictionary<string, string[]> { [SourceUid] = ["C200"] },
                 []);
 
             var mapping = Assert.Single(result);
@@ -31,13 +31,36 @@ namespace TestProductCatalogueAPI.Unit.Catalogue
             Assert.Null(mapping.Masks);
         }
 
+        /// <summary>Multiple topology references must remain associated with one feature in their original order.</summary>
+        [Theory]
+        [InlineData(Primitive.Curve, "C201", "RC200")]
+        [InlineData(Primitive.Surface, "S901", "S900")]
+        public void Resolve_MultipleGeometryReferences_PreservesOrderAndFeatureIdentity(Primitive primitive, string first, string second) {
+            var result = TopologyFeatureMapping.Resolve(SourceUid, primitive, [],
+                new Dictionary<string, string[]> { [SourceUid] = [first, second] }, []);
+
+            var mapping = Assert.Single(result);
+            Assert.Equal(Foid(1), mapping.Foid);
+            Assert.Equal($"{first},{second}", mapping.Geometry);
+        }
+
+        /// <summary>An empty or partially invalid mapping must not yield a dangling topology reference.</summary>
+        [Fact]
+        public void Resolve_EmptyOrPartiallyInvalidArray_IsOmitted() {
+            foreach (var references in new string[][] { [], ["C200", " "] }) {
+                var result = TopologyFeatureMapping.Resolve(SourceUid, Primitive.Curve, [],
+                    new Dictionary<string, string[]> { [SourceUid] = references }, []);
+                Assert.Empty(result);
+            }
+        }
+
         [Fact]
         public void Resolve_NonSplitPointWithoutTopologyMapping_UsesStablePointGeometry() {
             var result = TopologyFeatureMapping.Resolve(
                 SourceUid,
                 Primitive.Point,
                 [],
-                new Dictionary<string, string>(),
+                new Dictionary<string, string[]>(),
                 []);
 
             var mapping = Assert.Single(result);
@@ -63,9 +86,9 @@ namespace TestProductCatalogueAPI.Unit.Catalogue
                 [$"{SourceUid}:1"] = SourceUid,
                 [$"{SourceUid}:0"] = SourceUid,
             };
-            var mappingFoid = new Dictionary<string, string> {
-                [$"{SourceUid}:0"] = "C200",
-                [$"{SourceUid}:1"] = "C201",
+            var mappingFoid = new Dictionary<string, string[]> {
+                [$"{SourceUid}:0"] = ["C200"],
+                [$"{SourceUid}:1"] = ["C201"],
             };
 
             var result = TopologyFeatureMapping.Resolve(
@@ -95,7 +118,7 @@ namespace TestProductCatalogueAPI.Unit.Catalogue
                 SourceUid,
                 Primitive.Curve,
                 new Dictionary<string, string> { [$"{SourceUid}:0"] = SourceUid.ToUpperInvariant() },
-                new Dictionary<string, string> { [$"{SourceUid.ToUpperInvariant()}:0"] = "C200" },
+                new Dictionary<string, string[]> { [$"{SourceUid.ToUpperInvariant()}:0"] = ["C200"] },
                 []);
 
             var mapping = Assert.Single(result);
@@ -109,10 +132,10 @@ namespace TestProductCatalogueAPI.Unit.Catalogue
         [InlineData("")]
         [InlineData("   ")]
         public void Resolve_GeneratedCurveWithoutUsableMappingFoid_IsOmitted(string? mappedGeometry) {
-            var mappingFoid = new Dictionary<string, string>();
+            var mappingFoid = new Dictionary<string, string[]>();
 
             if (mappedGeometry != null)
-                mappingFoid[$"{SourceUid}:0"] = mappedGeometry;
+                mappingFoid[$"{SourceUid}:0"] = [mappedGeometry];
 
             var result = TopologyFeatureMapping.Resolve(
                 SourceUid,
@@ -133,7 +156,7 @@ namespace TestProductCatalogueAPI.Unit.Catalogue
                     [$"{SourceUid}:1"] = SourceUid,
                     [$"{SourceUid}:0"] = SourceUid,
                 },
-                new Dictionary<string, string> { [$"{SourceUid}:0"] = "C200" },
+                new Dictionary<string, string[]> { [$"{SourceUid}:0"] = ["C200"] },
                 []);
 
             var mapping = Assert.Single(result);
@@ -152,7 +175,7 @@ namespace TestProductCatalogueAPI.Unit.Catalogue
                     [$"{SourceUid}:0"] = SourceUid,
                     [$"{SourceUid}:1"] = SourceUid,
                 },
-                new Dictionary<string, string>(),
+                new Dictionary<string, string[]>(),
                 []);
 
             Assert.Empty(result);
@@ -166,7 +189,7 @@ namespace TestProductCatalogueAPI.Unit.Catalogue
                 SourceUid,
                 primitive,
                 [],
-                new Dictionary<string, string>(),
+                new Dictionary<string, string[]>(),
                 []);
 
             Assert.Empty(result);
@@ -178,7 +201,7 @@ namespace TestProductCatalogueAPI.Unit.Catalogue
                 SourceUid,
                 Primitive.Surface,
                 new Dictionary<string, string> { [$"{SourceUid}:0"] = SourceUid },
-                new Dictionary<string, string>(),
+                new Dictionary<string, string[]>(),
                 []);
 
             Assert.Empty(result);
@@ -198,7 +221,7 @@ namespace TestProductCatalogueAPI.Unit.Catalogue
                 SourceUid,
                 Primitive.Surface,
                 [],
-                new Dictionary<string, string> { [SourceUid] = "S900" },
+                new Dictionary<string, string[]> { [SourceUid] = ["S900"] },
                 [surface]);
 
             var mapping = Assert.Single(result);
@@ -227,7 +250,7 @@ namespace TestProductCatalogueAPI.Unit.Catalogue
                 SourceUid,
                 Primitive.Surface,
                 [],
-                new Dictionary<string, string> { [SourceUid] = "S900" },
+                new Dictionary<string, string[]> { [SourceUid] = ["S900"] },
                 surfaces);
 
             Assert.Null(Assert.Single(result).Masks);
@@ -237,7 +260,7 @@ namespace TestProductCatalogueAPI.Unit.Catalogue
         public void SerializedCurveYaml_OmitsGeneratedUidWithoutTopologyGeometry() {
             var matrix = new TestMatrix {
                 Curves = [CreateCurve(200, 0.0)],
-                MappingFOID = new Dictionary<string, string> { [$"{SourceUid}:0"] = "C200" },
+                MappingFOID = new Dictionary<string, string[]> { [$"{SourceUid}:0"] = ["C200"] },
             };
             var mappings = TopologyFeatureMapping.Resolve(
                 SourceUid,
@@ -269,10 +292,11 @@ namespace TestProductCatalogueAPI.Unit.Catalogue
                 Curves = [
                     CreateCurve(200, 0.0),
                     CreateCurve(201, 2.0),
+                    CreateCurve(202, 4.0),
                 ],
-                MappingFOID = new Dictionary<string, string> {
-                    [$"{SourceUid}:0"] = "C200",
-                    [$"{SourceUid}:1"] = "C201",
+                MappingFOID = new Dictionary<string, string[]> {
+                    [$"{SourceUid}:0"] = ["C200", "C202"],
+                    [$"{SourceUid}:1"] = ["C201"],
                 },
             };
             var mappings = TopologyFeatureMapping.Resolve(
@@ -291,7 +315,7 @@ namespace TestProductCatalogueAPI.Unit.Catalogue
             AssertFinalTopologyReferencesExist(dataset);
 
             var yaml = dataset.Serialize();
-            Assert.Contains("Geometry: C200", yaml);
+            Assert.Contains("Geometry: C200,C202", yaml);
             Assert.Contains("Geometry: C201", yaml);
             Assert.Contains("Name: C200", yaml);
             Assert.Contains("Name: C201", yaml);
@@ -313,7 +337,7 @@ namespace TestProductCatalogueAPI.Unit.Catalogue
                     CreateCurve(400, 4.0),
                 ],
                 Surfaces = [surface],
-                MappingFOID = new Dictionary<string, string> { [SourceUid] = "S900" },
+                MappingFOID = new Dictionary<string, string[]> { [SourceUid] = ["S900"] },
             };
             var mappings = TopologyFeatureMapping.Resolve(
                 SourceUid,
@@ -390,9 +414,9 @@ namespace TestProductCatalogueAPI.Unit.Catalogue
 
             foreach (var feature in dataset.Features ?? []) {
                 if (feature.Prim == Primitive.Curve)
-                    Assert.Contains(feature.Geometry!, curveNames);
+                    Assert.All(SplitReferences(feature.Geometry), reference => Assert.Contains(NormalizeCurveReference(reference), curveNames));
                 else if (feature.Prim == Primitive.Surface)
-                    Assert.Contains(feature.Geometry!, surfaceNames);
+                    Assert.All(SplitReferences(feature.Geometry), reference => Assert.Contains(reference, surfaceNames));
 
                 foreach (var mask in SplitReferences(feature.Masks)) {
                     var separatorIndex = mask.LastIndexOf(':');
@@ -426,7 +450,7 @@ namespace TestProductCatalogueAPI.Unit.Catalogue
             public IEnumerable<CurveFeature> Curves { get; init; } = [];
             public IEnumerable<CompositeCurveFeature> CompositeCurves { get; init; } = [];
             public IEnumerable<SurfaceFeature> Surfaces { get; init; } = [];
-            public IDictionary<string, string> MappingFOID { get; init; } = new Dictionary<string, string>();
+            public IDictionary<string, string[]> MappingFOID { get; init; } = new Dictionary<string, string[]>();
             public ICollection<string> Collapse { get; init; } = [];
             public string[] NetworkTopology { get; init; } = [];
         }

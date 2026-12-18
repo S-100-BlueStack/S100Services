@@ -48,7 +48,7 @@ The default `:1` suffix is added only when the feature UID does not already cont
 - generated UID for a split curve candidate;
 - source UID for a non-split curve or surface.
 
-Curves and surfaces are emitted only when that lookup returns a non-empty topology geometry reference. Missing, empty, or whitespace-only mappings are omitted. The resolver never falls back to an unproven curve/surface reference such as `F100:1`, and a missing candidate does not abort the entire export.
+The lookup now returns an array of topology geometry references. The resolver preserves the array order and joins all references with commas for the YAML feature Geometry field (for example, `C200,C201`). Curves and surfaces are emitted only when that lookup returns a non-empty array of usable references. Missing, empty, or invalid mappings are omitted. The resolver never falls back to an unproven curve/surface reference such as `F100:1`, and a missing candidate does not abort the entire export.
 
 Example:
 
