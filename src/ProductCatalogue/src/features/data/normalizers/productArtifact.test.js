@@ -55,3 +55,25 @@ test("plural artifact downloads preserve exact ID and configured API origin", ()
     assert.deepEqual(normalizeArtifactHistory([{ ...artifact, Url: invalid }]), []);
   }
 });
+
+test("canonical artifact metadata derives an exact plural download and keeps its candidate", async () => {
+  const { normalizeCandidateArtifacts } = await import("./productArtifact.js");
+  const artifactId = "11111111-1111-1111-1111-111111111111";
+  const candidateId = "22222222-2222-2222-2222-222222222222";
+  const value = {
+    artifactId,
+    candidateId,
+    kind: "ValidationDiagnostic",
+    fileName: "PRIMARY.vld",
+    bytes: 42,
+    sha256: "a".repeat(64),
+    createdAtUtc: "2026-12-17T10:00:00Z",
+  };
+  const [artifact] = normalizeCandidateArtifacts([value], "PRIMARY");
+  assert.equal(artifact.id, artifactId);
+  assert.equal(artifact.candidateId, candidateId);
+  assert.equal(artifact.datasetName, "PRIMARY");
+  assert.ok(artifact.url.endsWith(`/artifacts/${artifactId}/download`));
+  assert.throws(() => normalizeCandidateArtifacts([value, value], "PRIMARY"));
+  assert.throws(() => normalizeCandidateArtifacts([{ ...value, candidateId: null }], "PRIMARY"));
+});

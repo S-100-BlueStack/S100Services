@@ -44,15 +44,17 @@ export function normalizeArtifactHistory(payload) {
     .filter(Boolean);
 }
 
+function validArtifactGuid(id) {
+  return (
+    typeof id === "string" &&
+    /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id) &&
+    id !== "00000000-0000-0000-0000-000000000000"
+  );
+}
+
 // Credentialed reads are limited to the exact artifact and the configured API root.
 export function getArtifactDownloadUrl(value, id) {
-  if (
-    typeof value !== "string" ||
-    typeof id !== "string" ||
-    !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id) ||
-    id === "00000000-0000-0000-0000-000000000000"
-  )
-    return null;
+  if (typeof value !== "string" || !validArtifactGuid(id)) return null;
   // The refactored API uses the plural route; retain the exact legacy route for existing consumers.
   for (const resource of ["artifacts", "artifact"]) {
     const route = `${resource}/${id}/download`;
@@ -61,4 +63,49 @@ export function getArtifactDownloadUrl(value, id) {
     if ([route, `/${route}`, url, apiPath].includes(value)) return url;
   }
   return null;
+}
+
+// The canonical list is scoped to the requested Product by the backend. Candidate
+// association stays explicit; edition/update and filenames are never join keys.
+export function normalizeCandidateArtifacts(payload, datasetName) {
+  if (!Array.isArray(payload) || typeof datasetName !== "string" || !datasetName.trim()) {
+    throw new Error("Invalid candidate artifact response.");
+  }
+  const seen = new Set();
+  return payload.map((value) => {
+    const { artifactId, candidateId, kind, fileName, bytes, sha256, createdAtUtc } = value ?? {};
+    const route = `artifacts/${artifactId}/download`;
+    const url = getArtifactDownloadUrl(route, artifactId);
+    if (
+      !url ||
+      !validArtifactGuid(candidateId) ||
+      seen.has(artifactId.toLowerCase()) ||
+      typeof kind !== "string" ||
+      !kind.trim() ||
+      typeof fileName !== "string" ||
+      !fileName.trim() ||
+      /[/\\]/.test(fileName) ||
+      [...fileName].some((char) => char.charCodeAt(0) < 32) ||
+      !Number.isSafeInteger(bytes) ||
+      bytes < 0 ||
+      typeof sha256 !== "string" ||
+      !/^[0-9a-f]{64}$/i.test(sha256) ||
+      typeof createdAtUtc !== "string" ||
+      !Number.isFinite(Date.parse(createdAtUtc))
+    ) {
+      throw new Error("Invalid or ambiguous candidate artifact metadata.");
+    }
+    seen.add(artifactId.toLowerCase());
+    return {
+      id: artifactId,
+      candidateId,
+      datasetName,
+      kind,
+      fileName,
+      bytes,
+      sha256,
+      createdAtUtc,
+      url,
+    };
+  });
 }

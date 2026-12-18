@@ -56,6 +56,19 @@ refresh, automatic command retry, Scheduler availability inference or extra unch
 detail polling. The 30-second ordinary detail refresh remains. Legacy workspace and
 standalone action contracts below are historical for the canonical Main Map.
 
+### Canonical Main Map artifacts (PC-CONTRACT-HISTORY-01A)
+
+For each verified current ENC member candidate, read
+`GET /products/{datasetName}/artifacts`. The response is a bare array of
+CandidateArtifact records (ArtifactId, CandidateId, Kind, FileName, Bytes,
+Sha256 and CreatedAtUtc). This list includes historical candidates. The popup
+filters by the exact current CandidateId from the validated Package detail.
+Download URLs use the exact ArtifactId under the configured API root at
+`artifacts/{artifactId}/download`; the backend verifies the stored digest.
+ValidationDiagnostic and ValidationReport VLD files can use the existing SevenCs
+viewer. Other files retain a download action. No inferred revision, edition or
+delivery linkage. Legacy workspace/history contracts remain separately scoped.
+
 ## Scheduler Product jobs (PC-SCHEDULER-JOBS-01 candidate, 2026-12-14)
 
 This section supersedes earlier Hangfire, legacy active-job, CanSend and simulation-only

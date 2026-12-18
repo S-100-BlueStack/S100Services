@@ -907,3 +907,31 @@ Closing the popup releases its subscription. Reopening discovers active work aga
 Legacy Hangfire discovery and simulated Send examples above do not govern these sessions.
 
 **Batch 4 contract update:** Current publication admission uses `AvailableActions` and the Windows `productmanager:distribute` policy, without an operator key. The existing publish route and operator rejection controls are unchanged. External decisions use `PUT /datasets/{datasetName}/publications/acknowledge?productSpecification=...`; exceptional transfer recovery uses `PUT /jobs/{jobId}/transfers/{deliveryId}/reconcile?datasetName=...&productSpecification=...`. These privileged evidence operations are not ordinary GUI rejection acknowledgement. Earlier operator-key and mailbox route descriptions above are historical, not current contracts. Automatic provider ingestion and a dedicated evidence/reconciliation UI remain outstanding.
+
+### Canonical Package artifacts (PC-CONTRACT-HISTORY-01A)
+
+The Main Map canonical ENC popup renders one Artifacts row aligned with the Product columns.
+View report opens the verified VLD viewer, which owns the VLD download.
+Each member lists other files by name in a floating Download popover, even for one file. It uses the verified detail already acquired by the
+canonical action session; the artifact list is never an action-authority source.
+The Product-scoped API may return historical files, so only matching CandidateId
+records are shown. Existing authenticated downloads and the SevenCs VLD viewer
+are reused; non-VLD files remain download-only. File labels remain explicit.
+
+On initial detail, reconciled terminal job evidence and candidate identity/status/validation
+result changes, request
+one artifact list per affected member (all current members after terminal evidence). Unchanged verified observations do not
+request another list, and unsuccessful artifact reads retry on a subsequent
+verified detail observation. A map publication retains matching Product controls while detail is
+rechecked. Removed members lose their controls immediately. Skipped detail during map reload retains matching files while command authority is revoked.
+Failed detail clears links and
+aborts outstanding reads. No new timer or job polling dependency. A same-state
+external attachment change is observed on reopening or source/detail invalidation;
+supporting-file editing and historical/IC-ENC integration are separate scope.
+Artifact failures display "Artifacts unavailable", distinct from a confirmed empty
+list. The metadata and job rows remain independently rendered.
+
+When a global map refresh blocks a canonical detail read, the popup waits for
+both refresh branches to settle before requesting fresh Package detail once.
+Repeated skips share the same completion signal. Only the current popup can
+restore actions from verified AvailableActions. Commands are never replayed.

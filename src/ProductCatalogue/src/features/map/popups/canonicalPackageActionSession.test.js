@@ -18,6 +18,7 @@ function harness(t, actions = ["Export", "Hold"], status = 202) {
   };
   const calls = [];
   let current = true;
+  let reader;
   const session = createCanonicalPackageActionSession({
     sourceId: "s101",
     datasetName: "CELL",
@@ -27,6 +28,7 @@ function harness(t, actions = ["Export", "Hold"], status = 202) {
     isCurrent: () => current,
     refreshDetail: async (observation) => {
       calls.push(observation);
+      if (reader) return [{ status: "fulfilled", value: await reader(observation) }];
       return [{ status: "fulfilled", value: { success: true, packageDetail: detail } }];
     },
     request: async (path, options) => {
@@ -41,6 +43,9 @@ function harness(t, actions = ["Export", "Hold"], status = 202) {
     session,
     detail,
     calls,
+    setReader: (next) => {
+      reader = next;
+    },
     close: () => {
       current = false;
     },
@@ -124,5 +129,75 @@ test("changed backend eligibility or identity prevents dispatch", async (t) => {
   assert.deepEqual(h.calls.filter(Array.isArray), []);
   h.detail.products[0].productId = candidateId;
   assert.equal(await h.session.refresh(), false);
+  assert.equal(h.session.projection(), null);
+});
+
+for (const source of ["manual", "auto"]) {
+  test(`${source} map refresh restores only newly verified package actions`, async (t) => {
+    const { createDataSourceRefreshCoordinator } =
+      await import("../../dataSources/services/dataSourceRefreshCoordinator.js");
+    const { createSourceStatusRefreshCoordinator } =
+      await import("../../dataSources/services/sourceStatusRefreshCoordinator.js");
+    const h = harness(t);
+    const reads = [];
+    let release;
+    const gate = new Promise((resolve) => {
+      release = resolve;
+    });
+    const controller = {
+      getState: () => ({ enabled: true, requestedEnabled: true, loading: false }),
+      refreshActive() {
+        h.session.sourcePublished();
+        h.session.sourcePublished();
+        return { success: true };
+      },
+      refreshProductStatus() {
+        reads.push(source);
+        return { success: true, packageDetail: h.detail };
+      },
+    };
+    const global = createDataSourceRefreshCoordinator({
+      dataSourceController: controller,
+      compatibilityRefreshService: { refresh: () => gate },
+    });
+    const coordinator = createSourceStatusRefreshCoordinator({
+      dataSourceController: controller,
+      isGlobalRefreshInProgress: global.isRefreshInProgress,
+      getRefreshCompletion: global.getRefreshCompletion,
+    });
+    t.after(() => coordinator.destroy());
+    await h.session.refresh();
+    assert.equal(h.session.projection().actionEligibility.export, true);
+    h.setReader(coordinator.request);
+    const running = global.refresh({ source });
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(h.session.projection(), null);
+    assert.deepEqual(reads, []);
+    h.detail.availableActions = ["Validate"];
+    release({ success: true });
+    await running;
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual(reads, [source]);
+    assert.equal(h.session.projection().actionEligibility.validate, true);
+    assert.equal(h.session.projection().actionEligibility.export, false);
+    assert.equal(h.calls.some(Array.isArray), false);
+  });
+}
+
+test("closing the popup retires a deferred map refresh without another request", async (t) => {
+  const h = harness(t);
+  await h.session.refresh();
+  let finish;
+  const completion = new Promise((resolve) => {
+    finish = resolve;
+  });
+  h.setReader(() => ({ success: false, reason: "refresh-in-progress", completion }));
+  assert.equal(await h.session.invoke("export"), false);
+  assert.equal(h.calls.some(Array.isArray), false);
+  const count = h.calls.length;
+  h.close();
+  finish();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(h.calls.length, count);
   assert.equal(h.session.projection(), null);
 });

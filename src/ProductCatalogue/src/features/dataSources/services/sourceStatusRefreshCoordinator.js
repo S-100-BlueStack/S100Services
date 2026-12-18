@@ -5,6 +5,7 @@ export const SOURCE_STATUS_REFRESH_COOLDOWN_MS = 30_000;
 export function createSourceStatusRefreshCoordinator({
   dataSourceController,
   isGlobalRefreshInProgress = () => false,
+  getRefreshCompletion = () => null,
   now = Date.now,
   cooldownMs = SOURCE_STATUS_REFRESH_COOLDOWN_MS,
 } = {}) {
@@ -28,6 +29,11 @@ export function createSourceStatusRefreshCoordinator({
     }
   });
 
+  function skipped(reason) {
+    const completion = getRefreshCompletion();
+    return { success: false, reason, ...(completion ? { completion } : {}) };
+  }
+
   function request({ sourceId, datasetName, force = false } = {}) {
     if (destroyed) return Promise.resolve({ success: false, reason: "destroyed" });
     const id = String(sourceId ?? "").trim();
@@ -41,7 +47,7 @@ export function createSourceStatusRefreshCoordinator({
       return Promise.resolve({ success: false, reason: "inactive-source" });
     }
     if (state.loading || isGlobalRefreshInProgress()) {
-      return Promise.resolve({ success: false, reason: "refresh-in-progress" });
+      return Promise.resolve(skipped("refresh-in-progress"));
     }
     if (inFlight.has(key)) {
       const active = inFlight.get(key);
@@ -61,7 +67,7 @@ export function createSourceStatusRefreshCoordinator({
       .then(() => {
         if (destroyed) return { success: false, reason: "destroyed" };
         if ((sourceEpochs.get(id) ?? 0) !== sourceEpoch) {
-          return { success: false, reason: "source-unavailable" };
+          return skipped("source-unavailable");
         }
         const current = dataSourceController?.getState?.(id);
         if (
@@ -70,10 +76,16 @@ export function createSourceStatusRefreshCoordinator({
           current.loading ||
           isGlobalRefreshInProgress()
         ) {
-          return { success: false, reason: "source-unavailable" };
+          return skipped("source-unavailable");
         }
         lastRequestedAt.set(key, now());
         return dataSourceController.refreshProductStatus(id, name);
+      })
+      .then((result) => {
+        if (result?.reason === "superseded" || result?.reason === "inactive-or-loading") {
+          return { ...result, ...skipped(result.reason) };
+        }
+        return result;
       })
       .catch((error) => {
         if (!destroyed) console.warn("[Data sources] Popup status refresh failed", error);

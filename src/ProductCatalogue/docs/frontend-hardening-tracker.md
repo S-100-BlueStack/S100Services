@@ -21,11 +21,13 @@ PC-CONTRACT-MAP-01 is developer-accepted (commits `340ead87080218f18cae8745ee5ef
 and `fa8529dfe80bdeb7a89f8e4c6d53c18f51d21a16`). PC-CONTRACT-WORKFLOW-01 restores canonical
 ENC popup commands and is developer-accepted at `9d06628cebc96d4b89326ca198c1f43a44dadda6`.
 The same export confirms the locally accepted membership bootstrap fix and SQL regression.
-PC-CONTRACT-JOBS-01 restores canonical ENC popup observation in the implementation
-candidate. CORRECTION-01 v2 retains discovered identities across failed detail reconciliation
-and restores visible Pending/Running feedback separately from Job issue; local acceptance
-is pending. S-102 remains read-only. HISTORY-01 includes
-the missing Package popup artifacts, shared History, report viewers and downloads.
+PC-CONTRACT-JOBS-01 CORRECTION-01 v2 is developer-accepted at
+`f70038ce790aba2c98353f676ecd22ee81ad36e4`, included in merge
+`a10e8c5a5ca07e77cce0c0e68bba32e3230254fe`.
+HISTORY-01A restores current-candidate artifacts, downloads and SevenCs viewer
+actions in the canonical ENC Main Map popup; local acceptance is pending.
+HISTORY-01B/C cover shared History and IC-ENC delivery/report integration.
+S-102 remains read-only.
 WORKSPACES-01 and Dashboard functional acceptance remain outstanding; cleanup stays parked.
 
 ## Demo stabilization snapshot

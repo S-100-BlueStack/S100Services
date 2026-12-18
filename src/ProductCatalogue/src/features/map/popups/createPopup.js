@@ -1,3 +1,4 @@
+import { createCanonicalPackageArtifacts } from "./canonicalPackageArtifacts.js";
 import { createCanonicalPackageActionSession } from "./canonicalPackageActionSession.js";
 import { startPackageMapPopupRefresh } from "./packageMapPopupRefresh.js";
 import {
@@ -189,8 +190,16 @@ export function createPopup({ readOnly = false, readOnlyActions = null } = {}) {
               getMembers: () => Object.values(graphic.attributes.workUnitMetadata?.members ?? {}),
               isCurrent: () => !disposed && packageSnapshot?.isCurrent() === true,
               onChange: () => render(),
+              onSourceMembers: (members) => artifacts?.retain(members),
+              onArtifactDetail: (members, options) => artifacts?.observe(members, options),
             })
           : null;
+      const artifacts = canonicalActions
+        ? createCanonicalPackageArtifacts({
+            isCurrent: () => !disposed && packageSnapshot?.isCurrent() === true,
+            onChange: () => render(),
+          })
+        : null;
       const packageActions =
         canonicalActions ??
         (!canonicalPackageMap && productContext?.workUnit?.kind === "package"
@@ -223,7 +232,7 @@ export function createPopup({ readOnly = false, readOnlyActions = null } = {}) {
               getAttributes: () => currentAttributes,
               onSourcePublication: () => {
                 latestRefreshId += 1;
-                if (canonicalActions) canonicalActions.invalidate();
+                if (canonicalActions) canonicalActions.sourcePublished();
                 else void packageActions?.refresh();
               },
               publish: (attributes) => {
@@ -239,6 +248,7 @@ export function createPopup({ readOnly = false, readOnlyActions = null } = {}) {
         latestRefreshId += 1;
         backendSync.stopRefreshingPopup?.();
         packageActions?.destroy();
+        artifacts?.destroy();
         const actionBar = getDirectChildByClass(container, "popup-action-bar");
         // Clear this session's dropdown through the established action-bar cleanup.
         if (actionBar) updatePopupActionBar(actionBar);
@@ -263,6 +273,13 @@ export function createPopup({ readOnly = false, readOnlyActions = null } = {}) {
           errorDetails,
           packageActions,
         });
+        if (artifacts) {
+          renderCandidateArtifacts(
+            container,
+            artifacts.projection(),
+            createPopupProductMetadataColumns(currentAttributes, productContext)
+          );
+        }
       }
 
       async function refreshAndRender({ showFailureNotice = true, syncSourceOnDrift = true } = {}) {
@@ -354,6 +371,7 @@ export function createPopup({ readOnly = false, readOnlyActions = null } = {}) {
             if (actionBar) updatePopupActionBar(actionBar);
             errorDetails.destroy();
             packageActions?.destroy();
+            artifacts?.destroy();
             disposed = true;
             latestRefreshId += 1;
           },
@@ -861,6 +879,7 @@ function createProductTableHead(columns) {
 
 function createProductTableBody(columns, rows) {
   const body = document.createElement("tbody");
+  body.className = "popup-product-body";
 
   for (const config of rows) {
     body.appendChild(createProductTableRow(config, columns));
@@ -890,6 +909,107 @@ function createProductTableRow({ label, getValue, getContent, decorateCell }, co
   }
 
   return row;
+}
+
+function renderCandidateArtifacts(container, groups, columns) {
+  const body = container.querySelector(".popup-product-body");
+  if (!body) return;
+  let row = body.querySelector(".popup-candidate-artifacts");
+  if (!groups.length) {
+    row?.remove();
+    return;
+  }
+  if (!row) {
+    row = createProductTableRow({ label: "Artifacts" }, columns);
+    row.className = "popup-candidate-artifacts";
+    body.appendChild(row);
+  }
+  columns.forEach(({ item }, index) => {
+    const cell = row.children[index + 1];
+    const group = groups.find(({ member }) => member.datasetName === item?.datasetName);
+    const signature = JSON.stringify(group);
+    if (cell.artifactSignature === signature) return;
+    cell.artifactSignature = signature;
+    cell.replaceChildren();
+    cell.textContent = "";
+    if (!group) return;
+    const { state, member, artifacts } = group;
+    if (state !== "ready" || !artifacts.length) {
+      cell.textContent =
+        state === "loading"
+          ? "Loading…"
+          : state === "unavailable"
+            ? "Artifacts unavailable"
+            : "No artifacts yet";
+      return;
+    }
+    const menu = document.createElement("div");
+    menu.className = "popup-artifact-download";
+    const trigger = document.createElement("button");
+    trigger.type = "button";
+    trigger.textContent = "Download";
+    trigger.setAttribute("aria-label", `Download artifacts for ${member.datasetName}`);
+    const panel = document.createElement("div");
+    panel.className = "popup-artifact-list";
+    panel.popover = "auto";
+    trigger.popoverTargetElement = panel;
+    menu.append(trigger, panel);
+    panel.addEventListener("beforetoggle", (event) => {
+      const opening = event.newState === "open";
+      trigger.setAttribute("aria-expanded", String(opening));
+      if (!opening) return;
+      // The top layer escapes the ArcGIS scroll container without resizing the table.
+      let previousBounds;
+      const place = () => {
+        const { left, top, bottom } = trigger.getBoundingClientRect();
+        const bounds = [left, top, bottom, window.innerWidth, window.innerHeight];
+        if (previousBounds?.every((value, i) => value === bounds[i])) return;
+        previousBounds = bounds;
+        const width = Math.min(352, window.innerWidth - 24);
+        const below = window.innerHeight - bottom - 16;
+        const above = top - 16;
+        const up = below < 220 && above > below;
+        panel.style.width = `${width}px`;
+        panel.style.left = `${Math.max(12, Math.min(left, window.innerWidth - width - 12))}px`;
+        panel.style.top = up ? "auto" : `${bottom + 4}px`;
+        panel.style.bottom = up ? `${window.innerHeight - top + 4}px` : "auto";
+        panel.style.maxHeight = `${Math.max(0, Math.min(320, up ? above : below))}px`;
+      };
+      place();
+      const follow = () => {
+        if (!panel.isConnected || !panel.matches(":popover-open")) return;
+        place();
+        window.requestAnimationFrame(follow);
+      };
+      window.requestAnimationFrame?.(follow);
+    });
+    menu.addEventListener("keydown", (event) => {
+      if (event.key !== "Escape" || !panel.matches(":popover-open")) return;
+      event.stopPropagation();
+      event.preventDefault();
+      panel.hidePopover();
+      trigger.focus();
+    });
+    for (const artifact of artifacts) {
+      const view = createValidationViewerAction(artifact, member.datasetName);
+      if (view) {
+        view.title = artifact.fileName;
+        cell.appendChild(view);
+        continue;
+      }
+      const link = document.createElement("a");
+      link.className = "popup-validation-file__download";
+      link.href = artifact.url;
+      link.download = artifact.fileName;
+      link.textContent = artifact.fileName;
+      link.addEventListener("click", () => {
+        panel.hidePopover();
+        trigger.focus();
+      });
+      panel.appendChild(link);
+    }
+    if (panel.childElementCount) cell.appendChild(menu);
+  });
 }
 
 function createValidationArtifactLinks(artifacts, datasetName) {

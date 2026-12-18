@@ -44,7 +44,10 @@ export function createPopupProductMetadataColumns(attributes, productContext) {
                 edition: related.edition ?? main.edition,
                 update: related.update ?? main.update,
                 date: related.date ?? main.date,
-                validationArtifacts: related.validationArtifacts ?? [],
+                validationArtifacts:
+                  attributes.workUnitStatus?.lifecycleStatus !== undefined
+                    ? []
+                    : (related.validationArtifacts ?? []),
               }
             : main,
       };

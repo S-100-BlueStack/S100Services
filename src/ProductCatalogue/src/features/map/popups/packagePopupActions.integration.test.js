@@ -39,7 +39,7 @@ function mountConfirmDialog(document) {
   return { popover, card, title, message, cancelButton, confirmButton };
 }
 
-function createHarness({ diagnosticLookup = [], readJobs } = {}) {
+function createHarness({ diagnosticLookup = [], readJobs, readArtifacts } = {}) {
   class Target {
     listeners = new Map();
     addEventListener(type, listener) {
@@ -240,6 +240,7 @@ function createHarness({ diagnosticLookup = [], readJobs } = {}) {
     fetch: async (url, options = {}) => {
       requests.push({ url, method: options.method ?? "GET" });
       if (readJobs && url.startsWith("/jobs")) return json(readJobs(url));
+      if (url.endsWith("/artifacts")) return json(readArtifacts?.(url) ?? []);
       if (url === "/lookup/productstates")
         return json([{ Id: 11, Name: "Ready" }, { Id: 15, Name: "Error" }, ...diagnosticLookup]);
       if (url.startsWith("/products/workspace/freshness?")) {
@@ -1864,8 +1865,22 @@ test("canonical ENC job warnings update in place without refreshing unchanged de
     state: "Pending",
     longPending: true,
   };
+  const artifactId = "55555555-5555-5555-5555-555555555555";
+  const artifact = {
+    artifactId,
+    candidateId,
+    kind: "ExchangeSet",
+    fileName: "SECONDARY.zip",
+    bytes: 42,
+    sha256: "a".repeat(64),
+    createdAtUtc: "2026-12-17T10:00:00Z",
+  };
   let finished = false;
   const h = createHarness({
+    readArtifacts: () => [
+      artifact,
+      { ...artifact, artifactId: packageId, candidateId: packageId, fileName: "OLD.zip" },
+    ],
     readJobs: (url) =>
       url.startsWith("/jobs?") ? (finished ? [] : [job]) : { ...job, state: "Succeeded" },
   });
@@ -1910,6 +1925,13 @@ test("canonical ENC job warnings update in place without refreshing unchanged de
     h.graphic.attributes.workUnitStatus.lifecycleStatus = "Exporting";
     const popup = h.open();
     await h.settle();
+    const files = popup.querySelector(".popup-candidate-artifacts");
+    assert.ok(files);
+    assert.deepEqual(
+      files.querySelectorAll(".popup-validation-file__download").map((link) => link.href),
+      [`/artifacts/${artifactId}/download`]
+    );
+    assert.equal(h.requests.filter(({ url }) => url.endsWith("/artifacts")).length, 1);
     const issue = popup.querySelector(".popup-job-status");
     assert.equal(issue?.textContent, "S-57 Export waiting 5+ min");
     const progress = popup.querySelector(".popup-job-progress-row");
@@ -1922,6 +1944,8 @@ test("canonical ENC job warnings update in place without refreshing unchanged de
     await h.settle();
     assert.equal(popup.querySelector(".popup-job-row"), null);
     assert.equal(observations.length, count);
+    assert.equal(popup.querySelector(".popup-candidate-artifacts"), files);
+    assert.equal(h.requests.filter(({ url }) => url.endsWith("/artifacts")).length, 1);
     assert.equal(popup.querySelector(".popup-job-progress-row"), progress);
     assert.equal(progress.children[1].textContent, "S-57 Export queued");
     const forcedCount = observations.filter(({ force }) => force).length;
@@ -1932,17 +1956,167 @@ test("canonical ENC job warnings update in place without refreshing unchanged de
     assert.equal(progress.children[1].textContent, "S-57 Export in progress");
     assert.equal(observations.filter(({ force }) => force).length, forcedCount + 1);
     assert.equal(popup.querySelector(".popup-product-table-wrapper"), table);
+    assert.equal(h.requests.filter(({ url }) => url.endsWith("/artifacts")).length, 1);
     finished = true;
     t.mock.timers.tick(15000);
     await h.settle();
     assert.ok(observations.some(({ force }) => force));
     assert.equal(popup.querySelector(".popup-job-row"), null);
     assert.equal(popup.querySelector(".popup-job-progress-row"), null);
+    assert.equal(h.requests.filter(({ url }) => url.endsWith("/artifacts")).length, 2);
     h.close();
     const requests = h.requests.length;
     t.mock.timers.tick(90000);
     await h.settle();
     assert.equal(h.requests.length, requests);
+  } finally {
+    unregister();
+    h.destroy();
+  }
+});
+
+test("canonical ENC artifacts render exact member downloads and report actions and retire on candidate removal", async () => {
+  const packageId = "11111111-1111-1111-1111-111111111111";
+  const reportId = "55555555-5555-5555-5555-555555555555";
+  const exchangeId = "66666666-6666-6666-6666-666666666666";
+  const candidateIds = [
+    "33333333-3333-3333-3333-333333333333",
+    "77777777-7777-7777-7777-777777777777",
+  ];
+  const artifact = {
+    bytes: 42,
+    sha256: "a".repeat(64),
+    createdAtUtc: "2026-12-17T10:00:00Z",
+  };
+  const h = createHarness({
+    readArtifacts: (url) =>
+      url.includes("/PRIMARY/")
+        ? [
+            {
+              ...artifact,
+              artifactId: packageId,
+              candidateId: candidateIds[0],
+              kind: "ExchangeSet",
+              fileName: "PRIMARY.zip",
+            },
+            {
+              ...artifact,
+              artifactId: reportId,
+              candidateId: candidateIds[0],
+              kind: "ValidationDiagnostic",
+              fileName: "PRIMARY.vld",
+            },
+          ]
+        : [
+            {
+              ...artifact,
+              artifactId: exchangeId,
+              candidateId: candidateIds[1],
+              kind: "ExchangeSet",
+              fileName: "SECONDARY.zip",
+            },
+          ],
+  });
+  const products = Object.values(h.graphic.attributes.workUnitMetadata.members).map(
+    (member, index) => {
+      member.productId =
+        index === 0
+          ? "22222222-2222-2222-2222-222222222222"
+          : "44444444-4444-4444-4444-444444444444";
+      return {
+        productId: member.productId,
+        datasetName: member.datasetName,
+        productSpecification: index === 0 ? "S-101" : "S-57",
+        currentCandidate: {
+          candidateId: candidateIds[index],
+          packageId,
+          productId: member.productId,
+          status: "ReadyForDistribution",
+          deliveries: [],
+        },
+      };
+    }
+  );
+  const detail = {
+    packageId,
+    packageName: "PRIMARY",
+    status: "ReadyForDistribution",
+    held: false,
+    products,
+    availableActions: [],
+  };
+  let skippedReason;
+  const unregister = registerPopupSourceStatusRefreshHandler(() =>
+    skippedReason
+      ? { success: false, reason: skippedReason }
+      : { success: true, packageDetail: detail }
+  );
+  try {
+    h.graphic.attributes.packageId = packageId;
+    h.graphic.attributes.workUnitStatus.lifecycleStatus = "ReadyForDistribution";
+    const popup = h.open();
+    await h.settle();
+    const files = popup.querySelector(".popup-candidate-artifacts");
+    assert.equal(files.children[0].textContent, "Artifacts");
+    assert.equal(files.children.length, 3);
+    assert.equal(
+      files.children[1].children[0].dataset.validationViewerKey,
+      `/artifacts/${reportId}/download`
+    );
+    assert.equal(files.children[1].children[1].children[1].children[0].download, "PRIMARY.zip");
+    const menu = files.children[2].querySelector(".popup-artifact-download");
+    assert.equal(menu.children[0].textContent, "Download");
+    assert.deepEqual(
+      files.querySelectorAll(".popup-validation-file__download").map((link) => link.href),
+      [`/artifacts/${packageId}/download`, `/artifacts/${exchangeId}/download`]
+    );
+    const panel = menu.children[1];
+    assert.equal(menu.children[0].popoverTargetElement, panel);
+    assert.equal(panel.popover, "auto");
+    panel.matches = (selector) => selector === ":popover-open" && panel.visible;
+    panel.hidePopover = () => {
+      panel.visible = false;
+      panel.emit("beforetoggle", { newState: "closed" });
+    };
+    for (const reason of [
+      "refresh-in-progress",
+      "source-unavailable",
+      "superseded",
+      "inactive-or-loading",
+    ]) {
+      skippedReason = reason;
+      await refreshOpenProductPopup("PRIMARY");
+      await h.settle();
+      assert.equal(popup.querySelector(".popup-candidate-artifacts") === files, true, reason);
+    }
+    skippedReason = undefined;
+    panel.visible = true;
+    panel.emit("beforetoggle", { newState: "open" });
+    assert.equal(panel.style.top, "286px");
+    assert.equal(panel.style.width, "352px");
+    await refreshOpenProductPopup("PRIMARY");
+    await h.settle();
+    assert.equal(popup.querySelector(".popup-candidate-artifacts"), files);
+    assert.equal(files.children[2].querySelector(".popup-artifact-download"), menu);
+    assert.equal(panel.visible, true);
+    menu.emit("keydown", { key: "Escape" });
+    assert.equal(panel.visible, false);
+    menu.children[0].getBoundingClientRect = () => ({ top: 550, bottom: 577, left: 510 });
+    panel.emit("beforetoggle", { newState: "open" });
+    assert.equal(panel.style.top, "auto");
+    assert.equal(panel.style.bottom, "54px");
+    assert.equal(panel.style.left, "276px");
+    panel.hidePopover();
+    assert.equal(h.doc.activeElement, menu.children[0]);
+    assert.deepEqual(
+      h.requests.filter(({ url }) => url.endsWith("/artifacts")).map(({ url }) => url),
+      ["/products/PRIMARY/artifacts", "/products/SECONDARY/artifacts"]
+    );
+    products[0].currentCandidate = null;
+    await refreshOpenProductPopup("PRIMARY");
+    await h.settle();
+    assert.equal(files.querySelector(".pc-validation-viewer-action"), null);
+    assert.equal(files.children[2].querySelector(".popup-artifact-download"), menu);
   } finally {
     unregister();
     h.destroy();

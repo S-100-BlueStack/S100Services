@@ -39,6 +39,7 @@ function readSnapshot(detail, packageId, datasetName, members) {
   const transfers = [];
   const identities = [];
   const jobMembers = [];
+  const artifactMembers = [];
   const seenCandidates = new Set();
   const seenSpecifications = new Set();
   for (const member of members) {
@@ -80,6 +81,14 @@ function readSnapshot(detail, packageId, datasetName, members) {
         return null;
       transfers.push(...active);
     }
+    artifactMembers.push({
+      productId: member.productId,
+      datasetName: member.datasetName,
+      productSpecification: matches[0].productSpecification,
+      candidateId: candidate?.candidateId ?? null,
+      status: candidate?.status ?? null,
+      validationPassed: candidate?.validationPassed ?? null,
+    });
     identities.push([member.productId, candidate?.candidateId ?? null, candidate?.status ?? null]);
     jobMembers.push({
       datasetName: member.datasetName,
@@ -99,6 +108,7 @@ function readSnapshot(detail, packageId, datasetName, members) {
     transfers.every((d) => d.state === "Delivered" && d.decision !== null);
   return {
     jobMembers,
+    artifactMembers,
     held: detail.held,
     eligibility,
     key: JSON.stringify([
@@ -121,6 +131,8 @@ export function createCanonicalPackageActionSession({
   getMembers,
   isCurrent,
   onChange,
+  onArtifactDetail,
+  onSourceMembers,
   refreshDetail = requestPopupSourceStatusRefresh,
   request = apiRequest,
   notify = { error: noticeError, info: noticeInfo, success: noticeSuccess },
@@ -130,6 +142,8 @@ export function createCanonicalPackageActionSession({
   let busy = false;
   let pending = null;
   let queued = null;
+  let refreshArtifacts = false;
+  let deferredCompletion = null;
   const current = () => !disposed && isCurrent();
   const publish = () => {
     if (current()) onChange?.();
@@ -141,17 +155,19 @@ export function createCanonicalPackageActionSession({
     packageId,
     packageName: datasetName,
     members: () => snapshot?.jobMembers,
-    async reconcile({ admissionOnly }) {
+    async reconcile({ admissionOnly, terminal }) {
       if (admissionOnly) {
         const admittedDetail = queued ?? pending;
         if (admittedDetail) await admittedDetail;
         if (snapshot) return snapshot.jobMembers;
       }
+      if (terminal) refreshArtifacts = true;
       return (await refresh({ force: true })) ? snapshot?.jobMembers : null;
     },
   };
   function invalidate() {
     snapshot = null;
+    onArtifactDetail?.(null);
     publish();
   }
   async function refresh({ force = false } = {}) {
@@ -166,6 +182,8 @@ export function createCanonicalPackageActionSession({
       });
       return queued;
     }
+    const terminalRefresh = refreshArtifacts;
+    refreshArtifacts = false;
     const operation = (async () => {
       try {
         let results = await refreshDetail({
@@ -183,9 +201,37 @@ export function createCanonicalPackageActionSession({
             results.length === 1 && results[0].status === "fulfilled" ? results[0].value : null;
         }
         if (result?.reason === "cooldown" && !force) return Boolean(snapshot);
+        // During a map reload the coordinator can skip detail entirely. A skipped
+        // read revokes command authority but supplies no new candidate evidence.
+        if (
+          !result?.success &&
+          [
+            "refresh-in-progress",
+            "source-unavailable",
+            "superseded",
+            "inactive-or-loading",
+          ].includes(result?.reason)
+        ) {
+          snapshot = null;
+          if (terminalRefresh) refreshArtifacts = true;
+          onSourceMembers?.(getMembers());
+          // A skipped preflight must fail immediately. Only retry the read, never the command.
+          if (result.completion && deferredCompletion !== result.completion) {
+            const completion = result.completion;
+            deferredCompletion = completion;
+            void completion.then(() => {
+              if (!current() || deferredCompletion !== completion) return;
+              deferredCompletion = null;
+              void refresh({ force: true });
+            });
+          }
+          publish();
+          return false;
+        }
         snapshot = result?.success
           ? readSnapshot(result.packageDetail, packageId, datasetName, getMembers())
           : null;
+        onArtifactDetail?.(snapshot?.artifactMembers ?? null, { refresh: terminalRefresh });
         if (snapshot) jobs.attach(owner);
         publish();
         return Boolean(snapshot);
@@ -281,6 +327,8 @@ export function createCanonicalPackageActionSession({
     } finally {
       if (dispatched) {
         snapshot = null;
+        onArtifactDetail?.(null);
+        publish();
         if (current()) {
           await refresh({ force: true });
         }
@@ -294,6 +342,13 @@ export function createCanonicalPackageActionSession({
     refresh,
     projection,
     invoke,
+    sourcePublished() {
+      // Map summaries cannot authorize actions or replace verified candidate detail.
+      snapshot = null;
+      const members = getMembers();
+      onSourceMembers?.(members);
+      if (!pending && !queued && !busy) void refresh({ force: true });
+    },
     invalidate,
     destroy() {
       disposed = true;

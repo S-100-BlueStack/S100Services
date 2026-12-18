@@ -485,3 +485,110 @@
   outline: 2px solid var(--pc-focus-ring);
   outline-offset: -2px;
 }
+
+.popup-candidate-artifacts td {
+  vertical-align: top;
+}
+
+.popup-candidate-artifacts .pc-validation-viewer-action,
+.popup-artifact-download > button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+  padding: 5px 8px;
+  color: var(--pc-button-secondary-text);
+  background: var(--pc-button-secondary-bg);
+  border: 1px solid var(--pc-button-secondary-border);
+  border-radius: 0;
+  font: inherit;
+  font-size: var(--pc-type-label);
+  font-weight: 700;
+  line-height: 1.25;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.popup-artifact-download > button {
+  gap: 6px;
+}
+
+.popup-candidate-artifacts .pc-validation-viewer-action {
+  color: #fff;
+  background: var(--calcite-color-brand, #0079c1);
+  border-color: transparent;
+}
+
+.popup-artifact-download > button::after {
+  content: "";
+  width: 5px;
+  height: 5px;
+  flex: none;
+  border: solid currentColor;
+  border-width: 0 1px 1px 0;
+  transform: translateY(-1px) rotate(45deg);
+}
+
+.popup-artifact-download > button[aria-expanded="true"]::after {
+  transform: translateY(1px) rotate(225deg);
+}
+
+.popup-candidate-artifacts .pc-validation-viewer-action:hover {
+  background: var(--calcite-color-brand-hover, #00619b);
+}
+
+.popup-artifact-download > button:hover {
+  color: var(--pc-text);
+  background: var(--pc-button-secondary-bg-hover);
+}
+
+.popup-candidate-artifacts .pc-validation-viewer-action:not(:disabled):active {
+  background: var(--calcite-color-brand-press, #004874);
+}
+
+.popup-artifact-download > button:active {
+  background: var(--pc-button-secondary-bg-press);
+}
+
+.popup-candidate-artifacts .pc-validation-viewer-action:focus-visible,
+.popup-artifact-download > button:focus-visible {
+  outline: 2px solid var(--pc-focus-ring);
+  outline-offset: -2px;
+}
+
+.popup-candidate-artifacts .pc-validation-viewer-action + .popup-artifact-download {
+  margin-top: 4px;
+}
+
+.popup-artifact-list {
+  position: fixed;
+  inset: auto;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 4px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  color: var(--pc-text);
+  background: var(--pc-surface);
+  border: 1px solid var(--pc-border);
+  border-radius: 0;
+  box-shadow: var(--pc-shadow);
+  font: inherit;
+  text-align: left;
+}
+
+.popup-artifact-list > a:hover,
+.popup-artifact-list > a:focus-visible {
+  background: var(--pc-button-secondary-bg-hover);
+}
+
+.popup-artifact-list > a {
+  display: block;
+  padding: 6px 8px;
+  overflow-wrap: anywhere;
+  color: inherit;
+}

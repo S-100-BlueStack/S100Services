@@ -10,6 +10,7 @@ export function createDataSourceRefreshCoordinator({
   onRefreshComplete,
 } = {}) {
   let isRefreshing = false;
+  let completion = null;
   let autoRefreshEnabled = true;
   let intervalId = null;
   let refreshDeferredWhileHidden = false;
@@ -27,6 +28,10 @@ export function createDataSourceRefreshCoordinator({
     }
 
     isRefreshing = true;
+    let finish;
+    completion = new Promise((resolve) => {
+      finish = resolve;
+    });
     try {
       onRefreshStart?.({ source });
       const [compatibilityOutcome, dataSourceOutcome] = await Promise.allSettled([
@@ -59,6 +64,8 @@ export function createDataSourceRefreshCoordinator({
       return result;
     } finally {
       isRefreshing = false;
+      completion = null;
+      finish();
     }
   }
 
@@ -106,6 +113,7 @@ export function createDataSourceRefreshCoordinator({
     stopAuto,
     setAuto,
     isAutoEnabled: () => autoRefreshEnabled,
+    getRefreshCompletion: () => completion,
     isRefreshInProgress: () =>
       isRefreshing || Boolean(compatibilityRefreshService?.isRefreshInProgress?.()),
     destroy: stopAuto,

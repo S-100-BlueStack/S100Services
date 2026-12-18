@@ -43,6 +43,18 @@ serializes targeted detail refresh through the existing source coordinator;
 the ordinary popup refresh and source/layer ownership remain unchanged.
 Legacy workspace sessions retain their own contract and are not migrated here.
 
+## Canonical ENC Main Map artifacts
+
+`canonicalPackageArtifacts.js` owns the current popup's member artifact lists.
+Verified detail from the canonical action session provides the exact candidate
+identity and state. The canonical adapter in `productArtifactApi.js` and
+`productArtifact.js` uses the persistent Product/Candidate contract. Independent
+artifact rendering preserves the metadata and job rows. Same-state observations
+reuse the list; changed state, terminal job reconciliation or invalidated detail
+retires the old read. The
+existing validation viewer is reused. Historical and legacy workspace adapters
+remain unchanged.
+
 ## ENC read-side status
 
 `src/features/data/normalizers/productResponse.js` projects each exact nested member status and

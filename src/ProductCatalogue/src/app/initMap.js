@@ -236,6 +236,7 @@ export function initMap() {
   const sourceStatusRefresh = createSourceStatusRefreshCoordinator({
     dataSourceController: dataSourceRuntime.controller,
     isGlobalRefreshInProgress: () => refreshService.isRefreshInProgress(),
+    getRefreshCompletion: refreshService.getRefreshCompletion,
   });
   const unregisterPopupSourceStatusRefresh = registerPopupSourceStatusRefreshHandler(
     sourceStatusRefresh.request

@@ -255,7 +255,7 @@ function createChannel(request, owner, remove) {
     // All other changes require detail that starts after the observed evidence.
     const members =
       authorityChanged || (active.size > 0 && !owner.members()) || (failures > 0 && !invalid)
-        ? await owner.reconcile({ admissionOnly })
+        ? await owner.reconcile({ admissionOnly, terminal: terminal.length > 0 })
         : owner.members();
     if (!valid()) return;
     if (!members && (authorityChanged || active.size)) throw new Error(unavailable);
