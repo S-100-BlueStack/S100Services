@@ -1,3 +1,4 @@
+import { appendIcEncReportViewerAction } from "../../icEncReportViewer/ui/icEncReportViewerAction.js";
 import { appendCandidateArtifactActions } from "../../validationViewer/ui/candidateArtifactActions.js";
 
 export function createHistoryActions(attempt, datasetName) {
@@ -5,6 +6,12 @@ export function createHistoryActions(attempt, datasetName) {
   const actions = document.createElement("div");
   actions.className = "popup-candidate-artifacts pc-history-files";
   appendCandidateArtifactActions(actions, attempt.files, datasetName);
+  const reports = attempt.files.filter((file) => file.kind === "IcEncReport");
+  reports.forEach((file, index) => {
+    appendIcEncReportViewerAction(actions, file, datasetName, file.url, {
+      label: reports.length === 1 ? "View IC-ENC report" : `View IC-ENC report ${index + 1}`,
+    });
+  });
   return actions;
 }
 
@@ -19,7 +26,9 @@ export function createHistoryAttempts(history) {
       `Edition ${attempt.edition}`,
       `Update ${attempt.update}`,
       attempt.outcome,
-    ].filter(Boolean).join(" · ");
+    ]
+      .filter(Boolean)
+      .join(" · ");
     group.appendChild(summary);
     const actions = createHistoryActions(attempt, history.datasetName);
     if (actions) group.appendChild(actions);

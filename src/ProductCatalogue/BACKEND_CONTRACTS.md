@@ -723,7 +723,7 @@ This is expected to be a frontend formatting change unless the current endpoint 
 
 ## Product History contract
 
-### Current ENC contract (HISTORY-01B)
+### Current ENC contract (HISTORY-01B and HISTORY-01C)
 
 Main Map and Dashboard read `GET products/{datasetName}/history` as a direct
 Candidates/Events object. PackageHistory.EventId identifies events. AtUtc, Actor,
@@ -734,7 +734,14 @@ Current membership may differ from historical membership. The Main Map verifies
 current membership against `GET packages/{packageName}` before and after the
 member reads. Candidate artifacts are joined by CandidateId inside the same
 Product response scope. The service supplies no event-to-file association.
-IC-ENC delivery presentation remains separately scoped.
+
+Each candidate carries its own Deliveries. Verify DeliveryId uniqueness, CandidateId
+ownership and JobId uniqueness within that candidate. Mode is persisted per transfer.
+Reserved, Uncertain, Absent and Delivered describe transport. Only the recorded
+Decision supplies Accepted or Rejected. Neither PackageHistory nor CandidateArtifact
+carries a DeliveryId. Candidate artifacts also lack Mode. A typed IcEncReport uses
+the verified plural artifact download route and remains candidate-scoped. The file
+list does not establish a decision source, email relationship or report producer.
 
 ### Historical BE-108A design and compatibility notes
 

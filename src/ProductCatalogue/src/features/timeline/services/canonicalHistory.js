@@ -10,16 +10,29 @@ function check(condition) {
 
 export async function loadCanonicalHistory(
   datasetName,
-  { source, attributes, registry, assertCurrent, signal, get = apiGet, files = fetchCandidateArtifacts }
+  {
+    source,
+    attributes,
+    registry,
+    assertCurrent,
+    signal,
+    get = apiGet,
+    files = fetchCandidateArtifacts,
+  }
 ) {
   const { packageId, workUnitMetadata } = attributes;
-  check(registry.byId.get(source.id) === source && source.targetedStatus?.type === "package-detail");
+  check(
+    registry.byId.get(source.id) === source && source.targetedStatus?.type === "package-detail"
+  );
   check(workUnitMetadata?.members && source.workUnit?.kind === "package");
   const declarations = source.workUnit.members;
-  check(Object.keys(workUnitMetadata.members).every((key) => declarations.some((m) => m.key === key)));
-  const signature = (members) => JSON.stringify(declarations.map(({ key }) => [
-    key, members[key]?.productId, members[key]?.datasetName,
-  ]));
+  check(
+    Object.keys(workUnitMetadata.members).every((key) => declarations.some((m) => m.key === key))
+  );
+  const signature = (members) =>
+    JSON.stringify(
+      declarations.map(({ key }) => [key, members[key]?.productId, members[key]?.datasetName])
+    );
   const expected = signature(workUnitMetadata.members);
   const verify = async () => {
     assertCurrent();
@@ -42,33 +55,53 @@ export async function loadCanonicalHistory(
     check(isWorkspaceAvailableDataSource(definition));
     check(config?.visible && config.implemented && config.loaderId === "electronic-history");
   }
-  const members = await Promise.all(active.map(async (member) => {
-    const { datasetName: name, productId } = membership[member.key];
-    const info = { ...member, datasetName: name };
-    try {
-      const history = await fetchCanonicalProductHistory(name, {
-        productId, get, signal,
-        specification: source.normalizer.packageMembers[member.key].wireSpecification,
-      });
-      assertCurrent();
-      const validation = registry.byId.get(member.sourceId).contentConfiguration.internalValidation;
-      if (history.attempts.length && validation?.visible && validation.implemented &&
-          validation.loaderId === "electronic-artifacts") {
-        try {
-          const byId = new Map(history.attempts.map((a) => [a.candidateId, a]));
-          for (const file of await files(name, { get, signal })) {
-            byId.get(file.candidateId.toLowerCase())?.files.push(file);
+  const members = await Promise.all(
+    active.map(async (member) => {
+      const { datasetName: name, productId } = membership[member.key];
+      const info = { ...member, datasetName: name };
+      try {
+        const history = await fetchCanonicalProductHistory(name, {
+          productId,
+          get,
+          signal,
+          specification: source.normalizer.packageMembers[member.key].wireSpecification,
+        });
+        assertCurrent();
+        const definition = registry.byId.get(member.sourceId);
+        const { internalValidation: validation, icEncReports } = definition.contentConfiguration;
+        const allowReports =
+          definition.capabilities?.icEncReports === true &&
+          icEncReports?.visible &&
+          icEncReports.implemented &&
+          icEncReports.loaderId === "electronic-artifacts";
+        if (
+          history.attempts.length &&
+          validation?.visible &&
+          validation.implemented &&
+          validation.loaderId === "electronic-artifacts"
+        ) {
+          try {
+            const byId = new Map(history.attempts.map((a) => [a.candidateId, a]));
+            for (const file of await files(name, { get, signal })) {
+              if (file.kind === "IcEncReport" && (!allowReports || file.datasetName !== name))
+                continue;
+              byId.get(file.candidateId.toLowerCase())?.files.push(file);
+            }
+          } catch {
+            history.warnings.push("Historical artifacts could not be loaded.");
           }
-        } catch {
-          history.warnings.push("Historical artifacts could not be loaded.");
         }
+        return { ...info, history, error: null };
+      } catch (error) {
+        assertCurrent();
+        return {
+          ...info,
+          history: null,
+          error: error.message || "Product History could not be loaded.",
+        };
       }
-      return { ...info, history, error: null };
-    } catch (error) {
-      assertCurrent();
-      return { ...info, history: null, error: error.message || "Product History could not be loaded." };
-    }
-  }));
+    })
+  );
   // A membership reassignment during the parallel reads invalidates the entire result.
   await verify();
   return { datasetName, workUnit: source.workUnit, members };

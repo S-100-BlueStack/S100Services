@@ -121,7 +121,8 @@ function createProductHistoryEventItem(event, createActions) {
     if (event.attempt?.outcome) {
       visibleDetails.push({ label: "Outcome", value: event.attempt.outcome });
     }
-    if (!event.steps?.length && event.actor) visibleDetails.push({ label: "Actor", value: event.actor });
+    if (!event.steps?.length && event.actor)
+      visibleDetails.push({ label: "Actor", value: event.actor });
     for (const step of event.steps ?? []) {
       visibleDetails.push({
         label: formatHistoryTimestamp(step.timestamp),

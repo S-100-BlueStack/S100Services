@@ -17,22 +17,38 @@ const labels = new Map([
 
 function present(event, specification) {
   const operation = event.rawType;
-  const job = /^(ExportDataset|ValidateDataset|PublishDataset|CatalogueDataset)\.(Succeeded|Failed|Pending|Cancelled)$/.exec(operation);
+  const job =
+    /^(ExportDataset|ValidateDataset|PublishDataset|CatalogueDataset)\.(Succeeded|Failed|Pending|Cancelled)$/.exec(
+      operation
+    );
   const production = job?.[1] === "ExportDataset" || job?.[1] === "ValidateDataset";
   const status = event.rawStatus;
   const failure = job?.[2] === "Failed" || job?.[2] === "Cancelled";
   let title = labels.get(operation) ?? event.title;
   if (job) {
-    const stage = { ExportDataset: "Export", ValidateDataset: "Validation",
-      PublishDataset: "Distribution", CatalogueDataset: "Registration" }[job[1]];
-    title = stage + " " + { Succeeded: "completed", Pending: "retry pending",
-      Failed: "failed", Cancelled: "cancelled" }[job[2]];
+    const stage = {
+      ExportDataset: "Export",
+      ValidateDataset: "Validation",
+      PublishDataset: "Distribution",
+      CatalogueDataset: "Registration",
+    }[job[1]];
+    title =
+      stage +
+      " " +
+      {
+        Succeeded: "completed",
+        Pending: "retry pending",
+        Failed: "failed",
+        Cancelled: "cancelled",
+      }[job[2]];
     if (production && job[2] === "Succeeded") {
       if (status === "Exporting") title = "Export in progress";
       if (status === "Exported") title = "Dataset exported";
       if (status === "Validating") title = "Validation in progress";
-      if (status === "Error") title = job[1] === "ValidateDataset" ? "Validation failed" : "Production error";
-      if (job[1] === "ValidateDataset" && status === "ReadyForDistribution") title = "Ready for distribution";
+      if (status === "Error")
+        title = job[1] === "ValidateDataset" ? "Validation failed" : "Production error";
+      if (job[1] === "ValidateDataset" && status === "ReadyForDistribution")
+        title = "Ready for distribution";
     }
   }
   // Package-wide job records also occur on members that do not run validation.
@@ -46,7 +62,10 @@ function present(event, specification) {
     actor: /^S-\d+(?:-\d+)+$/i.test(event.actor ?? "") ? null : event.actor,
     production: production || ["DevelopmentExport", "Export", "Validate"].includes(operation),
     expanded: failure || (production && status === "Error"),
-    terminal: failure || status === "Error" || job?.[1] === "ValidateDataset" && status === "ReadyForDistribution",
+    terminal:
+      failure ||
+      status === "Error" ||
+      (job?.[1] === "ValidateDataset" && status === "ReadyForDistribution"),
   };
 }
 
@@ -73,7 +92,9 @@ export function projectProductionHistory(history, specification) {
     Object.assign(run, step);
     if (step.terminal) runs.delete(key);
   }
-  rows.sort((a, b) => Date.parse(b.timestamp) - Date.parse(a.timestamp) || Number(b.id) - Number(a.id));
+  rows.sort(
+    (a, b) => Date.parse(b.timestamp) - Date.parse(a.timestamp) || Number(b.id) - Number(a.id)
+  );
   for (const row of rows) {
     if (!row.steps) continue;
     const attempt = attempts.get(row.candidateId);
@@ -82,14 +103,19 @@ export function projectProductionHistory(history, specification) {
       row.rawType === "ValidateDataset.Succeeded" &&
       row.rawStatus === "ReadyForDistribution" &&
       attempt?.validationPassed !== false &&
-      (attempt?.validationPassed === true || row.steps.some((step) => step.rawStatus === "Validating"))
+      (attempt?.validationPassed === true ||
+        row.steps.some((step) => step.rawStatus === "Validating"))
     ) {
       row.title = row.steps.some((step) => step.rawType === "ExportDataset.Succeeded")
         ? "Export and validation completed"
         : "Validation completed";
     }
-    if (specification === "S-57" && row.rawStatus === "ReadyForDistribution" &&
-        row.steps.some((step) => step.rawType === "ExportDataset.Succeeded") && !row.expanded) {
+    if (
+      specification === "S-57" &&
+      row.rawStatus === "ReadyForDistribution" &&
+      row.steps.some((step) => step.rawType === "ExportDataset.Succeeded") &&
+      !row.expanded
+    ) {
       row.title = "Dataset exported";
     }
     if (attempt && row.steps.some((step) => /^(Export|Validate)Dataset\./.test(step.rawType))) {

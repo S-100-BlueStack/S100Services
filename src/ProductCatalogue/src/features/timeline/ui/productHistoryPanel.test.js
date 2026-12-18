@@ -40,11 +40,15 @@ class Element extends EventTarget {
   constructor(tag) {
     super();
     this.tagName = tag;
+    this.style = {};
     this.children = [];
     this.dataset = {};
     this.attributes = new Map();
     this.hidden = false;
     this.textContent = "";
+  }
+  get childElementCount() {
+    return this.children.length;
   }
   append(...children) {
     this.children.push(...children);
@@ -870,10 +874,17 @@ test("canonical Main Map History reads one-member packages and renders each atte
     loadCanonical: (name, options) => loadCanonicalHistory(name, { ...options, get }),
   });
   const datasetName = h.names.s101;
-  const product = { productId, datasetName, productSpecification: "S-101",
-    publishedEdition: 0, publishedUpdate: 0, status: "Idle" };
+  const product = {
+    productId,
+    datasetName,
+    productSpecification: "S-101",
+    publishedEdition: 0,
+    publishedUpdate: 0,
+    status: "Idle",
+  };
   h.graphic.attributes = Object.assign({}, h.graphic.attributes, {
-    packageId, workUnitStatus: { lifecycleStatus: "Idle" },
+    packageId,
+    workUnitStatus: { lifecycleStatus: "Idle" },
     workUnitMetadata: { members: { s101: product } },
   });
   const atUtc = "2026-12-01T10:00:00Z";
@@ -881,37 +892,107 @@ test("canonical Main Map History reads one-member packages and renders each atte
   async function get(path, message, { signal }) {
     assert.equal(signal.aborted, false);
     calls.push(path);
-    if (path.startsWith("packages/")) return {
-      packageId, packageName: datasetName, held: false, catalogueConflict: false,
-      status: "Idle", products: [product],
-    };
-    if (path.endsWith("/history")) return {
-      candidates: [{ ...ids, edition: 1, update: 0, outcome: "Superseded" }],
-      events: [1, 2].map((eventId) => ({
-        ...ids, eventId, atUtc,
-        operation: eventId === 1 ? "ExportDataset.Succeeded" : "ValidateDataset.Failed",
-        actor: eventId === 1 ? "Operator" : "S-1-5-21-555",
-        status: eventId === 1 ? "Validating" : "Error",
-      })),
-    };
-    return [{ artifactId, candidateId, kind: "ValidationReport", fileName: "report.vld",
-      bytes: 42, sha256: "a".repeat(64), createdAtUtc: atUtc }];
+    if (path.startsWith("packages/"))
+      return {
+        packageId,
+        packageName: datasetName,
+        held: false,
+        catalogueConflict: false,
+        status: "Idle",
+        products: [product],
+      };
+    if (path.endsWith("/history"))
+      return {
+        candidates: [
+          {
+            ...ids,
+            edition: 1,
+            update: 0,
+            outcome: "Superseded",
+            deliveries: [
+              {
+                candidateId,
+                deliveryId: "55555555-5555-5555-5555-555555555555",
+                jobId: "66666666-6666-6666-6666-666666666666",
+                state: "Delivered",
+                mode: "Live",
+                decision: "Rejected",
+                reservedAtUtc: atUtc,
+                completedAtUtc: atUtc,
+                acknowledgedAtUtc: atUtc,
+                reason: "<b>Recheck</b>",
+              },
+            ],
+          },
+        ],
+        events: [1, 2].map((eventId) => ({
+          ...ids,
+          eventId,
+          atUtc,
+          operation: eventId === 1 ? "ExportDataset.Succeeded" : "ValidateDataset.Failed",
+          actor: eventId === 1 ? "Operator" : "S-1-5-21-555",
+          status: eventId === 1 ? "Validating" : "Error",
+        })),
+      };
+    return [
+      {
+        artifactId,
+        candidateId,
+        kind: "ValidationReport",
+        fileName: "report.vld",
+        bytes: 42,
+        sha256: "a".repeat(64),
+        createdAtUtc: atUtc,
+      },
+      {
+        artifactId: "77777777-7777-7777-7777-777777777777",
+        candidateId,
+        kind: "IcEncReport",
+        fileName: "report.DOC",
+        bytes: 42,
+        sha256: "b".repeat(64),
+        createdAtUtc: atUtc,
+      },
+    ];
   }
   await h.panel.openHistory(datasetName);
   assert.deepEqual(h.notices, []);
   const encoded = encodeURIComponent(datasetName);
   assert.deepEqual(calls, [
-    `packages/${encoded}`, `products/${encoded}/history`,
-    `products/${encoded}/artifacts`, `packages/${encoded}`,
+    `packages/${encoded}`,
+    `products/${encoded}/history`,
+    `products/${encoded}/artifacts`,
+    `packages/${encoded}`,
   ]);
   assert.match(text(h.root), /Operator/);
   assert.match(text(h.root), /Superseded/);
   assert.match(text(h.root), /Validation failed/);
   assert.doesNotMatch(text(h.root), /Production attempts|S-1-5-21|Dataset\.Failed/);
   assert.equal(find(h.root, "pc-product-history-list__details-panel").hidden, false);
-  assert.equal(walk(h.root).filter((e) => e.className === "pc-product-history-list__body").length, 1);
+  assert.equal(
+    walk(h.root).filter((e) => e.className === "pc-product-history-list__body").length,
+    1
+  );
   const actions = walk(h.root).filter((e) => e.className === "pc-validation-viewer-action");
-  assert.deepEqual(actions.map((a) => a.dataset.validationViewerKey), [`/artifacts/${artifactId}/download`]);
+  assert.equal(actions.length, 2);
+  assert.equal(actions[0].dataset.validationViewerKey, `/artifacts/${artifactId}/download`);
+  assert.equal(
+    actions[1].dataset.icEncReportKey,
+    "/artifacts/77777777-7777-7777-7777-777777777777/download"
+  );
+  assert.equal(actions[1].textContent, "View IC-ENC report");
+  const deliveries = find(h.root, "pc-icenc-history");
+  assert.match(text(deliveries), /IC-ENC deliveries .*Live · Delivered · Rejected/);
+  assert.match(text(deliveries), /<b>Recheck<\/b>/);
+  assert.doesNotMatch(text(deliveries), /report.DOC|55555555|66666666|View report/);
+  assert.equal(
+    walk(deliveries).some((node) => node.tagName === "a"),
+    false
+  );
+  assert.equal(
+    walk(h.root).find((node) => node.download === "report.DOC").href,
+    actions[1].dataset.icEncReportKey
+  );
 });
 
 test("closing canonical History aborts its snapshot and discards late results", async (t) => {

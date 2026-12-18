@@ -3,6 +3,8 @@ import { appendIcEncReportViewerAction } from "../../icEncReportViewer/ui/icEncR
 const sourceLabels = { Email: "Decision by email", Manual: "Manual decision" };
 
 const transportLabels = {
+  Reserved: "Reserved",
+  Absent: "Not delivered",
   Sending: "Sending",
   Delivered: "Delivered",
   Uncertain: "Delivery uncertain",
@@ -143,4 +145,41 @@ function textElement(tag, text) {
   const element = document.createElement(tag);
   element.textContent = text;
   return element;
+}
+
+// Canonical history has no delivery-to-event or delivery-to-report keys.
+export function appendCandidateDeliveries(container, deliveries, specification) {
+  if (!deliveries) return;
+  const section = document.createElement("details");
+  section.className = "pc-icenc-history";
+  const enc = ["S-101", "S-57", "S101", "S57"].includes(specification);
+  const title = enc ? "IC-ENC deliveries" : "Deliveries";
+  const { items, unavailable } = deliveries;
+  section.append(textElement("summary", unavailable ? title : `${title} (${items.length})`));
+  if (unavailable) {
+    section.append(textElement("p", "Delivery details could not be verified."));
+  }
+  for (const item of items) {
+    const attempt = document.createElement("details");
+    attempt.className = "pc-icenc-history__attempt";
+    const summary = document.createElement("summary");
+    const state = transportLabels[item.state];
+    const label = `${item.mode} · ${state} · ${item.decision ?? "No recorded decision"}`;
+    const version = `Edition ${item.edition} · Update ${item.update}`;
+    const revision = textElement("span", version);
+    revision.className = "pc-icenc-history__detail";
+    summary.append(textElement("span", label), revision);
+    attempt.append(summary, timeLine("Reserved", item.reservedAt, "", "p"));
+    if (item.completedAt) attempt.append(timeLine("Delivered", item.completedAt, "", "p"));
+    if (item.acknowledgedAt) {
+      attempt.append(timeLine("Decision recorded", item.acknowledgedAt, "", "p"));
+    }
+    if (item.reason) {
+      const reason = textElement("p", item.reason);
+      reason.style.overflowWrap = "anywhere";
+      attempt.append(reason);
+    }
+    section.append(attempt);
+  }
+  container.appendChild(section);
 }

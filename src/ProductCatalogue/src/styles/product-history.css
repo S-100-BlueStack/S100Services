@@ -528,7 +528,9 @@ button.pc-product-history-list__summary:focus-visible {
   margin: 0;
 }
 
-.pc-history-files.popup-candidate-artifacts .pc-validation-viewer-action + .popup-artifact-download {
+.pc-history-files.popup-candidate-artifacts
+  .pc-validation-viewer-action
+  + .popup-artifact-download {
   margin-top: 0;
 }
 

@@ -27,12 +27,15 @@ PC-CONTRACT-JOBS-01 CORRECTION-01 v2 is developer-accepted at
 HISTORY-01A was accepted at developer-reported commit
 `030d19ebd414ec144e014e25fbc90dd66ae04506`, merged at
 `d611e5349933b59ef86362e4959155194620ac70`.
-HISTORY-01B shares canonical Product History across Main Map and Dashboard and
-adds historical candidate files to Main Map History. Local acceptance is pending.
-HISTORY-01B correction groups production steps in Main Map and Dashboard.
+HISTORY-01B was accepted at developer-reported commit
+`8f0ca33066e1be373f2fe40d96f8aaaff118d72c`, merged at
+`9c7ba4d6c3bf161e6dcd9883296bcdb6aece40ce`. It groups production steps
+in Main Map and Dashboard and adds historical candidate files to Main Map.
 Dashboard historical artifact actions are deferred to PC-SCHEDULER-DASHBOARD-01.
 Actor identity discovery remains open for backend SID display-name resolution.
-HISTORY-01C covers IC-ENC delivery/report integration.
+HISTORY-01C adds recorded delivery attempts to both History panels and candidate-level
+IC-ENC report preview to Main Map. Local acceptance is pending. Automated report
+production and exact delivery-to-report evidence remain backend follow-ups.
 S-102 remains read-only.
 WORKSPACES-01 and Dashboard functional acceptance remain outstanding; cleanup stays parked.
 

@@ -1,6 +1,9 @@
 import { loadCanonicalHistory } from "../services/canonicalHistory.js";
 import { createHistoryActions, createHistoryAttempts } from "./historyAttempts.js";
-import { createIcEncDeliveryHistorySection } from "./icEncDeliveryHistoryView.js";
+import {
+  appendCandidateDeliveries,
+  createIcEncDeliveryHistorySection,
+} from "./icEncDeliveryHistoryView.js";
 import "@esri/calcite-components/components/calcite-icon";
 import { watch } from "@arcgis/core/core/reactiveUtils.js";
 import { noticeError } from "../../notices/services/noticeService.js";
@@ -178,7 +181,8 @@ export function initProductHistoryPanel({
       const canonical =
         definition?.loader?.contract === "package-map" &&
         definition.contentConfiguration?.history?.loaderId === "electronic-history" &&
-        (originPackageId != null || originAttributes?.workUnitStatus?.lifecycleStatus !== undefined);
+        (originPackageId != null ||
+          originAttributes?.workUnitStatus?.lifecycleStatus !== undefined);
       const history = canonical
         ? await loadCanonical(datasetName, {
             source: definition,
@@ -188,18 +192,18 @@ export function initProductHistoryPanel({
             signal: controller.signal,
           })
         : isPackageHistoryContext(context, registry)
-        ? await loadPackage(datasetName, {
-            productContext: context,
-            registry,
-            fetchHistory,
-            assertCurrent: assertAuthority,
-            includeIcEncDeliveries: true,
-          })
-        : await fetchHistory(datasetName, {
-            productContext: context,
-            includeIcEncDeliveries: true,
-            registry,
-          });
+          ? await loadPackage(datasetName, {
+              productContext: context,
+              registry,
+              fetchHistory,
+              assertCurrent: assertAuthority,
+              includeIcEncDeliveries: true,
+            })
+          : await fetchHistory(datasetName, {
+              productContext: context,
+              includeIcEncDeliveries: true,
+              registry,
+            });
       assertAuthority();
       if (history.workUnit?.kind === "package") renderPackageHistory(panel, history);
       else renderHistory(panel, history);
@@ -362,7 +366,7 @@ function renderLoading(panel, datasetName) {
 function renderHistory(panel, history) {
   panel.title.textContent = history.datasetName;
   const fragment = document.createDocumentFragment();
-  if (!history.events.length) {
+  if (!history.events.length && !history.deliveries) {
     fragment.appendChild(
       createProductHistoryStateMessage({
         title: history.endpointAvailable
@@ -374,7 +378,7 @@ function renderHistory(panel, history) {
             "The history UI is ready, but the backend endpoint has not been implemented yet."),
       })
     );
-  } else {
+  } else if (history.events.length) {
     if (history.isDemo) {
       fragment.appendChild(
         createProductHistoryBanner({
@@ -397,6 +401,7 @@ function renderHistory(panel, history) {
     fragment.appendChild(createProductHistoryEventList(history.events, createHistoryActions));
   }
 
+  appendCandidateDeliveries(fragment, history.deliveries, history.specification);
   if (history.unmatched?.length) {
     fragment.appendChild(createHistoryAttempts(history));
   }

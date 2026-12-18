@@ -1,7 +1,9 @@
 # IC-ENC Report Viewer
 
 The shared **View report** action opens the selected stored IC-ENC attachment as structured text.
-Product History includes each eligible member's delivery reports. Analyze and Review use their
+Canonical Main Map History uses the exact member and candidate artifact. A report in this
+list has no delivery association. Compatibility History can also supply explicit delivery
+reports. Analyze and Review use their
 existing typed artifact lists. Dashboard uses its verified Product-scoped report fallback. Direct
 Dashboard Activity download links without typed ownership evidence remain downloadable.
 

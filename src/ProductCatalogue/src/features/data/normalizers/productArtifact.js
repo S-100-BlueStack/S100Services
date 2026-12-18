@@ -106,6 +106,7 @@ export function normalizeCandidateArtifacts(payload, datasetName) {
       sha256,
       createdAtUtc,
       url,
+      ...(kind === "IcEncReport" ? { originalReportUrl: route } : {}),
     };
   });
 }

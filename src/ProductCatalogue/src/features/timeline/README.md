@@ -52,6 +52,21 @@ Dashboard uses the same `api/canonicalProductHistory.js` event adapter with its
 own request lifecycle and no extra file reads. The compatibility path below
 continues to serve existing legacy consumers. The global timeline is unchanged.
 
+## Canonical deliveries and IC-ENC reports (HISTORY-01C)
+
+Main Map and Dashboard share a collapsed list of delivery attempts below the
+timeline. Each row uses the owning candidate's edition and update, the persisted
+Live or Simulation mode, transport state and separate decision. Expand a row
+for UTC times and any recorded decision reason. Attempts remain available without
+events and never change event counts or the latest event timestamp. Invalid
+delivery evidence makes only the delivery list unavailable for that Product.
+An empty list adds no controls.
+
+Main Map reuses the member artifact list. A typed `IcEncReport` can open the shared
+viewer from the matching export record while retaining its download. No canonical
+file identifies a delivery, mode or decision email. The legacy BE-109C relationships
+described below apply only to the compatibility response.
+
 ## Compatibility product history contract
 
 `fetchProductHistory(datasetName)` with no ProductContext is the retained compatibility adapter. It calls the backend product history endpoint directly and returns normalized frontend history data. Legacy callers keep this one-argument boundary.

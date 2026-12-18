@@ -315,7 +315,10 @@ Behavior:
 - The panel header/close area is sticky within the panel.
 - Loading, empty and error states stay inside the panel content area and keep the panel header available.
 - History renders recorded event status, timestamp, actor and exact candidate revision when present.
-- Product history events are collapsed by default.
+- Production failures open expanded. Other history events are collapsed by default.
+- Delivery attempts use the shared History disclosure, even with no events. The activity
+  specification selects the IC-ENC label for ENC Products. Each attempt keeps its own
+  mode and decision. Dashboard History makes no separate artifact requests.
 - Collapsed event rows show only the title, timestamp and short description.
 - Details such as previous status, new status and source state are revealed only when the user expands a row.
 - The Dashboard panel does not pin, auto-close on popup state, or interact with Product Collection.

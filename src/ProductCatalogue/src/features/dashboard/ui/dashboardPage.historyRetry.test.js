@@ -1,3 +1,4 @@
+import { appendCandidateDeliveries } from "../../timeline/ui/icEncDeliveryHistoryView.js";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
@@ -13,7 +14,7 @@ function deferred() {
   return { promise, resolve, reject };
 }
 
-async function createHarness() {
+async function createHarness(render = {}) {
   const source = await readFile(new URL("dashboardPage.js", import.meta.url), "utf8");
   const historyRequests = [];
   const notices = [];
@@ -22,9 +23,10 @@ async function createHarness() {
     source
       .replace(/^import[\s\S]*?from "[^"]+";\r?\n/gm, "")
       .replace("export function", "function") +
-      "\n({ openDashboardHistory, closeDashboardHistory, getState: () => dashboardHistoryState });",
+      "\n({ openDashboardHistory, closeDashboardHistory, content: createDashboardHistoryPanelContent, getState: () => dashboardHistoryState });",
     {
       Error,
+      ...render,
       createDefaultDashboardFilters: () => ({}),
       fetchDashboardProductHistory(datasetName) {
         const request = deferred();
@@ -88,4 +90,57 @@ test("closing or changing selection while History is pending suppresses stale re
   assert.equal(h.getState().isOpen, false);
   assert.equal(h.getState().history, null);
   assert.equal(h.notices.length, 0);
+});
+
+test("Dashboard renders deliveries independently of timeline rows without file requests", async (t) => {
+  const previous = globalThis.document;
+  t.after(() => {
+    globalThis.document = previous;
+  });
+  const element = () => ({
+    children: [],
+    classList: { add() {} },
+    append(...nodes) {
+      this.children.push(...nodes);
+    },
+    appendChild(node) {
+      this.append(node);
+    },
+    setAttribute() {},
+  });
+  globalThis.document = { createElement: element, createDocumentFragment: element };
+  const flatten = (node) => [node.textContent, ...node.children.flatMap(flatten)];
+  for (const events of [[], [{ id: "1" }]]) {
+    const h = await createHarness({
+      document: globalThis.document,
+      appendCandidateDeliveries,
+      getDashboardStatusTone: () => "neutral",
+      formatDashboardStatus: () => "Unknown",
+      createProductHistorySummary: element,
+      createProductHistoryEventList: element,
+    });
+    const request = h.openDashboardHistory({ datasetName: "A", productSpecification: "S-57" });
+    h.historyRequests[0].resolve({
+      ...historyFor("A"),
+      events,
+      warnings: [],
+      deliveries: {
+        items: [
+          {
+            edition: 1,
+            update: 0,
+            reservedAt: "2026-12-01T10:00:00Z",
+            mode: "Simulation",
+            state: "Reserved",
+            decision: null,
+          },
+        ],
+      },
+    });
+    await request;
+    const labels = flatten(h.content());
+    assert.equal(labels.filter((value) => value === "IC-ENC deliveries (1)").length, 1);
+    assert.ok(labels.includes("Simulation · Reserved · No recorded decision"));
+    assert.equal(h.historyRequests.length, 1);
+  }
 });

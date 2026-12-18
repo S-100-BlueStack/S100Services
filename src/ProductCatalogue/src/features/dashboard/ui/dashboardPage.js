@@ -1,3 +1,4 @@
+import { appendCandidateDeliveries } from "../../timeline/ui/icEncDeliveryHistoryView.js";
 import { appendIcEncReportViewerAction } from "../../icEncReportViewer/ui/icEncReportViewerAction.js";
 import { appendValidationViewerAction } from "../../validationViewer/ui/validationViewerAction.js";
 import { buildAnalyzeUrl } from "../../analyze/routing/analyzeRoute.js";
@@ -1927,6 +1928,11 @@ function createDashboardHistoryPanelContent() {
     return fragment;
   }
 
+  const specification = dashboardHistoryState.activity?.productSpecification;
+  if (!history.events.length && history.deliveries) {
+    appendCandidateDeliveries(fragment, history.deliveries, specification);
+    return fragment;
+  }
   if (!history.events.length) {
     fragment.appendChild(
       createProductHistoryStateMessage({
@@ -1962,12 +1968,14 @@ function createDashboardHistoryPanelContent() {
 
   fragment.appendChild(createProductHistorySummary(history));
   fragment.appendChild(createProductHistoryEventList(history.events));
+  appendCandidateDeliveries(fragment, history.deliveries, specification);
   return fragment;
 }
 
 function createDashboardHistoryActivitySnapshot(activity, datasetName) {
   return {
     id: activity?.id ?? null,
+    productSpecification: activity?.productSpecification ?? null,
     datasetName,
     timestamp: activity?.timestamp ?? null,
     title: activity?.title ?? "Activity",
