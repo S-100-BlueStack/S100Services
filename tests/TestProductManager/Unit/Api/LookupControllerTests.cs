@@ -34,14 +34,22 @@ namespace TestProductCatalogueAPI.Unit.Api
             Assert.Null(response.SendToIcEnc.Reason);
         }
 
-        /// <summary>The product lookup excludes S-128 because it describes catalogue metadata, not a production workflow.</summary>
-        [Fact]
-        public void ProductSpecificationsExcludeCatalogueSpecification() {
-            var result = Assert.IsType<OkObjectResult>(Controller(SendToIcEncMode.Simulation).GetProductSpecifications());
-            var specifications = JsonSerializer.SerializeToElement(result.Value);
-            var names = specifications.EnumerateArray().Select(specification => specification.GetProperty("Name").GetString()).ToArray();
+        /// <summary>The product lookup exposes workflow capabilities without catalogue or execution-host details.</summary>
+        [Theory]
+        [InlineData(SendToIcEncMode.Disabled, false)]
+        [InlineData(SendToIcEncMode.Simulation, true)]
+        [InlineData(SendToIcEncMode.Live, true)]
+        public void ProductSpecificationsExposeOnlyWorkflowCapabilities(SendToIcEncMode mode, bool bathymetricPublication) {
+            var result = Assert.IsType<OkObjectResult>(Controller(mode).GetProductSpecifications());
+            var specifications = JsonSerializer.SerializeToElement(result.Value, new JsonSerializerOptions(JsonSerializerDefaults.Web)).EnumerateArray().ToArray();
+            var names = specifications.Select(specification => specification.GetProperty("name").GetString()).ToArray();
 
             Assert.Equal(new[] { "S-57", "S-101", "S-102", "S-122" }, names);
+            foreach (var specification in specifications) {
+                var fields = specification.EnumerateObject().Select(property => property.Name).OrderBy(name => name, StringComparer.Ordinal).ToArray();
+                Assert.Equal(new[] { "export", "name", "publication", "validation" }, fields);
+            }
+            Assert.Equal(bathymetricPublication, specifications.Single(specification => specification.GetProperty("name").GetString() == "S-102").GetProperty("publication").GetBoolean());
         }
 
         /// <summary>Only the development host can enable synthetic distributor decisions in the development deployment.</summary>

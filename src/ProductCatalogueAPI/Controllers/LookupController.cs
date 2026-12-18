@@ -42,10 +42,10 @@ namespace ProductCatalogueAPI.Controllers
         /// <summary>Lists product specifications and their workflow capabilities, excluding the S-128 catalogue.</summary>
         [HttpGet("productspecifications")]
         public IActionResult GetProductSpecifications() => Ok(new[] {
-            new { Name = "S-57", Export = true, ExternalExport = false, Validation = false, Publication = true },
-            new { Name = "S-101", Export = true, ExternalExport = false, Validation = true, Publication = true },
-            new { Name = "S-102", Export = true, ExternalExport = true, Validation = true, Publication = _sendToIcEncOptions.Get(ProductCatalogueAPI.Options.SendToIcEncOptions.BathymetricSectionName).Mode is SendToIcEncMode.Live or SendToIcEncMode.Simulation },
-            new { Name = "S-122", Export = false, ExternalExport = false, Validation = false, Publication = false }
+            new { Name = "S-57", Export = true, Validation = false, Publication = true },
+            new { Name = "S-101", Export = true, Validation = true, Publication = true },
+            new { Name = "S-102", Export = true, Validation = true, Publication = _sendToIcEncOptions.Get(ProductCatalogueAPI.Options.SendToIcEncOptions.BathymetricSectionName).Mode is SendToIcEncMode.Live or SendToIcEncMode.Simulation },
+            new { Name = "S-122", Export = false, Validation = false, Publication = false }
         });
 
         /// <summary>Returns the shared lifecycle names used by all products and packages.</summary>
