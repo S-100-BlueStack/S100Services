@@ -1,3 +1,5 @@
+import { loadCanonicalHistory } from "../services/canonicalHistory.js";
+import { createHistoryActions, createHistoryAttempts } from "./historyAttempts.js";
 import { createIcEncDeliveryHistorySection } from "./icEncDeliveryHistoryView.js";
 import "@esri/calcite-components/components/calcite-icon";
 import { watch } from "@arcgis/core/core/reactiveUtils.js";
@@ -23,6 +25,7 @@ export function initProductHistoryPanel({
   dataSourceController = null,
   fetchHistory = fetchProductHistory,
   loadPackage = loadPackageHistory,
+  loadCanonical = loadCanonicalHistory,
   watchPopup = watch,
   notifyError = noticeError,
 } = {}) {
@@ -32,6 +35,7 @@ export function initProductHistoryPanel({
   let popupSelectionHandle = null;
   let mapClickHandle = null;
   let requestId = 0;
+  let controller;
   let destroyed = false;
 
   document.body.append(panel.root);
@@ -100,10 +104,13 @@ export function initProductHistoryPanel({
     if (context?.capabilities?.history === false) return;
 
     const currentRequestId = ++requestId;
+    controller?.abort();
+    controller = new AbortController();
     const originId = context?.identityKey ?? createHistoryContextId(datasetName);
     const originLayer = selectedGraphic?.layer;
     const originDefinition = originLayer?.appSourceDefinition;
     const originAttributes = selectedGraphic?.attributes;
+    const originPackageId = originAttributes?.packageId;
     const originMapping = JSON.stringify(originAttributes?.workUnitMetadata ?? null);
     const sourceState = context && dataSourceController?.getState(context.sourceId);
     const generation = sourceState?.generation;
@@ -125,6 +132,7 @@ export function initProductHistoryPanel({
             (!state?.enabled ||
               state.requestedEnabled === false ||
               state.generation !== generation)) ||
+          currentGraphic?.attributes?.packageId !== originPackageId ||
           currentGraphic?.layer !== originLayer ||
           resolveProductContext({ graphic: currentGraphic })?.identityKey !==
             context?.identityKey ||
@@ -166,7 +174,20 @@ export function initProductHistoryPanel({
       ) {
         throw new Error("Product History popup identity is contradictory.");
       }
-      const history = isPackageHistoryContext(context, registry)
+      const definition = registry.byId.get(context.sourceId);
+      const canonical =
+        definition?.loader?.contract === "package-map" &&
+        definition.contentConfiguration?.history?.loaderId === "electronic-history" &&
+        (originPackageId != null || originAttributes?.workUnitStatus?.lifecycleStatus !== undefined);
+      const history = canonical
+        ? await loadCanonical(datasetName, {
+            source: definition,
+            attributes: originAttributes,
+            registry,
+            assertCurrent: assertAuthority,
+            signal: controller.signal,
+          })
+        : isPackageHistoryContext(context, registry)
         ? await loadPackage(datasetName, {
             productContext: context,
             registry,
@@ -197,6 +218,7 @@ export function initProductHistoryPanel({
 
   function closePanel() {
     requestId += 1;
+    controller?.abort();
     panel.contextId = null;
     hidePanel(panel);
   }
@@ -372,9 +394,12 @@ function renderHistory(panel, history) {
       );
     }
     fragment.appendChild(createProductHistorySummary(history));
-    fragment.appendChild(createProductHistoryEventList(history.events));
+    fragment.appendChild(createProductHistoryEventList(history.events, createHistoryActions));
   }
 
+  if (history.unmatched?.length) {
+    fragment.appendChild(createHistoryAttempts(history));
+  }
   if (history.icEncDeliveries) {
     fragment.appendChild(
       createIcEncDeliveryHistorySection(history.icEncDeliveries, history.datasetName)

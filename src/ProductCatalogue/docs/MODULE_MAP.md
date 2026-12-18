@@ -102,3 +102,12 @@ model. Its API module owns the artifact byte read and its UI owns dialog and ses
 - This file maps **navigation and ownership**, not an exhaustive implementation specification.
 - Feature READMEs, verified baseline code and current backend contracts explain **actual behavior**.
 - `frontend-hardening-tracker.md`, `ui-ux-design-backlog.md` and `frontend-release-readiness-review.md` track **status and acceptance**. Reconcile them against the accepted commit; do not rewrite historical acceptance notes.
+
+
+## Canonical Product History
+
+`src/features/timeline/api/canonicalProductHistory.js` owns the shared event
+and candidate projection for Main Map and Dashboard. The Main Map uses
+`timeline/services/canonicalHistory.js` for current membership and historical
+files, and `timeline/ui/historyAttempts.js` for attempt-level controls.
+The popup continues to own current-candidate observation independently.

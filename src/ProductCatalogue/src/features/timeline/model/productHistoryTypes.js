@@ -85,6 +85,9 @@ function normalizeEvent(event, index) {
     outcome,
     rawOutcome: preserveRawText(event.rawOutcome ?? event.outcome),
     sourceKind: normalizeText(event.sourceKind) ?? "legacy",
+    ...(event.sourceKind === "package-history"
+      ? { rawStatus: event.rawStatus, productId: event.productId, packageId: event.packageId, candidateId: event.candidateId, attemptNumber: event.attemptNumber }
+      : {}),
     stateRecordId: normalizeText(event.stateRecordId),
     operationId: normalizeText(event.operationId),
     jobId: normalizeText(event.jobId),

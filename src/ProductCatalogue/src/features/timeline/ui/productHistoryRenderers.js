@@ -25,12 +25,12 @@ export function createProductHistorySummary(history) {
   return container;
 }
 
-export function createProductHistoryEventList(events) {
+export function createProductHistoryEventList(events, createActions) {
   const list = document.createElement("ol");
   list.className = "pc-product-history-list";
 
   for (const event of events) {
-    list.appendChild(createProductHistoryEventItem(event));
+    list.appendChild(createProductHistoryEventItem(event, createActions));
   }
 
   return list;
@@ -104,7 +104,7 @@ function createSummaryItem({ label, value, className = null }) {
   return item;
 }
 
-function createProductHistoryEventItem(event) {
+function createProductHistoryEventItem(event, createActions) {
   const item = document.createElement("li");
   const presentationType = event.presentationType ?? event.type;
   item.className = `pc-product-history-list__item pc-product-history-list__item--${presentationType}`;
@@ -117,6 +117,18 @@ function createProductHistoryEventItem(event) {
   body.className = "pc-product-history-list__body";
 
   const visibleDetails = getVisibleEventDetails(event.details ?? []);
+  if (event.sourceKind === "package-history") {
+    if (event.attempt?.outcome) {
+      visibleDetails.push({ label: "Outcome", value: event.attempt.outcome });
+    }
+    if (!event.steps?.length && event.actor) visibleDetails.push({ label: "Actor", value: event.actor });
+    for (const step of event.steps ?? []) {
+      visibleDetails.push({
+        label: formatHistoryTimestamp(step.timestamp),
+        value: [step.title, step.details[0].value, step.actor].filter(Boolean).join(" · "),
+      });
+    }
+  }
 
   if (visibleDetails.length > 0) {
     body.appendChild(createCollapsedEventSummary(event, visibleDetails));
@@ -124,6 +136,8 @@ function createProductHistoryEventItem(event) {
     body.appendChild(createStaticEventSummary(event));
   }
 
+  const actions = event.attempt && createActions?.(event.attempt, event.datasetName);
+  if (actions) body.appendChild(actions);
   item.append(marker, body);
 
   return item;
@@ -135,12 +149,12 @@ function createCollapsedEventSummary(event, visibleDetails) {
   const summaryButton = document.createElement("button");
   summaryButton.type = "button";
   summaryButton.className = "pc-product-history-list__summary";
-  summaryButton.setAttribute("aria-expanded", "false");
+  summaryButton.setAttribute("aria-expanded", String(Boolean(event.expanded)));
   summaryButton.setAttribute("aria-controls", detailsId);
 
   const summaryContent = createEventSummaryContent(event);
   const chevron = document.createElement("calcite-icon");
-  chevron.icon = "chevron-down";
+  chevron.icon = event.expanded ? "chevron-up" : "chevron-down";
   chevron.scale = "s";
   chevron.className = "pc-product-history-list__chevron";
   chevron.setAttribute("aria-hidden", "true");
@@ -150,7 +164,7 @@ function createCollapsedEventSummary(event, visibleDetails) {
   const detailsPanel = document.createElement("div");
   detailsPanel.id = detailsId;
   detailsPanel.className = "pc-product-history-list__details-panel";
-  detailsPanel.hidden = true;
+  detailsPanel.hidden = !event.expanded;
   detailsPanel.appendChild(createEventDetails(visibleDetails));
 
   summaryButton.addEventListener("click", () => {
@@ -197,7 +211,9 @@ function createEventSummaryContent(event) {
   if (event.description) {
     const description = document.createElement("span");
     description.className = "pc-product-history-list__description";
-    description.textContent = event.description;
+    description.textContent = event.attempt
+      ? `Edition ${event.attempt.edition} · Update ${event.attempt.update} · ${event.details[0].value}`
+      : event.description;
     content.appendChild(description);
   }
 

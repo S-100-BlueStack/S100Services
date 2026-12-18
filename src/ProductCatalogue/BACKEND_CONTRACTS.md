@@ -723,6 +723,23 @@ This is expected to be a frontend formatting change unless the current endpoint 
 
 ## Product History contract
 
+### Current ENC contract (HISTORY-01B)
+
+Main Map and Dashboard read `GET products/{datasetName}/history` as a direct
+Candidates/Events object. PackageHistory.EventId identifies events. AtUtc, Actor,
+Operation and Status describe the recorded event. Candidate outcome describes
+the attempt and cannot establish an event outcome. A null CandidateId is valid.
+For linked rows, CandidateId, ProductId and historical PackageId must agree.
+Current membership may differ from historical membership. The Main Map verifies
+current membership against `GET packages/{packageName}` before and after the
+member reads. Candidate artifacts are joined by CandidateId inside the same
+Product response scope. The service supplies no event-to-file association.
+IC-ENC delivery presentation remains separately scoped.
+
+### Historical BE-108A design and compatibility notes
+
+The following earlier envelopes do not define the current ENC endpoint.
+
 Product History is an audit log for one Product. It is not a historical-map reconstruction system and it must remain separate from the deferred global map timeline.
 
 The approved BE-108A design is documented in:

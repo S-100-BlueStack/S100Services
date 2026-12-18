@@ -43,8 +43,8 @@ test("reads actual package history with event status and exact candidate revisio
   assert.deepEqual(
     history.events.map(({ id, title }) => [id, title]),
     [
-      ["2", "Validate"],
-      ["1", "Export"],
+      ["2", "Validation requested"],
+      ["1", "Export requested"],
     ]
   );
   assert.deepEqual(history.events[1].details, [

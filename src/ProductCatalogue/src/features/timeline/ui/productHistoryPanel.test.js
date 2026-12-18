@@ -1,3 +1,4 @@
+import { loadCanonicalHistory } from "../services/canonicalHistory.js";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { readFile } from "node:fs/promises";
@@ -128,6 +129,7 @@ async function harness(t, options = {}) {
   const panel = initProductHistoryPanel({
     view,
     registry: h.registry,
+    loadCanonical: options.loadCanonical,
     dataSourceController: { getState: () => state },
     watchPopup,
     notifyError: (...args) => notices.push(args),
@@ -856,4 +858,77 @@ test("a registered standalone electronic Product uses one History request and on
   ]);
   assert.equal(find(h.root, "pc-product-history-member"), undefined);
   assert.match(text(find(h.root, "pc-icenc-history")), /No IC-ENC deliveries found/);
+});
+
+test("canonical Main Map History reads one-member packages and renders each attempt once", async (t) => {
+  const packageId = "11111111-1111-1111-1111-111111111111";
+  const productId = "22222222-2222-2222-2222-222222222222";
+  const candidateId = "33333333-3333-3333-3333-333333333333";
+  const artifactId = "44444444-4444-4444-4444-444444444444";
+  const calls = [];
+  const h = await harness(t, {
+    loadCanonical: (name, options) => loadCanonicalHistory(name, { ...options, get }),
+  });
+  const datasetName = h.names.s101;
+  const product = { productId, datasetName, productSpecification: "S-101",
+    publishedEdition: 0, publishedUpdate: 0, status: "Idle" };
+  h.graphic.attributes = Object.assign({}, h.graphic.attributes, {
+    packageId, workUnitStatus: { lifecycleStatus: "Idle" },
+    workUnitMetadata: { members: { s101: product } },
+  });
+  const atUtc = "2026-12-01T10:00:00Z";
+  const ids = { productId, packageId, candidateId };
+  async function get(path, message, { signal }) {
+    assert.equal(signal.aborted, false);
+    calls.push(path);
+    if (path.startsWith("packages/")) return {
+      packageId, packageName: datasetName, held: false, catalogueConflict: false,
+      status: "Idle", products: [product],
+    };
+    if (path.endsWith("/history")) return {
+      candidates: [{ ...ids, edition: 1, update: 0, outcome: "Superseded" }],
+      events: [1, 2].map((eventId) => ({
+        ...ids, eventId, atUtc,
+        operation: eventId === 1 ? "ExportDataset.Succeeded" : "ValidateDataset.Failed",
+        actor: eventId === 1 ? "Operator" : "S-1-5-21-555",
+        status: eventId === 1 ? "Validating" : "Error",
+      })),
+    };
+    return [{ artifactId, candidateId, kind: "ValidationReport", fileName: "report.vld",
+      bytes: 42, sha256: "a".repeat(64), createdAtUtc: atUtc }];
+  }
+  await h.panel.openHistory(datasetName);
+  assert.deepEqual(h.notices, []);
+  const encoded = encodeURIComponent(datasetName);
+  assert.deepEqual(calls, [
+    `packages/${encoded}`, `products/${encoded}/history`,
+    `products/${encoded}/artifacts`, `packages/${encoded}`,
+  ]);
+  assert.match(text(h.root), /Operator/);
+  assert.match(text(h.root), /Superseded/);
+  assert.match(text(h.root), /Validation failed/);
+  assert.doesNotMatch(text(h.root), /Production attempts|S-1-5-21|Dataset\.Failed/);
+  assert.equal(find(h.root, "pc-product-history-list__details-panel").hidden, false);
+  assert.equal(walk(h.root).filter((e) => e.className === "pc-product-history-list__body").length, 1);
+  const actions = walk(h.root).filter((e) => e.className === "pc-validation-viewer-action");
+  assert.deepEqual(actions.map((a) => a.dataset.validationViewerKey), [`/artifacts/${artifactId}/download`]);
+});
+
+test("closing canonical History aborts its snapshot and discards late results", async (t) => {
+  const gate = deferred();
+  let signal;
+  const h = await harness(t, {
+    loadCanonical: (_, options) => {
+      signal = options.signal;
+      return gate.promise;
+    },
+  });
+  h.graphic.attributes = { ...h.graphic.attributes, workUnitStatus: { lifecycleStatus: "Idle" } };
+  const pending = h.panel.openHistory(h.names.s101);
+  h.panel.close();
+  assert.equal(signal.aborted, true);
+  gate.resolve(emptyHistory("Late"));
+  await pending;
+  assert.equal(h.root.hidden, true);
+  assert.doesNotMatch(text(h.root), /Late/);
 });

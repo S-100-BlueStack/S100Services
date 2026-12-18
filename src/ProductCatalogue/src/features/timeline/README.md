@@ -34,9 +34,27 @@ No folder split is needed while the global map timeline is only a placeholder. P
 
 Do not move product history into a separate feature folder unless the product history UI grows into a larger standalone feature or the global map timeline backend contract introduces enough code to make this folder ambiguous.
 
-## Current product history contract
+## Canonical ENC History (HISTORY-01B)
 
-`fetchProductHistory(datasetName)` with no ProductContext is the retained compatibility adapter. It calls the backend product history endpoint directly and returns normalized frontend history data. Dashboard and other established compatibility consumers keep this one-argument boundary.
+The Main Map panel owns cancellation, selection and pinning. For canonical
+Package graphics it uses `services/canonicalHistory.js` to validate the current
+Product set in registry order, including a primary-only Package. It reads
+each member once, then checks membership again before publishing. Failed member
+reads are isolated. Only members with attempts and artifact support need an
+artifact list. Attachment errors preserve events. The shared production projection retains raw events and groups export and validation
+steps by verified candidate in event ID order. Failures remain expanded across retries.
+Unlinked requests stay separate. SID values are suppressed in presentation only.
+Files appear once on the latest matching production row. Unmatched candidates
+remain accessible as individual export records. SevenCs
+preview requires an eligible file and exact authorized URL.
+
+Dashboard uses the same `api/canonicalProductHistory.js` event adapter with its
+own request lifecycle and no extra file reads. The compatibility path below
+continues to serve existing legacy consumers. The global timeline is unchanged.
+
+## Compatibility product history contract
+
+`fetchProductHistory(datasetName)` with no ProductContext is the retained compatibility adapter. It calls the backend product history endpoint directly and returns normalized frontend history data. Legacy callers keep this one-argument boundary.
 
 Current frontend shape:
 
