@@ -2,6 +2,7 @@ using System.Diagnostics;
 using Microsoft.Extensions.Logging.Abstractions;
 using ProductCatalogueAPI.Data.Models;
 using Microsoft.Extensions.Configuration;
+using YamlDotNet.RepresentationModel;
 
 namespace TestProductCatalogueAPI.Unit.Export
 {
@@ -12,7 +13,11 @@ namespace TestProductCatalogueAPI.Unit.Export
     public sealed class S100CompilerConfigurationTests : IDisposable
     {
         private const string EnvironmentVariableName = "S100Compiler__ExecutablePath";
+        private const string CertificateVariable = "Metadata.Certificate";
+        private const string PrivateKeyVariable = "Metadata.PrivateKey";
         private readonly string? _originalEnvironmentValue;
+        private readonly string? _originalCertificate;
+        private readonly string? _originalPrivateKey;
         private readonly string _temporaryRoot = Path.Combine(
             Path.GetTempPath(),
             $"product-catalogue-compiler-{Guid.NewGuid():N}"
@@ -20,7 +25,11 @@ namespace TestProductCatalogueAPI.Unit.Export
 
         public S100CompilerConfigurationTests() {
             _originalEnvironmentValue = Environment.GetEnvironmentVariable(EnvironmentVariableName);
+            _originalCertificate = Environment.GetEnvironmentVariable(CertificateVariable);
+            _originalPrivateKey = Environment.GetEnvironmentVariable(PrivateKeyVariable);
             Environment.SetEnvironmentVariable(EnvironmentVariableName, null);
+            Environment.SetEnvironmentVariable(CertificateVariable, null);
+            Environment.SetEnvironmentVariable(PrivateKeyVariable, null);
             Directory.CreateDirectory(_temporaryRoot);
         }
 
@@ -171,8 +180,82 @@ namespace TestProductCatalogueAPI.Unit.Export
             Assert.DoesNotContain(executablePath, exception.Message, StringComparison.OrdinalIgnoreCase);
         }
 
+        /// <summary>Preserves the original source and existing metadata while injecting both environment values at the compiler boundary.</summary>
+        [Fact]
+        public async Task S101CompilerReceivesSigningMetadataAndDeletesCredentialBearingInputOnFailure() {
+            const string certificate = "fixture-cert : # text\nsecond line";
+            const string privateKey = "fixture-key\r\nsecond line";
+            Environment.SetEnvironmentVariable(CertificateVariable, certificate);
+            Environment.SetEnvironmentVariable(PrivateKeyVariable, privateKey);
+
+            var executable = Path.Combine(_temporaryRoot, "configured.exe");
+            await File.WriteAllTextAsync(executable, "compiler fixture");
+            await File.WriteAllTextAsync(Path.Combine(_temporaryRoot, "101_FC_2.0.0.xml"), "catalogue fixture");
+            var engine = CreateExportEngine(executable);
+            const string sourceYaml = "CellName: 101DK001.000\nMetadata:\n  Comment: preserved\n  Certificate: old-certificate\nFeatures: []\n";
+            var request = new ExportEngineRequest("101DK001", ProductSpecification.S101, 1, 0, Path.Combine(_temporaryRoot, "output"), sourceYaml);
+
+            await Assert.ThrowsAsync<S100CompilerPrerequisiteException>(() => engine.ExportAsync(request));
+
+            Assert.Equal(1, engine.ProcessStartCalls);
+            Assert.Equal(sourceYaml, request.DatasetYaml);
+            Assert.NotNull(engine.CompilerInputYaml);
+            var yaml = new YamlStream();
+            using var reader = new StringReader(engine.CompilerInputYaml!);
+            yaml.Load(reader);
+            var root = Assert.IsType<YamlMappingNode>(Assert.Single(yaml.Documents).RootNode);
+            var metadata = Assert.IsType<YamlMappingNode>(root.Children[new YamlScalarNode("Metadata")]);
+            Assert.Equal(certificate, Assert.IsType<YamlScalarNode>(metadata.Children[new YamlScalarNode("Certificate")]).Value);
+            Assert.Equal(privateKey, Assert.IsType<YamlScalarNode>(metadata.Children[new YamlScalarNode("PrivateKey")]).Value);
+            Assert.Equal("preserved", Assert.IsType<YamlScalarNode>(metadata.Children[new YamlScalarNode("Comment")]).Value);
+            Assert.IsType<YamlSequenceNode>(root.Children[new YamlScalarNode("Features")]);
+            Assert.False(engine.LastStartInfo!.Environment.ContainsKey(CertificateVariable));
+            Assert.False(engine.LastStartInfo.Environment.ContainsKey(PrivateKeyVariable));
+            Assert.False(File.Exists(Path.Combine(engine.LastStartInfo.WorkingDirectory, "temp_101DK001.yaml")));
+        }
+
+        /// <summary>Creates a missing Metadata mapping and preserves an unconfigured input verbatim.</summary>
+        [Fact]
+        public void S101SigningMetadataSupportsMissingMetadataAndUnconfiguredCredentials() {
+            const string source = "CellName: 101DK001.000\nFeatures: []\n";
+            Assert.Equal(source, IsoIec8211ExportEngine.SetS101SigningMetadata(source, null, null));
+            var signed = IsoIec8211ExportEngine.SetS101SigningMetadata(source, "certificate-fixture", "key-fixture");
+            var yaml = new YamlStream();
+            using var reader = new StringReader(signed);
+            yaml.Load(reader);
+            var root = Assert.IsType<YamlMappingNode>(Assert.Single(yaml.Documents).RootNode);
+            var metadata = Assert.IsType<YamlMappingNode>(root.Children[new YamlScalarNode("Metadata")]);
+            Assert.Equal("certificate-fixture", Assert.IsType<YamlScalarNode>(metadata.Children[new YamlScalarNode("Certificate")]).Value);
+            Assert.Equal("key-fixture", Assert.IsType<YamlScalarNode>(metadata.Children[new YamlScalarNode("PrivateKey")]).Value);
+        }
+
+        /// <summary>A partial signing configuration must stop before any compiler runs.</summary>
+        [Theory]
+        [InlineData("certificate-fixture", null)]
+        [InlineData(null, "key-fixture")]
+        public async Task S101PartialSigningConfigurationDoesNotStartCompiler(string? certificate, string? privateKey) {
+            Environment.SetEnvironmentVariable(CertificateVariable, certificate);
+            Environment.SetEnvironmentVariable(PrivateKeyVariable, privateKey);
+            var executable = Path.Combine(_temporaryRoot, "configured.exe");
+            await File.WriteAllTextAsync(executable, "compiler fixture");
+            var engine = CreateExportEngine(executable);
+            var outputPath = Path.Combine(_temporaryRoot, "output");
+            var request = new ExportEngineRequest("101DK001", ProductSpecification.S101, 1, 0, outputPath, "CellName: 101DK001.000");
+
+            var error = await Assert.ThrowsAsync<InvalidOperationException>(() => engine.ExportAsync(request));
+
+            Assert.Contains(CertificateVariable, error.Message);
+            Assert.Contains(PrivateKeyVariable, error.Message);
+            Assert.DoesNotContain("certificate-fixture", error.Message);
+            Assert.DoesNotContain("key-fixture", error.Message);
+            Assert.Equal(0, engine.ProcessStartCalls);
+            Assert.False(Directory.Exists(outputPath));
+        }
+
         public void Dispose() {
             Environment.SetEnvironmentVariable(EnvironmentVariableName, _originalEnvironmentValue);
+            Environment.SetEnvironmentVariable(CertificateVariable, _originalCertificate);
+            Environment.SetEnvironmentVariable(PrivateKeyVariable, _originalPrivateKey);
             Directory.Delete(_temporaryRoot, recursive: true);
         }
 
@@ -187,11 +270,15 @@ namespace TestProductCatalogueAPI.Unit.Export
         {
             public int ProcessStartCalls { get; private set; }
             public ProcessStartInfo? LastStartInfo { get; private set; }
+            public string? CompilerInputYaml { get; private set; }
 
             /// <inheritdoc/>
             protected override Process StartCompilerProcess(ProcessStartInfo startInfo) {
                 ProcessStartCalls++;
                 LastStartInfo = startInfo;
+                var compilerInput = Directory.EnumerateFiles(startInfo.WorkingDirectory, "temp_*.yaml").SingleOrDefault();
+                if (compilerInput is not null)
+                    CompilerInputYaml = File.ReadAllText(compilerInput);
                 throw new InvalidOperationException("The test must not start a process.");
             }
         }

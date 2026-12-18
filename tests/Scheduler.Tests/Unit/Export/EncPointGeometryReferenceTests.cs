@@ -89,7 +89,7 @@ public class EncPointGeometryReferenceTests
     public void Point_UsesTheActualLibraryNameAndPreservesFeatureIdentity(double x, double y, double z)
     {
         var mapping = Assert.Single(TopologyFeatureMapping.Resolve(SourceUid, Primitive.Point, [],
-            new Dictionary<string, string>(), []));
+            new Dictionary<string, string[]>(), []));
         var feature = new Feature { Name = "Wreck", Prim = Primitive.Point,
             Foid = mapping.Foid, Geometry = mapping.Geometry };
         var dataset = new YamlDataset();
@@ -296,7 +296,7 @@ public class EncPointGeometryReferenceTests
         public IEnumerable<CurveFeature> Curves { get; init; } = [];
         public IEnumerable<CompositeCurveFeature> CompositeCurves { get; init; } = [];
         public IEnumerable<SurfaceFeature> Surfaces { get; init; } = [];
-        public IDictionary<string, string> MappingFOID { get; init; } = new Dictionary<string, string>();
+        public IDictionary<string, string[]> MappingFOID { get; init; } = new Dictionary<string, string[]>();
         public ICollection<string> Collapse { get; init; } = [];
         public string[] NetworkTopology { get; init; } = [];
     }

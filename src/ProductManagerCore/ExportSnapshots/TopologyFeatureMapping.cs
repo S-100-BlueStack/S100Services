@@ -13,12 +13,14 @@ namespace S100FC.ProductCatalogue.ExportSnapshots
     {
         private const string AgencyCode = "110";
 
-        internal static IReadOnlyList<TopologyFeatureMappingResult> Resolve(
-            string sourceUid,
-            Primitive primitive,
-            IEnumerable<KeyValuePair<string, string>> mapper,
-            IDictionary<string, string> mappingFoid,
-            IEnumerable<SurfaceFeature> surfaces) {
+        /// <summary>Resolves each materialized feature UID to its FOID and ordered YAML topology references.</summary>
+        /// <param name="sourceUid">The source feature identifier.</param>
+        /// <param name="primitive">The feature's spatial primitive.</param>
+        /// <param name="mapper">Generated feature UIDs mapped to their source UIDs.</param>
+        /// <param name="mappingFoid">The ordered topology geometry references for each feature UID.</param>
+        /// <param name="surfaces">The topology surfaces used to resolve feature masks.</param>
+        /// <returns>Mappings for emitted features, excluding curves and surfaces without usable topology geometry.</returns>
+        internal static IReadOnlyList<TopologyFeatureMappingResult> Resolve(string sourceUid, Primitive primitive, IEnumerable<KeyValuePair<string, string>> mapper, IDictionary<string, string[]> mappingFoid, IEnumerable<SurfaceFeature> surfaces) {
             ArgumentException.ThrowIfNullOrWhiteSpace(sourceUid);
             ArgumentNullException.ThrowIfNull(mapper);
             ArgumentNullException.ThrowIfNull(mappingFoid);
@@ -60,13 +62,19 @@ namespace S100FC.ProductCatalogue.ExportSnapshots
             return $"{AgencyCode}:{guid.ToStableUInt64()}:{(parts.Length == 2 ? parts[1] : "1")}";
         }
 
-        private static bool TryResolveGeometry(
-            string featureUid,
-            Primitive primitive,
-            IDictionary<string, string> mappingFoid,
-            out string geometry) {
-            if (TryGetValue(mappingFoid, featureUid, out geometry) && !string.IsNullOrWhiteSpace(geometry))
+        /// <summary>Formats the complete topology mapping, preserving the stable point fallback for unmapped points.</summary>
+        /// <param name="featureUid">The concrete source or generated feature UID.</param>
+        /// <param name="primitive">The spatial primitive being emitted.</param>
+        /// <param name="mappingFoid">The topology lookup containing ordered reference arrays.</param>
+        /// <param name="geometry">The comma-separated references, or the stable point reference when applicable.</param>
+        /// <returns>Whether a usable geometry reference was resolved.</returns>
+        private static bool TryResolveGeometry(string featureUid, Primitive primitive, IDictionary<string, string[]> mappingFoid, out string geometry) {
+            if (TryGetValue(mappingFoid, featureUid, out var references) &&
+                references is { Length: > 0 } && references.All(reference => !string.IsNullOrWhiteSpace(reference))) {
+                // YAML stores multiple topology references as one ordered, comma-separated value.
+                geometry = string.Join(',', references);
                 return true;
+            }
 
             if (primitive is Primitive.Curve or Primitive.Surface) {
                 geometry = string.Empty;
@@ -99,10 +107,12 @@ namespace S100FC.ProductCatalogue.ExportSnapshots
             return masks.Length == 0 ? null : string.Join(",", masks);
         }
 
-        private static bool TryGetValue(
-            IDictionary<string, string> values,
-            string key,
-            out string value) {
+        /// <summary>Looks up topology references without relying on the dictionary's UID casing.</summary>
+        /// <param name="values">Topology mappings keyed by UID.</param>
+        /// <param name="key">The UID to resolve.</param>
+        /// <param name="value">The existing ordered references, or an empty array when absent.</param>
+        /// <returns>Whether the UID exists in the mapping.</returns>
+        private static bool TryGetValue(IDictionary<string, string[]> values, string key, out string[] value) {
             if (values.TryGetValue(key, out value!))
                 return true;
 
@@ -114,7 +124,7 @@ namespace S100FC.ProductCatalogue.ExportSnapshots
                 return true;
             }
 
-            value = string.Empty;
+            value = [];
             return false;
         }
     }

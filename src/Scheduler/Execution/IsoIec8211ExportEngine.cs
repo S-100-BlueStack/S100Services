@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.IO.Compression;
 using System.Text;
+using YamlDotNet.Core;
 using YamlDotNet.RepresentationModel;
 
 namespace ProductCatalogue.Scheduler.Execution;
@@ -18,6 +19,9 @@ namespace ProductCatalogue.Scheduler.Execution;
 /// <param name="s57CompilerExecutablePath">The configured S-57 compiler executable.</param>
 public class IsoIec8211ExportEngine(ILogger<IsoIec8211ExportEngine> logger, string artifactsPath, string s100CompilerExecutablePath = S100CompilerConfiguration.CompatibilityDefaultExecutablePath, string s100MapperExecutablePath = ExportToolConfiguration.DefaultMapperExecutablePath, string s57CompilerExecutablePath = ExportToolConfiguration.DefaultS57ExecutablePath) : IExportEngine
 {
+    private const string CertificateEnvironmentVariable = "Metadata.Certificate";
+    private const string PrivateKeyEnvironmentVariable = "Metadata.PrivateKey";
+
     private readonly string _s100MapperExecutablePath = s100MapperExecutablePath;
     private readonly string _s57CompilerExecutablePath = s57CompilerExecutablePath;
     private readonly ILogger<IsoIec8211ExportEngine> _logger = logger;
@@ -70,11 +74,19 @@ public class IsoIec8211ExportEngine(ILogger<IsoIec8211ExportEngine> logger, stri
         return Task.CompletedTask;
     }
 
+    /// <summary>Compiles S-101 with signing credentials confined to the local compiler invocation.</summary>
+    /// <param name="request">The reserved export and credential-free shared source YAML.</param>
+    /// <param name="cancellationToken">Cancels preparation and compiler execution.</param>
+    /// <returns>The verified exchange set, compiler index and catalogue signature.</returns>
     private async Task<ExportEngineResult> ExportS101Async(ExportEngineRequest request, CancellationToken cancellationToken) {
         cancellationToken.ThrowIfCancellationRequested();
         ValidateRequest(request);
         // Validate before clearing candidate output so a configuration failure preserves existing files.
         var compilerExecutablePath = GetValidatedS100CompilerExecutablePath();
+        var certificate = Environment.GetEnvironmentVariable(CertificateEnvironmentVariable);
+        var privateKey = Environment.GetEnvironmentVariable(PrivateKeyEnvironmentVariable);
+        var compilerYaml = SetS101SigningMetadata(request.DatasetYaml, certificate, privateKey);
+        var hasSigningCredentials = !string.IsNullOrWhiteSpace(privateKey);
         var outputDirectory = ExportOutputPath.GetCandidateDirectory(request.OutputRoot, request.DatasetName, request.ProductSpecification, request.Edition, request.Update);
         var toolOutput = new List<ExportToolDiagnostics.ToolOutput>();
         try {
@@ -87,15 +99,22 @@ public class IsoIec8211ExportEngine(ILogger<IsoIec8211ExportEngine> logger, stri
             var inputPath = Path.Combine(outputDirectory, $"temp_{request.DatasetName}.yaml");
             var previousIndexPath = Path.Combine(outputDirectory, "prev.idx");
             var compilerIndexPath = Path.Combine(outputDirectory, $"{GetCompilerDatasetName(request.DatasetName)}_{request.Update:000}.idx");
-            await File.WriteAllTextAsync(inputPath, request.DatasetYaml, Encoding.UTF8, cancellationToken);
+            try {
+                await File.WriteAllTextAsync(inputPath, compilerYaml, Encoding.UTF8, cancellationToken);
 
-            var arguments = $"-f \"{inputPath}\" -c \"{featureCatalogue}\" -d \"{outputDirectory}\" -C \"{request.DatasetName}\" -l \"{compilerIndexPath}\"";
-            if (!string.IsNullOrWhiteSpace(request.PreviousIndex)) {
-                await File.WriteAllTextAsync(previousIndexPath, request.PreviousIndex, Encoding.UTF8, cancellationToken);
-                arguments += $" -L \"{previousIndexPath}\"";
+                var arguments = $"-f \"{inputPath}\" -c \"{featureCatalogue}\" -d \"{outputDirectory}\" -C \"{request.DatasetName}\" -l \"{compilerIndexPath}\"";
+                if (!string.IsNullOrWhiteSpace(request.PreviousIndex)) {
+                    await File.WriteAllTextAsync(previousIndexPath, request.PreviousIndex, Encoding.UTF8, cancellationToken);
+                    arguments += $" -L \"{previousIndexPath}\"";
+                }
+
+                await RunProcessAsync(compilerExecutablePath, arguments, outputDirectory, request.DatasetName, toolOutput, cancellationToken, isS100Compiler: true);
             }
-
-            await RunProcessAsync(compilerExecutablePath, arguments, outputDirectory, request.DatasetName, toolOutput, cancellationToken, isS100Compiler: true);
+            finally {
+                // Failed workspaces are normally retained. Never intentionally retain the private key in one.
+                if (hasSigningCredentials)
+                    File.Delete(inputPath);
+            }
 
             var datasetDirectory = ExportOutputPath.GetS101DatasetFilesDirectory(request.OutputRoot, request.DatasetName, request.Edition, request.Update);
             var signaturePath = Path.Combine(ExportOutputPath.GetS101ExchangeSetDirectory(request.OutputRoot, request.DatasetName, request.Edition, request.Update), "CATALOG.SIGN");
@@ -104,10 +123,66 @@ public class IsoIec8211ExportEngine(ILogger<IsoIec8211ExportEngine> logger, stri
             return await ReadS101ExportResultAsync(request, compilerIndexPath, cancellationToken);
         }
         catch (Exception exception) {
-            ExportToolDiagnostics.LogFailedTools(_logger, request.DatasetName, toolOutput);
+            // The compiler can echo arbitrary input, including a key without any recognizable credential marker.
+            if (!hasSigningCredentials)
+                ExportToolDiagnostics.LogFailedTools(_logger, request.DatasetName, toolOutput);
+            else
+                _logger.LogWarning("S-101 compiler output suppressed because signing credentials were supplied. DatasetName: {DatasetName}.", request.DatasetName);
             if (exception is not OperationCanceledException)
                 ExportToolDiagnostics.LogFailure(_logger, exception, outputDirectory, request.DatasetName);
             throw;
+        }
+    }
+
+    /// <summary>Adds the Scheduler's signing credentials to compiler-only YAML without changing the persisted snapshot.</summary>
+    /// <param name="datasetYaml">The original S-101 source YAML.</param>
+    /// <param name="certificate">The value of Metadata.Certificate, if configured.</param>
+    /// <param name="privateKey">The value of Metadata.PrivateKey, if configured.</param>
+    /// <returns>The original YAML when neither value is configured, or the YAML with both signing fields populated.</returns>
+    /// <exception cref="InvalidOperationException">Only one signing credential is configured.</exception>
+    /// <exception cref="InvalidDataException">The YAML document or its Metadata mapping is invalid.</exception>
+    internal static string SetS101SigningMetadata(string datasetYaml, string? certificate, string? privateKey) {
+        var hasCertificate = !string.IsNullOrWhiteSpace(certificate);
+        var hasPrivateKey = !string.IsNullOrWhiteSpace(privateKey);
+        if (!hasCertificate && !hasPrivateKey)
+            return datasetYaml;
+        if (hasCertificate != hasPrivateKey)
+            throw new InvalidOperationException("Set both Metadata.Certificate and Metadata.PrivateKey in the Scheduler environment.");
+
+        var yaml = new YamlStream();
+        try {
+            using var reader = new StringReader(datasetYaml);
+            yaml.Load(reader);
+            if (yaml.Documents.Count != 1 || yaml.Documents[0].RootNode is not YamlMappingNode root)
+                throw new InvalidDataException("S-101 compiler input must contain one YAML mapping.");
+
+            var key = new YamlScalarNode("Metadata");
+            YamlMappingNode metadata;
+            if (!root.Children.TryGetValue(key, out var value)) {
+                metadata = new YamlMappingNode();
+                root.Add(key, metadata);
+            }
+            else if (value is YamlMappingNode existing) {
+                metadata = existing;
+            }
+            else if (value is YamlScalarNode { Value: null or "" }) {
+                metadata = new YamlMappingNode();
+                root.Children[key] = metadata;
+            }
+            else {
+                throw new InvalidDataException("S-101 compiler input Metadata must be a YAML mapping.");
+            }
+
+            // Quoted scalars preserve PEM line endings and prevent credentials from being interpreted as YAML syntax.
+            metadata.Children[new YamlScalarNode("Certificate")] = new YamlScalarNode(certificate) { Style = ScalarStyle.DoubleQuoted };
+            metadata.Children[new YamlScalarNode("PrivateKey")] = new YamlScalarNode(privateKey) { Style = ScalarStyle.DoubleQuoted };
+            using var writer = new StringWriter(CultureInfo.InvariantCulture);
+            yaml.Save(writer, assignAnchors: false);
+            return writer.ToString();
+        }
+        catch (YamlException) {
+            // The YAML library may include source text in exceptions; never propagate it with signing data.
+            throw new InvalidDataException("Unable to prepare S-101 compiler signing metadata.");
         }
     }
 
@@ -336,6 +411,14 @@ public class IsoIec8211ExportEngine(ILogger<IsoIec8211ExportEngine> logger, stri
         }
     }
 
+    /// <summary>Runs a compiler in its lease workspace and captures bounded process diagnostics.</summary>
+    /// <param name="executable">The selected executable path.</param>
+    /// <param name="arguments">Compiler arguments without signing credentials.</param>
+    /// <param name="workingDirectory">The private compiler workspace.</param>
+    /// <param name="datasetName">The dataset associated with the invocation.</param>
+    /// <param name="toolOutput">The export's captured compiler diagnostics.</param>
+    /// <param name="cancellationToken">Stops the compiler process tree when the lease is cancelled.</param>
+    /// <param name="isS100Compiler">Whether S-101 prerequisite error mapping applies.</param>
     private async Task RunProcessAsync(string executable, string arguments, string workingDirectory, string datasetName, List<ExportToolDiagnostics.ToolOutput> toolOutput, CancellationToken cancellationToken, bool isS100Compiler = false) {
         cancellationToken.ThrowIfCancellationRequested();
         if (!File.Exists(executable)) {
@@ -357,6 +440,10 @@ public class IsoIec8211ExportEngine(ILogger<IsoIec8211ExportEngine> logger, stri
             RedirectStandardOutput = true,
             RedirectStandardError = true
         };
+
+        // The credentials are provided through the S-101 YAML only; do not inherit them in any external tool.
+        startInfo.Environment.Remove(CertificateEnvironmentVariable);
+        startInfo.Environment.Remove(PrivateKeyEnvironmentVariable);
 
         var started = Stopwatch.GetTimestamp();
         using var process = StartCompilerProcessSafely(startInfo, datasetName, isS100Compiler);

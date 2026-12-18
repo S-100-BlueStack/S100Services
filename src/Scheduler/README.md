@@ -63,6 +63,9 @@ For a simulation-only Development host, the normal writer connection may be omit
 
 Configure the compiler and validator on Scheduler using the existing `S100Compiler`, `S100Mapper`, `S57Compiler`, `ArtifactsPath` and SevenCs settings. The Scheduler uses the API for artifacts, receipts and checkpoints.
 
+S-101 signing credentials are read from the Scheduler process environment using the exact names `Metadata.Certificate` and `Metadata.PrivateKey`. Set both through the Scheduler service account's secret/configuration provider, then restart Scheduler. Values are used as supplied (including multiline PEM text); neither variable is required when the existing compiler signing configuration is used. Setting only one stops S-101 compilation. The credentials are injected into the local S-101 compiler YAML, not the shared snapshot or S-57 mapper input. The credential-bearing temporary YAML is deleted when the compiler invocation finishes or fails, and captured compiler output is not logged for such attempts. A forced process termination or filesystem failure can prevent cleanup; keep the lease workspaces restricted to the service account and remove any residual signed compiler input securely. Do not place the keys in source-controlled configuration.
+
+
 ## Simulated publication (Development only)
 
 Set `SendToIcEnc:Mode` to `Simulation` in both hosts' `appsettings.Development.json` (or `BathymetricSurfaceDelivery:Mode` for S-102). Enable `Scheduler:PublicationEnabled` and `Scheduler:CataloguePublicationEnabled`. Keep the normal reader and System database connections. The normal writer connection can be omitted on a simulation-only host; live recovery requires a configured writer. Restart both hosts. Simulated cataloguing does not contact the S-128 writer and does not advance the authoritative published versions.

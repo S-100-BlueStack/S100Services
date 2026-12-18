@@ -1265,6 +1265,7 @@ namespace S100FC.ProductCatalogue
                 ENCVer = "INT.IHO.S-101.2.0",
                 FCVer = "2.0",
                 VerticalDatum = "Baltic Sea Chart Datum 2000,44",
+                
                 //Update = (uint?)electronicProduct.updateNumber,   // todo: Bug in s100ocompiler and must always be null
             };
 
