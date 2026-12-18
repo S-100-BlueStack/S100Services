@@ -19,10 +19,10 @@ public sealed class ExportService(JobService jobs)
             .Select(g => g.MaxBy(c => c.EditedAtUtc)!).ToArray();
     }
 
-    /// <summary>Queue one shared ENC snapshot or a standalone bathymetric reservation.</summary>
-    internal async Task<Guid> EnqueueAsync(WorkflowTransaction tx, PackageSnapshot package, bool manual, bool force = false, bool replayUnpublished = false) {
-        var through = package.Pending ?? (package.Initial && !manual ? package.Baseline : null) ??
-            (!manual && !package.Bathymetric ? package.SourceThroughUtc : null) ?? await tx.Now();
+    /// <summary>Queue one shared ENC snapshot or surface reservation from a detector observation, except for an explicit development dry-run.</summary>
+    internal async Task<Guid> EnqueueAsync(WorkflowTransaction tx, PackageSnapshot package, bool manual, bool replayUnpublished = false) {
+        Require(manual || package.Pending.HasValue);
+        var through = package.Pending ?? await tx.Now();
         await tx.Packages.SetExportFailure(package.PackageId, false);
         if (package.Bathymetric) return await ReserveAsync(tx, package, package.Primary, null, through, manual);
         Require(package.CanScanEnc && package.Products.All(p => p.CanReserveEdition));
@@ -33,7 +33,7 @@ public sealed class ExportService(JobService jobs)
             PriorMembershipCandidates = changes.Select(c => c.FeatureId).ToArray(),
             PriorExplicitRemovals = changes.Where(c => !c.CurrentInProduct || c.Deleted).Select(c => c.FeatureId).ToArray()
         };
-        return await jobs.EnqueueAsync(tx, ExportDataset, new(package.Identities, Snapshot: plan, Force: force, Manual: manual, ReplayUnpublished: replayUnpublished), package.PackageId);
+        return await jobs.EnqueueAsync(tx, ExportDataset, new(package.Identities, Snapshot: plan, Manual: manual, ReplayUnpublished: replayUnpublished), package.PackageId);
     }
 
     /// <summary>Reserve only after proving relevance. Irrelevant AOI intersections never replace an existing candidate.</summary>
@@ -63,7 +63,7 @@ public sealed class ExportService(JobService jobs)
         var relevant = changes.Where(c => c.CurrentInProduct && !c.Deleted && included.Contains(c.FeatureId) || prior.Contains(c.FeatureId))
             .SelectMany(c => c.Paths.Select(path => new ProductChange(c.FeatureId, c.Code, path, c.EditedAtUtc, c.Deleted))).ToArray();
         Require(package.CompleteMembership && !package.Protected);
-        if (!job.Plan.Manual && !job.Plan.Force && relevant.Length == 0) {
+        if (!job.Plan.Manual && relevant.Length == 0) {
             await tx.Observations.ClearThrough(package.PackageId, through);
             // The inspected range had no actual source membership change. Do not advance the admitted production cutoff.
             await tx.Observations.InspectEnc(package.PackageId, through, job.Plan.ReplayUnpublished);

@@ -37,7 +37,7 @@ When the API and Scheduler run with the `Development` host environment under the
 
 Scheduler loads `appsettings.json` beside its executable and merges `appsettings.{Environment}.json` over it. The project copies these files to the build and publish directories. The base file leaves execution disabled until an environment enables it.
 
-The development file targets `https://localhost:7271/` and enables manual ENC export and validation. Start the API first, then run Scheduler from the repository root in PowerShell.
+The development file targets `https://localhost:7271/` and enables ENC export and validation execution. Start the API first, then run Scheduler from the repository root in PowerShell.
 
 ```powershell
 $env:DOTNET_ENVIRONMENT = 'Development'
@@ -94,7 +94,7 @@ newer observations and defers busy or held datasets while letting the scan advan
 
 ### External S-102 producer
 
-The first committed detector baseline permits initial export of an unpublished surface. Each external production job has a fixed CandidateId and UTC cutoff. No S-102 compiler runs in this Scheduler.
+The first committed detector baseline establishes the detection starting point. Subsequent detector observations admit surface production; the Development-only dry-run is available for isolated testing. Each external production job has a fixed CandidateId and UTC cutoff. No S-102 compiler runs in this Scheduler.
 
 1. With the execute policy, PUT /jobs/claim with instanceId, a fresh requestId and capability ExportBathymetricSurface. Retry the same claim with its original requestId. A 204 response means no work.
 2. PUT /jobs/{id}/verify with the returned lease and prepare set to true. Use bathymetricExport from the verified response. Honor the reserved datasetName, candidateId, edition, update zero and throughUtc. Renew before lease expiry using the same lease and renew set to true.

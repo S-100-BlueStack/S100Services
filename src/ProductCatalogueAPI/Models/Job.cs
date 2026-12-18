@@ -8,7 +8,7 @@ namespace ProductCatalogueAPI.Models;
 /// <summary>Immutable job inputs. The vector binds package jobs to the exact ordered current attempts.</summary>
 internal sealed record JobPlan(Guid?[]? Candidates = null, EncMemberPlan? Member = null, BathymetricExportPlan? Producer = null,
     EncScanPlan? Scan = null, BathymetricScanPlan? BathyScan = null, EncSnapshotPlan? Snapshot = null, PublicationInput[]? Publication = null,
-    bool Force = false, bool Manual = false, bool ReplayUnpublished = false, SendToIcEncMode Mode = SendToIcEncMode.Disabled);
+    bool Manual = false, bool ReplayUnpublished = false, SendToIcEncMode Mode = SendToIcEncMode.Disabled);
 
 /// <summary>SQL queue row with the most recent attempt. Never exposed to HTTP callers.</summary>
 internal sealed class Job
