@@ -102,7 +102,11 @@ async function harness({
     loadStatuses: async () => {},
     hideLoader() {},
     noticeError() {},
-    fetchProductCatalog: async () => catalog,
+    createPackageWorkspace: () => ({
+      catalog: async () => catalog,
+      resolveWorkUnit,
+      invalidate() {},
+    }),
     createWorkspaceFreshnessMonitor: (options) => {
       monitorOptions = options;
       if (fetchFreshness) {
@@ -387,7 +391,18 @@ test("page manual Refresh remains full and FI-022 callback remains changed-only"
   const h = await harness({ initial: ["A", "B", "C"] });
   await h.refreshChanged(["B"]);
   assert.deepEqual(h.calls, ["A", "B", "C", "B"]);
+  const start = h.renders.length;
   await h.send("refresh");
+  assert.ok(
+    h.renders
+      .slice(start)
+      .every(
+        (state) =>
+          !state.loading &&
+          !state.productCatalog.loading &&
+          state.products.every((product) => product.loadState !== "loading")
+      )
+  );
   assert.deepEqual(h.calls, ["A", "B", "C", "B", "A", "B", "C"]);
   assert.equal(h.routes.at(-1).options.replace, true);
   h.page.destroy();
@@ -671,4 +686,36 @@ test("Review shows the selected Product and loading state before resolution comp
     ["loaded", "loaded"]
   );
   h.page.destroy();
+});
+
+test("manual Review refresh keeps both accepted columns until the last response settles", async () => {
+  const started = deferred();
+  const gate = deferred();
+  let revision = 1;
+  const h = await harness({
+    initial: ["A", "B"],
+    load: async (name) => {
+      if (revision === 2 && name === "B") {
+        started.resolve();
+        await gate.promise;
+      }
+      return { ...result(name), revision };
+    },
+  });
+  const accepted = h.state.products;
+  revision = 2;
+  const pending = h.send("refresh");
+  try {
+    await started.promise;
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(h.state.loading, false);
+    assert.equal(h.state.products[0], accepted[0]);
+    assert.equal(h.state.products[1], accepted[1]);
+    gate.resolve();
+    await pending;
+    assert.ok(h.state.products.every((product) => product.revision === 2));
+  } finally {
+    gate.resolve();
+    h.page.destroy();
+  }
 });

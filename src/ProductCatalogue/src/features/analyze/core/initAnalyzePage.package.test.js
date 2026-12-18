@@ -226,7 +226,10 @@ async function harness(
     registerPopupHoverSync: () => noop,
     noticeError: noop,
     noticeWarning: noop,
-    fetchProductCatalog: async () => [...names, ordinaryName, "Broken"],
+    createPackageWorkspace: () => ({
+      catalog: async () => [...names, ordinaryName, "Broken"],
+      invalidate() {},
+    }),
     loadStatuses: async () => {},
     createWorkspaceFreshnessMonitor: (options) => {
       state.monitors++;
@@ -308,6 +311,7 @@ async function harness(
       });
     },
     createAnalyzeLayers: createLayers,
+    updatePackageGraphics: pipeline.updatePackageGraphics,
     zoomToGraphicsExtent: async () => true,
     createAnalyzeDocumentTitle: (values) => values.join(", "),
     getCurrentRoute: () => ({ datasetNames: initial }),
@@ -911,7 +915,11 @@ test("disabling and removing one Product do not reload surviving work units", as
 test("manual Analyze refresh still reloads all enabled Products", async (t) => {
   const h = await harness(t, [names[0], ordinaryName]);
   const initialLoads = h.state.loads;
+  const start = h.state.snapshots.length;
   await h.event("pc-analyze-refresh", {});
+  assert.ok(
+    h.state.snapshots.slice(start).every((state) => !state.loading && !state.productCatalog.loading)
+  );
   assert.equal(h.state.loads, initialLoads + 1);
   assert.equal(h.page.products.length, 2);
 });

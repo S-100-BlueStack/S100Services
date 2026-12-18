@@ -1,5 +1,8 @@
 import { createLayer } from "../../map/core/layerFactory.js";
-import { WORK_UNIT_PACKAGE_STATUS_SYMBOLIZATION } from "../../map/symbology/correctionSymbolResolver.js";
+import {
+  resolveCorrectionSymbol,
+  WORK_UNIT_PACKAGE_STATUS_SYMBOLIZATION,
+} from "../../map/symbology/correctionSymbolResolver.js";
 import {
   createCompatibilityAnalyzeEntry,
   createProductContextLookup,
@@ -23,45 +26,8 @@ export async function createAnalyzeLayers(map, products, { onProgress, popupActi
     title: "Analyze products",
   });
   for (const product of packageProducts) {
-    const entry = createCompatibilityAnalyzeEntry(product, 0);
+    const entry = createPackageEntry(product);
     if (!entry) continue;
-    // The Product detail provides the authoritative Package status. Keep member
-    // states as metadata, but never derive map colors from candidate status.
-    entry.feature.attributes.workUnitStatus = {
-      packageStatus: product.packageStatus,
-      members: product.members.map((member) => ({
-        key: member.memberKey,
-        datasetName: member.datasetName,
-        status: member.memberStatusObservation?.status,
-        errorMessage: member.memberStatusObservation?.errorMessage,
-      })),
-    };
-    // The shared popup table reads source-member details from the graphic.
-    // Keep these display fields tied to validated Analyze member identities;
-    // they do not grant any package mutation capability.
-    const members = product.workUnit.members ?? [];
-    entry.feature.attributes.workUnitMetadata = {
-      members: Object.fromEntries(
-        product.members
-          .filter((member) =>
-            members.some(
-              (declared) =>
-                declared.key === member.memberKey &&
-                declared.datasetName?.trim().toUpperCase() ===
-                  member.datasetName?.trim().toUpperCase()
-            )
-          )
-          .map((member) => [
-            member.memberKey,
-            {
-              datasetName: member.datasetName,
-              edition: member.edition,
-              update: member.update,
-              issueDate: member.issueDate,
-            },
-          ])
-      ),
-    };
     addGeometryDefinition(definitions, [entry], {
       id: `analyze-package:${product.workUnit.identityKey}`,
       title: product.datasetName,
@@ -143,4 +109,88 @@ function addGeometryDefinition(definitions, entries, identity) {
     data: { features: registrableEntries.map((entry) => entry.feature) },
     productContextByIdentityKey,
   });
+}
+
+function createPackageEntry(product) {
+  const entry = createCompatibilityAnalyzeEntry(product, 0);
+  if (!entry) return null;
+  // The Product detail provides the authoritative Package status. Keep member
+  // states as metadata, but never derive map colors from candidate status.
+  if (product.packageDetail) entry.feature.attributes.packageId = product.packageDetail.packageId;
+  entry.feature.attributes.workUnitStatus = product.workUnitStatus ?? {
+    packageStatus: product.packageStatus,
+    members: product.members.map((member) => ({
+      key: member.memberKey,
+      datasetName: member.datasetName,
+      status: member.memberStatusObservation?.status,
+      errorMessage: member.memberStatusObservation?.errorMessage,
+    })),
+  };
+  // The shared popup table reads source-member details from the graphic.
+  // Keep these display fields tied to validated Analyze member identities;
+  // they do not grant any package mutation capability.
+  const members = product.workUnit.members ?? [];
+  entry.feature.attributes.workUnitMetadata = {
+    members: Object.fromEntries(
+      product.members
+        .filter((member) =>
+          members.some(
+            (declared) =>
+              declared.key === member.memberKey &&
+              declared.datasetName?.trim().toUpperCase() ===
+                member.datasetName?.trim().toUpperCase()
+          )
+        )
+        .map((member) => [
+          member.memberKey,
+          {
+            ...(product.packageDetail
+              ? { productId: members.find((m) => m.key === member.memberKey).productId }
+              : {}),
+            datasetName: member.datasetName,
+            edition: member.edition,
+            update: member.update,
+            issueDate: member.issueDate,
+          },
+        ])
+    ),
+  };
+  return entry;
+}
+
+// A status change must not close the selected popup or retire its job observer.
+// Prepare the complete batch before changing any live Graphic.
+export function updatePackageGraphics(layers, previous, products) {
+  const updates = [];
+  for (const product of products) {
+    const key = product.workUnit.identityKey;
+    const old = previous.find((item) => item.workUnit?.identityKey === key);
+    const layer = layers.find((item) => item.appAnalyzeWorkUnitKey === key);
+    const graphics = layer?.graphics?.toArray?.() ?? layer?.graphics;
+    const sameBoundary =
+      old?.aoiGeometry === product.aoiGeometry ||
+      JSON.stringify(old?.aoiGeometry) === JSON.stringify(product.aoiGeometry);
+    if (!old?.packageDetail || !sameBoundary || graphics?.length !== 1) return false;
+    const graphic = graphics[0];
+    const entry = createPackageEntry(product);
+    if (
+      !entry ||
+      graphic.attributes.productIdentityKey !== product.productContext.identityKey ||
+      graphic.attributes.packageId !== product.packageDetail.packageId
+    )
+      return false;
+    const attributes = { ...graphic.attributes, ...entry.feature.attributes };
+    const symbol = resolveCorrectionSymbol({
+      attributes,
+      geometry: graphic.geometry,
+      symbolization: WORK_UNIT_PACKAGE_STATUS_SYMBOLIZATION,
+    });
+    updates.push(() => {
+      graphic.attributes = attributes;
+      graphic.symbol = symbol;
+      registerAnalyzeGraphicProductContexts(layer, createProductContextLookup([entry]));
+    });
+  }
+  for (const update of updates) update();
+  return true;
 }

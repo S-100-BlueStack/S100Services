@@ -165,7 +165,7 @@ export function appendCandidateDeliveries(container, deliveries, specification) 
     const summary = document.createElement("summary");
     const state = transportLabels[item.state];
     const label = `${item.mode} · ${state} · ${item.decision ?? "No recorded decision"}`;
-    const version = `Edition ${item.edition} · Update ${item.update}`;
+    const version = `Edition ${item.edition}`;
     const revision = textElement("span", version);
     revision.className = "pc-icenc-history__detail";
     summary.append(textElement("span", label), revision);

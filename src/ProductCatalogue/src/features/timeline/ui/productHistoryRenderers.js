@@ -213,7 +213,7 @@ function createEventSummaryContent(event) {
     const description = document.createElement("span");
     description.className = "pc-product-history-list__description";
     description.textContent = event.attempt
-      ? `Edition ${event.attempt.edition} · Update ${event.attempt.update} · ${event.details[0].value}`
+      ? `Edition ${event.attempt.edition} · ${event.details[0].value}`
       : event.description;
     content.appendChild(description);
   }
@@ -249,7 +249,7 @@ function createEventDetails(details) {
 
 function getVisibleEventDetails(details) {
   return details.filter((detail) => {
-    return normalizeDetailLabel(detail.label) !== "owner";
+    return !["owner", "update"].includes(normalizeDetailLabel(detail.label));
   });
 }
 

@@ -124,7 +124,7 @@ async function createHarness(
     onProductOperationStateChanged: () => () => {},
     createWorkspaceFreshnessMonitor: () => monitor,
     validateProductCatalogSelection,
-    fetchProductCatalog: () => catalog.promise,
+    createPackageWorkspace: () => ({ catalog: () => catalog.promise, invalidate() {} }),
     loadStatuses: async () => {},
     hideLoader() {},
     noticeError: (...args) => state.warnings.push(args),
@@ -437,17 +437,17 @@ for (const route of ["Analyze", "Review"]) {
 
 // Focus restoration now belongs to the real sidebar renderer (covered by
 // analyzeSidebar.readingContinuity.test.js). The coordinator owns its lifetime.
-test("Analyze: late catalogue completion retains the reading owner during full refresh", async () => {
+test("Analyze: late catalogue completion retains the reading owner during manual refresh", async () => {
   const h = await startWithoutCatalog("Analyze");
   const owner = h.state.renders.at(-1).readingState;
   h.state.resolutionGate = deferred();
   let refresh;
   try {
     refresh = h.refreshAnalyze();
-    assert.equal(h.state.renders.at(-1).loading, true);
+    assert.equal(h.state.renders.at(-1).loading, false);
     h.catalog.resolve(["A"]);
     await new Promise((resolve) => setImmediate(resolve));
-    assert.equal(h.state.renders.at(-1).loading, true);
+    assert.equal(h.state.renders.at(-1).loading, false);
     assert.equal(h.state.renders.at(-1).readingState, owner);
     h.state.resolutionGate.resolve();
     await refresh;

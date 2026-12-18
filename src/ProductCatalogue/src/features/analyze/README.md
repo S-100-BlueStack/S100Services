@@ -2,6 +2,23 @@
 
 The Analyze feature shows Product analysis content for one or more selected Products. It has its own lifecycle, independent of the Main Map popup. The R01C workflow controls appear in the Analyze map Product popup and reuse the existing backend-authorized Package action session without borrowing the Main Map popup session.
 
+## ENC packages (PC-CONTRACT-WORKSPACES-01)
+
+The [current workspace contract](../../../BACKEND_CONTRACTS.md#enc-workspaces-pc-contract-workspaces-01)
+supersedes earlier ENC lookup, file, freshness and R01C command descriptions below.
+Either member opens one Package with one exact primary polygon. The sidebar separates
+aggregate status from each member's lifecycle, version, current reports and History.
+An unchanged identity and boundary allow status, symbol and metadata updates on the
+existing Graphic. An open popup retains job observation across those updates.
+Closing the popup stops observation. Commands are checked against fresh detail.
+Manual Export is unavailable. Use Refresh to rebuild catalogue and boundary data.
+
+Manual Refresh keeps the existing content visible while requests are in flight.
+Both workspaces use the shared validation file list. Files are grouped by candidate
+within a Product. File count is independent of the number of validation runs.
+Recorded deliveries appear with IC-ENC reports. History retains the original
+candidate evidence and hides the Update field in the presentation.
+
 ## Responsibilities
 
 Analyze owns:

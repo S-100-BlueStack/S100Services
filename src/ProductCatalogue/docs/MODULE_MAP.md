@@ -21,6 +21,16 @@ This map gives AI-assisted contributors a **navigation starting point**. The pat
 | Shared user interaction           | Confirmation, tooltip and focus helpers                                                            | `src/shared/ui/confirm/`, `src/shared/ui/focus/`, `src/shared/ui/tooltips/`                                                      | Cleanup, accessibility, avoid duplicate help surfaces                                                 |
 | Global styling                    | Theme, map and popup presentation                                                                  | `src/styles/`                                                                                                                    | Light/dark contrast, public Calcite tokens, responsiveness                                            |
 
+## ENC workspace integration
+
+`src/features/products/services/packageWorkspace.js` owns the page-scoped catalogue,
+member resolution, Analyze boundary reuse, canonical content and detail observations.
+The existing Analyze and Review page sessions own publication and cancellation.
+`src/features/analyze/services/analyzePackageActions.js` connects the selected Graphic
+to the canonical popup session. `src/features/timeline/ui/workspaceHistory.js` appends
+recorded deliveries and files without a matched event to both workspace histories.
+See [workspace contracts](../BACKEND_CONTRACTS.md#enc-workspaces-pc-contract-workspaces-01).
+
 ## Application typography and controls
 
 `src/styles/base.css` defines the app-owned text roles at the default browser font setting:

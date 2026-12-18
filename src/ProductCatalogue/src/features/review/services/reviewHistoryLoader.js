@@ -52,6 +52,25 @@ export async function loadReviewHistories(
           return loadMember(resolution.product, options);
         }
         const signature = getReviewWorkUnitSignature(resolution);
+        if (resolution.loadPackage) {
+          const snapshot = await resolution.loadPackage();
+          return {
+            ...snapshot,
+            datasetName: name,
+            productContext: resolution.product,
+            sourceId: resolution.product.sourceId,
+            workUnit: resolution.workUnit,
+            workUnitSignature: signature,
+            loadState: REVIEW_PRODUCT_LOAD_STATE.LOADED,
+            members: snapshot.members.map((member) => ({
+              ...member,
+              error: member.historyError,
+              loadState: member.historyError
+                ? REVIEW_PRODUCT_LOAD_STATE.FAILED
+                : REVIEW_PRODUCT_LOAD_STATE.LOADED,
+            })),
+          };
+        }
         resolution.assertCurrent?.();
         // Read current member metadata after optional work and freshness priming.
         // A mapping changed while History/artifacts were pending must fail before

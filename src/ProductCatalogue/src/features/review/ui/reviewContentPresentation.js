@@ -24,7 +24,7 @@ export function getReviewHistoryPresentation(product = {}) {
   }
 
   const eventCount = Array.isArray(product.history.events) ? product.history.events.length : 0;
-  if (eventCount === 0) {
+  if (eventCount === 0 && !product.history.unmatched?.some((attempt) => attempt.files.length)) {
     return createPresentation(
       REVIEW_CONTENT_PRESENTATION_STATE.EMPTY,
       "0 events",

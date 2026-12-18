@@ -34,10 +34,16 @@ in Main Map and Dashboard and adds historical candidate files to Main Map.
 Dashboard historical artifact actions are deferred to PC-SCHEDULER-DASHBOARD-01.
 Actor identity discovery remains open for backend SID display-name resolution.
 HISTORY-01C adds recorded delivery attempts to both History panels and candidate-level
-IC-ENC report preview to Main Map. Local acceptance is pending. Automated report
-production and exact delivery-to-report evidence remain backend follow-ups.
-S-102 remains read-only.
-WORKSPACES-01 and Dashboard functional acceptance remain outstanding; cleanup stays parked.
+IC-ENC report preview to Main Map. The developer accepted HISTORY-01C at
+`3e7044cda6dac0591e31f824035c9088d9e50f27`, merged at
+`5879bfc342cac7f8d1edf742d7a6cf5005c619e9`. Live IC-ENC testing remains outstanding.
+Automated report production and exact delivery-to-report evidence remain backend follow-ups.
+
+PC-CONTRACT-WORKSPACES-01 CORRECTION-01 is pending local acceptance. Analyze and Review use
+Package membership, named lifecycle values, candidate files and grouped History.
+Analyze observes jobs for a selected Package. Review and S-102 remain read-only.
+See [workspace contracts](../BACKEND_CONTRACTS.md#enc-workspaces-pc-contract-workspaces-01).
+Dashboard functional acceptance remains outstanding. Cleanup stays parked.
 
 ## Demo stabilization snapshot
 

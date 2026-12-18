@@ -21,12 +21,7 @@ export function createHistoryAttempts(history) {
   for (const attempt of history.unmatched) {
     const group = document.createElement("details");
     const summary = document.createElement("summary");
-    summary.textContent = [
-      "Export record",
-      `Edition ${attempt.edition}`,
-      `Update ${attempt.update}`,
-      attempt.outcome,
-    ]
+    summary.textContent = ["Export record", `Edition ${attempt.edition}`, attempt.outcome]
       .filter(Boolean)
       .join(" · ");
     group.appendChild(summary);

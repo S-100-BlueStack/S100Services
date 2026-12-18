@@ -7,6 +7,8 @@ export async function loadAnalyzeProductHistories(
   const normalizedProducts = Array.isArray(products) ? products : [];
   const results = await Promise.allSettled(
     normalizedProducts.map(async (product) => {
+      // Canonical members already carry the verified history read with their files.
+      if (product?.packageDetail) return product;
       if (product?.members) {
         const members = await loadAnalyzeProductHistories(product.members, { fetchHistory });
         return { ...product, members };

@@ -1,9 +1,8 @@
 import { resolveReviewComposition } from "../services/reviewWorkUnitResolver.js";
 import { getReviewResolutionAliases } from "../domain/reviewWorkUnits.js";
 import { createReviewProductSession } from "./reviewProductSession.js";
-import { loadStatuses } from "../../data/stores/statusStore.js";
 import { noticeError } from "../../notices/services/noticeService.js";
-import { fetchProductCatalog } from "../../products/api/productCatalogApi.js";
+import { createPackageWorkspace } from "../../products/services/packageWorkspace.js";
 import { validateProductCatalogSelection } from "../../products/domain/productCatalog.js";
 import { createWorkspaceFreshnessMonitor } from "../../products/services/workspaceFreshnessMonitor.js";
 import {
@@ -50,8 +49,9 @@ export async function initReviewPage({ datasetNames, registerScrollSettings, sig
   let currentProducts = [];
   let productCatalog = createProductCatalogState();
   let productCatalogRequestId = 0;
-  let lookupsPromise = null;
   let isLoadingReviewProducts = false;
+  let retainBoard = false;
+  const workspace = createPackageWorkspace({ geometry: false });
   let freshnessMonitor = null;
   let unsubscribeFromProductOperationState = null;
   let disposed = false;
@@ -93,13 +93,15 @@ export async function initReviewPage({ datasetNames, registerScrollSettings, sig
     });
   };
 
-  const loadProductCatalogForPicker = async () => {
+  const loadProductCatalogForPicker = async ({ quiet = false } = {}) => {
     const requestId = ++productCatalogRequestId;
-    productCatalog = createProductCatalogState({ loading: true });
-    renderCurrentReviewPage();
+    if (!quiet) {
+      productCatalog = createProductCatalogState({ loading: true });
+      renderCurrentReviewPage();
+    }
 
     try {
-      const products = await fetchProductCatalog();
+      const products = await workspace.catalog();
 
       if (requestId !== productCatalogRequestId) {
         return;
@@ -123,7 +125,8 @@ export async function initReviewPage({ datasetNames, registerScrollSettings, sig
   };
 
   const productSession = createReviewProductSession({
-    resolveItems: (items, options) => resolveReviewComposition(items, options),
+    resolveItems: (items, options) =>
+      resolveReviewComposition(items, { ...options, workspaceWorkUnitService: workspace }),
     onComposition: (
       items,
       { updateUrl = true, inheritIntent = false, resetIntent = false },
@@ -161,19 +164,19 @@ export async function initReviewPage({ datasetNames, registerScrollSettings, sig
     },
     loadProduct: async (datasetName, { resolution } = {}) => {
       const [product] = await loadReviewHistories([datasetName], {
+        workspaceWorkUnitService: workspace,
         ...(resolution ? { resolutions: [resolution] } : {}),
       });
       return product;
     },
     prepare: async (datasetNames, { full }) => {
-      await Promise.all([
-        ensureLookupsLoaded(),
-        full
-          ? freshnessMonitor?.prime(datasetNames)
-          : freshnessMonitor?.primeAdditional(datasetNames),
-      ]);
+      if (full) await freshnessMonitor?.prime(datasetNames);
+      else await freshnessMonitor?.primeAdditional(datasetNames);
     },
     onChange: ({ products, loading }) => {
+      // A manual reload still resolves the entire composition. Publish only its settled board.
+      if (retainBoard && loading) return;
+      retainBoard = false;
       currentProducts = products;
       isLoadingReviewProducts = loading;
       // Capture at publication time, never carry a snapshot across an await.
@@ -192,9 +195,11 @@ export async function initReviewPage({ datasetNames, registerScrollSettings, sig
       inheritIntent = false,
       resetIntent = false,
       removedProductId = null,
+      quiet = false,
     } = {}
   ) => {
     if (disposed) return;
+    retainBoard = quiet;
     const validatedProductItems = validateReviewProductItems(nextProductItems, {
       skipCatalogValidation: !updateUrl || resetIntent,
     });
@@ -211,8 +216,10 @@ export async function initReviewPage({ datasetNames, registerScrollSettings, sig
         : (productItems.find((previous) => previous.id === item.id)?.contentTypes ??
           item.contentTypes),
     }));
-    isLoadingReviewProducts = getEnabledReviewDatasetNames(pendingProductItems).length > 0;
-    renderCurrentReviewPage({ productListInteraction, workspaceContentInteraction });
+    if (!quiet) {
+      isLoadingReviewProducts = getEnabledReviewDatasetNames(pendingProductItems).length > 0;
+      renderCurrentReviewPage({ productListInteraction, workspaceContentInteraction });
+    }
     const fullLoad = full || !hasLoadedComposition;
     hasLoadedComposition = true;
     await productSession.reconcile(validatedProductItems.items, {
@@ -359,10 +366,18 @@ export async function initReviewPage({ datasetNames, registerScrollSettings, sig
   };
 
   const handleReviewRefresh = async () => {
-    await loadReviewProductItems(productSession.getItems(), { updateUrl: false, full: true });
+    if (isLoadingReviewProducts || retainBoard) return;
+    workspace.invalidate();
+    void loadProductCatalogForPicker({ quiet: true });
+    await loadReviewProductItems(productSession.getItems(), {
+      updateUrl: false,
+      full: true,
+      quiet: true,
+    });
   };
 
   freshnessMonitor = createWorkspaceFreshnessMonitor({
+    fetchFreshness: workspace.fetchFreshness,
     getDatasetNames: () => getEnabledReviewDatasetNames(productItems),
     getRetainedDatasetNames: () => productItems.map((item) => item.datasetName),
     onChanged: (changedDatasetNames) => productSession.refresh(changedDatasetNames),
@@ -537,11 +552,6 @@ export async function initReviewPage({ datasetNames, registerScrollSettings, sig
       );
     }
   }
-
-  function ensureLookupsLoaded() {
-    lookupsPromise ??= loadLookupsSafely();
-    return lookupsPromise;
-  }
 }
 
 function normalizeDatasetNames(datasetNames) {
@@ -553,16 +563,6 @@ function normalizeDatasetKey(datasetName) {
   return String(datasetName ?? "")
     .trim()
     .toUpperCase();
-}
-
-async function loadLookupsSafely() {
-  const results = await Promise.allSettled([loadStatuses()]);
-
-  for (const result of results) {
-    if (result.status === "rejected") {
-      console.warn("[Review] Lookup data failed to load", result.reason);
-    }
-  }
 }
 
 function waitForNextPaint() {

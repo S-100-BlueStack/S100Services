@@ -16,6 +16,23 @@ The existing floating Product History panel is still the quick-view workflow for
 
 Product Review is the multi-product and multi-content workspace.
 
+## ENC packages (PC-CONTRACT-WORKSPACES-01)
+
+The [current workspace contract](../../../BACKEND_CONTRACTS.md#enc-workspaces-pc-contract-workspaces-01)
+supersedes older ENC endpoint and version descriptions below. One read-only column
+contains the verified members, their individual status, edition and update, and
+the aggregate Package status. History groups production steps, expands failures,
+and shows candidate downloads and report actions. Current
+report cards stay separate from historical attempts. A failed History request
+does not by itself suppress current reports. Review does not request the exact
+boundary, start job polling or issue commands.
+
+Manual Refresh keeps the existing content visible while requests are in flight.
+Both workspaces use the shared validation file list. Files are grouped by candidate
+within a Product. File count is independent of the number of validation runs.
+Recorded deliveries appear with IC-ENC reports. History retains the original
+candidate evidence and hides the Update field in the presentation.
+
 ## PC-UX-R04 Review information hierarchy (candidate)
 
 The Review column shows its Product name once without restating the selected content

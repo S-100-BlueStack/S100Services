@@ -105,7 +105,20 @@ export function createPopup({ readOnly = false, readOnlyActions = null } = {}) {
         let disposeActionSubscription = null;
         function updateReadOnlyActions() {
           if (disposed || !readOnlyActions) return;
-          showSessionJob(getOrCreatePopupSection(container), readOnlyActions.jobIssue?.(graphic));
+          if (graphic.attributes?.workUnitStatus !== currentAttributes.workUnitStatus) {
+            currentAttributes = { ...graphic.attributes };
+            renderPopupContent(container, currentAttributes, {
+              graphic,
+              productContext,
+              errorDetails,
+              readOnly: true,
+            });
+          }
+          showSessionJob(
+            getOrCreatePopupSection(container),
+            readOnlyActions.jobIssue?.(graphic),
+            readOnlyActions.jobProgress?.(graphic)
+          );
           const descriptors = readOnlyActions.actionsForGraphic?.(graphic) ?? [];
           // Never grant popup lifetime to an action that survived selection change.
           const providedActions = descriptors.map((descriptor) => ({

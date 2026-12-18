@@ -2,12 +2,22 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { runInNewContext } from "node:vm";
 import test from "node:test";
+import { createHistoryActions } from "../../timeline/ui/historyAttempts.js";
+import { createValidationFiles } from "../../validationViewer/ui/validationFiles.js";
+import {
+  appendWorkspaceDeliveries,
+  appendWorkspaceHistory,
+} from "../../timeline/ui/workspaceHistory.js";
+import { appendValidationViewerAction } from "../../validationViewer/ui/validationViewerAction.js";
+import { normalizeCandidateArtifacts } from "../../data/normalizers/productArtifact.js";
+import { fetchCanonicalProductHistory } from "../../timeline/api/canonicalProductHistory.js";
 import * as list from "../domain/reviewProductList.js";
 import * as presentation from "./reviewContentPresentation.js";
 import { appendIcEncReportViewerAction } from "../../icEncReportViewer/ui/icEncReportViewerAction.js";
 import {
   getEncPackageStatusLabel,
   normalizeEncPackageStatus,
+  normalizePackageDisplayStatus,
 } from "../../dataSources/domain/encPackageStatus.js";
 import { packageStatusColorConfig } from "../../../shared/config/colorsConfig.js";
 import { loadReviewHistories } from "../services/reviewHistoryLoader.js";
@@ -65,7 +75,13 @@ const indicatorSource = (
   .replace("export function", "function");
 const createPackageStatusIndicator = runInNewContext(
   `${indicatorSource}\ncreatePackageStatusIndicator;`,
-  { document, getEncPackageStatusLabel, normalizeEncPackageStatus, packageStatusColorConfig }
+  {
+    document,
+    getEncPackageStatusLabel,
+    normalizeEncPackageStatus,
+    normalizePackageDisplayStatus,
+    packageStatusColorConfig,
+  }
 );
 const boardSource = (await readFile(new URL("reviewBoard.js", import.meta.url), "utf8"))
   .replace(/^import "[^"]+";\s*/gm, "")
@@ -80,6 +96,11 @@ const boardExports = runInNewContext(
     ...historyRenderers,
     createPackageStatusIndicator,
     appendIcEncReportViewerAction,
+    appendValidationViewerAction,
+    createHistoryActions,
+    appendWorkspaceHistory,
+    appendWorkspaceDeliveries,
+    createValidationFiles,
     getStatusName: (status) => ({ 5: "Hold", 11: "Ready For Distribution", 15: "Error" })[status],
     getStatusIdByName: (name) =>
       ({
@@ -422,4 +443,115 @@ test("the workspace package indicator displays every aggregate label, including 
   for (const [value, label] of labels) {
     assert.equal(createPackageStatusIndicator(value).textContent, `Package status: ${label}`);
   }
+});
+
+test("canonical Review renders failed steps, deliveries and exact candidate report actions", async (t) => {
+  const previous = globalThis.document;
+  globalThis.document = document;
+  t.after(() => {
+    globalThis.document = previous;
+  });
+  const products = await loadReviewHistories(packageNames, createReviewPackageFixture().options);
+  const [product] = products;
+  const [member] = product.members;
+  const candidate = {
+    candidateId: "11111111-1111-1111-1111-111111111111",
+    productId: "22222222-2222-2222-2222-222222222222",
+    packageId: "33333333-3333-3333-3333-333333333333",
+    edition: 4,
+    update: 2,
+    deliveries: [],
+  };
+  const atUtc = "2026-12-01T10:00:00Z";
+  candidate.deliveries.push({
+    deliveryId: "55555555-5555-5555-5555-555555555555",
+    jobId: "66666666-6666-6666-6666-666666666666",
+    candidateId: candidate.candidateId,
+    state: "Absent",
+    mode: "Simulation",
+    reservedAtUtc: atUtc,
+  });
+  const history = await fetchCanonicalProductHistory(member.datasetName, {
+    productId: candidate.productId,
+    specification: "S-101",
+    get: async () => ({
+      candidates: [candidate],
+      events: [
+        {
+          ...candidate,
+          eventId: 1,
+          operation: "ExportDataset.Succeeded",
+          status: "Exported",
+          atUtc,
+        },
+        { ...candidate, eventId: 2, operation: "ValidateDataset.Failed", status: "Error", atUtc },
+      ],
+    }),
+  });
+  const files = normalizeCandidateArtifacts(
+    [
+      {
+        artifactId: "44444444-4444-4444-4444-444444444444",
+        candidateId: candidate.candidateId,
+        fileName: "report.vld",
+        kind: "ValidationReport",
+        bytes: 42,
+        sha256: "a".repeat(64),
+        createdAtUtc: atUtc,
+      },
+    ],
+    member.datasetName
+  );
+  history.attempts[0].files.push(...files);
+  const diagnostics = ["summary.json", "shapes.zip"].map((suffix, index) => ({
+    ...files[0],
+    id: String(index + 7).repeat(8) + "-1111-1111-1111-111111111111",
+    kind: "ValidationDiagnostic",
+    fileName: `product-validation-${suffix}`,
+    url: `/artifacts/${index}/download`,
+  }));
+  Object.assign(member, {
+    history,
+    lifecycleLabel: "Error",
+    edition: 4,
+    update: 2,
+    validationArtifacts: [...diagnostics, ...files],
+  });
+  product.packageLabel = "Hold · Error";
+  product.displayPackageStatus = 5;
+  const board = createBoard({
+    productItems: list.createReviewProductItems([packageNames[0]]),
+    enabledDatasetNames: [packageNames[0]],
+    products,
+  });
+  assert.equal(
+    byClass(board, "pc-package-status-indicator")[0].textContent,
+    "Package status: Hold · Error"
+  );
+  const [section] = byClass(board, "pc-review-member");
+  assert.equal(
+    byClass(section, "pc-review-member__edition")[0].textContent,
+    "Edition 4 · Update 2"
+  );
+  const events = byClass(section, "pc-review-history-event");
+  assert.equal(events.length, 1);
+  assert.equal(events[0].open, true);
+  assert.ok(nodes(events[0]).some((node) => node.textContent.includes("Dataset exported")));
+  const cards = byClass(section, "pc-review-content-card");
+  const [group] = byClass(section, "pc-validation-files");
+  assert.equal(group.children.length, 1);
+  assert.equal(byClass(group, "pc-validation-files__row").length, 3);
+  assert.equal(byClass(group, "pc-validation-viewer-action").length, 1);
+  assert.deepEqual(
+    nodes(group)
+      .filter((node) => node.href)
+      .map((node) => node.download),
+    ["report.vld", "product-validation-summary.json", "product-validation-shapes.zip"]
+  );
+  const reports = cards.find((card) => card.dataset.reviewContentType === "ic-enc-reports");
+  assert.equal(byClass(reports, "pc-icenc-history").length, 1);
+  assert.equal(byClass(section, "pc-icenc-history").length, 1);
+  const actions = byClass(section, "pc-history-files");
+  assert.equal(actions.length, 1);
+  assert.equal(byClass(actions[0], "pc-validation-viewer-action").length, 1);
 });

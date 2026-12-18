@@ -19,11 +19,38 @@ When scope wording conflicts, the committed BE-101 addendum takes precedence ove
 
 The contracts below are implementation targets. Exact controller, service, repository, DTO, and route placement must be aligned with the current backend structure before code is changed.
 
+## ENC workspaces (PC-CONTRACT-WORKSPACES-01)
+
+Verified source baseline `5879bfc342cac7f8d1edf742d7a6cf5005c619e9`.
+These rules supersede the earlier ENC workspace endpoint descriptions below.
+
+- The picker and route share one registry-scoped `GET /packages/map?productSpecification=S-101`.
+  Resolve either member name to the declared primary. Check Package ID, member IDs,
+  specifications and names before publishing a replacement. A primary can stand alone.
+  Only Analyze requests the exact polygon at `GET /products/{primary}/aoi`.
+- Read `GET /products/{member}/history` and `GET /products/{member}/artifacts` independently.
+  Join by exact candidate ID within that Product. Read `GET /packages/{packageName}`
+  after content loading. Use Product status for member labels and Package status, Hold
+  and conflict for the aggregate. Display the current candidate version when present
+  and the published version otherwise. A delivery decision does not identify a file.
+- The existing visibility-aware monitor compares Package details every ten seconds.
+  Each check reads one detail per distinct enabled Package, with up to four concurrent
+  reads. Initial priming precedes the final content check. An unchanged observation
+  does not reload files, History or geometry. Refresh rebuilds the catalogue and boundary
+  cache. Use it for file-only or event-only changes absent from Package detail.
+- Only a selected Analyze Package opens a canonical command and job session.
+  A live detail check precedes dispatch. The backend rechecks permissions and eligibility.
+  Hold, Release, Discard and rejection acknowledgement complete synchronously.
+  Validate, Publish and CatalogueDataset return job admissions. Follow the actual job
+  and refresh after terminal evidence. Review has no mutation or job session.
+- This baseline exposes no manual Export command. The development
+  dry-run route is outside the workspace UI. Detector-driven export remains observable.
+
 ## Canonical Package workflow (PC-CONTRACT-WORKFLOW-01)
 
 Reviewed source baseline: `fa8529dfe80bdeb7a89f8e4c6d53c18f51d21a16`.
 The Main Map ENC popup reads `GET /packages/{packageName}` and uses its `AvailableActions`.
-Commands are bodyless: POST `export`, `validate`, `publish`, `catalogue`; PUT `hold`,
+Current bodyless commands include POST `validate`, `publish`, `catalogue`, PUT `hold`,
 `discard`, `acknowledge`; DELETE `hold`, all under `/packages/{packageName}/`.
 202 with `jobId` is admission only; 204 is synchronous completion. Backend rechecks eligibility
 inside its transaction and does not expose a version precondition. Frontend rechecks detail

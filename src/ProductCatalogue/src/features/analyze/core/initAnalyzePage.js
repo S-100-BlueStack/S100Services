@@ -1,11 +1,10 @@
-import { loadStatuses } from "../../data/stores/statusStore.js";
 import { createMap } from "../../map/core/createMap.js";
 import { createView } from "../../map/core/createView.js";
 import { initBasemapExperience } from "../../map/basemaps/initBasemapExperience.js";
 import { createHoverManager } from "../../map/interactions/hoverManager.js";
 import { registerPopupHoverSync } from "../../map/interactions/registerPopupHoverSync.js";
 import { noticeError, noticeWarning } from "../../notices/services/noticeService.js";
-import { fetchProductCatalog } from "../../products/api/productCatalogApi.js";
+import { createPackageWorkspace } from "../../products/services/packageWorkspace.js";
 import { validateProductCatalogSelection } from "../../products/domain/productCatalog.js";
 import { createWorkspaceFreshnessMonitor } from "../../products/services/workspaceFreshnessMonitor.js";
 import {
@@ -29,7 +28,7 @@ import {
   mergeAnalyzeRefresh,
 } from "../domain/analyzeWorkUnits.js";
 import { fetchAnalyzeProducts, resolveAnalyzeWorkUnits } from "../api/analyzeApi.js";
-import { createAnalyzeLayers } from "../map/createAnalyzeLayers.js";
+import { createAnalyzeLayers, updatePackageGraphics } from "../map/createAnalyzeLayers.js";
 import { zoomToGraphicsExtent } from "../map/zoomToGraphics.js";
 import {
   createAnalyzeDocumentTitle,
@@ -47,11 +46,11 @@ export async function initAnalyzePage({ datasetNames }) {
   let productCatalog = createProductCatalogState();
   let loadRequestId = 0;
   let productCatalogRequestId = 0;
-  let lookupsLoaded = false;
   let activeLoaderProgress = null;
   let activeInitialReadiness = null;
   let cleanupViewPadding = null;
   let cleanupKeyboardClose = null;
+  const workspace = createPackageWorkspace({ geometry: true });
   let freshnessMonitor = null;
   let unsubscribeFromProductOperationState = null;
   let activeWorkspaceLoadRequestId = null;
@@ -134,15 +133,17 @@ export async function initAnalyzePage({ datasetNames }) {
       readingState: sidebarReadingState,
     });
   };
-  const loadProductCatalogForPicker = async () => {
+  const loadProductCatalogForPicker = async ({ quiet = false } = {}) => {
     const requestId = ++productCatalogRequestId;
-    productCatalog = createProductCatalogState({ loading: true });
-    renderSidebar({
-      loading: sidebarLoading,
-    });
+    if (!quiet) {
+      productCatalog = createProductCatalogState({ loading: true });
+      renderSidebar({
+        loading: sidebarLoading,
+      });
+    }
 
     try {
-      const products = await fetchProductCatalog();
+      const products = await workspace.catalog();
 
       if (requestId !== productCatalogRequestId) {
         return;
@@ -188,7 +189,8 @@ export async function initAnalyzePage({ datasetNames }) {
     datasetItems = validatedDatasetItems.items;
     renderSidebar({ loading: getEnabledAnalyzeDatasetNames(datasetItems).length > 0 });
     const resolutions = await resolveAnalyzeWorkUnits(
-      getEnabledAnalyzeDatasetNames(validatedDatasetItems.items)
+      getEnabledAnalyzeDatasetNames(validatedDatasetItems.items),
+      { workspaceWorkUnitService: workspace }
     );
     if (requestId !== loadRequestId) return;
     datasetItems = canonicalizeAnalyzeItems(validatedDatasetItems.items, [
@@ -248,8 +250,6 @@ export async function initAnalyzePage({ datasetNames }) {
       loaderProgress.startLoading("Loading analyze data...", {
         rotateImmediately: true,
       });
-
-      await ensureLookupsLoaded();
 
       // Identity resolution precedes freshness priming. Read member metadata again after
       // the seed so a revision observed during resolution cannot mask an older snapshot.
@@ -430,7 +430,9 @@ export async function initAnalyzePage({ datasetNames }) {
       const newNames = getEnabledAnalyzeDatasetNames(datasetItems).filter(
         (name) => !acceptedByName.has(normalizeDatasetKey(name))
       );
-      const resolutions = newNames.length ? await resolveAnalyzeWorkUnits(newNames) : [];
+      const resolutions = newNames.length
+        ? await resolveAnalyzeWorkUnits(newNames, { workspaceWorkUnitService: workspace })
+        : [];
       if (!isCurrent()) return;
 
       datasetItems = canonicalizeAnalyzeItems(datasetItems, [
@@ -459,8 +461,6 @@ export async function initAnalyzePage({ datasetNames }) {
 
       if (missingNames.length) {
         await freshnessMonitor?.primeAdditional?.(missingNames);
-        if (!isCurrent()) return;
-        await ensureLookupsLoaded();
         if (!isCurrent()) return;
       }
       const fetched = neededResolutions.length
@@ -584,8 +584,12 @@ export async function initAnalyzePage({ datasetNames }) {
     const workspaceLoadRequestId = loadRequestId;
     let pendingReplacement = null;
     try {
-      await ensureLookupsLoaded();
-      const products = await fetchAnalyzeProducts(refreshNames);
+      const resolutions = await resolveAnalyzeWorkUnits(refreshNames, {
+        workspaceWorkUnitService: workspace,
+      });
+      if (refreshRequestId !== targetedRefreshRequestId || workspaceLoadRequestId !== loadRequestId)
+        return false;
+      const products = await fetchAnalyzeProducts(refreshNames, { resolutions });
       if (
         refreshRequestId !== targetedRefreshRequestId ||
         workspaceLoadRequestId !== loadRequestId ||
@@ -605,7 +609,11 @@ export async function initAnalyzePage({ datasetNames }) {
 
       const nextProducts = mergeAnalyzeRefresh(currentProducts, refreshedProducts, enabledNames);
       const refreshedPackages = refreshedProducts.filter((product) => product.members);
-      if (!refreshedPackages.length) {
+      if (
+        !refreshedPackages.length ||
+        (refreshedPackages.every((product) => product.packageDetail) &&
+          updatePackageGraphics(currentLayers, currentProducts, refreshedPackages))
+      ) {
         currentProducts = nextProducts;
         renderSidebar({ loading: false });
         return refreshedProducts.every((product) => product.workspaceLoadState === "loaded");
@@ -731,10 +739,10 @@ export async function initAnalyzePage({ datasetNames }) {
     });
   };
   const handleAnalyzeRefresh = async () => {
-    await loadAnalyzeDatasetItems(datasetItems, {
-      updateUrl: false,
-      showLoader: false,
-    });
+    if (activeWorkspaceLoadRequestId !== null) return;
+    workspace.invalidate();
+    void loadProductCatalogForPicker({ quiet: true });
+    await refreshAnalyzeProducts(getEnabledAnalyzeDatasetNames(datasetItems));
   };
 
   packageActions = createAnalyzePackageActions({
@@ -749,6 +757,7 @@ export async function initAnalyzePage({ datasetNames }) {
   });
 
   freshnessMonitor = createWorkspaceFreshnessMonitor({
+    fetchFreshness: workspace.fetchFreshness,
     getDatasetNames: () => getEnabledAnalyzeDatasetNames(datasetItems),
     onChanged: (changedDatasetNames) => refreshAnalyzeProducts(changedDatasetNames),
   });
@@ -906,15 +915,6 @@ export async function initAnalyzePage({ datasetNames }) {
       );
     }
   }
-
-  async function ensureLookupsLoaded() {
-    if (lookupsLoaded) {
-      return;
-    }
-
-    await loadLookupsSafely();
-    lookupsLoaded = true;
-  }
 }
 
 function createAnalyzeLoaderProgress({ initialLoad = false } = {}) {
@@ -952,15 +952,6 @@ function normalizeDatasetKey(datasetName) {
   return String(datasetName ?? "")
     .trim()
     .toUpperCase();
-}
-
-async function loadLookupsSafely() {
-  const results = await Promise.allSettled([loadStatuses()]);
-  for (const result of results) {
-    if (result.status === "rejected") {
-      console.warn("[Analyze] Lookup data failed to load", result.reason);
-    }
-  }
 }
 
 async function waitForLayerViews(view, layers) {

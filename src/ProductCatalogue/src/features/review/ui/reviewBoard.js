@@ -1,3 +1,9 @@
+import { createHistoryActions } from "../../timeline/ui/historyAttempts.js";
+import { createValidationFiles } from "../../validationViewer/ui/validationFiles.js";
+import {
+  appendWorkspaceDeliveries,
+  appendWorkspaceHistory,
+} from "../../timeline/ui/workspaceHistory.js";
 import { appendIcEncReportViewerAction } from "../../icEncReportViewer/ui/icEncReportViewerAction.js";
 import { appendValidationViewerAction } from "../../validationViewer/ui/validationViewerAction.js";
 import { getStatusIdByName, getStatusName } from "../../data/stores/statusStore.js";
@@ -112,7 +118,9 @@ function createProductReviewColumn(productItem, product) {
   // The selected content is already visible in the cards and sidebar controls.
   header.appendChild(title);
   if (product.workUnit?.kind === "package") {
-    header.appendChild(createPackageStatusIndicator(product.displayPackageStatus));
+    header.appendChild(
+      createPackageStatusIndicator(product.displayPackageStatus, product.packageLabel)
+    );
   }
 
   const content = document.createElement("div");
@@ -178,11 +186,12 @@ function createPackageMemberSection(productItem, member) {
   const status = document.createElement("span");
   status.className = "pc-review-member__status";
   const { status: memberStatus, errorMessage } = member.memberStatusObservation ?? {};
-  status.textContent = getStatusName(memberStatus) ?? "Unknown";
+  status.textContent = member.lifecycleLabel ?? getStatusName(memberStatus) ?? "Unknown";
   applyProductStatusTone(status, memberStatus);
   const edition = document.createElement("span");
   edition.className = "pc-review-member__edition";
   edition.textContent = `Edition ${member.edition ?? "-"}`;
+  if (member.lifecycleLabel) edition.textContent += ` · Update ${member.update ?? "-"}`;
   metadata.append(status, edition);
   header.append(identity, metadata);
   section.appendChild(header);
@@ -235,6 +244,9 @@ function createArtifactReviewCard({ product, contentType, title, presentation, a
     status: presentation.status,
     state: presentation.state,
   });
+  if (contentType === REVIEW_CONTENT_TYPES.IC_ENC_REPORTS && product.history?.deliveries) {
+    appendWorkspaceDeliveries(card.body, product.history);
+  }
   if (product.artifactWarning) {
     card.body.appendChild(createContentStateMessage(product.artifactWarning));
   }
@@ -249,6 +261,10 @@ function createArtifactReviewCard({ product, contentType, title, presentation, a
     card.titleElement.id = `pc-review-validation-scroll-label-${++nextValidationScrollLabelId}`;
     card.body.setAttribute("aria-labelledby", card.titleElement.id);
     card.body.tabIndex = 0;
+  }
+  if (contentType === REVIEW_CONTENT_TYPES.INTERNAL_VALIDATION_REPORTS && product.lifecycleLabel) {
+    card.body.appendChild(createValidationFiles(product));
+    return card.root;
   }
   for (const artifact of artifacts) {
     card.body.appendChild(createValidationArtifactRow(artifact, product.datasetName, contentType));
@@ -284,6 +300,11 @@ function createHistoryReviewCard(product) {
     card.header.appendChild(actions);
   }
   card.body.appendChild(createHistoryContent(product, presentation));
+  if (product.extraDownloads?.length) {
+    card.body.appendChild(
+      createHistoryActions({ files: product.extraDownloads }, product.datasetName)
+    );
+  }
 
   return card.root;
 }
@@ -413,6 +434,7 @@ function createHistoryContent(product, presentation) {
     );
   }
   fragment.appendChild(createCompactHistoryList(product.history.events));
+  if (product.history.attempts) appendWorkspaceHistory(fragment, product.history);
 
   return fragment;
 }
@@ -434,6 +456,7 @@ function createCompactHistoryItem(event) {
 
   const details = document.createElement("details");
   details.className = "pc-review-history-event";
+  if (event.expanded) details.open = true;
 
   const summary = document.createElement("summary");
   summary.className = "pc-review-history-event__summary";
@@ -461,6 +484,18 @@ function createCompactHistoryItem(event) {
   }
 
   const visibleDetails = getVisibleEventDetails(event.details ?? []);
+  if (event.sourceKind === "package-history") {
+    if (event.attempt?.outcome)
+      visibleDetails.push({ label: "Outcome", value: event.attempt.outcome });
+    if (!event.steps?.length && event.actor)
+      visibleDetails.push({ label: "Actor", value: event.actor });
+    for (const step of event.steps ?? []) {
+      visibleDetails.push({
+        label: formatHistoryTimestamp(step.timestamp),
+        value: [step.title, step.details[0].value, step.actor].filter(Boolean).join(" · "),
+      });
+    }
+  }
   if (visibleDetails.length > 0) {
     body.appendChild(createEventDetails(visibleDetails));
   }
@@ -474,6 +509,8 @@ function createCompactHistoryItem(event) {
 
   details.append(summary, body);
   item.appendChild(details);
+  const actions = event.attempt && createHistoryActions(event.attempt, event.datasetName);
+  if (actions) item.appendChild(actions);
 
   return item;
 }

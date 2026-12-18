@@ -1,3 +1,9 @@
+import { createHistoryActions } from "../../timeline/ui/historyAttempts.js";
+import { createValidationFiles } from "../../validationViewer/ui/validationFiles.js";
+import {
+  appendWorkspaceDeliveries,
+  appendWorkspaceHistory,
+} from "../../timeline/ui/workspaceHistory.js";
 import { appendIcEncReportViewerAction } from "../../icEncReportViewer/ui/icEncReportViewerAction.js";
 import { appendValidationViewerAction } from "../../validationViewer/ui/validationViewerAction.js";
 import { getStatusName } from "../../data/stores/statusStore.js";
@@ -194,7 +200,7 @@ function reportReadingKey(parent, report) {
   // report state only for exact, typed stored artifacts, never by title or index.
   if (
     !artifact?.id ||
-    !artifact.trackId ||
+    (!artifact.trackId && !artifact.candidateId) ||
     !artifact.datasetName ||
     !artifact.productSpecification ||
     !artifact.kind ||
@@ -207,7 +213,7 @@ function reportReadingKey(parent, report) {
     parent,
     "artifact",
     artifact.id,
-    artifact.trackId,
+    artifact.candidateId ?? artifact.trackId,
     artifact.revisionId,
     artifact.datasetName,
     artifact.productSpecification,
@@ -545,11 +551,16 @@ function createProductCard(product, key = null) {
   summary.appendChild(title);
   if (product.workUnit?.kind === "package") {
     summary.classList.add("analyze-product-card__summary--package");
-    summary.appendChild(createPackageStatusIndicator(product.displayPackageStatus));
+    summary.appendChild(
+      createPackageStatusIndicator(product.displayPackageStatus, product.packageLabel)
+    );
   } else {
     const status = document.createElement("span");
     status.className = "analyze-product-card__status";
-    if (product.memberKey || product.productContext?.capabilities?.backendProductRefresh) {
+    if (product.lifecycleLabel) {
+      status.textContent = product.lifecycleLabel;
+      applyProductStatusTone(status, productStatus, { errorMessage });
+    } else if (product.memberKey || product.productContext?.capabilities?.backendProductRefresh) {
       const rawStatus = product.memberKey ? productStatus : product.productStatusForDisplay;
       status.textContent = formatElectronicProductStatus(rawStatus);
       applyProductStatusTone(status, resolveElectronicProductDisplayStatus(rawStatus), {
@@ -596,7 +607,11 @@ function createProductCard(product, key = null) {
   const rows = document.createElement("div");
   rows.className = "analyze-product-card__rows";
   rows.appendChild(createInfoRow("Edition", product.edition));
-  rows.appendChild(createInfoRow("Issue date", product.issueDate));
+  if (
+    !product.lifecycleLabel ||
+    (hasText(product.issueDate) && String(product.issueDate).trim() !== "-")
+  )
+    rows.appendChild(createInfoRow("Issue date", product.issueDate));
 
   if (errorMessage) {
     rows.appendChild(createInfoRow("Message", errorMessage));
@@ -606,24 +621,41 @@ function createProductCard(product, key = null) {
   }
 
   content.appendChild(rows);
-  content.appendChild(
-    createXmlBlock(
-      product.xml,
-      product.contentAvailability?.icEncReports,
-      product.icEncReports,
-      product.icEncError,
-      product.datasetName,
-      readingKey(key, "ic-enc")
-    )
+  if (product.extraDownloads?.length) {
+    content.appendChild(
+      createHistoryActions({ files: product.extraDownloads }, product.datasetName)
+    );
+  }
+  const icEnc = createXmlBlock(
+    product.xml,
+    product.contentAvailability?.icEncReports,
+    product.icEncReports,
+    product.icEncError,
+    product.datasetName,
+    readingKey(key, "ic-enc")
   );
-  content.appendChild(
-    createInternalValidationReportsBlock(
-      product.internalValidationReports,
-      product.contentAvailability?.internalValidation,
-      product.datasetName,
-      readingKey(key, "validation")
-    )
-  );
+  if (product.history?.deliveries) appendWorkspaceDeliveries(icEnc, product.history);
+  content.appendChild(icEnc);
+  if (product.lifecycleLabel && product.validationArtifacts?.length) {
+    const validation = document.createElement("details");
+    validation.className = "analyze-internal-validation";
+    validation.open = true;
+    markReadingKey(validation, readingKey(key, "validation"));
+    const heading = document.createElement("summary");
+    const count = product.validationArtifacts.length;
+    heading.textContent = `Internal validation · ${count} ${count === 1 ? "file" : "files"}`;
+    validation.append(heading, createValidationFiles(product));
+    content.appendChild(validation);
+  } else {
+    content.appendChild(
+      createInternalValidationReportsBlock(
+        product.internalValidationReports,
+        product.contentAvailability?.internalValidation,
+        product.datasetName,
+        readingKey(key, "validation")
+      )
+    );
+  }
   content.appendChild(createHistoryBlock(product, readingKey(key, "history")));
 
   card.appendChild(summary);
@@ -975,12 +1007,16 @@ function createHistoryBlock(product, key = null) {
         message: "No history events were returned for this product.",
       })
     );
-    details.append(summary, content);
-    return details;
+  } else {
+    content.appendChild(createProductHistorySummary(product.history));
+    content.appendChild(
+      createProductHistoryEventList(
+        product.history.events,
+        product.history.attempts ? createHistoryActions : undefined
+      )
+    );
   }
-
-  content.appendChild(createProductHistorySummary(product.history));
-  content.appendChild(createProductHistoryEventList(product.history.events));
+  if (product.history.attempts) appendWorkspaceHistory(content, product.history);
   details.append(summary, content);
 
   return details;

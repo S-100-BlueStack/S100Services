@@ -28,6 +28,7 @@ export async function loadAnalyzeMapTestPipeline(createLayer) {
     const pipeline = await importSource(isolated, layerUrl);
     return {
       createAnalyzeLayers: pipeline.createAnalyzeLayers,
+      updatePackageGraphics: pipeline.updatePackageGraphics,
       esriJsonToGraphics: transformer.esriJsonToGraphics,
     };
   } finally {

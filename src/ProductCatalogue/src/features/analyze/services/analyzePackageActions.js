@@ -1,3 +1,4 @@
+import { createCanonicalPackageActionSession } from "../../map/popups/canonicalPackageActionSession.js";
 import { createPackageActionSession } from "../../map/popups/packageActionSession.js";
 import { createPopupWorkflowActions } from "../../map/popups/popupWorkflowActions.js";
 import { confirmAction } from "../../../shared/ui/confirm/services/confirmService.js";
@@ -17,6 +18,7 @@ export function createAnalyzePackageActions({
   refreshProduct,
   onChange = () => {},
   createSession = createPackageActionSession,
+  createCanonicalSession = createCanonicalPackageActionSession,
   confirmDiscard = confirmAction,
   confirmAcknowledge = confirmAction,
   warn = noticeWarning,
@@ -40,6 +42,7 @@ export function createAnalyzePackageActions({
     return (
       !destroyed &&
       sessions.get(entry.key) === entry &&
+      (!entry.connected || entry.connected()) &&
       getProduct?.(entry.key) === entry.product &&
       isEnabled?.(entry.product) === true &&
       resolvePackageIdentity(entry.product)?.active === entry.active
@@ -58,14 +61,24 @@ export function createAnalyzePackageActions({
     }
     for (const [key, entry] of sessions) {
       const next = current.get(key);
-      if (next?.product !== entry.product || next.identity.active !== entry.active) {
+      if (
+        entry.canonical &&
+        next?.identity.canonical &&
+        next.product !== entry.product &&
+        next.identity.productIdentityKey === entry.product.productContext.identityKey &&
+        next.product.packageDetail.packageId === entry.product.packageDetail.packageId
+      ) {
+        entry.product = next.product;
+        entry.session.sourcePublished();
+        changed = true;
+      } else if (next?.product !== entry.product || next.identity.active !== entry.active) {
         sessions.delete(key);
         entry.session.destroy();
         changed = true;
       }
     }
     for (const [key, { product, identity }] of current) {
-      if (identity.active !== true || sessions.has(key)) continue;
+      if (identity.canonical || identity.active !== true || sessions.has(key)) continue;
       const entry = createEntry(product, identity);
       changed = true;
       void entry.session.start();
@@ -75,6 +88,24 @@ export function createAnalyzePackageActions({
 
   function createEntry(product, identity) {
     const entry = { key: identity.key, product, active: identity.active, session: null };
+    if (identity.canonical) {
+      entry.canonical = true;
+      entry.session = createCanonicalSession({
+        sourceId: product.productContext.sourceId,
+        datasetName: product.datasetName,
+        packageId: product.packageDetail.packageId,
+        identityKey: identity.productIdentityKey,
+        getMembers: () => entry.product.workUnit.members,
+        isCurrent: () => isEntryCurrent(entry),
+        onChange: notify,
+        onArtifactDetail: (members, options) => {
+          if (members && options?.refresh && isEntryCurrent(entry)) void refreshEntry(entry);
+        },
+        refreshDetail: () => Promise.allSettled([readActionDetail(entry.product)]),
+      });
+      sessions.set(entry.key, entry);
+      return entry;
+    }
     entry.session = createSession({
       sourceName: identity.sourceName,
       identityKey: identity.productIdentityKey,
@@ -115,6 +146,8 @@ export function createAnalyzePackageActions({
       eligibleMembers: verified ? projection.eligibleMembers : null,
       actionEligibility: verified ? projection.actionEligibility : null,
       subject: "package",
+      canonical: identity.canonical,
+      availableOperations: verified ? projection.availableOperations : [],
     });
     for (const action of actions) {
       const authorized = verified && projection.actionEligibility?.[action.operation] === true;
@@ -125,7 +158,8 @@ export function createAnalyzePackageActions({
           ? "No active package actions are available for this Product."
           : "This package action is not available right now.";
       action.controlKind = authorized ? "live-package" : "unavailable-package";
-      action.onClick = ({ anchorElement } = {}) => invoke(entry, action.operation, anchorElement);
+      action.onClick = ({ anchorElement } = {}) =>
+        authorized ? invoke(entry, action.operation, anchorElement, projection.snapshotKey) : false;
     }
     return actions;
   }
@@ -144,7 +178,7 @@ export function createAnalyzePackageActions({
       const identity = resolvePackageIdentity(product);
       if (
         !identity ||
-        identity.active ||
+        (identity.active && !identity.canonical) ||
         sessions.has(identity.key) ||
         getProduct?.(identity.key) !== product
       )
@@ -153,11 +187,15 @@ export function createAnalyzePackageActions({
     }
     const token = {};
     entry.selection = token;
+    if (entry.canonical) {
+      entry.connected = connected;
+      void entry.session.refresh();
+    }
     entry.session.select?.(true, () => connected() && graphicEntry(graphic) === entry);
     return () => {
       if (entry.selection !== token) return;
       entry.session.select?.(false);
-      if (!entry.active && sessions.get(entry.key) === entry) {
+      if ((entry.canonical || !entry.active) && sessions.get(entry.key) === entry) {
         sessions.delete(entry.key);
         entry.session.destroy();
         notify();
@@ -206,17 +244,24 @@ export function createAnalyzePackageActions({
     return matching.length === 1 ? matching[0] : null;
   }
 
-  async function invoke(entry, operation, anchorElement) {
+  async function invoke(entry, operation, anchorElement, snapshotKey) {
     if (!entry?.active || !isEntryCurrent(entry) || (anchorElement && !anchorElement.isConnected))
       return false;
     if (operation === "discard" || operation === "accept") {
       const acceptingResults = operation === "accept";
+      const rejection = acceptingResults && entry.canonical;
       const confirmed = await (acceptingResults ? confirmAcknowledge : confirmDiscard)({
-        title: acceptingResults ? "Accept IC-ENC results?" : "Discard package?",
-        message: acceptingResults
-          ? "The backend will process the received IC-ENC results for this package, including any mix of approved and rejected members. This cannot be undone."
-          : "Discard the package candidates? This cannot be undone.",
-        confirmText: acceptingResults ? "Accept" : "Discard",
+        title: rejection
+          ? "Acknowledge rejection?"
+          : acceptingResults
+            ? "Accept IC-ENC results?"
+            : "Discard package?",
+        message: rejection
+          ? "Close the rejected package and retire all current candidates? This cannot be undone."
+          : acceptingResults
+            ? "The backend will process the received IC-ENC results for this package, including any mix of approved and rejected members. This cannot be undone."
+            : "Discard the package candidates? This cannot be undone.",
+        confirmText: rejection ? "Acknowledge" : acceptingResults ? "Accept" : "Discard",
         anchorElement,
       });
       if (!confirmed) return false;
@@ -229,9 +274,11 @@ export function createAnalyzePackageActions({
       entry.session.projection()?.actionEligibility?.[operation] !== true
     )
       return false;
-    const succeeded = await entry.session.invoke(operation);
+    const succeeded = entry.canonical
+      ? await entry.session.invoke(operation, snapshotKey)
+      : await entry.session.invoke(operation);
     if (!succeeded || !isEntryCurrent(entry)) return succeeded;
-    if (operation !== "send") await refreshEntry(entry);
+    if (!["send", "validate", "catalogueDataset"].includes(operation)) await refreshEntry(entry);
     return true;
   }
 
@@ -260,6 +307,7 @@ export function createAnalyzePackageActions({
     actionsForGraphic,
     observeGraphic,
     jobIssue,
+    jobProgress: (graphic) => graphicEntry(graphic)?.session.jobProgress?.(),
     subscribe,
     destroy,
   };
@@ -321,7 +369,21 @@ export function resolvePackageIdentity(product) {
     productIdentityKey: context.identityKey,
     sourceName: context.datasetName,
     memberNames,
-    active: attributes?.hasActivePackage === true,
+    canonical: Boolean(product.packageDetail),
+    active: Boolean(product.packageDetail) || attributes?.hasActivePackage === true,
+  };
+}
+
+async function readActionDetail(product) {
+  const detail = await product.readPackageDetail();
+  // Production is detector-driven, even if an older server still advertises Export.
+  if (!Array.isArray(detail.availableActions)) return { success: false };
+  return {
+    success: true,
+    packageDetail: {
+      ...detail,
+      availableActions: detail.availableActions.filter((action) => action !== "Export"),
+    },
   };
 }
 

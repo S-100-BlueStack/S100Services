@@ -81,6 +81,38 @@ async function fetchResolvedAnalyzeProduct(datasetName, resolution, get, reuseDe
       if (!isAnalyzePackageGeometry(geometry)) {
         throw new Error("Package shared AOI geometry is unavailable.");
       }
+      if (resolution.loadPackage) {
+        const snapshot = await resolution.loadPackage();
+        const members = snapshot.members.map((member) => {
+          const context = member.productContext;
+          const report = (raw) => ({
+            id: raw.id,
+            title: raw.fileName,
+            status: raw.kind === "IcEncReport" ? "Attachment" : "available",
+            source: member.memberLabel,
+            generatedAt: raw.createdAtUtc,
+            url: raw.url,
+            raw,
+          });
+          return {
+            ...normalizeAnalyzeProduct(member, member.datasetName, { productContext: context }),
+            ...member,
+            loadError: member.artifactError,
+            icEncError: member.artifactError,
+            internalValidationReports: member.validationArtifacts.map(report),
+            icEncReports: member.icEncArtifacts.map(report),
+          };
+        });
+        return {
+          ...members[0],
+          ...snapshot,
+          members,
+          packageStatus: snapshot.displayPackageStatus,
+          productContext: representative,
+          workUnit: resolution.workUnit,
+          aoiGeometry: geometry,
+        };
+      }
       const members = await Promise.all(
         resolution.workUnit.members.map(async (member, index) => {
           const context = resolution.memberProducts?.[index];

@@ -538,3 +538,35 @@ button.pc-product-history-list__summary:focus-visible {
   white-space: normal;
   overflow-wrap: anywhere;
 }
+
+.pc-review-history-list__item > .pc-history-files {
+  padding-inline: 35px 10px;
+}
+
+.pc-validation-files {
+  padding: 4px 10px 8px;
+}
+
+.pc-validation-files__heading {
+  color: var(--pc-text-secondary, var(--pc-text));
+  padding-block: 4px;
+}
+
+.pc-validation-files__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 30px;
+  overflow-wrap: anywhere;
+}
+
+.pc-validation-files__row.popup-candidate-artifacts > .pc-validation-viewer-action {
+  width: auto;
+}
+
+.pc-validation-files__row > a {
+  flex: none;
+  color: var(--calcite-color-brand);
+  text-decoration: underline;
+}
