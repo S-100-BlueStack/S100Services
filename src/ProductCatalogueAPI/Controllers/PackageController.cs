@@ -27,15 +27,13 @@ public sealed class PackageController(PackageService packages) : ControllerBase
     public async Task<ActionResult<Package>> Get(string packageName, CancellationToken token) =>
         (await packages.ListAsync(packageName, token)).SingleOrDefault() is { } p ? Ok(p) : NotFound();
 
-    /// <summary>Enqueue export work for eligible products in the package.</summary>
-    [HttpPost("{packageName}/export"), Authorize("productmanager:manage"), ProducesResponseType(202), ProducesResponseType(409)]
-    public Task<IActionResult> Export(string packageName, CancellationToken token) =>
-        Apply(packageName, PackageAction.Export, token);
-
     /// <summary>Development only. Create real test candidates without a detector observation.</summary>
     [HttpPost("{packageName}/export/dry-run"), Authorize("productmanager:manage")]
-    public Task<IActionResult> DryRun(string packageName, CancellationToken token) =>
-        Apply(packageName, PackageAction.Export, token, manual: true);
+    public async Task<IActionResult> DryRun(string packageName, CancellationToken token) {
+        var actor = User.FindFirstValue(ClaimTypes.PrimarySid) ?? User.Identity?.Name ?? throw new UnauthorizedAccessException();
+        var job = await packages.DryRunAsync(packageName, actor, token);
+        return Accepted($"/jobs/{job}", new { jobId = job });
+    }
 
     /// <summary>Enqueue technical validation for the eligible S-101 candidate.</summary>
     [HttpPost("{packageName}/validate"), Authorize("productmanager:access"), Authorize("productmanager:manage"), ProducesResponseType(202), ProducesResponseType(409)]
@@ -73,9 +71,9 @@ public sealed class PackageController(PackageService packages) : ControllerBase
         Apply(packageName, PackageAction.Discard, token);
 
     /// <summary>Return the queued job location, or 204 for a synchronous operation.</summary>
-    private async Task<IActionResult> Apply(string packageName, PackageAction command, CancellationToken token, DeliveryNotice? notice = null, bool manual = false) {
+    private async Task<IActionResult> Apply(string packageName, PackageAction command, CancellationToken token, DeliveryNotice? notice = null) {
         var actor = User.FindFirstValue(ClaimTypes.PrimarySid) ?? User.Identity?.Name ?? throw new UnauthorizedAccessException();
-        var job = await packages.ExecuteAsync(packageName, command, actor, token, notice, manual);
+        var job = await packages.ExecuteAsync(packageName, command, actor, token, notice);
         return job.HasValue ? Accepted($"/jobs/{job}", new { jobId = job }) : NoContent();
     }
 }

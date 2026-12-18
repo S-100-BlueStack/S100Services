@@ -95,21 +95,46 @@ public sealed class PackageRulesTests
         Assert.False(Membership.Busy(p));
         var view = p.Project(Live);
         Assert.All(view.Products, x => { Assert.Null(x.CurrentCandidate); Assert.Equal(ChangesDetected, x.Status); });
-        Assert.Contains(Export, view.AvailableActions);
+        Assert.Equal([Hold], view.AvailableActions);
         p.Held = true;
         Assert.Equal([Release], p.Project(Live).AvailableActions);
         Assert.Equal(ChangesDetected, p.Project(Live).Status);
-        Assert.DoesNotContain(Export, p.Project(Live).AvailableActions);
+        Assert.False(p.CanScanEnc);
     }
 
+    /// <summary>Automatic surface admission must not depend on the presence of a GUI export action.</summary>
     [Fact]
-    public void InitialSurfaceRequiresCommittedBaseline() {
+    public void SurfaceProductionRequiresDetectedObservation() {
         var p = Create(Surface);
-        Assert.DoesNotContain(Export, p.Project(Live).AvailableActions);
-        p.Baseline = Cutoff;
-        Assert.Contains(Export, p.Project(Live).AvailableActions);
+        Assert.False(p.CanAdmitBathymetricObservation);
+        p.Pending = Cutoff;
+        Assert.True(p.CanAdmitBathymetricObservation);
+        Assert.Equal([Hold], p.Project(Live).AvailableActions);
+        p.Held = true;
+        Assert.False(p.CanAdmitBathymetricObservation);
+        p.Held = false;
         p.CatalogueConflict = true;
-        Assert.DoesNotContain(Export, p.Project(Live).AvailableActions);
+        Assert.False(p.CanAdmitBathymetricObservation);
+        p.CatalogueConflict = false;
+        Set(p.Primary, Error);
+        Assert.False(p.CanAdmitBathymetricObservation);
+        p.Pending = Cutoff.AddMinutes(1);
+        Assert.True(p.CanAdmitBathymetricObservation);
+    }
+
+    /// <summary>A compiler failure leaves the pair eligible for detection, not for manual export or publication.</summary>
+    [Fact]
+    public void MixedCompilerFailureRemainsScanEligibleWithoutExportAction() {
+        var p = Create(Source, Peer);
+        Set(p.Primary, Error);
+        p.Primary.ExchangeId = null;
+        Set(p.Products[1], ReadyForDistribution);
+        Assert.True(p.CanScanEnc);
+        Assert.Equal(Error, p.Project(Live).Status);
+        Assert.Equal([Hold, Discard], p.Project(Live).AvailableActions);
+        p.Pending = Cutoff.AddMinutes(1);
+        Assert.Equal([Hold, Discard], p.Project(Live).AvailableActions);
+        Assert.DoesNotContain("Export", Enum.GetNames<PackageAction>());
     }
 
     [Fact]
@@ -149,7 +174,7 @@ public sealed class PackageRulesTests
         }
         p.SourceThroughUtc = Cutoff;
         Assert.Equal(Idle, p.Project(Live).Status);
-        Assert.DoesNotContain(Export, p.Actions(Live));
+        Assert.DoesNotContain("Export", p.Actions(Live).Select(a => a.ToString()));
         Assert.Equal(5, p.Primary.NextEdition);
         Assert.Equal(9, peer.NextEdition);
         Assert.Equal(3, p.Primary.PublishedEdition);
@@ -164,7 +189,7 @@ public sealed class PackageRulesTests
         p.Pending = Cutoff;
         Assert.False(p.CompleteMembership);
         Assert.False(p.CanScanEnc);
-        Assert.DoesNotContain(Export, p.Actions(Live));
+        Assert.DoesNotContain("Export", p.Actions(Live).Select(a => a.ToString()));
         Set(p.Primary, ReadyForDistribution);
         Assert.DoesNotContain(Publish, p.Actions(Live));
         Set(p.Primary, AcceptedForDistribution, DeliveryState.Delivered, DeliveryDecision.Accepted);
@@ -234,7 +259,7 @@ public sealed class PackageRulesTests
         Set(p.Primary, Error);
         Set(p.Products[1], ReadyForDistribution);
         Assert.True(p.CanScanEnc);
-        Assert.Contains(Export, p.Actions(Live));
+        Assert.Equal([Hold, Discard, Validate], p.Project(Live).AvailableActions);
         Assert.Contains(Validate, p.Project(Live).AvailableActions);
         p.Primary.Current = p.Primary.Current! with { Status = Exported };
         Assert.Contains(Validate, p.Project(Live).AvailableActions);
@@ -289,7 +314,7 @@ public sealed class PackageRulesTests
     public void ExhaustedEditionBlocksExportWithoutWrapping() {
         var p = Create(Source with { Edition = int.MaxValue }, Peer);
         p.Pending = Cutoff;
-        Assert.DoesNotContain(Export, p.Project(Live).AvailableActions);
+        Assert.False(p.Primary.CanReserveEdition);
         Assert.Throws<WorkflowConflict>(() => p.Primary.NextEdition);
     }
 

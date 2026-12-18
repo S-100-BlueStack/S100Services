@@ -73,16 +73,18 @@ public sealed class PackageWorkflowSqlTests
     }
 
     [DpcSqlFact]
-    public async Task DetectorReceiptIsAtomicAndInitialProductionRequiresTheCheckpoint() {
+    public async Task DetectorReceiptIsAtomicAndProductionRequiresAnObservation() {
         await using var db = await DpcSqlDatabase.CreateAsync();
         var context = new Fixture(db);
         var p = await context.Initialize(Dataset);
-        Assert.DoesNotContain(PackageAction.Export, p.AvailableActions);
+        Assert.Equal([PackageAction.Hold], p.AvailableActions);
         var claim = await context.Baseline();
         Assert.Equal(ScheduledJobState.Succeeded, (await context.Receipts.CompleteAsync(claim.JobId, new(claim.Lease, BathymetricChanges: []), Sid, default)).State);
         await Assert.ThrowsAsync<WorkflowConflict>(() => context.Receipts.CompleteAsync(claim.JobId, new(claim.Lease, BathymetricChanges: [Dataset]), Sid, default));
         p = await context.Get(Dataset);
-        Assert.Contains(PackageAction.Export, p.AvailableActions);
+        Assert.Equal([PackageAction.Hold], p.AvailableActions);
+        Assert.Equal(LifecycleStatus.Idle, p.Status);
+        Assert.Null(await context.Jobs.ClaimAsync(new(Guid.NewGuid(), Guid.NewGuid(), ExportBathymetricSurface), Sid, default));
         await context.Apply(p, PackageAction.Hold);
         await context.Scan();
         p = await context.Get(Dataset);
@@ -102,15 +104,19 @@ public sealed class PackageWorkflowSqlTests
         Assert.Equal(4, await db.QueryAsync<int>("SELECT COUNT(*) FROM dbo.CandidateArtifact"));
     }
 
-    /// <summary>Two bodyless package requests compete under the same workflow lock. Only one reserves an export.</summary>
+    /// <summary>Only Development may admit a dry-run, and concurrent requests compete under the same workflow lock.</summary>
     [DpcSqlFact]
-    public async Task ConcurrentExportCommandsReserveOnlyOneJob() {
+    public async Task ConcurrentDevelopmentDryRunsReserveOnlyOneJob() {
         await using var db = await DpcSqlDatabase.CreateAsync();
         var context = new Fixture(db);
         await context.Initialize(Dataset);
         await context.Baseline();
+        context.EnvironmentName = "Production";
+        await Assert.ThrowsAsync<WorkflowConflict>(() => context.Packages.DryRunAsync(Dataset, Sid, default));
+        Assert.Null(await context.Jobs.ClaimAsync(new(Guid.NewGuid(), Guid.NewGuid(), ExportBathymetricSurface), Sid, default));
+        context.EnvironmentName = "Development";
         async Task<Guid?> TryExport() {
-            try { return await context.Packages.ExecuteAsync(Dataset, PackageAction.Export, Sid, default); }
+            try { return await context.Packages.DryRunAsync(Dataset, Sid, default); }
             catch (WorkflowConflict) { return null; }
         }
         var results = await Task.WhenAll(TryExport(), TryExport());
@@ -197,7 +203,7 @@ public sealed class PackageWorkflowSqlTests
         var c = new Fixture(db);
         c.CurrentValue.Mode = SendToIcEncMode.Live;
         var p = await c.Initialize(Source);
-        await c.Packages.ExecuteAsync(Source, PackageAction.Export, Sid, default, manual: true);
+        await c.Packages.DryRunAsync(Source, Sid, default);
         await BuildSnapshot(c);
         var first = await c.Claim(ExportDataset);
         var second = await c.Claim(ExportDataset);
@@ -238,7 +244,7 @@ public sealed class PackageWorkflowSqlTests
         var closed = await c.Get(Source);
         Assert.Equal(LifecycleStatus.Idle, closed.Status);
         Assert.All(closed.Products, member => Assert.Null(member.CurrentCandidate));
-        Assert.DoesNotContain(PackageAction.Export, closed.AvailableActions);
+        Assert.DoesNotContain("Export", closed.AvailableActions.Select(a => a.ToString()));
         Assert.Null(await c.Jobs.ClaimAsync(new(Guid.NewGuid(), Guid.NewGuid(), CatalogueDataset), Sid, default));
         var old = Assert.Single((await c.Packages.GetHistoryAsync(Source, default))!.Candidates);
         Assert.Equal(CandidateOutcome.PackageRejected, old.Outcome);
@@ -332,18 +338,30 @@ public sealed class PackageWorkflowSqlTests
         await c.ScanEnc(addEdit: true);
         await BuildSnapshot(c);
         var first = await c.Get(Source);
-        var failed = await c.Claim(ExportDataset);
+        var memberJobs = new[] { await c.Claim(ExportDataset), await c.Claim(ExportDataset) };
+        var failed = memberJobs.Single(j => j.EncMember!.Specification == "S101");
+        var peer = memberJobs.Single(j => j.EncMember!.Specification == "S57");
         await c.Completion.FailAsync(failed.JobId, new(failed.Lease, JobFailureCode.ProductionFailed), Sid, default);
-        var peer = await c.Claim(ExportDataset);
         await Compile(c, peer);
-        if (peer.EncMember!.Specification == "S101") await Validate(c);
-        Assert.Equal(LifecycleStatus.Error, (await c.Get(Source)).Status);
+        var error = await c.Get(Source);
+        Assert.Equal(LifecycleStatus.Error, error.Status);
+        Assert.Equal(LifecycleStatus.Error, error.Products.Single(x => x.DatasetName == Source).Status);
+        Assert.Equal(LifecycleStatus.ReadyForDistribution, error.Products.Single(x => x.DatasetName == Peer).Status);
+        Assert.Equal([PackageAction.Hold, PackageAction.Discard], error.AvailableActions);
         await c.ScanEnc();
         Assert.Null(await c.Jobs.ClaimAsync(new(Guid.NewGuid(), Guid.NewGuid(), ExportDataset), Sid, default));
+        Assert.Equal(error.Products.Select(p => p.CurrentCandidate!.CandidateId),
+            (await c.Get(Source)).Products.Select(p => p.CurrentCandidate!.CandidateId));
         await c.ScanEnc(addEdit: true);
         await BuildSnapshot(c);
-        foreach (var p in (await c.Get(Source)).Products)
-            Assert.NotEqual(first.Products.Single(x => x.ProductId == p.ProductId).CurrentCandidate!.CandidateId, p.CurrentCandidate!.CandidateId);
+        var rebuilt = await c.Get(Source);
+        var snapshot = Assert.Single(rebuilt.Products.Select(p => p.CurrentCandidate!.SnapshotId).Distinct());
+        Assert.NotNull(snapshot);
+        foreach (var p in rebuilt.Products) {
+            var original = first.Products.Single(x => x.ProductId == p.ProductId).CurrentCandidate!;
+            Assert.NotEqual(original.CandidateId, p.CurrentCandidate!.CandidateId);
+            Assert.NotEqual(original.SnapshotId, snapshot);
+        }
         await ProduceEnc(c, passed: false);
         Assert.Equal(LifecycleStatus.Error, (await c.Get(Source)).Status);
         await c.ScanEnc(addEdit: true);
@@ -430,7 +448,7 @@ public sealed class PackageWorkflowSqlTests
         Assert.Equal(0, await c.Sync());
         var incomplete = await c.Get(Source);
         Assert.True(incomplete.CatalogueConflict);
-        Assert.DoesNotContain(PackageAction.Export, incomplete.AvailableActions);
+        Assert.DoesNotContain("Export", incomplete.AvailableActions.Select(a => a.ToString()));
         Assert.DoesNotContain(PackageAction.Publish, incomplete.AvailableActions);
         c.Moved = false;
         Assert.Equal(0, await c.Sync());
@@ -601,7 +619,7 @@ public sealed class PackageWorkflowSqlTests
             return claim;
         }
         internal async Task Produce() {
-            await Apply(await Get(Dataset), PackageAction.Export);
+            await Scan();
             var job = await Claim(ExportBathymetricSurface);
             var plan = (await Jobs.VerifyAsync(job.JobId, new(job.Lease, Prepare: true), Sid, default)).BathymetricExport!;
             using var zip = ExchangeSet(plan.Edition);

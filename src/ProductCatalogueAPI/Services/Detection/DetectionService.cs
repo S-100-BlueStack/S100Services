@@ -71,9 +71,7 @@ public sealed class DetectionService(WorkflowDatabase database, IS128Catalogue c
                 await tx.Observations.ReplaySurface(package.PackageId, replay);
                 package.Pending = replay;
             }
-            if (!package.Pending.HasValue) continue;
-            if (!package.Actions(profiles.ModeFor(package)).Contains(PackageAction.Export) || !Membership.Matches(package, catalogue.Members)) continue;
-            if (package.Products.Any(x => x.Current?.Status == LifecycleStatus.Error && x.Current.SourceThroughUtc >= package.Pending)) continue;
+            if (!package.CanAdmitBathymetricObservation || !Membership.Matches(package, catalogue.Members)) continue;
             await exports.EnqueueAsync(tx, package, false);
         }
     }
@@ -109,7 +107,7 @@ public sealed class DetectionService(WorkflowDatabase database, IS128Catalogue c
                 continue;
             }
 
-            // A failed snapshot is not retried on the same archive edits. Keep its exact evidence for manual recovery.
+            // A failed snapshot is not retried on the same archive edits. Wait for a newer archive edit before replacing its observation.
             if (package.Pending is { } pending && change.Changes.All(c => c.EditedAtUtc <= pending.UtcDateTime)) continue;
             if (!package.Products.All(p => p.CanReserveEdition)) continue;
             await tx.Observations.ReplaceEncObservation(package.PackageId, through, change);

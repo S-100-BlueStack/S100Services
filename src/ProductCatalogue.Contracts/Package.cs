@@ -40,10 +40,8 @@ public enum PackageAction
     Release,
     /// <summary>Retire only unprotected work.</summary>
     Discard,
-    /// <summary>Reserve eligible members from a common observation.</summary>
-    Export,
     /// <summary>Enqueue technical validation for an eligible candidate.</summary>
-    Validate,
+    Validate = 4,
     /// <summary>Transfer only eligible members.</summary>
     Publish,
     /// <summary>Record a delivery decision or close a rejected package.</summary>

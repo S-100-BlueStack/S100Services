@@ -21,7 +21,6 @@ internal sealed class PackageSnapshot
     public DateTimeOffset? LiveReplayFromUtc { get; set; }
     public DateTimeOffset? ReplayFromUtc { get; set; }
     public DateTimeOffset? Pending { get; set; }
-    public DateTimeOffset? Baseline { get; set; }
     public List<ProductSnapshot> Products { get; } = [];
     public List<ActiveJob> Jobs { get; } = [];
     internal ProductSnapshot Primary => Products.Single(x => x.DatasetName == PackageName);
@@ -45,7 +44,10 @@ internal sealed class PackageSnapshot
         Products.All(x => x.Current is { } current && current.SnapshotId == primary.SnapshotId && current.SourceThroughUtc == primary.SourceThroughUtc);
     internal bool Protected => Products.Any(x => x.Protected);
     internal bool Accepted => ConsistentCandidates && Products.All(x => x.Accepted) && Products.Select(x => x.Transfer?.Mode).Distinct().Count() == 1;
-    internal bool Initial => Bathymetric && Baseline.HasValue && Primary.PublishedEdition == 0 && Primary.Current is null;
+    /// <summary>Admit a surface observation independently of operator commands; do not retry an unchanged failed candidate.</summary>
+    internal bool CanAdmitBathymetricObservation => Bathymetric && Pending is { } pending && !Held && !CatalogueConflict &&
+        !ExportFailed && Jobs.Count == 0 && !Protected && Products.All(p => p.CanReserveEdition &&
+            p.Current?.Status != Rejected && !(p.Current is { Status: Error } current && current.SourceThroughUtc >= pending));
 
     /// <summary>Exact current identities, including missing members, fence asynchronous package work.</summary>
     internal Guid?[] Identities => Products.Select(p => p.Current?.CandidateId).ToArray();
@@ -102,10 +104,6 @@ internal sealed class PackageSnapshot
         }
         if (CatalogueConflict || !CompleteMembership || Products.Any(x => x.Current?.Status == Rejected)) yield break;
         if (Products.Any(p => p.CanValidate)) yield return Validate;
-        if (!Protected && (Bathymetric || CanScanEnc) &&
-            (Pending.HasValue || Products.Any(x => x.Current?.Status == Error) || Initial || ExportFailed) &&
-            Products.All(p => p.CanReserveEdition))
-            yield return Export;
         if (ConsistentCandidates && mode is SendToIcEncMode.Live or SendToIcEncMode.Simulation &&
             Products.All(p => p.Accepted ? p.Transfer!.Mode == mode.ToString() : p.Current?.Status == ReadyForDistribution && p.ExchangeId.HasValue)
             && (!Pending.HasValue || Protected) && !ExportFailed)

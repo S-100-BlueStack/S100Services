@@ -28,8 +28,7 @@ internal sealed class PackageRepository(SqlSession db)
         using var data = await db.Multiple($"""
             DECLARE @scope TABLE(id uniqueidentifier PRIMARY KEY);
             INSERT @scope SELECT package_id FROM dbo.Package WHERE (@Name IS NULL OR package_name=@Name) AND (@Id IS NULL OR package_id=@Id);
-            SELECT p.*, (SELECT MAX(through_utc) FROM dbo.PendingObservation WHERE package_id=p.package_id) Pending,
-                (SELECT through_utc FROM dbo.JobRunState WHERE job_name='DetectBathymetricSurfaceChanges') Baseline
+            SELECT p.*, (SELECT MAX(through_utc) FROM dbo.PendingObservation WHERE package_id=p.package_id) Pending
             FROM dbo.Package p JOIN @scope s ON s.id=p.package_id ORDER BY p.package_name;
             SELECT p.*, a.artifact_id ExchangeId,
                 COALESCE((SELECT MAX(c.edition) FROM dbo.Candidate c JOIN dbo.CandidateDelivery d ON d.candidate_id=c.candidate_id

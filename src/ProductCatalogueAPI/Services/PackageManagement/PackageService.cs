@@ -42,18 +42,35 @@ public sealed class PackageService(WorkflowDatabase database, IS128Catalogue cat
     internal Task<ProductHistory?> GetHistoryAsync(string name, CancellationToken token) => database.Read(token, async tx =>
         await tx.Packages.FindProductId(name) is Guid id ? await tx.Packages.History(id) : null);
 
+    /// <summary>Reserve isolated development test work without a detector observation or an operator export action.</summary>
+    /// <param name="name">Canonical package name.</param>
+    /// <param name="actor">Authenticated developer recorded in the package history.</param>
+    /// <param name="token">Cancels the workflow transaction.</param>
+    /// <returns>The queued source snapshot or surface production job identity.</returns>
+    /// <exception cref="WorkflowConflict">The environment or current package state does not permit a dry-run.</exception>
+    internal Task<Guid> DryRunAsync(string name, string actor, CancellationToken token) {
+        Require(environment.IsDevelopment());
+        return database.Write(token, async tx => {
+            var package = await tx.Packages.LoadOne(name);
+            Require(!package.Held && !package.CatalogueConflict && package.CompleteMembership &&
+                package.Jobs.Count == 0 && !package.Pending.HasValue && package.Products.All(x => x.Current == null && x.CanReserveEdition));
+            Require(Membership.Matches(package, catalogue.Members));
+            var job = await exports.EnqueueAsync(tx, package, true, replayUnpublished: package.ReplayingSimulation(profiles.ModeFor(package)));
+            await tx.Packages.Record(package.PackageId, "DevelopmentExport", actor);
+            return job;
+        });
+    }
+
     /// <summary>Evaluate eligibility and the current profile inside the mutation transaction.</summary>
     internal async Task<Guid?> ExecuteAsync(string name, PackageAction command, string actor, CancellationToken token,
-        DeliveryNotice? notice = null, bool manual = false) {
+        DeliveryNotice? notice = null) {
         IReadOnlyList<CatalogueMember>? fresh = null;
         if (command is PackageAction.Hold or PackageAction.Publish) fresh = await catalogue.ObserveAsync(token);
         return await database.Write<Guid?>(token, async tx => {
             var package = await tx.Packages.LoadOne(name);
             var mode = profiles.ModeFor(package);
             if (fresh != null) Require(Membership.Matches(package, fresh));
-            if (manual) Require(environment.IsDevelopment() && command == PackageAction.Export && !package.Held && !package.CatalogueConflict &&
-                package.CompleteMembership && package.Jobs.Count == 0 && !package.Pending.HasValue && package.Products.All(x => x.Current == null));
-            else Require(package.Actions(mode).Contains(command));
+            Require(package.Actions(mode).Contains(command));
             Guid? job = null;
             switch (command) {
                 case PackageAction.Hold:
@@ -74,14 +91,13 @@ public sealed class PackageService(WorkflowDatabase database, IS128Catalogue cat
                 default:
                     Require(Membership.Matches(package, catalogue.Members));
                     job = command switch {
-                        PackageAction.Export => await exports.EnqueueAsync(tx, package, manual, force: !package.Pending.HasValue && (package.ExportFailed || package.Products.Any(x => x.Current?.Status == LifecycleStatus.Error)), replayUnpublished: package.ReplayingSimulation(mode)),
                         PackageAction.Validate => await exports.EnqueueValidationAsync(tx, package, package.Products.Single(x => x.CanValidate)),
                         PackageAction.Publish => await distribution.PublishAsync(tx, package, mode),
                         _ => throw new WorkflowConflict()
                     };
                     break;
             }
-            await tx.Packages.Record(package.PackageId, manual ? "DevelopmentExport" : command.ToString(), actor);
+            await tx.Packages.Record(package.PackageId, command.ToString(), actor);
             return job;
         });
     }
